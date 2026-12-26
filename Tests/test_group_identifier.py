@@ -159,7 +159,7 @@ try:
         s.close(id)
     refused('OneWay', long_input(rows, ['a'] * 12), 'needs at least 2')
     refused('TUnpaired', long_input(rows, groups), 'needs exactly 2')
-    refused('OneWay', long_input(rows, ['a', 'b', ''] * 4), 'no group identifier')
+    refused('OneWay', long_input(rows, ['a', 'b', ''] * 4), 'Row 3 of the data selected has a value but no group identifier')
     refused('TwoWay', long_input(values, treatments[:-1] + ['T1'], blocks, titles=('score', 'treatment', 'block')), 'same size')
     refused('TwoWay', long_input(values, treatments, ['B1'] * 12, titles=('score', 'treatment', 'block')), 'one observation per block')
     # Balanced marginal counts can conceal duplicate treatment/block pairs. Previously these
@@ -171,7 +171,10 @@ try:
             refused(operation, long_input([first, 2, 3, 4, 5, 7, 8, 11], duplicate_treatments, duplicate_blocks), 'more than one observation')
     print('PASS: duplicate treatment/block combinations are refused even with balanced marginal counts or missing values')
     refused('OneWay', dict(long_input(rows, groups), columns=[{'title': 'a', 'values': rows}, {'title': 'b', 'values': rows}]), 'one data column')
-    refused('BoxWhiskerPlot', long_input([1, '*', 2, '*', 3, '*'], ['a', 'b'] * 3), 'no numeric observations')
+    # As on Windows, whether or not the method leaves missing values out: such a group ended in "Fault in calculation".
+    for operation in ('BoxWhiskerPlot', 'OneWay', 'Kruskal', 'MannWhitney', 'TUnpaired'):
+        refused(operation, long_input([1, '*', 2, '*', 3, '*'], ['a', 'b'] * 3), 'Error: group b has no numeric observations.')
+    print('PASS: a group without a number is refused by its name, and a value without a group by its row')
     # Frames that take categories or text keep separate columns: no identifier layout is offered.
     id, st = s.start('BarPlotFrequency'); assert 'groupIdentifiers' not in st['prompt'], st['prompt']; s.close(id)
     # A paired frame needs equal lengths: unequal groups are padded with missing values once accepted, as on Windows.
@@ -238,8 +241,8 @@ try:
         assert st['state'] == 'input' and fragment in (st['prompt'].get('error') or ''), (fragment, st.get('state'), (st.get('prompt') or {}).get('error'), st.get('error'))
         s.close(id)
     cov_refused(cov_input(cov_x, [cov_y], ['a'] * 10), 'needs at least 2')
-    cov_refused(cov_input(cov_x, [cov_y], ['a', 'b', ''] * 3 + ['a']), 'Row 3 of the Y data has a value but no group identifier')
-    cov_refused(cov_input(cov_x, [[2, 3, '*', 7, 10, '*', 6, 8, '*', 12]], ['a', 'b', ''] * 3 + ['a']), 'Row 3 of the X data has a value but no group identifier')
+    cov_refused(cov_input(cov_x, [cov_y], ['a', 'b', ''] * 3 + ['a']), 'Row 3 of the Y data selected has a value but no group identifier')
+    cov_refused(cov_input(cov_x, [[2, 3, '*', 7, 10, '*', 6, 8, '*', 12]], ['a', 'b', ''] * 3 + ['a']), 'Row 3 of the X data selected has a value but no group identifier')
     cov_refused(cov_input(cov_x, [], cov_g), 'at least one outcome')
     cov_refused(cov_input(['*'] * 5 + [2, 3, 4, 5, 6], [cov_y], cov_g), 'group a has no rows with both X and Y observations.')
     cov_refused(cov_input(cov_x, [cov_y[:5] + ['*'] * 5], cov_g), 'group b has no rows with both X and Y observations.')

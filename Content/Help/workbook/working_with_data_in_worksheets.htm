@@ -28,7 +28,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             <li>Numeric entries containing trailing percent signs are formatted as percentages.</li>
         </ul>
         <p> </p>
-        <p>The worksheet numeric entries as fractions. If the fraction contains a leading integer (e.g., 1 1/3) it can be entered directly. If there is no leading integer, the fraction should be preceded by a zero (e.g., 0 2/3).</p>
+        <p>The worksheet accepts numeric entries as fractions. If the fraction contains a leading integer (e.g., 1 1/3) it can be entered directly. If there is no leading integer, the fraction should be preceded by a zero (e.g., 0 2/3).</p>
         <p> </p>
         <p>Numbers larger than the cell in which they are entered are converted to scientific notation unless a specific format is applied.</p>
         <p> </p>
@@ -77,19 +77,21 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             </tr>
         </table>
         <p> </p>
-        <p>* That these formats are locale-dependent. For example, in the United Kingdom, 15/3/94 would be recognized as the date format d/m/yy. Your locale is your country setting in the Windows control panel.</p>
+        <p>* These formats are locale-dependent. For example, in the United Kingdom, 15/3/94 would be recognized as the date format d/m/yy. Your locale is your country setting in the Windows control panel. See <a href="../data_preparation/dates_and_times.htm">Dates and Times</a> for dates without a year.</p>
+        <p> </p>
+        <p>On Mac, this applies from version 1.3.1. Earlier versions kept dates, times, fractions, percentages and amounts with a currency sign as text, except a percentage in a cell that is formatted as one. Text that you paste is read as if you had typed it, so a label such as 1-2 becomes a date, and the line below the worksheet says so. To keep such labels, choose <b>Format Cells…</b> in the <b>Worksheet</b> menu and the format <b>Text</b> for the cells before you paste, or type an apostrophe before a label. Text that you copy from a StatsDirect worksheet stays text.</p>
         <p> </p>
         <p><b>Text</b>. Text is any set of characters that the worksheet does not recognize as a number, date, or time. Text that is wider than a cell ordinarily spills over into the cell immediately to the right. You can specify that text should wrap within the cell by enabling word wrap in your alignment format settings.</p>
         <p> </p>
-        <p><b>Logical and Error Values</b>. Logical and error values are not normally entered directly in cells; they are usually the result of a formula. However, entering these values can be useful for testing formulas. The logical values that can be entered are TRUE and FALSE. The error values that can be entered are #N/A, #VALUE!, #REF!, NULL!, #DIV/0!, #NUM!, and #NAME?.</p>
+        <p><b>Logical and Error Values</b>. Logical and error values are not normally entered directly in cells; they are usually the result of a formula. However, entering these values can be useful for testing formulas. The logical values that can be entered are TRUE and FALSE. The error values that can be entered are #N/A, #VALUE!, #REF!, #NULL!, #DIV/0!, #NUM!, and #NAME?.</p>
         <p> </p>
         <p><u>ENTERING MULTI-LINE DATA</u>
         </p>
-        <p>A single cell can contain as many as nine lines or 16 kilobytes of data. When entering the data, new lines of data are specified within the cell by entering carriage return/line feeds. When entering data, press F2 when editing a cell. The Cell Text dialog box is displayed in which you can enter the cell data. To enter a line feed, press RETURN. Click the OK button to accept the entry and return to normal worksheet editing.</p>
+        <p>A single cell can contain several lines, with as many as 32767 characters in all. On Windows, hold Alt and press Enter to start a new line while you type in a cell. Press Enter alone to finish the entry. To change an entry later, select its cell and press F2.</p>
         <p> </p>
         <p><u>ENTERING FORMULAS</u>
         </p>
-        <p>A formula is a string containing numbers, operators, worksheet functions, cell references, and names. A formula can contain as many as 1024 characters. When entering a formula you must start with an equal sign (=). The worksheet then recognizes this entry as a formula.</p>
+        <p>A formula is a string containing numbers, operators, worksheet functions, cell references, and names. A formula can contain as many as 8192 characters, as in Excel. When entering a formula you must start with an equal sign (=). The worksheet then recognizes this entry as a formula.</p>
         <p> </p>
         <p>Numbers in formulas can be followed by a percent sign (%). Numbers with trailing percent signs are treated as percentages (e.g., 100% is evaluated as 1).</p>
         <p> </p>
@@ -97,7 +99,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>The value TRUE always converts to 1; FALSE converts to 0. If a number is encountered when a logical value is expected, a zero is converted to FALSE. All other numbers are converted to TRUE. If text is encountered when a logical value is expected, "TRUE" is converted to TRUE; "FALSE" is converted to FALSE. All other text returns #VALUE!.</p>
         <p> </p>
-        <p>Dates and times are recognized and converted to their serial values. For example, "10/10/94" - "10/1/94" equals 9.</p>
+        <p>Dates and times are recognized and converted to their serial values. For example, "10-Oct-94" - "1-Oct-94" equals 9.</p>
         <p> </p>
         <p>If you want to display formulas as text rather than the values they produce, use the menu function Format_Sheet Settings to set the Show Formulas property of the worksheet.</p>
         <p> </p>
@@ -172,7 +174,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             <tr valign="top">
                 <td> </td>
                 <td>&lt;=</td>
-                <td>Less then or equal to</td>
+                <td>Less than or equal to</td>
             </tr>
             <tr valign="top">
                 <td> </td>
@@ -181,7 +183,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             </tr>
             <tr valign="top">
                 <td>Reference</td>
-                <td>:, .., .</td>
+                <td>:</td>
                 <td>Range - produces a reference that includes all the cells</td>
             </tr>
             <tr valign="top">
@@ -222,7 +224,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
                 <td>Parentheses</td>
             </tr>
             <tr valign="top">
-                <td>:, .., .</td>
+                <td>:</td>
                 <td>Range</td>
             </tr>
             <tr valign="top">

@@ -90,13 +90,17 @@ extension Viewer: WKScriptMessageHandler {
             if let text = body["text"] as? String, let token = body["token"] as? String {
                 worksheetPasteboard.clearContents()
                 let success = worksheetPasteboard.setString(text, forType: .string)
-                if success { web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))") }
+                if success {
+                    rememberTextCells(body)
+                    web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))")
+                }
                 web.evaluateJavaScript("window.statsDirectGrid.completeCut(\(jsString(token)),\(success))")
             }
         case "copy":
             if let text = body["text"] as? String {
                 worksheetPasteboard.clearContents()
                 let copied = worksheetPasteboard.setString(text, forType: .string)
+                if copied { rememberTextCells(body) }
                 if copied, let token = body["token"] as? String {
                     web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))")
                 }
@@ -105,8 +109,8 @@ extension Viewer: WKScriptMessageHandler {
         case "paste":
             guard active === doc, !doc.gridUnavailable, window.attachedSheet == nil, NSApp.modalWindow == nil,
                   let token = body["token"] as? String, UUID(uuidString: token) != nil else { return }
-            if let text = worksheetPasteboard.string(forType: .string) {
-                web.evaluateJavaScript("window.statsDirectGrid?.gridContextCommand(\(jsString(token)),'paste',\(jsString(text)))")
+            if let clipboard = worksheetClipboardArguments() {
+                web.evaluateJavaScript("window.statsDirectGrid?.gridContextCommand(\(jsString(token)),'paste',\(clipboard))")
             } else { gridStatus(doc, "The clipboard does not contain text to paste.") }
         default: break
         }
@@ -147,6 +151,18 @@ extension Viewer: WKScriptMessageHandler {
         if let id = (snapshot as? [String: Any])?["id"] as? String { SnapshotStore.shared.forget(id) }
         doc.fileBusy = false
         return true
+    }
+    /// The clipboard holds text only, and a worksheet reads pasted text as if it had been typed. Labels such as 1-2 that were text where they
+    /// were copied stay text in any workbook: the page is given which cells they were, as long as the clipboard still has that copy.
+    private func rememberTextCells(_ body: [String: Any]) {
+        copiedTextCells = (body["textCells"] as? [String: Any]).map { (worksheetPasteboard.changeCount, $0) }
+    }
+    var textCellsOnClipboard: [String: Any]? { copiedTextCells?.changeCount == worksheetPasteboard.changeCount ? copiedTextCells?.cells : nil }
+    /// The arguments of a paste command for the page.
+    func worksheetClipboardArguments() -> String? {
+        guard let text = worksheetPasteboard.string(forType: .string) else { return nil }
+        guard let cells = textCellsOnClipboard, let data = try? JSONSerialization.data(withJSONObject: cells) else { return jsString(text) }
+        return jsString(text) + "," + String(decoding: data, as: UTF8.self)
     }
     func jsString(_ text: String) -> String {
         let data = try! JSONSerialization.data(withJSONObject: [text], options: [.fragmentsAllowed])

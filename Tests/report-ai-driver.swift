@@ -211,7 +211,7 @@ import Darwin
         // direction, the mean interval's level, the agreement level, the source when the record names the shared workbook,
         // then the data line.
         _=try await both.context()
-        let bothNotes=both.questionNotes
+        let bothNotes=await both.questionNotes
         try check(bothNotes.count>=5 && bothNotes[0]==AIQuestionNotes.reportAgreementIncluded && bothNotes[1]==AIQuestionNotes.pairedDirectionAbove
                   && bothNotes[2]==AIQuestionNotes.meanLevel(NSDecimalNumber(string:"95"))
                   && bothNotes[3]==AIQuestionNotes.agreementLevel(NSDecimalNumber(string:"95")) && bothNotes.last==AIQuestionNotes.dataAvailable
@@ -362,7 +362,7 @@ import Darwin
         func focusedNotes(_ id:String) async throws -> [String] {
             let context=ScriptAIContext(viewer:v,script:nil,workbook:nil,report:levels,reportResultID:id,active:{true})
             _=try await context.context()
-            return context.questionNotes
+            return await context.questionNotes
         }
         func decimal(_ text:String) -> NSDecimalNumber { NSDecimalNumber(string:text,locale:Locale(identifier:"en_US_POSIX")) }
         let notes99=try await focusedNotes("level-99"), notes95=try await focusedNotes("level-95"), notes999=try await focusedNotes("level-999")

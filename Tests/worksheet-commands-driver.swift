@@ -135,8 +135,9 @@ extension AnalysisWorkflowTests {
         try await values("30,10,20")
         let overview = ScriptAIContext.structure(try await viewer.learningJavaScript(grid,"statsDirectGrid.tutorInfo()"))
         let sent = (overview["sheets"] as? [[String:Any]])?.first ?? [:]
-        try check(sent["hiddenRows"] as? Int == 1 && sent["visibleRows"] as? [[Int]] == [[2,2],[4,5]] && sent["lastDataRow"] as? Int == 5,
-                  "the overview for AI Assist counts the hidden row and lists the rows that can be read (\(sent))")
+        try check(sent["hidden"] as? String == "Row 3 is hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do."
+                    && sent["lastDataRow"] as? Int == 5,
+                  "the overview for AI Assist names the hidden row and says that reads leave it out")
         try await select(0,0,2,5)
         _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
         try await wait { privateBoard.string(forType:.string)?.contains("777\thidden sentinel") == true }
@@ -288,6 +289,8 @@ extension AnalysisWorkflowTests {
         // Keys pressed over a number reach the cell as they are: letters and dates once ended as 0 or as another number.
         func press(_ text: String, sign: Bool = false) async throws {
             _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+            // After that Undo no cell is selected, and a worksheet that gets the keyboard then selects A1 itself: A2 must be drawn first.
+            try await wait { try await yes(reopened,"document.querySelector('label[for=cellValue]')?.textContent==='A2'") }
             // Go To gives the grid the focus in the next frame, and only while its cell is still the selected one: do not rely on it.
             let focused = try await yes(reopened,"(()=>{const canvas=document.querySelector('[data-testid=data-grid-canvas]');canvas.focus();return document.activeElement===canvas;})()")
             try check(focused && viewer.window.makeFirstResponder(reopened.web), "the worksheet has the keyboard for " + text)
@@ -307,13 +310,31 @@ extension AnalysisWorkflowTests {
             }
             try await wait { try await yes(reopened,"!document.querySelector('#portal textarea')") }
         }
-        for (text, value) in [("NA","NA"),("2026-03-09","2026-03-09"),("1,234.5","1234.5")] {
+        // 5/6/2020 is 5 June or 6 May, by the region of the Mac that runs this.
+        let order = WorksheetRegion.settings()["order"] as? String ?? ""
+        try check(try await yes(reopened,"window.statsDirectRegion.order==='\(order)'"), "the worksheet knows the order of dates of this Mac: " + order)
+        let regions = [("en_GB","dmy",false,"£"),("en_US","mdy",false,"$"),("de_DE","dmy",true,"€"),("sv_SE","ymd",true,"kr"),("ja_JP","ymd",false,"¥")]
+        for (name, order, comma, currency) in regions {
+            let read = WorksheetRegion.settings(region:Locale(identifier:name),language:Locale(identifier:name))
+            try check(read["order"] as? String == order && read["decimalComma"] as? Bool == comma && read["currency"] as? String == currency &&
+                      (read["months"] as? [String])?.count == 48, "dates, decimals and money are read as in " + name)
+        }
+        try check(["ar_EG","he_IL","fa_IR"].allSatisfy { name in
+            (WorksheetRegion.settings(region:Locale(identifier:name))["currency"] as? String)?.range(of:"\\p{Cf}",options:.regularExpression) == nil
+        }, "a currency sign is read without the marks of right-to-left writing")
+        let regional = order == "mdy" ? "2020-05-06" : order == "dmy" ? "2020-06-05" : "5/6/2020"
+        // The first key opens the cell also where it is not one of ASCII's: the sign of €5.50 and the É of Émile were lost. Euros are read in every region.
+        for (text, value, shown) in [("€5.50","5.5","5.5"),("Émile","Émile","Émile"),("NA","NA","NA"),("2026-03-09","2026-03-09","2026-03-09"),("1,234.5","1234.5","1234.5"),("5/6/2020",regional,regional),
+                                     ("6%","0.06","6%"),("(5)","-5","-5"),("25:30","25:30:00","25:30:00")] {
             try await press(text)
             try await column(value + ",20,30,777")
+            _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+            try await wait { try await yes(reopened,"document.getElementById('cellValue').value==='\(shown)'") }
             _ = try await js(reopened,"statsDirectGrid.undo();true")
             try await column("10,20,30,777")
+            try await wait { try await yes(reopened,"document.getElementById('cellValue').value==='10'") }
         }
-        try check(true,"typing over a number stores what was typed, as one Undo step")
+        try check(true,"typing over a number stores the value that was typed with its format, as one Undo step")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});statsDirectGrid.worksheetCommand('formatCells',{format:{numberFormat:'0%'}});true")
         try await press("4",sign:true)
         try await column("0.04,20,30,777")
@@ -341,5 +362,41 @@ extension AnalysisWorkflowTests {
         button("Delete Sheet", in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
         try await wait { reopened.worksheetMenuState["sheetCount"] as? Int == 1 }
         try check(reopened.worksheetMenuState["sheet"] as? String == "Baseline", "Delete Sheet removes only the worksheet in front")
+        // Pasted text is read as if it had been typed, but what was text where it was copied stays text, also in another workbook.
+        func edit(_ command: String) {
+            let item = NSMenuItem(title:command,action:#selector(Viewer.editCommand(_:)),keyEquivalent:"")
+            item.representedObject = command
+            viewer.editCommand(item)
+        }
+        func pick(_ doc: Document,_ x: Int,_ y: Int,_ width: Int) async throws {
+            _ = try await doc.web.callAsyncJavaScript("statsDirectGrid.selectCells({x,y,width,height:1}); await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))); return true",
+                arguments:["x":x,"y":y,"width":width],in:nil,contentWorld:.page)
+        }
+        _ = try await js(reopened,"statsDirectGrid.setCellText({col:3,row:1,text:\"'1-2\"});statsDirectGrid.setCellText({col:4,row:1,text:'2020-06-05'});true")
+        try await pick(reopened,3,1,2)
+        privateBoard.clearContents()
+        edit("copy")
+        try await wait { privateBoard.string(forType:.string) == "1-2\t2020-06-05" }
+        let other = viewer.newDocument(kind:"grid",title:"Another workbook",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { if viewer.documents.contains(where:{$0 === other}) { viewer.remove(other) } }
+        try await wait { try await yes(other,"!!window.statsDirectGrid") }
+        _ = try await other.web.callAsyncJavaScript("await statsDirectGrid.loadWorkbook({name:'Another', sheets:[{name:'Study',rows:20,columns:5,headerRow:false,cells:[]}]}); return true",arguments:[:],in:nil,contentWorld:.page)
+        try await wait { try await yes(other,"!!document.querySelector('.canvas canvas')") }
+        func paste(row: Int, _ kinds: String) async throws {
+            try await pick(other,0,row - 1,1)
+            edit("paste")
+            try await wait { try await yes(other,"statsDirectGrid.columnValues({columns:[0,1],first:\(row),last:\(row)}).columns.map(c=>c.kinds[0]).join()==='\(kinds)'") }
+        }
+        try await paste(row:1,"text,datetime")
+        try check(try await yes(other,"!document.querySelector('footer [role=status]').textContent.includes('became')"), "a label that was text in one workbook is pasted as text in another, beside a date")
+        privateBoard.clearContents()
+        try check(privateBoard.setString("1-2\t10-11",forType:.string), "text of another program prepared")
+        try await paste(row:3,"datetime,datetime")
+        try await wait { try await yes(other,"document.querySelector('footer [role=status]').textContent.includes('2 short entries became dates or times')") }
+        _ = try await js(other,"statsDirectGrid.undo();true")
+        try await pick(other,0,2,2)
+        _ = try await js(other,"statsDirectGrid.worksheetCommand('formatCells',{format:{numberFormat:'@'}});true")
+        try await paste(row:3,"text,text")
+        try check(true,"text of another program is read as if it had been typed, the worksheet says so, and cells with the Text format keep it")
     }
 }

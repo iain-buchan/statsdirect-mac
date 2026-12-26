@@ -264,8 +264,9 @@ internal sealed partial class OperationHost : ITemplateHost {
     internal readonly List<object> Frames = new();
     // The layout the user last chose for a pivotable frame in this analysis (Windows keeps the radio setting).
     internal bool? GroupsByIdentifier;
-    // Only the last accepted, still unmatched selection in this operation can lose a blank suffix.
-    internal (DataFrame frame, JsonElement input)? UnmatchedSelection;
+    // The worksheet selections accepted so far in this operation, with the cells that each was read from: a later one that belongs to the same rows can
+    // still end them (HostParameters.EndingWith).
+    internal readonly List<(DataFrame frame, JsonElement input)> WorksheetSelections = new();
     public System.Text.StringBuilder Html { get; } = new();
     public OperationHost(OperationJob job) {
         this.job = job;

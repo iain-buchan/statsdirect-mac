@@ -86,6 +86,9 @@ session = None
 earlier = None
 number = 0
 current = "helium"
+# How the levels of thinking are offered (levels.txt): empty for a program without them, or one of Windows' forms
+# (tests/Learning/GeminiChecks.cs). Each chat starts at Google's own level.
+level = "high"
 
 
 def options():
@@ -96,11 +99,30 @@ def options():
         listed = [listed[0], listed[2]]
     if which == "no-model":
         listed = [listed[2]]
+    if read("levels.txt") in ("variant", "other-model"):
+        listed.append(dict(value="variant", name="Gemini Helium (Medium)" if read("levels.txt") == "variant" else "Gemini Flash"))
     return listed
 
 
 def config():
-    return [dict(id="model", category="model", type="select", currentValue=current, options=options())]
+    model = dict(id="model", category="model", type="select", currentValue=current, options=options())
+    form = read("levels.txt")
+    if not form:
+        return [model]
+    choices = [dict(value=v, name=n, description="Thinks at " + n)
+               for v, n in (("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra"))
+               if form != "no-medium" or v != "medium"]
+    if form == "groups":
+        choices = [dict(group="all", name="Levels", options=choices)]
+    if form == "one":
+        choices = choices[2:3]
+    if form == "odd":
+        choices = [dict(value="", name="None"), dict(value="a\u0007b", name="Bell"), dict(value="x" * 100, name="Long")] + choices[:2] + [
+            choices[0]] + [dict(value="extra-%d" % i, name=" " if i == 0 else "Extra %d" % i) for i in range(20)]
+    if form == "toggle":
+        return [dict(id="thought_level", category="thought_level", type="boolean", currentValue=level, options=choices), model]
+    return [dict(id="effort" if form == "groups" else "thought_level", name="Thinking level",
+                 category=None if form == "no-category" else "thought_level", type="select", currentValue=level, options=choices), model]
 
 
 for line in sys.stdin:
@@ -126,13 +148,27 @@ for line in sys.stdin:
         if which != "reused" or session is None:
             session = "session-%d-%d" % (os.getpid(), number)
         current = "helium-low" if which == "low-only" else "helium"
+        level = "high"
         if which == "models-list":
             result = dict(sessionId=session, models=dict(availableModels=[dict(modelId="helium", name="Gemini Helium (Medium)"),
                                                                            dict(modelId="paid-other", name="Third-party model")]))
         else:
             result = dict(sessionId=session, configOptions=config())
     elif method == "session/set_config_option":
-        assert params["sessionId"] == session and params["configId"] == "model"
+        assert params["sessionId"] == session
+        form = read("levels.txt")
+        if params["configId"] != "model":
+            assert form and params["configId"] == ("effort" if form == "groups" else "thought_level")
+            append("levels.jsonl", params["value"])
+            if form == "refused":
+                emit(dict(id=p["id"], error=dict(code=-32602, message="PRIVATE Thinking level is not offered")))
+                continue
+            if form != "ignored":
+                level = params["value"]
+            if form in ("variant", "other-model"):
+                current = "variant"
+            emit(dict(id=p["id"], result=dict(configOptions=config())))
+            continue
         assert params["value"] in ("helium", "helium-low")
         append("models.jsonl", params["value"])
         if which == "refuse-model":
@@ -187,6 +223,13 @@ for line in sys.stdin:
         if which == "partial":
             update("agent_message_chunk", content=dict(type="text", text="first"))
             continue
+        if which == "stall":
+            # Google's servers have no capacity: its program tries again by itself and says nothing.
+            time.sleep(60)
+        if which in ("slow-start", "slow-thinking"):
+            # As with the second attempt of Google's program: the first frame comes late. With "slow-thinking" the
+            # thoughts then take their time, and so does the answer, so that a window can be seen to say each in turn.
+            time.sleep(1.2)
         if which in ("idle", "blank"):
             if which == "idle":
                 update("agent_message_chunk", content=dict(type="text", text="first"))
@@ -194,7 +237,7 @@ for line in sys.stdin:
             while True:
                 update("agent_message_chunk", content=dict(type="text", text=" \n"))
                 time.sleep(0.1)
-        if which in ("thinking", "thinking-elsewhere"):
+        if which in ("thinking", "thinking-elsewhere", "slow-thinking"):
             # A model that thinks before it answers: a plan and seven thoughts, 0.2 s apart, come before the first
             # word. That is 1.6 s, longer than the checks' inactivity limit of 1 s. Thoughts of another chat are not
             # activity in this one.
@@ -220,6 +263,8 @@ for line in sys.stdin:
         for chunk in (answer[:n], answer[n:]):
             if chunk:
                 update("agent_message_chunk", content=dict(type="text", text=chunk))
+                if which == "slow-thinking":
+                    time.sleep(0.4)
         result = dict(stopReason="max_tokens" if which == "short" else "end_turn")
     else:
         raise ValueError(method)

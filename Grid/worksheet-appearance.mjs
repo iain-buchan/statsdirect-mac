@@ -3,42 +3,11 @@ import {columnName} from './store.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {visibleCells, worksheetView} from './worksheet-view.mjs';
+import {displayText} from './number-format.mjs';
 import {requireOneWorksheetArea, worksheetAreas} from './worksheet-selection-policy.mjs';
 
 export const systemFont = '-apple-system, BlinkMacSystemFont, sans-serif';
-export const formats = ['General','0','0.00','0%','0.00%','#,##0.00','0.00E+00','yyyy-mm-dd'];
-const grouped = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-
-function calendarDate(serial,date1904) {
-  const day = Math.floor(serial);
-  if (day < 0 || day > 2958465) return undefined;
-  if (!date1904 && day === 60) return '1900-02-29'; // Excel's retained leap-day convention
-  const epoch = date1904 ? Date.UTC(1904,0,1) : Date.UTC(1899,11,day > 60 ? 30 : 31);
-  const date = new Date(epoch + 86400000 * day);
-  return date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0,10) : undefined;
-}
-
-// Formatting is a presentation choice. Never round the data, formula bar, R or AI reads.
-export function displayText(text,kind,format,date1904=false) {
-  if (!format || format === 'General' || text === '') return text;
-  if (format === 'yyyy-mm-dd' && kind === 'datetime') return text.slice(0,10);
-  if (kind !== 'number') return text;
-  const n = Number(text);
-  if (!Number.isFinite(n)) return text;
-  switch (format) {
-    case '0': return n.toFixed(0);
-    case '0.00': return n.toFixed(2);
-    case '0%': case '0.00%':
-      return Number.isFinite(n*100) ? (n*100).toFixed(format === '0%' ? 0 : 2) + '%' : text;
-    case '#,##0.00': return grouped.format(n);
-    case '0.00E+00': {
-      const [coefficient,power] = n.toExponential(2).split('e');
-      return coefficient + 'E' + power[0] + power.slice(1).padStart(2,'0');
-    }
-    case 'yyyy-mm-dd': return calendarDate(n,date1904) ?? text;
-    default: return text;
-  }
-}
+export const formats = ['General','0','0.00','0%','0.00%','#,##0.00','0.00E+00','yyyy-mm-dd','@'];
 export function fontFamily(name) {
   return name ? '"' + name.replace(/[\\"\r\n]/g,'') + '", ' + systemFont : systemFont;
 }
@@ -100,24 +69,8 @@ export function fittedWidths(store,selection,view,ctx,date1904) {
 // Keep metadata in the same chronological undo history as cell edits. Apply
 // only changed entries so a sparse selection need not clone the entire sheet.
 function changeEntries(store,field,changes) {
-  const edits=[];
-  let bytes=0;
-  for (const [key,next] of changes) {
-    const previous=store[field].get(key);
-    const before=JSON.stringify(previous), after=JSON.stringify(next);
-    if (before===after) continue;
-    bytes+=128+2*((before?.length ?? 0)+(after?.length ?? 0));
-    edits.push([key,previous,next]);
-  }
-  if (!edits.length) return {changed:false};
-  function replay(side) {
-    for (const edit of edits) {
-      const key=edit[0], value=edit[side];
-      if (value===undefined) store[field].delete(key);
-      else store[field].set(key,value);
-    }
-  }
-  return {changed:store.change(()=>replay(2),()=>replay(1),bytes)};
+  const step=store.changeEntries(field,changes);
+  return {changed:!!step && store.change(step.redo,step.undo,step.bytes)};
 }
 
 const validFont = s => typeof s==='string' && s.length<=63 && !/[\x00-\x1F\x7F-\x9F]/.test(s);
@@ -126,7 +79,7 @@ const validColor = s => typeof s==='string' && (!s || /^#[0-9a-f]{6}$/i.test(s))
 const flag = x => typeof x==='boolean';
 const validators = {
   fontName:validFont,fontSize:validSize,bold:flag,italic:flag,underline:flag,
-  numberFormat:x=>formats.includes(x),align:x=>['left','center','right','general'].includes(x),
+  numberFormat:x=>typeof x==='string' && !!x && x.length<=255 && !/[\x00-\x1F\x7F-\x9F]/.test(x),align:x=>['left','center','right','general'].includes(x),
   color:validColor,background:validColor
 };
 function formatCells(store,selection,format) {
@@ -218,7 +171,7 @@ function filterRows(store,selection,options) {
     if (store.formulaUnavailable(column,row)) throw new Error('Recalculate and save the workbook in Excel before filtering formula results.');
     const value=store.get(column,row);
     const keep=mode==='blank'?value==='':mode==='nonblank'?value!=='':
-      mode==='equals'?value.toLowerCase()===search:value.toLowerCase().includes(search);
+      mode==='equals'?value.toLowerCase()===search || store.plainText(column,row).toLowerCase()===search:value.toLowerCase().includes(search);
     if (keep) matches++;
     else if (hidden.at(-1)?.last===row-1) hidden.at(-1).last=row;
     else hidden.push({columns:false,first:row,last:row});

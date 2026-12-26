@@ -137,10 +137,50 @@ import Cocoa
         learn.learningRequestID=nil
         do {_=try await current.call("statsdirect_workspace",[:]);throw ChatGPTTutor.Failure(message:"Cancelled question retained access")}catch is CancellationError{}
         print("PASS: stale data, closed scope, lesson-only sharing and cancelled questions rejected; help/report/R context readable")
-        // Reliability audit A3 (Codex's retest of 19129e9a): Learning refuses a read holding a formula result that may be out of date
-        // It runs after the checks above, which hold a workspace authorized earlier: a new document's consent moves the sharing
-        // revision, which that workspace then reads as a changed selection.
+        // The checks from here on follow those above, which hold a workspace authorized earlier: a new document's consent moves the
+        // sharing revision, which that workspace then reads as a changed selection.
         learn.learningRequestID="native-fixture"
+        // These checks load workbooks of their own in a worksheet of their own: other suites use the example after this one in the same process.
+        let own=v.newDocument(kind:"grid",title:"OWN_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
+        try await wait {(try? await own.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true}
+        learn.learningSourceID=own.id
+        func asked(_ name:String,_ sheet:String) async throws -> LearningWorkspace {
+            _=try await v.learningJavaScript(own,"(statsDirectGrid.loadWorkbook({name:'\(name)',sheets:[{name:'Data',headerRow:true,\(sheet)}]}),{ok:true})")
+            try await wait {(try? await v.learningJavaScript(own,"window.statsDirectGrid.tutorInfo()"))?["workbook"] as? String==name}
+            try await Task.sleep(nanoseconds:500_000_000)
+            // Another workbook, and rows that are hidden or shown, withdraw an earlier agreement, so each is asked about in a question of its own.
+            let question=LearningWorkspace(v,learn,"native-fixture");try await question.authorize {_ in .share}
+            return question
+        }
+        // A column of dates is read as its dates and calculated as their day numbers, as an analysis form does.
+        let visits=["2020-06-05","2020-06-08","2020-06-12","2020-06-21","2020-06-28"]
+        let cells=visits.enumerated().map{"{col:0,row:\($0.offset+1),text:'\($0.element) 00:00:00',kind:'datetime'}"}.joined(separator:",")
+        let visited=try await asked("Visits.xlsx","columns:1,rows:6,cells:[{col:0,row:0,text:'Visit',kind:'text'},\(cells)]")
+        let dates=try await visited.call("statsdirect_read_data",["documentId":own.id,"sheetIndex":0,"columns":[0]])
+        precondition((dates["columns"] as! [[String:Any]])[0]["values"] as! [String]==visits)
+        let described=try await visited.call("statsdirect_run_analysis",["operation":"UnivariateSummary","datasetId":dates["datasetId"]!])
+        precondition(described["state"] as? String=="complete" && (described["text"] as? String)?.contains("43996.8")==true,"dates are described by their day numbers: \(described)")
+        print("PASS: a column of dates is read as dates and calculated as day numbers")
+        // Hidden rows are left out of the assistant's analysis as they are of the user's own (Windows 5.4.22).
+        let was=[10,12,9,777,14,11,13,8,15,12,888],became=[12,13,12,1,15,14,15,9,18,15,2]
+        let pairs=was.indices.map{"{col:0,row:\($0+1),text:'\(was[$0])',kind:'number'},{col:1,row:\($0+1),text:'\(became[$0])',kind:'number'}"}.joined(separator:",")
+        func paired(_ hidden:String,_ name:String) async throws -> (question:LearningWorkspace,read:[String:Any],run:[String:Any]) {
+            let question=try await asked(name,"columns:2,rows:14,hiddenSpans:\(hidden),cells:[{col:0,row:0,text:'Before',kind:'text'},{col:1,row:0,text:'After',kind:'text'},\(pairs)]")
+            let read=try await question.call("statsdirect_read_data",["documentId":own.id,"sheetIndex":0,"columns":[0,1],"firstRow":2,"lastRow":12])
+            return (question,read,try await question.call("statsdirect_run_analysis",["operation":"TPaired","datasetId":read["datasetId"]!]))
+        }
+        let shownOnly=try await paired("[{first:4,last:4},{first:11,last:11}]","Hidden.xlsx"),every=try await paired("[]","Shown.xlsx")
+        func says(_ run:[String:Any],_ words:String)->Bool {(run["text"] as? String ?? "").contains(words)}
+        precondition(shownOnly.read["rowCount"] as? Int==9 && shownOnly.read["worksheetRows"] as? String=="2-4, 6-11" && shownOnly.read["hiddenRowNames"]==nil,"\(shownOnly.read)")
+        precondition(shownOnly.run["state"] as? String=="complete" && says(shownOnly.run,"2.111111") && !says(every.run,"2.111111"),"the nine pairs that show have a mean difference of 2.111111: \(shownOnly.run["text"] ?? "")")
+        let ranRecord=v.documents.first{$0.id==shownOnly.run["reportId"] as? String}?.reportEntries?.first{$0.id==shownOnly.run["resultId"] as? String}?.record ?? ""
+        precondition(ranRecord.contains("\"contiguousSource\":false"),"the record says that rows between the first and the last were left out")
+        _=try await v.learningJavaScript(own,"(statsDirectGrid.selectRows([[6,7]]),statsDirectGrid.worksheetCommand('hideRows'))")
+        try await Task.sleep(nanoseconds:300_000_000)
+        do {_=try await every.question.call("statsdirect_run_analysis",["operation":"TUnpaired","datasetId":every.read["datasetId"]!]);throw ChatGPTTutor.Failure(message:"Rows hidden since the read were accepted")} catch {precondition(error.localizedDescription.contains("changed"),error.localizedDescription)}
+        print("PASS: the assistant's analysis leaves out hidden rows as the user's own does, and rows hidden since the read refuse it")
+        v.remove(own)
+        // Reliability audit A3 (Codex's retest of 19129e9a): Learning refuses a read holding a formula result that may be out of date
         // or was never saved before any dataset or R data exists, with a last row or without one, and after an edit makes A4's
         // saved 30 stale; a deliberately shorter range and a valid saved result are read.
         let staleBook=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))

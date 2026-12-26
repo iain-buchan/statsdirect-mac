@@ -27,7 +27,7 @@ internal static class HostParameters {
             case DoubleParameter n: d["kind"] = "number"; d["defaultValue"] = previous?.IsDouble == true ? previous.AsDouble : n.DefaultValue(processor, context); d["min"] = n.MinimumValue(processor, context); d["max"] = n.MaximumValue(processor, context); break;
             case IntegerParameter n: d["kind"] = "integer"; d["defaultValue"] = previous?.IsInt32 == true ? previous.AsInt32 : n.DefaultValue(processor, context); d["min"] = n.MinimumValue; d["max"] = n.MaximumValue; break;
             case StringParameter s: d["kind"] = "text"; d["defaultValue"] = previous?.IsString == true ? previous.AsString : s.DefaultValue(processor, context); d["maxLength"] = s.MaxLength; break;
-            case DateParameter date: d["kind"]="text";d["defaultValue"]=(previous?.AsObject is DateTime savedDate?savedDate:date.HasDefaultValue?date.DefaultValue(processor,context):DateTime.Today).ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture);d["rubric"]="Enter a date as YYYY-MM-DD, optionally followed by HH:MM:SS.";break;
+            case DateParameter date: d["kind"] = "text"; d["date"] = true; d["defaultValue"] = DateEntry(previous?.AsObject is DateTime savedDate ? savedDate : date.HasDefaultValue ? date.DefaultValue(processor, context) : DateTime.Today); break;
             case OptionParameter o: d["kind"] = "option"; d["options"] = o.Options.Where(x => x.AvailableIf(processor, context)).Select(x => Choice(x.Value, x.Label)).ToArray(); d["defaultValue"] = previous?.IsString == true ? previous.AsString : o.DefaultValue(processor, context); break;
             case OptionsParameter o: d["kind"] = "options"; d["options"] = o.Options.Select(x => Choice(x.Name, x.Label, Previous(x.Name,context)?.AsObject is bool selected ? selected : x.Selected)).ToArray(); break;
             case FrameParameter f:
@@ -137,7 +137,11 @@ internal static class HostParameters {
             case DoubleParameter n: var x = Number(input); double least = n.MinimumValue(processor, context), most = n.MaximumValue(processor, context); if (x < least || x > most) throw new ArgumentException(Limits("a value", least, most, least > double.MinValue, most < double.MaxValue)); value = x; break;
             case IntegerParameter n: x = Number(input); if (x != Math.Truncate(x) || x < n.MinimumValue || x > n.MaximumValue) throw new ArgumentException(Limits("a whole number", n.MinimumValue, n.MaximumValue, n.MinimumValue > int.MinValue, n.MaximumValue < int.MaxValue)); value = (int)x; break;
             case StringParameter s: var text = input.GetString() ?? ""; if (s.MaxLength > 0 && text.Length > s.MaxLength) throw new ArgumentException("The text is too long."); value = text; break;
-            case DateParameter: value=ParseDate(input.GetString());break;
+            case DateParameter:
+                var typed = (input.ValueKind == JsonValueKind.String ? input.GetString() : input.GetRawText()).Trim();
+                var moment = ReadDate(typed);
+                if (moment == DateTime.MinValue) throw new ArgumentException((typed == "" ? "" : $"‘{typed}’ is neither a date nor a time. ") + "Enter a date such as 1/3/1970, a time such as 10:00, or both.");
+                value = moment; break;
             case OptionParameter o: text = input.GetString(); if (!o.Options.Any(x => x.Value == text && x.AvailableIf(processor, context))) throw new ArgumentException("Choose one of the available options."); value = text; break;
             case OptionsParameter o: foreach (var option in o.Options) bag.AddInput(option.Name, input.TryGetProperty(option.Name, out var flag) && flag.GetBoolean()); return bag;
             case FrameParameter f:
@@ -154,9 +158,7 @@ internal static class HostParameters {
                     if (chosen.GetArrayLength() < f.MinimumColumns(processor, context) || chosen.GetArrayLength() > f.MaximumColumns(processor, context))
                         throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
                     if (hasSlices) sliceOrigins = SelectedSliceOrigins(input, f.SelectionMode, chosen.EnumerateArray().ToArray(), slices);
-                    if (reference != null && host?.UnmatchedSelection is { } prior && prior.frame == reference && f.CanSelect &&
-                        f.SelectionMode is DataAcquisitionMode.NumericPreserveRows or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows)
-                        requiredRows = MatchedLength(reference, prior.input, input, chosen, sliceOrigins);
+                    if (reference != null && f.CanSelect) requiredRows = MatchedLength(reference, input, chosen, sliceOrigins, context, host);
                     if (f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows && reference != null)
                         input = CheckPredictorRows(input, reference, requiredRows.Value, ref sliceOrigins);
                 }
@@ -178,6 +180,10 @@ internal static class HostParameters {
                     EndAfter(frame, frame.MinRows, input);
                 if (requiredRows is int needed) {
                     if (fromWorksheet && frame.MinRows >= needed && frame.MaxRows > needed) EndAfter(frame, needed, input);
+                    // Text and categories end at their last entry when they are read. The earlier selections end there too, if nothing stands below in them.
+                    else if (fromWorksheet && reference != null && frame.MaxRows < needed && frame.MinRows == frame.MaxRows && MatchedRows(frame) is int[] own
+                        && MatchedRows(reference) is int[] all && own.AsSpan().SequenceEqual(all.AsSpan(0, own.Length)) && EndingWith(reference, own.Length, context, host) != null)
+                        needed = own.Length;
                     if (f.SelectionMode == DataAcquisitionMode.Text && reference != null && LabelsEveryNumber(frame, needed, reference)) PadLabels(frame, needed);
                     if (frame.MinRows != needed || frame.MaxRows != needed) throw new ArgumentException(RowCountMessage(needed, frame.MinRows, frame.MaxRows));
                     if (reference != null) CheckSelectedRows(f, frame, reference, needed);
@@ -271,26 +277,37 @@ internal static class HostParameters {
     // The zero-based row read as the heading of a column whose data rows are known, or -1 (Windows WorksheetHeadingRow with every
     // row visible): the row above its first data row, when its origin counts a heading in.
     internal static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] - 1 >= origin.TopRow ? rows[0] - 1 : -1;
-    // If the first selection extends past the second, compare the second with the
-    // corresponding prefix. Do not mutate the earlier frame until this answer passes
-    // validation. Only an immediately preceding aligned worksheet frame qualifies.
-    static int MatchedLength(DataFrame matched, JsonElement previous, JsonElement input, JsonElement columns, WorksheetOrigin[] slices) {
+    // Selections of the same rows need not end at the same row where the cells below are empty: one of them can be a whole column, or can have been
+    // dragged past its last value (Windows 5.4.22, CellArrayProcessor.EndTogether). This gives the rows that the new selection has to provide: its own,
+    // when all the earlier ones can end with it, and otherwise those of the earlier ones. Nothing is changed before the answer has passed every
+    // check (Commit). Whether it starts in the same row is checked afterwards, with the rows in the message.
+    static int MatchedLength(DataFrame matched, JsonElement input, JsonElement columns, WorksheetOrigin[] slices, ParameterBag context, OperationHost host) {
         int original = matched.MaxRows;
         int rows = columns.EnumerateArray().Min(c => c.GetProperty("values").GetArrayLength());
-        if (rows < 1 || rows >= original || matched.MinRows != original) return original;
+        if (rows < 1 || rows >= original) return original;
         var origins = slices ?? WorksheetOrigins(input, DataAcquisitionMode.NumericPreserveRows, columns.GetArrayLength());
         if (origins == null) return original;
         for (int i = 0; i < origins.Length; ++i)
             if (WorksheetDataRows(origins[i], columns[i].GetProperty("values").GetArrayLength()) == null) return original;
-        var old = previous.GetProperty("columns");
-        if (old.GetArrayLength() != matched.VariableCount) return original;
-        for (int i = 0; i < matched.VariableCount; ++i) {
-            var cells = old[i].GetProperty("values");
-            if (cells.GetArrayLength() != original || !EmptyAfter(cells, rows) ||
-                WorksheetDataRows(matched.Variables[i].Origin as WorksheetOrigin, original) == null) return original;
-        }
-        return rows;
+        return EndingWith(matched, rows, context, host) == null ? original : rows;
     }
+    // The earlier selections that end with a later one after so many of its rows: those with a column as long as the one that it is matched to, from the
+    // same worksheet rows (Windows GridSelectionProcessor.MatchedTo and CellArrayProcessor.CanEndAfter). Null where one of them cannot end there: it has a
+    // value or a typed * below, or it was typed or worked out from the others, so that it has no cells of its own.
+    static List<DataFrame> EndingWith(DataFrame matched, int rows, ParameterBag context, OperationHost host) {
+        int length = matched.MaxRows;
+        if (host == null || rows < 1 || rows >= length || MatchedRows(matched) is not int[] places) return null;
+        var ending = new List<DataFrame>();
+        foreach (var variable in context.Pairs.Select(p => p.Value).Where(v => v is { IsDataFrame: true }).SelectMany(v => v.AsDataFrame.Variables).Where(v => v.Length == length)) {
+            if (WorksheetDataRows(variable.Origin as WorksheetOrigin, length) is not int[] own) return null;
+            if (!own.AsSpan().SequenceEqual(places) || ending.Any(frame => Holds(frame, variable))) continue;
+            var (selected, input) = host.WorksheetSelections.Find(s => Holds(s.frame, variable));
+            if (selected == null || !input.GetProperty("columns").EnumerateArray().All(c => EmptyAfter(c.GetProperty("values"), rows))) return null;
+            ending.Add(selected);
+        }
+        return ending;
+    }
+    static bool Holds(DataFrame frame, IVariable variable) => frame.Variables.Any(v => ReferenceEquals(v, variable));
     static void CheckSelectedRows(FrameParameter f, DataFrame frame, DataFrame matched, int required) {
         if (f.SameLengthAsParameter is not { Count: > 0 } || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
         if (required < 1 || MatchedRows(matched) is not int[] requiredRows) return;
@@ -367,14 +384,10 @@ internal static class HostParameters {
         if (host != null && p is FrameParameter selected && filled.TryGetValue(p.Name, out var answer) && answer.IsDataFrame) {
             var frame = answer.AsDataFrame;
             var reference = selected.HasLength ? null : MatchedFrame(selected, context);
-            if (host.UnmatchedSelection is { } previous && previous.frame == reference && frame.MaxRows < reference.MaxRows)
-                EndAfter(reference, frame.MaxRows, previous.input);
-            // The original snapshot is immutable. RunRecord trims its positional columns,
-            // physical endpoints and hashes together. Never change a reference again once
-            // a later selection has depended on it.
-            host.UnmatchedSelection = reference == null && !selected.HasLength && selected.CanSelect &&
-                selected.SelectionMode == DataAcquisitionMode.NumericPreserveRows && IsWorksheetSelection(input) &&
-                !IsLongLayout(input) && string.IsNullOrEmpty(selected.AppendToFrame) ? (frame, input) : null;
+            // The snapshots of the cells stay as they were read. RunRecord writes the columns as they end here, with their rows and hashes.
+            if (reference != null && frame.MaxRows < reference.MaxRows && EndingWith(reference, frame.MaxRows, context, host) is { } earlier)
+                Shorten(earlier.SelectMany(e => e.Variables), frame.MaxRows);
+            if (selected.CanSelect && IsWorksheetSelection(input) && !IsLongLayout(input)) host.WorksheetSelections.Add((frame, input));
         }
         if (p is FrameParameter f && !string.IsNullOrEmpty(f.AppendToFrame) && filled.ContainsKey(f.Name)) {
             var target = context.ContainsKey(f.AppendToFrame) ? context[f.AppendToFrame].AsDataFrame : new DataFrame();
@@ -407,9 +420,9 @@ internal static class HostParameters {
     // Called only after validating the original ranges and every excess cell. Keep the
     // selected ranges and worksheet snapshot as provenance, trim the working columns
     // before any coding or grouping, and record the actual values used in reports.
-    static JsonElement TrimWorksheetData(JsonElement input, int rows) {
+    internal static JsonElement TrimWorksheetData(JsonElement input, int rows) {
         object Shorter(JsonElement column) => column.GetProperty("values").GetArrayLength() <= rows ? column
-            : new { title = column.GetProperty("title"), values = column.GetProperty("values").EnumerateArray().Take(rows) };
+            : column.EnumerateObject().ToDictionary(p => p.Name, p => p.Name is "values" or "serials" ? (object)p.Value.EnumerateArray().Take(rows) : p.Value);
         return JsonSerializer.SerializeToElement(input.EnumerateObject().ToDictionary(p => p.Name,
             p => p.Name is "columns" or "groupIdentifiers" or "blockIdentifiers" or "outcomeColumns"
                 ? (object)p.Value.EnumerateArray().Select(Shorter) : p.Value));
@@ -417,17 +430,21 @@ internal static class HostParameters {
 
     // Windows GridSelectionProcessor.EndAfter for the modes that keep every selected row: the frame ends after
     // `rows` when the worksheet cells below them are empty. With a value or a typed * below, it stays as it is, and is refused as before.
-    static void EndAfter(DataFrame frame, int rows, JsonElement input) {
+    internal static void EndAfter(DataFrame frame, int rows, JsonElement input) {
         var cells = input.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("values")).ToArray();
         if (rows < 1 || cells.Length != frame.VariableCount) return;
-        var longer = new List<(IVariable variable, WorksheetOrigin origin, int[] places)>();
-        for (int i = 0; i < cells.Length; i++) {
-            var variable = frame.Variables[i];
-            if (variable.Length <= rows) continue;
-            if (variable.Origin is not WorksheetOrigin origin || WorksheetDataRows(origin, variable.Length) is not int[] places
-                || !EmptyAfter(cells[i], rows)) return;
-            longer.Add((variable, origin, places));
-        }
+        for (int i = 0; i < cells.Length; i++)
+            if (frame.Variables[i].Length > rows && (WorksheetDataRows(frame.Variables[i].Origin as WorksheetOrigin, frame.Variables[i].Length) == null || !EmptyAfter(cells[i], rows))) return;
+        Shorten(frame.Variables, rows);
+    }
+    // Whether every earlier selection can end with a new one, which starts in the same row and ends before them: their cells below its end are empty.
+    internal static bool EndWith(DataFrame frame, IEnumerable<(DataFrame frame, JsonElement input)> earlier) => MatchedRows(frame) is int[] own
+        && earlier.All(e => MatchedRows(e.frame) is int[] rows && rows.Length >= own.Length && own.AsSpan().SequenceEqual(rows.AsSpan(0, own.Length))
+            && e.input.GetProperty("columns").EnumerateArray().All(c => EmptyAfter(c.GetProperty("values"), own.Length)));
+    // Ends each longer column after so many rows. Columns coded from one selected column can share its origin, so every column's rows are found first.
+    internal static void Shorten(IEnumerable<IVariable> variables, int rows) {
+        var longer = variables.Where(v => v.Length > rows).Select(v => (variable: v, origin: v.Origin as WorksheetOrigin, places: WorksheetDataRows(v.Origin as WorksheetOrigin, v.Length)))
+            .Where(column => column.places != null).ToArray();
         foreach (var (variable, origin, places) in longer) {
             variable.TruncateDataToLength(rows);
             ShortenOrigin(origin, places, rows);
@@ -507,6 +524,10 @@ internal static class HostParameters {
             else if (endAtData && mode != DataAcquisitionMode.CategoryReplaceMissing || !preserveRows)
                 while (length > 0 && (texts[length - 1] == "" || endAtData && mode == DataAcquisitionMode.DateReplaceMissing && texts[length - 1] == "*")) length--;
             texts = texts.Take(length).ToArray();
+            // The number that each date or time of a worksheet holds, as Excel stores it (Grid/analysis-source.mjs columnValues). Where
+            // numbers are read it is that number, as on Windows: a day of 1900 or 1904 onwards, or a part of a day.
+            var serials = col.TryGetProperty("serials", out var held) && held.ValueKind == JsonValueKind.Array && held.GetArrayLength() >= length
+                ? held.EnumerateArray().Take(length).Select(v => v.ValueKind == JsonValueKind.Number ? v.GetDouble() : (double?)null).ToArray() : new double?[length];
             bool missing(string s) => s == "" || s == "*" || acceptMissingMarkers && (s == "."
                 || s.Equals("MISSING", StringComparison.OrdinalIgnoreCase)
                 || s.Equals(Formatting.MISSINGLABEL, StringComparison.OrdinalIgnoreCase)
@@ -516,9 +537,18 @@ internal static class HostParameters {
                 || s.Equals("NULL", StringComparison.OrdinalIgnoreCase));
             bool numeric(string s) => missing(s) || double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) && double.IsFinite(n);
             bool coded = mode == DataAcquisitionMode.NumericCodingTextToCategories || mode == DataAcquisitionMode.NumericCodingTextToDummies;
-            if (mode == DataAcquisitionMode.DateReplaceMissing) { AddVariable(new DateVariable(texts.Select(s=>missing(s)?DateTime.MinValue:ParseDate(s)).ToArray(),title)); continue; }
+            if (mode == DataAcquisitionMode.DateReplaceMissing) {
+                bool date1904 = col.TryGetProperty("date1904", out var epoch) && epoch.ValueKind == JsonValueKind.True;
+                AddVariable(new DateVariable(texts.Select((s, row) => {
+                    if (serials[row] is double held) return DayOf(held, date1904);
+                    if (missing(s)) return DateTime.MinValue;
+                    if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)) return DayOf(number, date1904);
+                    var read = ReadDate(s);
+                    return read != DateTime.MinValue ? read : throw new ArgumentException($"{title}, row {row + 1}: ‘{s}’ is neither a date nor a time. Correct it or use * for a missing value.");
+                }).ToArray(), title)); continue;
+            }
             if (mode == DataAcquisitionMode.Text || mode == DataAcquisitionMode.TextWithFormulae || mode == DataAcquisitionMode.TextNoTitles) { AddVariable(new StringVariable(texts, title)); continue; }
-            if (mode == DataAcquisitionMode.CategoryReplaceMissing || mode == DataAcquisitionMode.CategoryCombineAllColumns || mode == DataAcquisitionMode.GroupIdentifiers || coded && texts.Where((_, row) => CanCode(row)).Any(s => !numeric(s))) {
+            if (mode == DataAcquisitionMode.CategoryReplaceMissing || mode == DataAcquisitionMode.CategoryCombineAllColumns || mode == DataAcquisitionMode.GroupIdentifiers || coded && texts.Where((s, row) => CanCode(row) && serials[row] == null).Any(s => !numeric(s))) {
                 // Windows's mixed acquisition mode is internal: transformed categorical inputs are snapshots, never numeric pointers.
                 if (alignedMixed) sourceEquivalent = directOrigins = false;
                 if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
@@ -545,12 +575,13 @@ internal static class HostParameters {
             }
             // Excel imports dates as ISO text. A control chart's sequence axis accepts
             // those dates on the same OLE date scale used by the Windows worksheet.
-            // Keep other numeric inputs strict; ambiguous locale-dependent dates are refused.
+            // Keep other text strict; ambiguous locale-dependent dates are refused.
             double number(string s, int row) {
                 if (missing(s)) return Constant.MISSING;
                 if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) && double.IsFinite(n)) return n;
                 if (sequenceDates && DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date.Year >= 100)
                     return date.ToOADate();
+                if (serials[row] is double serial) return serial;
                 if (!CanCode(row)) {
                     // Keep a snapshot when text in an excluded row has no numeric worksheet equivalent.
                     sourceEquivalent = directOrigins = false;
@@ -765,7 +796,8 @@ internal static class HostParameters {
                     if (skipMissing && x == Constant.MISSING) continue;
                     values.Add(x);
                 }
-                if (values.Count == 0) throw new ArgumentException($"Group '{groups[i]}' has no numeric observations.");
+                // Whether or not the method leaves missing values out, as Windows' BuildGroupsByIdentifier.
+                if (values.All(x => x == Constant.MISSING)) throw new ArgumentException(HostComplexData.NoNumbers(groups[i]));
                 output.Variables.Add(new DoubleVariable(values.ToArray(), groups.Count > 1 ? dataVariable.Title + "_" + groupTitle + "_" + groups[i] : dataVariable.Title));
             }
             return output;
@@ -787,7 +819,7 @@ internal static class HostParameters {
             var occupied = new bool[perTreatment];
             for (int j = 0; j < rows; j++) {
                 if (groupIds[j] != i) continue;
-                if (blockIds[j] < 0) throw new ArgumentException($"Row {j + 1} has no block identifier.");
+                if (blockIds[j] < 0) throw new ArgumentException($"Row {j + 1} of the data selected has no block identifier.");
                 // Equal marginal counts do not establish one observation per treatment/block.
                 // Reject duplicates (including explicit missing values) before any value is overwritten.
                 if (occupied[blockIds[j]]) throw new ArgumentException($"Treatment '{groups[i]}' has more than one observation in block '{blockLabels[blockIds[j]]}'. Use a repeated/replicate measures method for repeated observations.");
@@ -812,7 +844,7 @@ internal static class HostParameters {
             bool blank = parts.Any(t => t == "" || t == "*");
             bool hasData = r < data.Length && data.Data[r] != Constant.MISSING;
             if (blank) {
-                if (hasData) throw new ArgumentException($"Row {r + 1}{(dataName == null ? "" : " of the " + dataName + " data")} has a value but no {what} identifier. Give every data row an identifier or leave the cell blank.");
+                if (hasData) throw new ArgumentException($"Row {r + 1} of the {(dataName == null ? "" : dataName + " ")}data selected has a value but no {what} identifier. Give every data row an identifier or leave the cell blank.");
                 ids[r] = -1; continue;
             }
             string label = string.Join(", ", parts);
@@ -827,9 +859,23 @@ internal static class HostParameters {
         : $"The identifiers define {count} groups; this method takes at most {max}.";
     // A missing number is written as "*", as the forms and the R script generator expect.
     internal static object FrameInput(DataFrame frame) => new {columns=frame.Variables.Select(v=>new {title=v.Title,values=Enumerable.Range(0,v.Length).Select(r=>{var x=v.DataAsObject(r);return x is double d&&(d==Constant.MISSING||!double.IsFinite(d))?"*":x;}).ToArray()}).ToArray()};
-    static DateTime ParseDate(string text) {
-        if(DateTime.TryParseExact(text,new[]{"yyyy-MM-dd","yyyy-MM-dd HH:mm:ss","yyyy-MM-ddTHH:mm:ss","yyyy-MM-ddTHH:mm:ss.FFFFFFF"},CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))return date;
-        throw new ArgumentException("Enter the date as YYYY-MM-DD, optionally followed by HH:MM:SS.");
+    static readonly string[] DateForms = { "yyyy-MM-dd", "yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm:ss.FFFFFFF", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm:ss.FFFFFFF" };
+    static readonly string[] ClockForms = { @"hh\:mm", @"hh\:mm\:ss", @"hh\:mm\:ss\.FFFFFFF" };
+    // A date, a time or both. The worksheet and the form write them as 2026-03-01 and 10:00:00, which are read alike in every region; anything
+    // else is read as Windows reads it, with day and month in the order of the region. A time alone is on Parsing.NoDate, as a time in the
+    // worksheet is. DateTime.MinValue where the text is neither.
+    static DateTime ReadDate(string text) =>
+        DateTime.TryParseExact(text, DateForms, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date
+        : TimeSpan.TryParseExact(text, ClockForms, CultureInfo.InvariantCulture, out var clock) ? Parsing.NoDate + clock : Parsing.Cdate_Txt(text);
+    // And how the form shows one: without a midnight that nobody typed.
+    static string DateEntry(DateTime date) =>
+        date.ToString(date.Date == Parsing.NoDate ? "HH:mm:ss" : date.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+    // The day and time that a number of the worksheet stands for, as Windows reads it (frmSpreadsheetGear.cs GetCellDateValues, which is not
+    // compiled here). Below 1 it is a time alone. A workbook that counts from 1904 is 1462 days behind, and Excel's own 29 February 1900 puts
+    // the days before it one behind. DateTime.MinValue, a missing value, for a number that is no day.
+    static DateTime DayOf(double number, bool date1904) {
+        if (date1904 && number >= 1) number += 1462;
+        return number is >= 0 and < 2958466 ? DateTime.FromOADate(number is >= 1 and < 60 ? number + 1 : number) : DateTime.MinValue;
     }
     internal static object ScalarOutputs(ParameterBag bag) => bag.Where(p => p.Value != null && p.Value.Direction == FilledParameterDirection.Output && (p.Value.AsObject is string || p.Value.AsObject is bool || p.Value.AsObject is int || p.Value.AsObject is double d && double.IsFinite(d))).ToDictionary(p => p.Key, p => p.Value.AsObject);
     internal static object FrameOutput(DataFrame frame, bool formulae) => FrameOutput(frame, formulae, null, false, null);

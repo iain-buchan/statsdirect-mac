@@ -1,5 +1,8 @@
 import {projectedMerges,trackLegacy,retainedLayoutBytes} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
+import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
+import {numberFormat, percentage} from './number-format.mjs';
+import {shownDuration} from './serial.mjs';
 // Typed columnar worksheet store.
 //
 // Each column keeps its populated rows in 4,096-row chunks: a Float64Array of numeric values
@@ -21,8 +24,6 @@ const KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
 const BLANK = 0, NUMBER = 1, TEXT = 2;
 export function kindIndex(name) { return KIND_INDEX.get(name) ?? TEXT; }
 const LOADED = 1, MODIFIED = 2;
-// The engine sends the formats of this many cells at most (WorkbookAppearance.cs, DisplayStyleLimit), so with as many some may be unknown.
-const FORMATS_SHOWN = 32768;
 // Sort, Fill and a typed paste can move e.g. a date onto the address of a text cell.
 // The original is still needed for Excel's change list. Keep the moved kind separately
 // in the high bits of the cell flags, which already travel with row and column shifts.
@@ -48,8 +49,11 @@ const UNDO_STEPS = 50,
 const DATETIME = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/,
   TIMESPAN = /^-?(?:\d+\.)?\d{2}:\d{2}:\d{2}(?:\.\d+)?$/,
   BOOLEAN = /^(true|false)$/i,
-  NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/,
-  LEADING_ZERO = /^[+-]?0\d/;
+  MIDNIGHT = /[ T]00:00:00$/;
+// The format by which an entry is read in a cell that holds a date or a duration, where the cell's own is not known.
+const VALUE_FORMAT = {datetime: 'm/d/yy h:mm', timespan: '[h]:mm:ss'};
+// The formats that cells took with a typed value, and no other formatting (type).
+export const valueFormats = new WeakSet();
 
 export function columnName(index) {
   let s = '';
@@ -108,7 +112,7 @@ export function scanDelimited(text, delimiter, emit) {
 // under the empty one rather than leaving their old values (reliability audit A8).
 export function delimitedText(store, rows, cols) {
   const quote = v => /[\t\n\r"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
-  const lines = rows.map(r => cols.map(c => quote(store.get(c, r))).join('\t'));
+  const lines = rows.map(r => cols.map(c => quote(store.plainText(c, r))).join('\t'));
   const text = lines.join('\n');
   return lines.length && lines[lines.length - 1] === '' ? text + '\n' : text;
 }
@@ -150,7 +154,6 @@ function canonical(text) {
   const n = Number(text);
   return Number.isFinite(n) && String(n) === text ? n : NaN;
 }
-// The kind rules the grid has always used (formerly cellKind in workbook.mjs).
 export function deriveKind(text, original) {
   if (original && original.text === text) return KIND_INDEX.get(original.kind) ?? TEXT;
   if (text === '') return BLANK;
@@ -159,41 +162,8 @@ export function deriveKind(text, original) {
   if (original?.kind === 'timespan' && TIMESPAN.test(text)) return KIND_INDEX.get('timespan');
   if (original?.kind === 'boolean' && BOOLEAN.test(text)) return KIND_INDEX.get('boolean');
   const trimmed = text.trim();
-  if (trimmed !== '' && NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !LEADING_ZERO.test(trimmed) && !longWholeNumber(trimmed)) return NUMBER;
-  return TEXT;
+  return NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !keepsDigits(trimmed) ? NUMBER : TEXT;
 }
-// Whole-number digits beyond the integers a double holds exactly (above 9007199254740991 in size, such as a long identifier)
-// stay text when typed or pasted, as CSV import keeps them (csv.mjs csvKind). As numbers they would be saved and read back as
-// the double's shortest form, so 1000000000000000128 would return as 1000000000000000100, +9007199254740992 would lose its
-// sign and 1000000000000000000000 would become 1e+21 (reliability audit A6). Decimals and exponents are numbers as before.
-function longWholeNumber(text) {
-  return /^[+-]?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
-}
-
-const DECIMAL_COMMA = Intl.NumberFormat().formatToParts(1.1).find(part => part.type === 'decimal')?.value === ',';
-// A number typed with separators is that number, as Help says: 1,234.5, or 3,5 and 1.234,5 where the region writes a decimal comma.
-// So is one typed or pasted in the way its cell shows numbers, as in Excel: 6% where the worksheet shows percentages
-// (worksheet-appearance.mjs, displayText), 1,234.5 where it groups thousands. As text it would look like the numbers around it, and
-// an analysis would refuse the column. A number typed without the sign in a percentage cell is that percentage too: 6 is 6% and
-// 0.4 is 0.4%, as on Windows; the editors show the sign (percentTyped). One pasted without it is the number itself.
-const percentage = format => format === '0%' || format === '0.00%';
-const hundredth = number => Number((number / 100).toPrecision(15));
-export function enteredNumber(text, format, typed, decimalComma = DECIMAL_COMMA) {
-  const written = text.trim(), percent = percentage(format) && written.endsWith('%');
-  let entry = percent ? written.slice(0, -1).trimEnd() : written;
-  if (typed || format === '#,##0.00') {
-    if (decimalComma && /^[+-]?(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+),\d+$/.test(entry)) entry = entry.replaceAll('.', '').replace(',', '.');
-    else if (/^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(entry)) entry = entry.replaceAll(',', '');
-  }
-  const number = Number(entry);
-  if (!(typed ? NUMERIC : /^[+-]?(?:\d+\.?\d*|\.\d+)$/).test(entry) || !Number.isFinite(number)) return;
-  if (percent) return hundredth(number);
-  if (LEADING_ZERO.test(entry) || longWholeNumber(entry)) return;
-  if (typed && percentage(format)) return hundredth(number);
-  if (entry !== written) return number;
-}
-export const percentTyped = (text, format) => percentage(format) && !text.trimEnd().endsWith('%') && enteredNumber(text, format, true) !== undefined;
-
 export class Column {
   constructor() {
     this.chunks = new Map();
@@ -307,6 +277,7 @@ export class GridStore {
     this.freeze = {col:0,row:0};
     this.settings = {fontName:'', fontSize:13, gridLines:true, headings:true};
     this.headerRow = false;
+    this.date1904 = false;
     this.excelRows = false;
     this.csvRows = 0;
     this.formulasStale = false;
@@ -570,14 +541,57 @@ export class GridStore {
   // datetime, timespan, boolean, error) is kept, as when cells move; otherwise the kind is derived
   // from the text. Returns true if anything changed.
   // What is typed in the worksheet, or in the line above it.
+  // An entry is the value that it stands for, and the cell takes its number format with it in one Undo step. A column's name is text.
   type(edits) {
-    return this.apply(edits.filter(([c, r, text]) => text !== this.entry(c, r)), this.rows, this.columns.length, [], null, true);
+    const values = [], formats = [];
+    for (const [c, r, text] of edits) {
+      if (text === this.entry(c, r)) continue;
+      const read = this.read(c, r, text);
+      values.push(read ? [c, r, read.text, read.kind] : [c, r, text]);
+      if (read?.format) formats.push([c + ',' + r, {...this.formats.get(c + ',' + r), numberFormat: read.format}]);
+    }
+    const metadata = this.changeEntries('formats', formats, valueFormats);
+    return this.apply(values, this.rows, this.columns.length, [], metadata, true);
   }
-  // What they show of a cell for editing: a number where the worksheet shows percentages as that percentage, with all its digits.
+  read(c, r, text, pasted = false) {
+    const kind = this.kind(c, r), known = this.formats.get(c + ',' + r)?.numberFormat;
+    // Text in a cell whose format the loader left out may be in Excel's Text format, which keeps every entry as text.
+    if (this.headerRow && r === 0 || !known && kind === 'text' && this.stylesOmitted) return;
+    return readEntry(text, known ?? VALUE_FORMAT[kind], {date1904: this.date1904, pasted});
+  }
+  // Changes to the cells' formats or comments, as [key, value] with undefined for none, and how to undo them. Null where nothing changes.
+  // Formats that only follow from what was typed are noted, as they are no reason to refuse a CSV file (worksheet-layout.mjs).
+  changeEntries(field, changes, note) {
+    const map = this[field], edits = [];
+    let bytes = 0;
+    for (const [key, next] of changes) {
+      const previous = map.get(key), before = JSON.stringify(previous), after = JSON.stringify(next);
+      if (before === after) continue;
+      if (note && (!previous || note.has(previous))) note.add(next);
+      bytes += 128 + 2 * ((before?.length ?? 0) + (after?.length ?? 0));
+      edits.push([key, previous, next]);
+    }
+    const replay = side => () => {
+      for (const edit of edits) if (edit[side] === undefined) map.delete(edit[0]); else map.set(edit[0], edit[side]);
+    };
+    return edits.length ? {redo: replay(2), undo: replay(1), bytes} : null;
+  }
+  // The text of a cell as a label in an analysis: a date without its midnight, so that 2020-06-05 is one group whether it was typed or
+  // read from a file, and a duration in hours.
+  label(c, r) {
+    const text = this.get(c, r), kind = this.kind(c, r);
+    return kind === 'datetime' ? text.replace(MIDNIGHT, '') : kind === 'timespan' ? shownDuration(text) : text;
+  }
+  // What the editors show of a cell: its label, and a number where the worksheet shows percentages as that percentage, with all its digits.
   entry(c, r) {
-    const text = this.get(c, r), hundredfold = Number(text) * 100;
-    return percentage(this.entryFormat(c, r)) && this.kind(c, r) === 'number' && Number.isFinite(hundredfold)
-      ? Number(hundredfold.toPrecision(15)) + '%' : text;
+    const hundredfold = Number(this.get(c, r)) * 100;
+    return this.kind(c, r) === 'number' && percentage(this.entryFormat(c, r)) && Number.isFinite(hundredfold) ? Number(hundredfold.toPrecision(15)) + '%' : this.label(c, r);
+  }
+  // The text of a cell in another program or a text file: a date without a time where the worksheet shows none, and a duration in hours.
+  plainText(c, r) {
+    const text = this.get(c, r), kind = this.kind(c, r);
+    return kind === 'timespan' ? shownDuration(text) :
+      kind === 'datetime' && numberFormat(this.formats.get(c + ',' + r)?.numberFormat).day ? text.replace(MIDNIGHT, '') : text;
   }
   // The number format by which an entry is read. A column's name, such as a year, is not a value of the column.
   entryFormat(c, r) { return this.headerRow && r === 0 ? undefined : this.formats.get(c + ',' + r)?.numberFormat; }
@@ -636,14 +650,14 @@ export class GridStore {
         let num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
         const current = col.get(r);
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
-        const explicit = b.kinds?.[i], format = typed || this.formats.size ? this.entryFormat(c, r) : undefined;
+        const explicit = b.kinds?.[i], format = this.formats.size ? this.entryFormat(c, r) : undefined;
         let original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
         // As in Excel, a number typed over text is a number, and one typed in a cell with Excel's Text format is text. A column's name stays text.
-        if (typed && format === '@') original = {kind: 'text'};
-        else if (typed && original?.kind === 'text' && !(this.headerRow && r === 0) && this.formats.size < FORMATS_SHOWN) original = undefined;
-        if ((typed || this.formats.size && Number.isNaN(num) && text !== current) && !explicit && !inserts.length && original?.kind !== 'text') {
-          const entered = enteredNumber(text, format, typed);
-          if (entered !== undefined) text = String(num = entered);
+        if (typed && numberFormat(format).kind === 'text') original = {kind: 'text'};
+        else if (typed && original?.kind === 'text' && !(this.headerRow && r === 0) && !this.stylesOmitted) original = undefined;
+        if (!typed && format && Number.isNaN(num) && text !== current && !explicit && !inserts.length && original?.kind !== 'text') {
+          const pasted = pastedNumber(text, format);
+          if (pasted !== undefined) text = String(num = pasted);
         }
         const kind = text === '' ? BLANK : explicit ? KIND_INDEX.get(explicit) : deriveKind(text, original);
         const oldKind = col.kindAt(r);
@@ -804,19 +818,37 @@ export class GridStore {
     return true;
   }
   // Paste delimited text at (c, r) without materialising it as rows of strings.
-  paste(c, r, text, delimiter = '\t', destination) {
-    const batches = new Map();
-    const shape = scanDelimited(text, delimiter, (x, y, field) => {
-      const col = destination ? destination.col(x) : c + x, row = destination ? destination.row(y) : r + y;
-      if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= MAX_COLS || row >= MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
-      let b = batches.get(col);
-      if (!b) batches.set(col, b = {col, rows: [], nums: [], texts: new Map()});
-      const n = canonical(field);
-      b.rows.push(row); b.nums.push(n);
-      if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, field);
-    });
+  paste(c, r, text, delimiter = '\t', destination, options) {
+    const cells = this.pasting(options);
+    const shape = scanDelimited(text, delimiter, (x, y, field) => cells.put(destination ? destination.col(x) : c + x, destination ? destination.row(y) : r + y, field, x, y));
     if (r + shape.rows > MAX_ROWS || c + shape.cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
-    return this.applyBatches([...batches.values()]);
+    return cells.done();
+  }
+  // Collects the fields of a paste, field (x, y) of the text for one cell or several, and applies them as one Undo step. As on Windows,
+  // pasted text is read as if it had been typed, so that a date is a date. A cell that was text where StatsDirect copied it stays text
+  // (`wasText`), and the table of a form keeps every field as it is (`literal`).
+  pasting({wasText, literal = false} = {}) {
+    const batches = new Map(), formats = [], plain = new Map();
+    const put = (col, row, field, x, y) => {
+      if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= MAX_COLS || row >= MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
+      let b = batches.get(col), n = canonical(field), text = field, kind;
+      if (!b) batches.set(col, b = {col, rows: [], nums: [], texts: new Map(), kinds: []});
+      if (field && wasText?.(x, y)) kind = 'text';
+      else if (field && !literal && (Number.isNaN(n) || this.formats.size)) {
+        const read = this.read(col, row, field, true);
+        if (read) ({text, kind} = read);
+        if (read?.format) {
+          const key = col + ',' + row, before = this.formats.get(key);
+          if (!before && !plain.has(read.format)) plain.set(read.format, {numberFormat: read.format});
+          formats.push([key, before ? {...before, numberFormat: read.format} : plain.get(read.format)]);
+        }
+      }
+      if (kind) n = kind === 'number' ? canonical(text) : NaN;
+      b.rows.push(row); b.nums.push(n); b.kinds.push(kind);
+      if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
+    };
+    const done = () => this.applyBatches([...batches.values()], this.rows, this.columns.length, [], this.changeEntries('formats', formats, valueFormats), !literal);
+    return {put, done};
   }
   paired(c1, c2, start = this.headerRow ? 1 : 0, end = this.usedRows()) {
     if (this.headerRow) start = Math.max(1, start);
@@ -864,7 +896,7 @@ export class GridStore {
     if (rows.length && limit !== Infinity && (bytes += utf8Length(rows[0]) - separators) > limit) throw tooLarge();
     for (let r = 0; r < end; r++) {
       const fields = new Array(width);
-      for (let c = 0; c < width; c++) fields[c] = quote(this.get(c, r));
+      for (let c = 0; c < width; c++) fields[c] = quote(this.plainText(c, r));
       const line = fields.join(delimiter);
       if (limit !== Infinity && (bytes += utf8Length(line) - separators) > limit) throw tooLarge();
       rows.push(line);

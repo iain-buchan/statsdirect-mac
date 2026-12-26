@@ -21,8 +21,10 @@ internal static class HostComplexData {
     // worksheet rows are `rows`; `length` is then the number of rows that the form offers, and `check` decides which to accept.
     // `endAtData`: a worksheet selection that runs past the data ends where Windows ends it (HostParameters.EndsAtData), each column at
     // its own last entry, and a blank column among others is left out.
+    // `together`: the earlier selections of the same `length` that this one is matched to, to which it is added. They need not end at the same row
+    // where the cells below are empty (HostParameters.EndingWith does this for the parameters of a template).
     internal static DataFrame AskFrame(OperationJob job, string title, int min, int max, bool equal = false, int length = 0, int columns = 0, Action<DataFrame> check = null,
-        bool clear = false, bool keepRows = false, int[] rows = null, bool endAtData = false) {
+        bool clear = false, bool keepRows = false, int[] rows = null, bool endAtData = false, List<(DataFrame frame, JsonElement input)> together = null) {
         var matched = rows is { Length: > 0 } && rows[^1] - rows[0] == rows.Length - 1 ? new { first = rows[0] + 1, last = rows[^1] + 1 } : null;
         string error = null;
         while (true) {
@@ -32,9 +34,19 @@ internal static class HostComplexData {
                 var frame = HostParameters.ReadFrame(input, keepRows ? DataAcquisitionMode.NumericPreserveRows : DataAcquisitionMode.NumericReplaceMissing, endAtData: cut);
                 if (frame.VariableCount < min || frame.VariableCount > max) throw new ArgumentException($"Select {min} to {max} columns.");
                 if (cut) HostParameters.LeaveOutBlankColumns(frame, min, max);
-                if (!keepRows && length > 0 && (frame.MinRows != length || frame.MaxRows != length)) throw new ArgumentException(HostParameters.RowCountMessage(length, frame.MinRows, frame.MaxRows));
+                int required = length;
+                if (together != null && length > 0 && HostParameters.IsWorksheetSelection(input)) {
+                    if (frame.MinRows >= length && frame.MaxRows > length) HostParameters.EndAfter(frame, length, input);
+                    else if (frame.MinRows == frame.MaxRows && frame.MaxRows < length && HostParameters.EndWith(frame, together)) required = frame.MaxRows;
+                }
+                if (!keepRows && length > 0 && (frame.MinRows != required || frame.MaxRows != required)) throw new ArgumentException(HostParameters.RowCountMessage(length, frame.MinRows, frame.MaxRows));
                 if (equal && frame.MinRows != frame.MaxRows) throw new ArgumentException("All columns must have equal length. Use * for missing observations.");
                 check?.Invoke(frame);
+                if (together != null) {
+                    foreach (var earlier in together) HostParameters.Shorten(earlier.frame.Variables, frame.MaxRows);
+                    together.Add((frame, input));
+                    if (HostParameters.IsWorksheetSelection(input)) input = HostParameters.TrimWorksheetData(input, frame.MaxRows);
+                }
                 job.Record(title,input); return frame;
             } catch (ArgumentException ex) { error = ex.Message; }
         }
@@ -66,13 +78,18 @@ internal static class HostComplexData {
         string title = repeats ? "Number of repeats" : "Number of groups";
         var number = HostAmendments.Form(job, title, new[]{HostAmendments.Field("n",title,2,"integer",2,100)}, v=>{double n=HostParameters.Number(v.GetProperty("n"));if(n<2||n>100||n!=Math.Truncate(n))throw new ArgumentException("Enter a whole number from 2 to 100.");});
         int count = (int)HostParameters.Number(number.GetProperty("n")); var frames = new List<DataFrame>();
+        var together = repeats ? new List<(DataFrame frame, JsonElement input)>() : null;
         for(int i=0;i<count;i++) {
             // As on Windows, a later repeat must have the first one's rows, then its treatments, or it is asked for again. The numbers of
             // columns are also those that Windows asks for here (FillFrameParameter2D, ReadRepeatedObservations): a group can have a single
             // sub-group, and its sub-groups can differ in length. The template's own limits are for identifier columns.
             int subjects=repeats&&i>0?frames[0].MaxRows:0,treatments=repeats&&i>0?frames[0].VariableCount:0;
             frames.Add(AskFrame(job,repeats?$"Repeat {i+1}: subjects in rows, treatments in columns":$"Group {i+1}: one column per subgroup",repeats?2:1,repeats?200:90,repeats,subjects,treatments,
-                f=>{if(treatments>0&&f.VariableCount!=treatments)throw new ArgumentException(RepeatsDiffer);},clear:i>0,endAtData:!repeats));   // Windows keeps every row of a repeat, blank or not
+                f=>{
+                    if(treatments>0&&f.VariableCount!=treatments)throw new ArgumentException(RepeatsDiffer);
+                    // A repeat without a number is asked for again (Windows 5.4.22). The analysis went on without it, and the report named it.
+                    if(repeats&&f.Variables.Cast<DoubleVariable>().All(v=>v.Data.All(n=>n==Constant.MISSING)))throw new ArgumentException("You must select numerical data for this function");
+                },clear:i>0,endAtData:!repeats,together:together));   // Windows keeps every row of a repeat, blank or not
         }
         var result = new DataFrame2D();
         if(repeats) {

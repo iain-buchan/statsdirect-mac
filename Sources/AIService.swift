@@ -174,7 +174,8 @@ import Cocoa
                   worksheetScope: ChatGPTTutor.WorksheetScope? = nil, questionNotes: [String] = [],
                   recipient expected: String?, providerContext: ApprovedAIContext? = nil,
                   modelReported: (@MainActor (String) -> Void)? = nil,
-                  questionSent: (@MainActor () -> Void)? = nil) async throws -> ChatGPTTutor.Reply {
+                  questionSent: (@MainActor () -> Void)? = nil,
+                  geminiActivity: (@MainActor (GeminiActivity) -> Void)? = nil) async throws -> ChatGPTTutor.Reply {
         guard let expected, recipient == expected else {
             throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false)
         }
@@ -207,7 +208,7 @@ import Cocoa
                 let text = try GeminiClient.currentQuestion(messages)
                 let prompt = try ApprovedAIContext.geminiPrompt(question:text,purpose:purpose,instructions:instructions,
                                                                  methods:purpose == .worksheet ? context : "",snapshots:approved.records)
-                reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
+                reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown,activity:geminiActivity)
                 sameClient = self.gemini === client
             } else if let client = claude {
                 // Routed as a question to Microsoft Copilot is, with Claude's room for earlier messages (Windows 5.4.13).

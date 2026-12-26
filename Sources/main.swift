@@ -147,6 +147,7 @@ final class Document {
     init(kind: String, title: String, access: URL) {
         self.kind = kind; self.title = title; self.access = access
         let view = Self.makeWebView()
+        if ["grid", "operation"].contains(kind) { view.configuration.userContentController.addUserScript(WorksheetRegion.script) }
         web = view
         item = NSTabViewItem(identifier: id)
         view.document = self
@@ -222,6 +223,8 @@ final class ReportWebView: WKWebView {
 final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSTabViewDelegate, NSMenuItemValidation, NSWindowDelegate {
     var window: NSWindow!
     var worksheetPasteboard = NSPasteboard.general
+    /// Which cells were text in the copy that a worksheet put on the clipboard last, and the clipboard's change count then (GridHost.swift).
+    var copiedTextCells: (changeCount: Int, cells: [String: Any])?
     var closeApproved = false
     /// Quit is asking, console by console, whether to save each R session with work of the user's own (RSessionHost.swift).
     var reviewingRSessions = false
@@ -805,8 +808,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         guard let doc = active, doc.kind == "grid" else { _ = fallback(); return }
         guard !doc.gridUnavailable else { return }
-        let clipboard = command == "paste" ? worksheetPasteboard.string(forType: .string) : nil
-        doc.web.evaluateJavaScript("window.statsDirectGrid?.editCommand(\(jsString(command)),\(clipboard.map(jsString) ?? "undefined"))") { handled, error in
+        let clipboard = command == "paste" ? worksheetClipboardArguments() : nil
+        doc.web.evaluateJavaScript("window.statsDirectGrid?.editCommand(\(jsString(command)),\(clipboard ?? "undefined"))") { handled, error in
             if self.active === doc, self.window.isKeyWindow, self.window.attachedSheet == nil, NSApp.modalWindow == nil,
                error != nil || handled as? Bool != true { _ = fallback() }
         }

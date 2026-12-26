@@ -30,7 +30,9 @@ enum WorksheetRScript {
             for scalar in text.unicodeScalars { line.append(scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value) ? " " : scalar) }
             return String(line)
         }
+        // The cells as they were chosen, then the hidden rows and columns among them, which are left out.
         var script = "# Data copied from the worksheet “\(comment(sheet))”, \(comment(range)).\n"
+            + ((data["hiddenLeftOut"] as? String).map { "# " + comment($0) + "\n" } ?? "")
             + "# Blank cells, missing-value markers and spreadsheet errors are NA.\n"
         if asList { script += "# Missing values are removed separately from each vector.\n" }
         if dates || columns.contains(where: { $0["type"] as? String == "Date" }) {

@@ -140,7 +140,7 @@ void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag contex
     // Windows GridSelectionProcessor.EndAfter: where the rows are fixed, by an earlier selection or by the last value of an input that
     // takes no missing one, empty cells below them are left out. A typed * or a value below them is not: the selection is refused.
     bool noMissing = frame.PreserveRowAlignment && frame.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true;
-    // Predictors that may hold text follow the same rule here (Tests/test_trailing_worksheet_rows.py); Windows 5.4.21 still asks for them again.
+    // Predictors that may hold text follow the same rule (Tests/test_trailing_worksheet_rows.py), as on Windows from version 5.4.22.
     if (KeepsRows(mode) && (resolvedRows != null || noMissing)) {
         var acquired = Parse(frame, answer, context)[frame.Name].AsDataFrame;
         Equal(new[] { acquired.MinRows, acquired.MaxRows }, new[] { rows, rows }, "rows of a selection whose cells below the data are empty");
@@ -425,7 +425,9 @@ foreach(var operation in TemplateFactory.Operations.Values.OrderBy(o=>o.Name)) {
                 Equal(fresh.GetProperty("min"),n.MinimumValue(processor,context),"minimum");Equal(fresh.GetProperty("max"),n.MaximumValue(processor,context),"maximum");break;
             case IntegerParameter n: defaultValue=n.DefaultValue(processor,context);retained=7;break;
             case StringParameter s: defaultValue=s.DefaultValue(processor,context);retained="Retained text";Equal(fresh.GetProperty("maxLength"),s.MaxLength,"maximum text length");break;
-            case DateParameter date: defaultValue=(date.HasDefaultValue?date.DefaultValue(processor,context):DateTime.Today).ToString("yyyy-MM-dd HH:mm:ss");retained=new DateTime(2024,5,6,13,14,15);break;
+            case DateParameter date:   // a day alone is shown without a midnight
+                var start=date.HasDefaultValue?date.DefaultValue(processor,context):DateTime.Today;
+                defaultValue=start.ToString(start.TimeOfDay==TimeSpan.Zero?"yyyy-MM-dd":"yyyy-MM-dd HH:mm:ss");retained=new DateTime(2024,5,6,13,14,15);break;
             case OptionParameter o:
                 defaultValue=o.DefaultValue(processor,context);var available=o.Options.Where(x=>x.AvailableIf(processor,context)).ToArray();
                 Equal(fresh.GetProperty("options").EnumerateArray().Select(x=>x.GetProperty("value").GetString()).ToArray(),available.Select(x=>x.Value).ToArray(),"available choices");

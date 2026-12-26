@@ -204,8 +204,12 @@ import Foundation
             note([frame("Parametric",[pointer(1.5,[1,10])])]),
             note([frame("Parametric",[pointer(true,[1,10])])]),
             note([frame("Parametric",[pointer(1,[1,10],title:1)])]),
-            note([frame("Parametric",(1...33).map { pointer($0,[1,10]) })])
+            note([frame("Parametric",(1...33).map { pointer($0,[1,10]) })]),
+            // Hidden rows were left out of the analysis: its first and last row do not say what it read.
+            note([frame("Parametric",[pair[0],pointer(2,[1,10],title:true).merging(["contiguousSource":false]) { $1 }])])
         ]
+        let whole = try note([frame("Parametric",pair.map { $0.merging(["contiguousSource":true]) { $1 } })])
+        precondition(whole == result)
         precondition(absent.allSatisfy { $0 == nil }, "unmatched, malformed, foreign or oversized pointers must leave no hint")
         for name in [String(repeating:"n",count:32),"Two\nlines","Said ”so”","With\ttab"] {
             let unsafe = try note([frame(name,pair)],givenSheets:[name])

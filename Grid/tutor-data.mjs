@@ -3,9 +3,11 @@ import {columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {hasData,populatedBounds} from './worksheet-r.mjs';
-import {hiddenAxes} from './analysis-visibility.mjs';
+import {hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
+import {hiddenRowNames,hiddenSubject} from './hidden-names.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
+import {percentage as percentFormat} from './number-format.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
 // a cell or leave out its column. The extent reaches it, so that a whole column and the overview's last data row include the
@@ -153,7 +155,7 @@ function localBlock(sheet, index, selection) {
 // per-value decision for untouched custom formats with conditional sections.
 function percentage(store, column, row) {
   const key = column + ',' + row, style = store.formats?.get(key);
-  if (style?.numberFormat === '0%' || style?.numberFormat === '0.00%') return true;
+  if (percentFormat(style?.numberFormat)) return true;
   if (style?.reset || (style?.numberFormat && style.numberFormat !== store.initialFormats?.get(key)?.numberFormat)) return false;
   return store.cols[column]?.extra.get(row)?.percent === true;
 }
@@ -206,8 +208,8 @@ function wholeWorksheet(sheet, index, highlighted) {
   return {columns, firstRow:first+1, lastRow:last+1, sheetIndex:index, whole:true, ...(highlighted ? {highlighted} : {})};
 }
 
-// A summary can omit a hidden column. A data read cannot compact the requested
-// rectangle without changing its meaning and its receipt, so it refuses it below.
+// The identifier screen reads a heading whether or not its row is hidden.
+const possibleIdentifier=(store,c)=>identifierHeading(store.columnTitle(c,hiddenAxes()));
 function visibleExtent(store,axes) {
   if (!axes.rows.any && !axes.columns.any) return extent(store);
   let lastRow=store.headerRow ? 1 : 0;
@@ -218,27 +220,17 @@ function visibleExtent(store,axes) {
   }
   return {columns,lastRow};
 }
-// The rows hidden or filtered out between the first and last data rows of the overview: how many, and the runs of rows that can
-// be read. Without them an assistant counts hidden rows as data, and asks for a range that the read then refuses. Only positions
-// are given, never a hidden value. More runs than an answer can read one by one are left out; the count is always given.
-const MAX_VISIBLE_RUNS=8;
-function hiddenRowsWithin(axes,firstRow,lastRow) {
-  const hiddenRows=lastRow<firstRow ? 0 : lastRow-firstRow+1-axes.rows.count(firstRow-1,lastRow-1);
-  if (!hiddenRows) return {};
-  const visibleRows=[];
-  for (const [first,last] of axes.rows.visible(firstRow-1,lastRow-1)) {
-    if (visibleRows.length===MAX_VISIBLE_RUNS) return {hiddenRows};
-    visibleRows.push([first+1,last+1]);
-  }
-  return {hiddenRows,visibleRows};
-}
+// What an assistant is told of the open workbook. Hidden worksheets are not listed, and `hidden` names the rows and columns of a
+// worksheet that a read leaves out (Windows 5.4.22, WorksheetContext.LearningInfo): a real ChatGPT counted a hidden row as data. Only
+// positions are given, never a hidden value.
 export function tutorInfo(workbook,sheetIndex,selection={}) {
-  return {workbook:workbook.name,activeSheet:sheetIndex,sheets:workbook.sheets.map((sheet,index)=>{
-    const axes=hiddenAxes(sheet), withheld=sheet.hidden || axes.rows.hidden(0);
-    const bounds=withheld ? {columns:[],lastRow:0} : visibleExtent(sheet.store,axes);
-    const selected=!withheld && index===sheetIndex ? selectionFor(sheet.store,selection) : {};
+  const sheets=workbook.sheets.map((sheet,index)=>({sheet,index})).filter(({sheet})=>!sheet.hidden);
+  return {workbook:workbook.name,activeSheet:sheetIndex,sheets:sheets.map(({sheet,index})=>{
+    const store=sheet.store,axes=hiddenAxes(sheet),used=extent(store),bounds=visibleExtent(store,axes);
+    const selected=index===sheetIndex?selectionFor(store,selection):{};
     if (selected.selection) selected.selection=selected.selection.filter(c=>!axes.columns.hidden(c));
-    return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,...hiddenRowsWithin(axes,sheet.store.headerRow?2:1,bounds.lastRow),columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':aiTitle(sheet.store,c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
+    const names=hiddenSubject(axes.rows.gaps(0,used.lastRow-1),indexRuns(used.columns.filter(c=>axes.columns.hidden(c))));
+    return {index,name:sheet.name,...(names?{hidden:names+" hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do."}:{}),firstDataRow:store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:possibleIdentifier(store,c)?'[Withheld: possible identifier]':aiTitle(store,c),withheld:possibleIdentifier(store,c)})),columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
 // The host supplies the scope from the user's question, separately from the model's
@@ -283,7 +275,7 @@ export function worksheetAIData(workbook, sheetIndex, selection = {}, options = 
   const data = tutorData(workbook, sheetIndex, selection, options);
   const store = workbook.sheets[data.sheetIndex].store;
   const columns = data.columns.map(column => column.index);
-  const start = data.headerRow ? 1 : 0;
+  const start = store.headerRow ? 1 : 0;
   const bounds = populatedBounds(store, columns, start, hiddenAxes(store));
   const first = bounds ? bounds.first + 1 : null, last = bounds ? bounds.last + 1 : null;
   const selected = data.sheetIndex === sheetIndex ? current : {};
@@ -299,21 +291,25 @@ export function worksheetAIData(workbook, sheetIndex, selection = {}, options = 
   // selectedRows is local evidence for Open in R, not a field in the provider result.
   return {...data, rowCoverage, selectedRows};
 }
+const HIDDEN_HEADINGS='These titles are column positions, not the worksheet\'s headings, which were not supplied because row 1 is hidden. If the question asks about one column by a name that is not a title here, do not guess which it is: name the columns supplied, ask which one is meant, and say that showing row 1 supplies the headings.';
 export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const index=options.sheetIndex??sheetIndex;
   if(!Number.isInteger(index)||index<0||index>=workbook.sheets.length)throw Error('Choose an open worksheet.');
   const sheet=workbook.sheets[index],store=sheet.store;
-  if(sheet.hidden)throw Error('Show this worksheet in StatsDirect before using it with the tutor.');
+  // Hidden and filtered rows and columns are not read, as in StatsDirect's analyses and as on Windows (5.4.22). The result names what
+  // was left out, so that no answer takes the rest for everything.
+  if(sheet.hidden)throw Error('That worksheet is hidden. Ask the user to show it if its data are needed.');
   const bounds=extent(store),selected=index===sheetIndex?selectionFor(store,selection):{};
   if (selected.multipleAreas && !(Array.isArray(options.columns) && Number.isInteger(options.firstRow) && Number.isInteger(options.lastRow)))
     throw Error(separateAreas(selected.areaNames));
   if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error(separateAreas(selected.areaNames));
-  const columns=options.columns??(selected.selection?.length?selected.selection:bounds.columns);
-  if(!Array.isArray(columns)||!columns.length||columns.length>32||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error('Choose 1–32 distinct column indexes from the worksheet metadata.');
-  const axes=hiddenAxes(sheet);
-  const hidden='The requested cells or headings include hidden rows or columns. Choose a visible range.';
-  if (axes.rows.hidden(0) || columns.some(c=>axes.columns.hidden(c))) throw Error(hidden);
-  if(columns.some(c=>identifierHeading(store.columnTitle(c))))throw Error(identifierWarning);
+  const asked=options.columns??(selected.selection?.length?selected.selection:bounds.columns),chooseColumns='Choose 1–32 distinct column indexes from the worksheet metadata.';
+  if(!Array.isArray(asked)||!asked.length||new Set(asked).size!==asked.length||asked.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error(chooseColumns);
+  const axes=hiddenAxes(sheet),columns=asked.filter(c=>!axes.columns.hidden(c)),hiddenColumns=indexRuns(asked.filter(c=>axes.columns.hidden(c)).sort((a,b)=>a-b));
+  const notRead=(names,what)=>Error(`${names} hidden, and hidden ${what} are not read. Ask the user to show the data if they are needed.`);
+  if(!columns.length)throw notRead(hiddenSubject([],hiddenColumns),'columns');
+  if(columns.length>32)throw Error(chooseColumns);
+  if(columns.some(c=>possibleIdentifier(store,c)))throw Error(identifierWarning);
   const firstDataRow=store.headerRow?2:1;
   const requestedFirst=options.firstRow??selected.range?.first??firstDataRow;
   // A mixed heading-and-data request returns row 1 as titles and starts values below it.
@@ -338,13 +334,13 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
     // row. A saved empty text result, like a cell with nothing in it, is a blank. The first such cell is named
     // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable).
-    if (axes.rows.intersects(firstRow-1,requestedLast-1)) throw Error(hidden);
-    unavailable=store.firstUnavailableIn(columns,firstRow-1,Math.min(requestedLast,store.rows)-1);
+    for(const c of columns){const r=unavailableRow(store,c,axes.rows,firstRow-1,Math.min(requestedLast,store.rows)-1);if(r>=0){unavailable=[c,r];break;}}
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
-    while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1)))lastRow--;
+    while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));
   }
   if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
-  const rowCount=lastRow-firstRow+1;
+  const hiddenRows=axes.rows.gaps(firstRow-1,lastRow-1),rowCount=axes.rows.count(firstRow-1,lastRow-1);
+  if(!rowCount)throw notRead(hiddenSubject(hiddenRows,[]),'rows');
   if(rowCount*columns.length>4000)throw Error('This range is too large for the tutor. Select or request at most 4,000 cells. It has not been sampled or truncated.');
   let characters=0,hasErrors=false;
   // rText marks a column holding any cell that is not a number (text such as 01, 1 and 001, categories, dates, logicals).
@@ -353,8 +349,9 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   // unit says that every number in the column's read cells has a percentage format, so that 0.25 stands for 25%
   // (Windows 5.4.13, WorksheetValueFormat: a unit only where all the numbers agree; the format itself never goes).
   // ConversationRScript.removeLocalFields decides which providers have it.
-  const data=columns.map(c=>{let text=false,numbers=0,percentages=0;const values=Array.from({length:rowCount},(_,i)=>{
-    const r=firstRow+i-1,value=store.get(c,r),kind=cellKind(store,c,r);
+  const runs=[...axes.rows.visible(firstRow-1,lastRow-1)],rows=runs.flatMap(([first,last])=>Array.from({length:last-first+1},(_,i)=>first+i));
+  const data=columns.map(c=>{let text=false,numbers=0,percentages=0;const values=rows.map(r=>{
+    const value=store.label(c,r),kind=cellKind(store,c,r);
     characters+=value.length;if(kind==='error')hasErrors=true;
     if(!unavailable&&store.formulaUnavailable(c,r))unavailable=[c,r];
     if(value!==''&&kind!=='number')text=true;
@@ -362,9 +359,15 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     return value===''?null:value;
   });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
-  const columnLabel=columns.map(c=>columnName(c)).join(', ');
-  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable,
+  const columnLabel=columns.map(c=>columnName(c)).join(', '),without=hiddenRows.length?hiddenRowNames(hiddenRows):'';
+  const usedLast=Math.min(requestedLast,bounds.lastRow),names=hiddenSubject(axes.rows.gaps(requestedFirst-1,usedLast-1),hiddenColumns);
+  const headingsHidden=store.headerRow&&axes.rows.hidden(0);
+  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow&&!headingsHidden,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}${without?` (without hidden ${without})`:''}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable,
     ...(unavailable?{unavailableCell:columnName(unavailable[0])+(unavailable[1]+1)}:{}),
-    ...(headingsOmitted?{headingsOmitted:'Row 1 is configured as column headings. The headings are returned as column titles, not as data values.'}:{}),
-    ...(requestedLast>lastRow?{blankRowsOmitted:`Rows ${lastRow+1} to ${requestedLast} are blank in every requested column and were left out.`}:{})};
+    ...(names?{hiddenLeftOut:`${names} hidden in the worksheet and left out, as in StatsDirect's analyses.`}:{}),
+    // The rows of the values, in order, when they do not run on from firstRow. The names of the hidden ones are for the receipt on this Mac.
+    ...(without?{worksheetRows:runs.slice(0,100).map(([first,last])=>first===last?String(first+1):`${first+1}-${last+1}`).join(', ')+(runs.length>100?', and more: read fewer rows to have their numbers':''),hiddenRowNames:without}:{}),
+    ...(headingsHidden?{columnTitles:HIDDEN_HEADINGS}:{}),
+    ...(headingsOmitted&&!headingsHidden?{headingsOmitted:'Row 1 is configured as column headings. The headings are returned as column titles, not as data values.'}:{}),
+    ...(requestedLast>lastRow?{blankRowsOmitted:`Rows ${lastRow+1} to ${requestedLast} are blank ${axes.rows.intersects(lastRow,usedLast-1)?'or hidden ':''}in every requested column and were left out.`}:{})};
 }

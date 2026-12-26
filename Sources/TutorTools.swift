@@ -10,7 +10,7 @@ enum TutorTools {
         let string: [String:Any] = ["type":"string"], integer: [String:Any] = ["type":"integer","minimum":0]
         return [
             tool("statsdirect_workspace","List available open StatsDirect documents, worksheet headings and selections. Read this before saying you cannot see data. IDs are valid only for the current question.",[:]),
-            tool("statsdirect_read_data","Read actual cells from an open worksheet. Defaults to its selection, otherwise its used data. Row numbers are 1-based worksheet rows; columns and sheetIndex are 0-based. Returns a datasetId for calculations, with exact missing-cell positions. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Never claim the bundled lesson values are these data.",["documentId":string,"sheetIndex":integer,"columns":["type":"array","items":integer,"minItems":1,"maxItems":32],"firstRow":["type":"integer","minimum":1],"lastRow":["type":"integer","minimum":1]],required:["documentId"]),
+            tool("statsdirect_read_data","Read actual cells from an open worksheet. Defaults to its selection, otherwise its used data. Row numbers are 1-based worksheet rows; columns and sheetIndex are 0-based. Returns a datasetId for calculations, with exact missing-cell positions. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Hidden or filtered-out rows and columns are left out, as in StatsDirect's analyses, and named in hiddenLeftOut; worksheetRows then gives the rows of the values, in order. Never claim the bundled lesson values are these data.",["documentId":string,"sheetIndex":integer,"columns":["type":"array","items":integer,"minItems":1,"maxItems":32],"firstRow":["type":"integer","minimum":1],"lastRow":["type":"integer","minimum":1]],required:["documentId"]),
             tool("statsdirect_read_document","Read an open analysis form, report, help page or R script/output. Reads its current contents; does not run R or change it.",["documentId":string],required:["documentId"]),
             tool("statsdirect_method_help","Read bundled StatsDirect method help. Use operation IDs from the supplied catalogue. No file paths or web URLs are accepted.",["operation":string],required:["operation"]),
             tool("statsdirect_run_analysis","Run the unchanged StatsDirect calculation engine on a datasetId from statsdirect_read_data when the learner asks for a calculation or interpretation requiring it. Supported methods are enumerated. Adds the real results and equivalent R link to the active report. Data order defines subtraction/group order. Uses current analysis defaults; never invent or replace values. For other methods use statsdirect_open_analysis.",["datasetId":string,"operation":["type":"string","enum":operations],"agreement":["type":"boolean"],"studyType":["type":"string","enum":["casecontrol","cohort","neither"],"description":"For Chi2by2, state the known study design; do not infer it from counts. Use neither for a generic independence table."]],required:["datasetId","operation"]),
@@ -30,7 +30,19 @@ enum TutorTools {
         let workbook = workbookName ?? (dataset["workbook"] as? String) ?? "Worksheet"
         var worksheet: [String:Any] = ["workbook":workbook,"sheet":dataset["sheetIndex"] ?? 0,"sheetName":dataset["sheet"] ?? "","hasTitle":dataset["headerRow"] as? Bool ?? false,"titles":columns.map{$0["title"] ?? "Variable"}]
         if let workbookPath { worksheet["workbookPath"] = workbookPath }
-        return ["preserveRows":true,"range":["firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"columns":columns.map{$0["index"] ?? 0}],"columns":columns.map{["title":$0["title"] ?? "Variable","values":$0["values"] ?? []]},"source":"\(workbook) / \(dataset["sheet"] ?? "") · \(dataset["range"] ?? "")","firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"worksheet":worksheet]
+        let indexes: [Any] = columns.map { $0["index"] ?? 0 }
+        let firstRow: Any = dataset["firstRow"] ?? 1, lastRow: Any = dataset["lastRow"] ?? count
+        var range: [String:Any] = ["firstRow":firstRow,"lastRow":lastRow,"columns":indexes]
+        range["visibleRows"] = dataset["visibleRows"]   // when hidden rows between them were left out
+        var given: [[String:Any]] = []
+        for column in columns {
+            let title: Any = column["title"] ?? "Variable", values: Any = column["values"] ?? [Any]()
+            var one: [String:Any] = ["title":title,"values":values]
+            one["serials"] = column["serials"]; one["date1904"] = column["date1904"]
+            given.append(one)
+        }
+        let source = "\(workbook) / \(dataset["sheet"] ?? "") · \(dataset["range"] ?? "")"
+        return ["preserveRows":true,"range":range,"columns":given,"source":source,"firstRow":firstRow,"lastRow":lastRow,"worksheet":worksheet]
     }
     static func answer(_ prompt: [String:Any], frame: [String:Any], agreement: Bool, studyType: String? = nil) throws -> Any {
         if let error = prompt["error"] as? String, !error.isEmpty { throw ChatGPTTutor.Failure(message:error) }

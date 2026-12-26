@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
-import {MAX_ROWS, enteredNumber} from './store.mjs';
+import {MAX_ROWS} from './store.mjs';
+import {readEntry, pastedNumber} from './typed-entry.mjs';
+import {displayText} from './number-format.mjs';
 import {worksheetView} from './worksheet-view.mjs';
-import {appearanceAction, displayText, fittedWidths, columnPixels} from './worksheet-appearance.mjs';
+import {appearanceAction, fittedWidths, columnPixels} from './worksheet-appearance.mjs';
 
 const rect = (x=0,y=0,width=1,height=1) => ({current:{cell:[x,y],range:{x,y,width,height},rangeStack:[]},columns:[],rows:[]});
 const make=(opts={})=>{
@@ -30,7 +32,7 @@ test('Freeze uses the active physical coordinate, toggles off, and has undo and 
   book.undo(); assert.deepEqual(store.freeze,{col:2,row:3});
   book.redo(); assert.deepEqual(store.freeze,{col:0,row:0});
 });
-test('A number typed or pasted in the way its cell shows numbers is that number, and the same entry elsewhere stays text',()=>{
+test('A number pasted in the way its cell shows numbers is that number, and the same text elsewhere stays text',()=>{
   const {book,store}=make({hiddenSpans:[],headerRow:false,cells:[{row:9,col:0,text:'none',kind:'text'}]});
   const codes=['0%','0.00%','#,##0.00'];
   codes.forEach((numberFormat,c)=>{for(let r=0;r<12;r++)store.formats.set(c+','+r,{numberFormat});});
@@ -47,17 +49,19 @@ test('A number typed or pasted in the way its cell shows numbers is that number,
   assert.deepEqual(typed(0,'0.4'),['0.4','number']);
   assert.deepEqual(typed(0,'6%',9),['6%','text']);                          // the file has text in this cell
   store.paste(0,3,'1%\t2%\t3,000\t4%\n5%\t6%\t7,000.25\t8');
-  assert.deepEqual([3,4].map(r=>[0,1,2,3].map(c=>store.get(c,r))),[['0.01','0.02','3000','4%'],['0.05','0.06','7000.25','8']]);
+  assert.deepEqual([3,4].map(r=>[0,1,2,3].map(c=>store.get(c,r))),[['0.01','0.02','3000','0.04'],['0.05','0.06','7000.25','8']]);
   book.changed();
   assert.deepEqual(book.export().sheets[0].cells.filter(c=>c.row===4).map(c=>c.kind),['number','number','number','number']);
   store.undo();assert.equal(store.get(0,4),'');store.redo();assert.equal(store.get(0,4),'0.05');
 });
-test('What is typed is stored as typed, over a number as in an empty cell, and a number typed with separators is that number',()=>{
+test('Words and names are stored as typed, over a number as in an empty cell, and a number typed with separators is that number',()=>{
   const {store}=make({hiddenSpans:[],headerRow:false,cells:[{row:0,col:0,text:'9',kind:'number'},{row:9,col:0,text:'none',kind:'text'}]});
   const typed=(text,r)=>{assert.equal(store.type([[0,r,text]]),true);const now=[store.get(0,r),store.kind(0,r)];store.undo();return now;};
   for(const r of [0,1]) {
-    for(const text of ['NA','x','6%','2026-03-09','(5)','£5','5 mg','1,23','0,123','3,5','1.234,5','9,007,199,254,740,993'])
+    for(const text of ['NA','x','5 mg','1,23','0,123','3,5','1.234,5','9,007,199,254,740,993','6%%','£','5/6/7/','1e3x'])
       assert.deepEqual(typed(text,r),[text,'text']);
+    for(const [text,value,kind] of [['6%','0.06','number'],['2026-03-09','2026-03-09','datetime'],['(5)','-5','number'],['10:30','10:30:00','timespan'],['yes','yes','text'],['true','TRUE','boolean']])
+      assert.deepEqual(typed(text,r),[value,kind]);
     for(const [text,number] of [['1,234.5','1234.5'],['-12,345,678','-12345678'],[' 1,300 ','1300'],['+1,234.','1234'],['7','7'],['12.50','12.50'],['-','-']])
       assert.deepEqual(typed(text,r),[number,number==='-'?'text':'number']);
   }
@@ -73,7 +77,7 @@ test('What is typed is stored as typed, over a number as in an empty cell, and a
   named.type([[0,0,'2026'],[0,1,'6']]);
   assert.deepEqual([0,1].map(r=>[named.get(0,r),named.kind(0,r),named.entry(0,r)]),[['2026','text','2026'],['0.06','number','6%']]);
   assert.equal(store.get(0,0),'9');assert.equal(store.get(0,1),'');
-  store.paste(0,1,'1,234');assert.deepEqual([store.get(0,1),store.kind(0,1)],['1,234','text']);
+  store.paste(0,1,'1,234');assert.deepEqual([store.get(0,1),store.kind(0,1)],['1234','number']);   // pasted text is read in the same way
 });
 test('A plain number typed where the worksheet shows percentages is that percentage, and an entry left as it is changes nothing',()=>{
   const {store}=make({hiddenSpans:[],headerRow:false,cells:[{row:9,col:0,text:'none',kind:'text'}]});
@@ -97,12 +101,13 @@ test('A plain number typed where the worksheet shows percentages is that percent
   store.apply([[1,6,'some']]);assert.equal(store.entry(1,6),'some');assert.equal(store.entry(1,7),'');
 });
 test('Where the region writes a decimal comma, a typed comma is the decimal sign',()=>{
-  const typed=(text,format,given=true)=>enteredNumber(text,format,given,true);
+  const region={order:'dmy',separator:'.',decimalComma:true,currency:'€'}, typed=(text,format)=>Number(readEntry(text,format,{region})?.text ?? NaN);
   for(const [text,number] of [['3,5',3.5],['-0,25',-0.25],['1,234',1.234],['1.234,5',1234.5],['12.345.678,9',12345678.9],['1,234.5',1234.5],['1,234,567',1234567]])
     assert.equal(typed(text),number);
-  assert.equal(typed('6,5 %','0%'),0.065);assert.equal(typed('1,234','#,##0.00',false),1.234);
-  for(const text of ['3,','a,b','1,2,3','1.23,5','NA','6,5%'])assert.equal(typed(text),undefined);
-  assert.equal(typed('3,5','General',false),undefined);
+  assert.equal(typed('6,5 %','0%'),0.065);
+  for(const text of ['3,','a,b','1,2,3','1.23,5','NA'])assert.equal(readEntry(text,undefined,{region}),undefined);
+  assert.equal(pastedNumber('1,234','#,##0.00',region),1.234);assert.equal(pastedNumber('6,5%','0%',region),0.065);
+  for(const [text,format] of [['3,5','General'],['3,5','0.00'],['6,5%',undefined],['5','0%'],['5/6/2020','0%']])assert.equal(pastedNumber(text,format,region),undefined);
 });
 test('Auto-fit Width measures only selected visible values and commits all widths together',async()=>{
   const {book,store}=make(), measured=[];

@@ -33,15 +33,19 @@ public static partial class WorkbookIO {
         string code = (string)color?.Attribute("rgb");
         return code != null && Regex.IsMatch(code, @"\A(?:[a-fA-F0-9]{2})?[a-fA-F0-9]{6}\z") ? "#" + code[^6..].ToUpperInvariant() : null;
     }
+    // Excel's own number formats, which a workbook names by number alone. 14 and 22 are the short date, and the date and time, of the
+    // region in which the workbook is opened.
+    static readonly Dictionary<int, string> BuiltInCodes = new() {
+        [1] = "0", [2] = "0.00", [3] = "#,##0", [4] = "#,##0.00", [9] = "0%", [10] = "0.00%", [11] = "0.00E+00", [12] = "# ?/?", [13] = "# ??/??",
+        [14] = "mm-dd-yy", [15] = "d-mmm-yy", [16] = "d-mmm", [17] = "mmm-yy", [18] = "h:mm AM/PM", [19] = "h:mm:ss AM/PM", [20] = "h:mm", [21] = "h:mm:ss",
+        [22] = "m/d/yy h:mm", [45] = "mm:ss", [46] = "[h]:mm:ss", [47] = "mm:ss.0", [48] = "##0.0E+0", [49] = "@"
+    };
     static CellStyle DisplayStyle(XElement xf, List<XElement> fonts, List<XElement> fills, string code) {
         int fontId = (int?)xf.Attribute("fontId") ?? 0;
         int fillId = (int?)xf.Attribute("fillId") ?? 0;
         var font = fonts.ElementAtOrDefault(fontId);
         var fill = fills.ElementAtOrDefault(fillId)?.Element(S + "patternFill");
-        string format = code ?? ((int?)xf.Attribute("numFmtId") switch {
-            1 => "0", 2 => "0.00", 3 => "#,##0", 4 => "#,##0.00", 9 => "0%", 10 => "0.00%",
-            11 => "0.00E+00", 14 => "mm-dd-yy", 22 => "m/d/yy h:mm", 49 => "@", _ => null
-        });
+        string format = code ?? BuiltInCodes.GetValueOrDefault((int?)xf.Attribute("numFmtId") ?? 0);
         var result = new CellStyle(0, 0, On(font, "b") ? true : null, On(font, "i") ? true : null, On(font, "u") ? true : null,
             fontId != 0 ? (string)font?.Element(S + "name")?.Attribute("val") : null,
             fontId != 0 ? (double?)font?.Element(S + "sz")?.Attribute("val") : null, ColorText(font?.Element(S + "color")),
@@ -79,10 +83,9 @@ public static partial class WorkbookIO {
         readonly XElement fonts, fills, formats, styles;
         readonly Dictionary<(int original, CellStyle style), int> cache = new();
         readonly Dictionary<string, int> fontIds = new(), fillIds = new();
-        static XElement Part(XDocument doc, string name) => doc.Root.Element(S + name) ??
-            throw new Exception("This workbook's styles are incomplete. Edit its formats in Excel first.");
         public StyleWriter(XDocument doc, List<WorksheetEdit> edits) {
-            fonts = Part(doc, "fonts"); fills = Part(doc, "fills"); styles = Part(doc, "cellXfs");
+            CompleteStyles(doc.Root);
+            fonts = doc.Root.Element(S + "fonts"); fills = doc.Root.Element(S + "fills"); styles = doc.Root.Element(S + "cellXfs");
             formats = doc.Root.Element(S + "numFmts");
             if (formats == null) {
                 formats = new XElement(S + "numFmts", new XAttribute("count", 0));
@@ -133,6 +136,8 @@ public static partial class WorkbookIO {
         int NumberFormat(string code) {
             if (code is "" or "General") return 0;
             if (code.Length > 255 || code.Any(char.IsControl)) throw new Exception("Invalid number format.");
+            int own = BuiltInCodes.FirstOrDefault(f => f.Value == code).Key;
+            if (own != 0) return own;
             var items = formats.Elements(S + "numFmt");
             var known = items.FirstOrDefault(n => (string)n.Attribute("formatCode") == code);
             if (known != null) return (int)known.Attribute("numFmtId");

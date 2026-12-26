@@ -5,6 +5,7 @@
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
 import { MAX_COLS, MAX_ROWS, columnName } from './store.mjs';
 import { hiddenAxes, physicalRows, unavailableRow } from './analysis-visibility.mjs';
+import { dateSerial, durationDays } from './serial.mjs';
 import { worksheetSelection } from './operation-data.mjs';
 
 // Inline small tables for instant forms. Larger selections are read by the entry form
@@ -102,7 +103,7 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
       try {
         const data = columnValues(workbook, sheetIndex, {columns: chosen.selection, first: chosen.range.first, last: chosen.range.last});
         checkColumnData(data);
-        source.screen = Array.from({length: rows}, (_, r) => data.columns.map(c => c.values[r]));
+        source.screen = Array.from({length: rows}, (_, r) => data.columns.map(c => c.serials?.[r] ?? c.values[r]));
       } catch (e) { source.screenError = e.message; }
     }
   }
@@ -206,6 +207,7 @@ function alignBlankTitle(column, reference) {
       r.lastRow===ref.lastRow && column.values.length===reference.values.length+1 &&
       (column.values[0]===''||column.values[0]==null||column.values[0]==='*')) {
     column.values=column.values.slice(1);
+    if (column.serials) column.serials=column.serials.slice(1);
     if (r.visibleRows) r.visibleRows=r.visibleRows.slice(1);
     r.hasTitle=true;
   }
@@ -240,7 +242,8 @@ function readSlices(workbook, sheetIndex, request) {
     errors += data.errors;
     uncached += data.uncached;
     const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column, axes);
-    return {title, values: data.columns[0].values, origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
+    const {values, serials, date1904} = data.columns[0];
+    return {title, values, ...(serials ? {serials} : {}), ...(date1904 ? {date1904} : {}), origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
   });
   if (request.alignPeerTitles && !request.headingsOnly) {
     const span = c => c.origin.firstRow+':'+c.origin.lastRow;
@@ -262,6 +265,9 @@ export function checkColumnData(data) {
 // The chosen columns over 1-based rows first..last as text, each cell's kind beside it (blank,
 // number, text, datetime, timespan, boolean or error, as the store derives it), with counts of
 // Excel error cells and of formula cells whose saved result is missing or out of date.
+// A column with dates or times also has `serials`: the number each of them holds, as Excel stores it, and null for the other
+// cells. An analysis of numbers reads that number, as on Windows, and an analysis of groups the text (store.mjs label).
+// `date1904` is there where the workbook counts its days from 1904: Date and Time Intervals needs it for the numbers.
 // A request made from metadata names its sheet; the values come from that sheet, whichever
 // sheet the grid is showing now, and a sheet that is gone or renamed is refused.
 export function requestedSheet(workbook, sheetIndex, request) {
@@ -289,15 +295,21 @@ export function columnValues(workbook, sheetIndex, request, axes) {
   let errors = 0, uncached = 0;
   const out = columns.map(c => {
     const values = new Array(count), kinds = new Array(count);
+    let serials;
     if (c >= width || axes.columns.hidden(c)) { values.fill(''); kinds.fill('blank'); return {title: '', values, kinds}; }
     for (let i = 0; i < count; i++) {
       const r = visibleRows ? visibleRows[i]-1 : first-1+i;
       const text = store.get(c, r), kind = store.kind(c, r);
       values[i] = text; kinds[i] = kind;
+      if (kind === 'datetime' || kind === 'timespan') {
+        const serial = kind === 'datetime' ? dateSerial(text, store.date1904) : durationDays(text);
+        if (serial !== null) (serials ??= new Array(count).fill(null))[i] = serial;
+        values[i] = store.label(c, r);
+      }
       if (kind === 'error') errors++;
       if (store.formulaUnavailable(c, r)) uncached++;
     }
-    return {title: analysisTitle(store, c, axes), values, kinds};
+    return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {}), ...(store.date1904 ? {date1904: true} : {})};
   });
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.

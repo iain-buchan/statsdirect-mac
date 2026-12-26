@@ -1,19 +1,42 @@
-import {MAX_COLS, MAX_ROWS, delimitedText, parseDelimited, CSV_FILE_LIMIT, utf8Length} from './store.mjs';
+import {MAX_COLS, MAX_ROWS, delimitedText, parseDelimited, scanDelimited, CSV_FILE_LIMIT, utf8Length} from './store.mjs';
+import {NUMERIC, readEntry, readingNote} from './typed-entry.mjs';
 import {pasteFootprint} from './worksheet-view.mjs';
 export {clipboardCells} from './worksheet-view.mjs';
 
 // The store normally streams a plain paste. An explicit target that exactly
 // tiles the source is bounded by pasteFootprint and applied in one Undo step.
-export function pasteBlock(store,x,y,text,range) {
-  if (!range || (range.width===1 && range.height===1)) return store.paste(x,y,text);
-  const {cols,rows,repeats}=pasteFootprint(x,y,text,range);
-  if (repeats===1) return store.paste(x,y,text);
-  const source=parseDelimited(text), edits=[];
+export function pasteBlock(store,x,y,text,range,textCells) {
+  const wasText=textCells && ((c,r)=>textCells.cells[r*textCells.columns+c]==='1');
+  const {cols,rows,repeats}=range && (range.width>1 || range.height>1) ? pasteFootprint(x,y,text,range) : {repeats:1};
+  if (repeats===1) return store.paste(x,y,text,'\t',undefined,{wasText});
+  const source=parseDelimited(text), cells=store.pasting({wasText});
   for (let r=0; r<rows; r++) {
     const row=source[r%source.length];
-    for (let c=0; c<cols; c++) edits.push([x+c,y+r,row[c%row.length]]);
+    for (let c=0; c<cols; c++) cells.put(x+c,y+r,row[c%row.length],c%row.length,r%source.length);
   }
-  return store.apply(edits);
+  return cells.done();
+}
+// Which of the copied cells are text, if a paste would read any of them as a value, such as 1-2 as a date. The clipboard has text only,
+// so the app keeps this and gives it back when it pastes the same copy, in this workbook or another.
+export function copiedTextCells(store,rows,columns) {
+  let cells='', matters=false;
+  for (const r of rows) for (const c of columns) {
+    const isText=store.kind(c,r)==='text';
+    cells+=isText?'1':'0';
+    if (isText && !matters) { const text=store.get(c,r); matters=NUMERIC.test(text.trim()) || !!readEntry(text); }
+  }
+  return matters ? {columns:columns.length,cells} : undefined;
+}
+// Short entries such as 1-2 or 1:40 may be labels, so after a paste that made dates or times of them the worksheet says so.
+export function pastedNote(store,x,y,text) {
+  let count=0, first;
+  if (/\d\s*[-/:.]\s*\d/.test(text)) scanDelimited(text,'\t',(c,r,field)=>{
+    const note=field.length<40 && readingNote(field,store.kind(x+c,y+r),store.entry(x+c,y+r));
+    if (note) { count++; first??=[field.trim(),store.kind(x+c,y+r)==='datetime'?'date':'time',store.entry(x+c,y+r)]; }
+  });
+  if (!count) return '';
+  const became=count===1 ? `${first[0]} became the ${first[1]} ${first[2]}` : `${count.toLocaleString()} short entries became dates or times, for example ${first[0]} the ${first[1]} ${first[2]}`;
+  return `${became}. To keep labels as text, choose Undo, give the cells the Text format in Format Cells…, and paste again.`;
 }
 
 // A full style copy may replace a formatted cell in the original Excel file.
@@ -28,8 +51,9 @@ export function copiedFormat(store,key,source) {
   return Object.keys(format).length?format:undefined;
 }
 
-// Only plain text crosses the app clipboard. Rich cell data is local to the
-// originating workbook until the macOS general pasteboard changes.
+// Only plain text crosses the app clipboard, and the app keeps which of its cells
+// were text. Rich cell data is local to the originating workbook until the macOS
+// general pasteboard changes.
 export class WorksheetClipboard {
   #snapshot;
   capture(store, rows, columns, token) {
@@ -42,23 +66,25 @@ export class WorksheetClipboard {
         format: store.formats.get(key), comment: store.comments.get(key)
       };
     }));
-    this.#snapshot = {token, text, cells, stylesOmitted:!!store.stylesOmitted};
+    this.#snapshot = {token, text, cells, stylesOmitted:!!store.stylesOmitted, textCells:copiedTextCells(store,rows,columns)};
     return text;
   }
+  // For the text that was copied last in this workbook.
+  textCells(text) { return this.#snapshot?.text === text ? this.#snapshot.textCells : undefined; }
   written(token, changeCount) {
     if (this.#snapshot?.token === token && Number.isInteger(changeCount)) this.#snapshot.changeCount = changeCount;
   }
   clear() { this.#snapshot = undefined; }
-  paste(store, destination, {mode,text,changeCount}) {
+  paste(store, destination, {mode,text,changeCount,textCells}) {
     if (store.locked) throw new Error('This worksheet is locked.');
     if (!['all','values','formulas','formats'].includes(mode)) throw new Error('Choose what to paste.');
     if (typeof text !== 'string') throw new Error('The clipboard does not contain text to paste.');
     const snapshot = this.#snapshot;
     if (!snapshot || !Number.isInteger(changeCount) || snapshot.changeCount !== changeCount || text !== snapshot.text) {
       if (mode === 'formats') throw new Error('Copy cells in this workbook first. Plain text has no cell formats.');
-      const changed = pasteBlock(store,destination.col(0),destination.row(0),text,destination.range);
-      const message = mode === 'values' ? 'Pasted values' : 'Pasted plain text. StatsDirect keeps formula text without calculating it.';
-      return {changed,message};
+      const x = destination.col(0), y = destination.row(0), changed = pasteBlock(store,x,y,text,destination.range,textCells);
+      const message = mode === 'values' ? 'Pasted values' : 'Pasted plain text. StatsDirect keeps formula text without calculating it.', note = changed && pastedNote(store,x,y,text);
+      return {changed,message:note ? `${mode === 'values' ? 'Pasted values.' : message} ${note}` : message};
     }
     if ((mode==='formats' || mode==='all') && (snapshot.stylesOmitted || store.stylesOmitted))
       throw new Error('Some Excel cell formats are unavailable. Paste values or copy the formats in Excel.');

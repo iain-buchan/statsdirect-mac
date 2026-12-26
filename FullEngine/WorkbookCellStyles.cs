@@ -1,11 +1,76 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Xml;
 using System.Xml.Linq;
 
 public static partial class WorkbookIO {
+    // A workbook need not have a part for its formats, and simple programs write one without it: all of its cells are in the General format. A date, a
+    // percentage or a colour needs the part, so a workbook that is saved with changes gets a plain one, in a copy of the package (Windows 5.4.22 opens
+    // such a workbook with plain formats). A cell that names a format in it keeps the General one.
+    static string WithStyles(string source, string staging) {
+        const string book = "xl/workbook.xml";
+        using var zip = ZipFile.OpenRead(source);
+        if (PartRelations(zip, book).Any(r => r.type.EndsWith("/styles", StringComparison.OrdinalIgnoreCase) && Entry(zip, r.part) != null)) return source;
+        string part = Entry(zip, "xl/styles.xml") == null ? "xl/styles.xml" : "xl/statsdirectStyles.xml";     // one that nothing refers to stays as it is
+        int named = 0;
+        foreach (var (type, sheet) in PartRelations(zip, book).Where(r => r.type.EndsWith("/worksheet", StringComparison.OrdinalIgnoreCase))) {
+            using var stream = Entry(zip, sheet)?.Open();
+            if (stream == null) continue;
+            using var reader = XmlReader.Create(stream);
+            while (reader.Read())
+                if (reader.NodeType == XmlNodeType.Element && reader.LocalName is "c" or "row" or "col"
+                    && int.TryParse(reader.GetAttribute(reader.LocalName == "col" ? "style" : "s"), NumberStyles.None, CultureInfo.InvariantCulture, out int id)) named = Math.Max(named, Math.Min(id, 65000));
+        }
+        var styles = new XDocument(new XElement(S + "styleSheet"));
+        CompleteStyles(styles.Root, named + 1);
+        styles.Root.Add(new XElement(S + "cellStyles", new XAttribute("count", 1), new XElement(S + "cellStyle", new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))));
+        var types = ReadXml(zip, "[Content_Types].xml");
+        types.Root.Elements().Where(e => string.Equals((string)e.Attribute("PartName"), "/" + part, StringComparison.OrdinalIgnoreCase)).Remove();
+        types.Root.Add(new XElement(types.Root.Name.Namespace + "Override", new XAttribute("PartName", "/" + part),
+            new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml")));
+        string relations = RelationsPart(book);
+        var links = ReadXml(zip, relations);
+        links.Root.Elements(PackageRel + "Relationship").Where(e => ((string)e.Attribute("Type") ?? "").EndsWith("/styles", StringComparison.OrdinalIgnoreCase)).Remove();
+        links.Root.Add(new XElement(PackageRel + "Relationship", new XAttribute("Id", "StatsDirectStyles"),
+            new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"), new XAttribute("Target", "/" + part)));
+        var changed = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase) { ["[Content_Types].xml"] = types, [relations] = links, [part] = styles };
+        var target = Path.Combine(staging, "styled.xlsx");
+        using var output = new ZipArchive(File.Create(target), ZipArchiveMode.Create);
+        foreach (var (name, document) in changed) { using var into = output.CreateEntry(name, CompressionLevel.Optimal).Open(); SavePart(document, into); }
+        foreach (var item in zip.Entries.Where(e => !changed.ContainsKey(e.FullName))) {
+            using var from = item.Open();
+            using var into = output.CreateEntry(item.FullName, CompressionLevel.Optimal).Open();
+            from.CopyTo(into);
+        }
+        return target;
+    }
+    // Adds the sections that a cell's format refers to and that this part does not have, each with its plain first entry.
+    static void CompleteStyles(XElement root, int cells = 1) {
+        string[] order = { "numFmts", "fonts", "fills", "borders", "cellStyleXfs", "cellXfs" };
+        void Section(string name, params XElement[] first) {
+            var section = root.Element(S + name);
+            if (section == null) {
+                section = new XElement(S + name);
+                var before = root.Elements().LastOrDefault(e => Array.IndexOf(order, e.Name.LocalName) is int at && at >= 0 && at < Array.IndexOf(order, name));
+                if (before == null) root.AddFirst(section); else before.AddAfterSelf(section);
+            }
+            if (section.HasElements) return;
+            section.Add(first);
+            section.SetAttributeValue("count", first.Length);
+        }
+        XElement Value(string name, object value) => new(S + name, new XAttribute("val", value));
+        XElement Fill(string pattern) => new(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", pattern)));
+        XElement Plain(params XAttribute[] more) => new(S + "xf", new XAttribute("numFmtId", 0), new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0), more);
+        Section("fonts", new XElement(S + "font", Value("sz", 11), Value("name", "Calibri"), Value("family", 2)));
+        Section("fills", Fill("none"), Fill("gray125"));
+        Section("borders", new XElement(S + "border", new[] { "left", "right", "top", "bottom", "diagonal" }.Select(side => new XElement(S + side))));
+        Section("cellStyleXfs", Plain());
+        Section("cellXfs", Enumerable.Range(0, cells).Select(_ => Plain(new XAttribute("xfId", 0))).ToArray());
+    }
     // The number format of a cell decides whether Excel and StatsDirect read its stored number as a number, a date or a
     // duration. A value that its cell's format would turn into something else takes a number format of its own kind, so that a
     // saved workbook opens with what the worksheet showed. The cell keeps its font, fill, borders and alignment.
@@ -24,13 +89,8 @@ public static partial class WorkbookIO {
 
         CellStyles(string part, XDocument document) {
             this.part = part; this.document = document;
+            CompleteStyles(document.Root);     // the first cell format is that of every cell that names none
             parent = document.Root.Element(S + "cellXfs");
-            if (parent == null) {
-                parent = new XElement(S + "cellXfs");
-                var before = document.Root.Elements().LastOrDefault(e => e.Name.LocalName is "numFmts" or "fonts" or "fills" or "borders" or "cellStyleXfs");
-                if (before == null) document.Root.AddFirst(parent); else before.AddAfterSelf(parent);
-            }
-            if (!parent.Elements(S + "xf").Any()) parent.Add(Plain());     // the style of every cell that names none
             items = parent.Elements(S + "xf").ToList();
             var codes = new Dictionary<int, string>();
             foreach (var f in document.Root.Element(S + "numFmts")?.Elements(S + "numFmt") ?? Enumerable.Empty<XElement>())

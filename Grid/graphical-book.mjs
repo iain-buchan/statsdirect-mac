@@ -117,7 +117,7 @@ export function graphicalSnapshot(workbook, workbookName = workbook.name) {
 export function canSaveTabularDocument(workbook, type) {
   if (state.has(workbook) || workbook.backed || workbook.formulaCount) return false;
   // A data-only copy cannot retain hidden coordinates or pending layout edits.
-  if (workbook.sheets.some(sheet => sheet.hidden || sheet.hiddenSpans?.length) || workbook.worksheetEdits()?.length) return false;
+  if (workbook.sheets.some(sheet => sheet.hidden || sheet.hiddenSpans?.length) || workbook.worksheetEdits(undefined, [], true)?.length) return false;
   if (type === 'rdata') return true;
   if (workbook.sheets.length !== 1) return false;
   return type === 'rds' || (type === 'csv' && !workbook.sheets[0].rColumns);

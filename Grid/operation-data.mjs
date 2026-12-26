@@ -23,8 +23,10 @@ export function worksheetRows(source, selected, requiredLength, matched) {
   if (requiredLength) {
     const ownLast=source?.range && Math.min(source.rows??source.range.last,source.range.last);
     if (ownLast && axes.rows.count(first-1,ownLast-1)===requiredLength) return {first,last:ownLast};
+    // The first selection may reach below the last row in use, where every column is empty. This one stops there, and the engine ends the two together.
+    const end=Math.min(matched?.last,source?.rows??Infinity);
     if (Number.isInteger(matched?.first) && Number.isInteger(matched?.last) && axes.rows.count(matched.first-1,matched.last-1)===requiredLength
-        && matched.first>=(source?.firstRow??1) && matched.last<=(source?.rows??matched.last)) return {first:matched.first,last:matched.last,matched:true};
+        && matched.first>=(source?.firstRow??1) && matched.first<=end) return {first:matched.first,last:end,matched:true};
     return {first,last:axes.rows.end(first-1,requiredLength)+1};
   }
   if (source?.range) return {first,last:Math.max(first,Math.min(source.rows,source.range.last))};
@@ -228,6 +230,9 @@ function validRows({firstRow,lastRow,hasTitle,visibleRows}, count) {
   return Array.isArray(visibleRows) && count>0 && visibleRows.length===count &&
     visibleRows.every((r,i)=>Number.isInteger(r) && r>=start && r<=lastRow && (!i || r>visibleRows[i-1]));
 }
+// A column as the engine reads it: its text, and the numbers of its dates and times where it has any (analysis-source.mjs columnValues).
+const readColumn = ({title, values, serials, date1904}) =>
+  ({title, values: values.map(v => v ?? ''), ...(serials ? {serials} : {}), ...(date1904 ? {date1904} : {})});
 // Builds the input from the values a lazy request returned ({columns:[{title,values}], errors, uncached}).
 export function worksheetInputFrom(pending, data) {
   if (!data || !Array.isArray(data.columns)) throw new Error('The worksheet did not return the selected columns. Refresh the worksheet.');
@@ -242,7 +247,7 @@ export function worksheetInputFrom(pending, data) {
       if (!o || ['role','column','firstRow','lastRow','sheetIndex','sheetName','heading'].some(k=>o[k]!==r[k]) ||
           typeof o.hasTitle!=='boolean' || !validRows(o,c.values.length))
         throw new Error('The worksheet returned a different group range. Select the ranges again.');
-      return {title:c.title,values:c.values.map(v=>v??'')};
+      return readColumn(c);
     });
     const ids=read.slice(1,1+pending.layout.identifiers);
     const block=pending.layout.block ? read.slice(1+ids.length,2+ids.length) : [];
@@ -254,7 +259,7 @@ export function worksheetInputFrom(pending, data) {
   }
   if (slices) {
     if (data.columns.length !== slices.length) throw new Error('The worksheet did not return every selected range.');
-    const frame = data.columns.map(({title, values}) => ({title, values: values.map(v => v ?? '')}));
+    const frame = data.columns.map(readColumn);
     const origins = data.columns.map(({origin}, i) => {
       const {column, firstRow, lastRow, heading} = slices[i];
       if (!origin || origin.column !== column || origin.firstRow !== firstRow || origin.lastRow !== lastRow ||
@@ -268,7 +273,7 @@ export function worksheetInputFrom(pending, data) {
       worksheet: {workbook: pending.workbook, sheet, sheetName, titles: frame.map(c => c.title)},
       worksheetWriteTarget: {sheet, sheetName, columns: [...new Set(slices.map(s => s.column))], revision: pending.request.revision}};
   }
-  const read = data.columns.map(c=>({title:c.title,values:c.values.map(v=>v??'')}));
+  const read = data.columns.map(readColumn);
   const range={firstRow:first,lastRow:last,columns};
   if (pending.hiddenSpans && !matchesVisibleRows(hiddenAxes(pending).rows,first,last,data.visibleRows))
     throw new Error('The worksheet returned different visible rows. Refresh worksheet before continuing.');

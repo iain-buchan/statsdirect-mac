@@ -115,7 +115,7 @@ extension Viewer {
                 let loaded = try await NotebookImportJavaScript.call(data.web, script: "return await window.statsDirectGrid.loadWorkbook(data)", arguments: ["data": workbook])
                 let expected = (workbook["sheets"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
                 guard let loaded = loaded as? [String: Any], RunRecordR.integer(loaded["sheets"]) == expected.count,
-                      let info = try await NotebookImportJavaScript.call(data.web, script: "return window.statsDirectGrid.tutorInfo()", arguments: [:]) as? [String: Any],
+                      let info = try await NotebookImportJavaScript.call(data.web, script: "return {workbook: window.statsDirectGrid.tutorInfo().workbook, sheets: window.statsDirectGrid.worksheets()}", arguments: [:]) as? [String: Any],
                       info["workbook"] as? String == data.workbookName,
                       (info["sheets"] as? [[String: Any]])?.compactMap({ $0["name"] as? String }) == expected,
                       data.web.url?.standardizedFileURL == data.initialURL?.standardizedFileURL else {

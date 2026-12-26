@@ -38,8 +38,11 @@ test('a selection matched to an earlier one is offered that selection\'s rows',(
  assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:1,width:1,height:40})},[2],40,matched),{first:2,last:41});
  assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:0,width:1,height:41})},[2],40,matched),{first:2,last:41});
  assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:2,width:1,height:40})},[2],40,matched),{first:3,last:42});
+ // Times were dragged past the last row in use: the deaths come from the same rows down to there, and the engine ends the times with them.
+ assert.deepEqual(worksheetRows({...sheet,rows:25,selection:[2]},[2],40,matched),{first:3,last:25,matched:true});
+ assert.deepEqual(worksheetRows({...sheet,rows:25,...worksheetSelection([],{x:2,y:2,width:1,height:23})},[2],40,matched),{first:3,last:25,matched:true});
  // Rows this worksheet does not have, a count that is not the one asked for, or rows the host does not know: as before.
- assert.deepEqual(worksheetRows({...sheet,rows:41,selection:[2]},[2],40,matched),{first:2,last:41});
+ assert.deepEqual(worksheetRows({...sheet,rows:2,selection:[2]},[2],40,matched),{first:2,last:41});
  assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,{first:1,last:40}),{first:2,last:41});
  assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,{first:3,last:41}),{first:2,last:41});
  assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,undefined),{first:2,last:41});

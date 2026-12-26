@@ -70,9 +70,14 @@ import WebKit
             // Allow React's layout and pointer effects to commit. WKWebView may
             // suspend animation-frame callbacks in an automated app even with a
             // visible native frame; these synthetic gestures need DOM layout,
-            // not an indefinitely awaited display-refresh callback.
-            await new Promise(r=>setTimeout(r,100));
-            const b=document.querySelector('canvas').getBoundingClientRect();
+            // not an indefinitely awaited display-refresh callback. After a form or a report has closed, the page can still be changing
+            // its width on a busy Mac: the drag starts when the worksheet has kept its place for a fifth of a second.
+            let b,was='';
+            for(let i=0,still=0;i<100 && still<4;i++){
+              await new Promise(r=>setTimeout(r,50));
+              b=document.querySelector('canvas').getBoundingClientRect();
+              const now=[b.x,b.y,b.width,b.height].join();still=now===was?still+1:0;was=now;
+            }
             if(b.width<=0 || b.height<=0)throw new Error('Canvas has no laid-out area');
             const y=b.y+(row<0?18:36+row*29+14),x=c=>b.x+48+c*178+89;
             const send=(type,c,buttons)=>document.elementFromPoint(x(c),y).dispatchEvent(new MouseEvent(type,{bubbles:true,clientX:x(c),clientY:y,button:0,buttons}));
@@ -83,8 +88,14 @@ import WebKit
             """,arguments:["first":first,"last":last,"row":row],in:nil,contentWorld:.page)
             if row < 0 {
                 let expected=Array(min(first,last)...max(first,last))
-                try await wait {
-                    try await js(grid,"statsDirectGrid.analysisSource().selection") as? [Int] == expected
+                do {
+                    try await wait {
+                        try await js(grid,"statsDirectGrid.analysisSource().selection") as? [Int] == expected
+                    }
+                } catch {
+                    let found=try await js(grid,"JSON.stringify([statsDirectGrid.analysisSource().selection,document.querySelector('canvas').getBoundingClientRect()])")
+                    print("NOTE: the drag over columns \(expected) selected \(found ?? "nothing")")
+                    throw error
                 }
             }
         }

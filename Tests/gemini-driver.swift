@@ -55,8 +55,9 @@ final class FileKeeper: GeminiSignInKeeper {
             lines("prompts.jsonl").compactMap { try? JSONSerialization.jsonObject(with:Data($0.utf8),options:[.fragmentsAllowed]) as? String }
         }
         func folders() -> [String] { ((try? fm.contentsOfDirectory(atPath:temp.path)) ?? []).filter { $0.hasPrefix(AntigravityProcess.folderPrefix) } }
-        func configuration(_ program: String = "/usr/bin/python3", signIn: TimeInterval = 6, temp place: URL? = nil) -> GeminiConfiguration {
-            GeminiConfiguration(executable:URL(fileURLWithPath:program),arguments:[fixture,root.path],idle:1,reply:3,restore:5,
+        func configuration(_ program: String = "/usr/bin/python3", signIn: TimeInterval = 6, temp place: URL? = nil, start: TimeInterval? = nil,
+                           quiet: TimeInterval = 15, idle: TimeInterval = 1, reply: TimeInterval = 3) -> GeminiConfiguration {
+            GeminiConfiguration(executable:URL(fileURLWithPath:program),arguments:[fixture,root.path],start:start,quiet:quiet,idle:idle,reply:reply,restore:5,
                                 signIn:signIn,temp:place ?? temp,keeper:keeper) { address in
                 state.opened.append(address)
                 // The stand-in's sign-in step waits for this, as Google's waits for the browser.
@@ -75,8 +76,9 @@ final class FileKeeper: GeminiSignInKeeper {
             guard state.valid else { throw AIDataFailure.changed }
         },delivered:{ state.delivered += 1 })
         func ask(_ app: GeminiClient, _ prompt: String = "What is a P value?", as id: String? = nil,
-                 _ progress: ChatGPTTutor.ProgressHandler? = nil) async throws -> ChatGPTTutor.Reply {
-            try await app.ask(expected:id ?? app.recipient ?? "MISSING",context:data,prompt:prompt,progress:progress)
+                 _ progress: ChatGPTTutor.ProgressHandler? = nil,
+                 activity: (@MainActor (GeminiActivity) -> Void)? = nil) async throws -> ChatGPTTutor.Reply {
+            try await app.ask(expected:id ?? app.recipient ?? "MISSING",context:data,prompt:prompt,progress:progress,activity:activity)
         }
         func waitUntil(_ ready: () -> Bool, line: Int = #line) async throws {
             for _ in 0..<400 {
@@ -295,7 +297,7 @@ final class FileKeeper: GeminiSignInKeeper {
                "a reply that Gemini thinks about for longer than the inactivity limit is waited for, and its thoughts are not shown or sent back")
         try mode("thinking-elsewhere")
         let elsewhere = await refused("thoughts of another chat") { _ = try await ask(app) }
-        expect(elsewhere == GeminiText.stoppedResponding && app.snapshot().state == .connected,
+        expect(elsewhere == GeminiText.notBegun && app.snapshot().state == .connected,
                "thoughts of another chat are not activity in this one: silence in this chat still ends the reply")
         try mode("partial")
         var stoppedAt = ""
@@ -428,6 +430,161 @@ final class FileKeeper: GeminiSignInKeeper {
         keeper.failLoad = false
         try await stuck.signOut()
         expect(!keeper.exists && folders().isEmpty,"and Disconnect forgets it")
+
+        // Gemini's level of thinking (Windows 5.4.22, tests/Learning/GeminiLevelChecks.cs). StatsDirect follows Google's own level, and asks
+        // for another only when it was chosen in AI Options: then in every chat.
+        try mode("")
+        let defaults = UserDefaults.standard, key = GeminiClient.effortKey
+        defaults.removeObject(forKey:key)
+        defer { defaults.removeObject(forKey:key) }
+        func form(_ value: String) throws { try put("levels.txt",value) }
+        func levelsAsked() -> [String] { lines("levels.jsonl").map { $0.trimmingCharacters(in:CharacterSet(charactersIn:"\"")) } }
+        func forget() { try? fm.removeItem(at:root.appendingPathComponent("levels.jsonl")) }
+        func titles(_ app: GeminiClient) -> [String] { app.effortModel.map { [$0.defaultEffortTitle] + $0.efforts.map(\.title) } ?? [] }
+        /// The level as AI Options names it.
+        func levelShown(_ app: GeminiClient) -> String? {
+            app.effortModel.map { model in model.efforts.first { $0.id == app.selectedEffort }?.title ?? model.defaultEffortTitle }
+        }
+        func answersOnce(_ app: GeminiClient, _ label: String, line: Int = #line) async throws {
+            let reply = try await ask(app)
+            expect(reply.text == "Synthetic Gemini reply." && app.recipient != nil,"answered: " + label,line:line)
+        }
+        let usual = ["Model default (High)","Low","Medium","High","Extra"]
+        try form("plain")
+        let levelled = client()
+        expect(titles(levelled).isEmpty && levelShown(levelled) == nil,"no level is offered before the connection")
+        try await levelled.signIn()
+        expect(levelsAsked().isEmpty && titles(levelled) == usual && levelShown(levelled) == usual[0] && levelled.effortModel?.efforts[1].help == "Thinks at Medium"
+               && defaults.object(forKey:key) == nil,"Google's own level by its name, then the four levels by Google's names; StatsDirect follows Google's own")
+        try await answersOnce(levelled,"in the chat opened with the connection")
+        try await answersOnce(levelled,"in a chat of its own")
+        expect(levelsAsked().isEmpty,"no level is asked for")
+        levelled.chooseEffort("medium")
+        expect(levelShown(levelled) == "Medium" && defaults.string(forKey:key) == "medium","a level is kept for the next start")
+        try await answersOnce(levelled,"at Medium"); try await answersOnce(levelled,"at Medium again")
+        expect(levelsAsked() == ["medium","medium"] && titles(levelled)[0] == usual[0],"each chat is asked for the level once, and Google's own level keeps its name")
+        levelled.chooseEffort("high")
+        try await answersOnce(levelled,"at High by name")
+        expect(levelsAsked().count == 2 && levelShown(levelled) == "High","a level that a new chat has already needs no request")
+        levelled.chooseEffort("low")
+        try await answersOnce(levelled,"at Low")
+        expect(levelsAsked().count == 3 && levelsAsked().last == "low","the next chat has the level chosen last")
+        levelled.chooseEffort("gone")
+        expect(levelShown(levelled) == "Low" && defaults.string(forKey:key) == "low","a level that is not offered cannot be chosen")
+        try await levelled.signOut()
+        expect(titles(levelled).isEmpty && levelled.selectedEffort == nil && defaults.string(forKey:key) == "low","Disconnect hides the levels and keeps the setting")
+        forget()
+        let restarted = client()
+        try await restarted.signIn()
+        expect(levelsAsked() == ["low"] && levelShown(restarted) == "Low","the level is used from the first chat after a restart")
+        restarted.chooseEffort("xhigh")
+        try await answersOnce(restarted,"after a choice made since the connection")
+        expect(levelsAsked() == ["low","xhigh"] && lines("rpc.jsonl").suffix(2) == ["\"session/set_config_option\"","\"session/prompt\""],
+               "the chat that is open already is set to the new level before the question is sent")
+        restarted.reset(); forget()
+        let given = client()
+        try await given.signIn()
+        expect(levelsAsked() == ["xhigh"] && levelShown(given) == "Extra" && titles(given)[0] == usual[0],"the choice is used after another restart")
+        given.chooseEffort(nil)
+        expect(levelShown(given) == usual[0] && defaults.object(forKey:key) == nil,"the choice can be given up")
+        try await answersOnce(given,"in the chat that had the former choice"); try await answersOnce(given,"in a new one")
+        expect(levelsAsked() == ["xhigh","high"],"the chat that is open already goes back to Google's own level, and a new one has it")
+        given.reset(); forget()
+        for saved in [7,"gone","",String(repeating:"x",count:5000),["level":"low"]] as [Any] {
+            defaults.set(saved,forKey:key)
+            let odd = client()
+            try await odd.signIn()
+            expect(levelsAsked().isEmpty && levelShown(odd) == usual[0],"a setting that names no offered level is Google's own level")
+            odd.reset()
+        }
+        defaults.removeObject(forKey:key)
+        // The option in the other forms that Google's program may use, and a program that does not do what is asked.
+        for shape in ["","no-category","groups","variant","no-medium","refused","ignored","other-model","one","toggle"] {
+            try form(shape); forget()
+            let app = client(), changes = lines("models.jsonl").count
+            try await app.signIn()
+            try await answersOnce(app,"with levels of the form " + shape); try await answersOnce(app,"again with " + shape)
+            let choices = ["","one","toggle"].contains(shape) ? [] : shape == "no-medium" ? usual.filter { $0 != "Medium" } : usual
+            expect(levelsAsked().isEmpty && titles(app) == choices && levelShown(app) == choices.first,"levels of the form " + shape + ": the choices, and nothing is asked for")
+            guard !choices.isEmpty else { app.reset(); continue }
+            let refuses = ["refused","ignored","other-model"].contains(shape)
+            for (id, name) in [("low","Low"),("xhigh","Extra")] {
+                forget()
+                app.chooseEffort(id)
+                try await answersOnce(app,"at " + name + " with " + shape)
+                let reply = try await ask(app)
+                let answered = reply.text == "Synthetic Gemini reply." && reply.model == "Gemini Helium"
+                let asked: [String] = refuses ? [id] : [id,id], shown: String = refuses ? usual[0] : name
+                let what = refuses ? "the choice is asked for once, and AI Options says what is in use" : "the choice is asked for in each chat"
+                expect(answered && levelsAsked() == asked && levelShown(app) == shown,"\(shape): \(what)")
+            }
+            // Six chats, each with the model confirmed, and once more after each level that brought another model.
+            expect(lines("models.jsonl").count - changes == (shape == "other-model" ? 8 : 6) && app.snapshot().state == .connected,shape + ": the model stays Gemini Helium")
+            app.reset(); defaults.removeObject(forKey:key)
+        }
+        // Unusable names, a repeated level and more levels than a list can hold.
+        try form("odd"); forget()
+        let crowdedLevels = try await connected()
+        expect(crowdedLevels.effortModel?.efforts.count == 12 && titles(crowdedLevels).prefix(5) == ["Model default","Low","Medium","extra-0","Extra 1"],
+               "at most twelve levels, each once, without values that no request could name")
+        crowdedLevels.reset(); try form("")
+
+        // The wait for the first sign of an answer (Windows 5.4.23, tests/Learning/GeminiWaitChecks.cs). When Google has no capacity, its
+        // program asks again by itself and says nothing meanwhile. The message names the next step.
+        let own = GeminiConfiguration.standard
+        expect(own.quiet == 15 && own.start == 100 && own.idle == 60 && own.reply == 180,
+               "StatsDirect says after 15 seconds that Google may be busy, waits 100 seconds for the first sign of an answer, and 60 from one sign to the next")
+        for shape in ["","plain"] {
+            try form(shape); try mode("")
+            let app = client()
+            try await app.signIn()
+            try mode("stall")
+            let before = prompts().count
+            let said = await refused("no sign of an answer") { _ = try await ask(app) }
+            let advice: String = shape.isEmpty ? "" : GeminiText.otherLevel, naming: String = shape.isEmpty ? "" : ", another level included"
+            let connected = app.snapshot().state == .connected, sent = prompts().count - before
+            expect(said == GeminiText.notBegun + advice && connected && sent == 1,
+                   "a question that brings no thought and no word is not sent again, and the message says what to do\(naming)")
+            try mode("")
+            try await answersOnce(app,"the next Send after the silence")
+            app.reset()
+        }
+        try form("")
+        /// One question to a client with these limits: what was said and shown, in order, and how the question ended.
+        func questionWith(_ which: String, start: TimeInterval, quiet: TimeInterval, idle: TimeInterval) async throws -> (order: [String], end: String, time: TimeInterval) {
+            try mode("")
+            let app = GeminiClient(configuration:configuration(start:start,quiet:quiet,idle:idle,reply:12)) { state.enabled }
+            try await app.signIn()
+            defer { app.reset() }
+            try mode(which)
+            var order = [String]()
+            let begun = ProcessInfo.processInfo.systemUptime
+            var end = ""
+            let words: ChatGPTTutor.ProgressHandler = { order.append($0) }
+            let known: @MainActor (GeminiActivity) -> Void = { order.append($0 == .quiet ? "quiet" : "thinking") }
+            do { end = try await ask(app,"What is a P value?",as:nil,words,activity:known).text }
+            catch { end = error.localizedDescription }
+            let time = ProcessInfo.processInfo.systemUptime - begun
+            if which == "thinking" {
+                try mode("")
+                _ = try await ask(app,"What is a P value?",as:nil,words,activity:known)
+                try await Task.sleep(nanoseconds:700_000_000)
+            }
+            expect(app.snapshot().state == .connected && !(order + [end]).contains { $0.contains("PRIVATE") },which + ": connected, and nothing that Gemini thinks is told")
+            return (order,end,time)
+        }
+        let late = try await questionWith("slow-start",start:10,quiet:0.3,idle:0.6)
+        expect(late.end == "Synthetic Gemini reply." && late.order == ["quiet","thinking","thinking","Synthetic G","Synthetic Gemini reply."],
+               "an answer that begins later than the limit between signs is waited for, and the silence is told once: \(late.order)")
+        let broken = try await questionWith("idle",start:10,quiet:0.3,idle:0.6)
+        expect(broken.end == GeminiText.stoppedResponding && !broken.order.contains("quiet") && broken.time < 5,"an answer that breaks off is given up after the limit between signs")
+        let silent = try await questionWith("stall",start:1.2,quiet:0.3,idle:0.1)
+        expect(silent.end == GeminiText.notBegun && silent.order == ["quiet"] && silent.time > 1.1,"without any sign the question is given up after the longer limit")
+        let pondering = try await questionWith("thinking",start:10,quiet:0.6,idle:1)
+        let firstWords = pondering.order.firstIndex { $0.hasPrefix("Synthetic") } ?? 0
+        expect(pondering.end == "Synthetic Gemini reply." && !pondering.order.contains("quiet") && firstWords >= 8
+               && pondering.order[..<firstWords].allSatisfy { $0 == "thinking" },"Gemini that thinks, or has answered, is never called silent: \(pondering.order)")
+        try mode("")
 
         // Keeping the sign-in, with the files that Google's program was seen to write on 21 December 2026 (by Windows): one with
         // the sign-in and an empty one beside it. The checks of StatsDirect for Windows 5.4.12, on the Mac's keeper.

@@ -26,7 +26,7 @@ enum PropensityGuide {
     func callAsyncJavaScript(_ script: String, arguments: Object, in frame: Int?, in world: MockWorld,
                              completionHandler: (Result<Any, Error>) -> Void) {
         do {
-            precondition(script.contains("tutorInfo") || script.contains("columnValues"))
+            precondition(script.contains("worksheets()") || script.contains("columnValues"))
             var request = arguments
             request["sheet"] = sheet
             let message = try JSONSerialization.data(withJSONObject: request)

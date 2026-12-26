@@ -199,7 +199,7 @@ test('Copy R needs a selection and sends only visible rows and columns to the lo
   assert.ok(ok);
   assert.deepEqual(data.names,['A1','C1']);
   assert.deepEqual(data.columns.map(c=>c.values),[['A3'],['C3']]);
-  assert.equal(data.rangeAll,'A1,C1,A3,C3');
+  assert.deepEqual([data.rangeAll,data.hiddenLeftOut],['A1:C3',"Row 2 and column B are hidden in the worksheet and left out, as in StatsDirect's analyses."]);
 });
 test('hide and undo both notify the host before announcing changed data',()=>{
   const w=worksheet();
@@ -611,14 +611,15 @@ test('Filter clear, Undo, Redo each retire sharing before Changed and retain pre
   assert.doesNotMatch(w.api().printHTML(),/Secret B5|Private/);
  }
 });
-test('All AI sheet and selected read routes refuse gaps without returning hidden cells',()=>{
+test('Cells sent with a question refuse hidden gaps, and a read leaves them out and names them',()=>{
  const w=book({hiddenSpans:hide});
  assert.deepEqual(w.api().copilotSelection(),{empty:true,notice:'hidden'});
  w.select(0,1,2,3);
  assert.deepEqual(w.api().copilotSelection(),{blocked:'hidden'});
  assert.deepEqual(w.api().localSummaryData(),{blocked:'hidden'});
- assert.throws(()=>read(w),/hidden/);
- assert.throws(()=>w.api().tutorData({columns:[1],firstRow:2,lastRow:4}),/hidden/);
+ assert.deepEqual(read(w).columns.map(c=>c.values),[['Y','Y'],['10','40']]);
+ assert.deepEqual([read(w).worksheetRows,read(w).hiddenLeftOut],['2, 4',"Row 3 is hidden in the worksheet and left out, as in StatsDirect's analyses."]);
+ assert.doesNotMatch(JSON.stringify([read(w),w.api().tutorData({columns:[1,2]})]),hiddenText);
  w.select(0,1,2,1);
  assert.deepEqual(read(w,[1],2,2).columns[0].values,['10']);
  assert.deepEqual(read(w,[1],2,2).rowCoverage,{firstDataRow:2,lastDataRow:4,hasEarlierRows:false,hasLaterRows:true});
@@ -627,9 +628,10 @@ test('All AI sheet and selected read routes refuse gaps without returning hidden
 test('An explicitly copied hidden row 1 remains absent from headings, AI data and print',()=>{
  const w=book({hiddenSpans:[{first:0,last:0}]});
  w.select(0,0,3,4);
- assert.throws(()=>read(w),/hidden/);
+ assert.deepEqual(read(w).columns.map(c=>c.title),['Column A','Column B']);
+ assert.deepEqual([read(w).headerRow,/because row 1 is hidden/.test(read(w).columnTitles)],[false,true]);
  assert.deepEqual(w.api().copilotSelection(),{blocked:'hidden'});
- assert.deepEqual(w.api().tutorInfo().sheets[0].columns,[]);
+ assert.deepEqual(w.api().tutorInfo().sheets[0].columns.map(c=>c.title),['Column A','Column B','Column C']);
  assert.match(w.api().copyText(),/Group/);
  assert.doesNotMatch(w.api().printHTML()+JSON.stringify(w.grid().columns),/Group|Score|Private Heading/);
 });
@@ -649,8 +651,8 @@ test('An Excel-hidden worksheet cannot be chosen from the visible tab strip',()=
 });
 test('Regardless of tab state, hidden sheet AI data is refused',()=>{
  const w=book({},[{...base,name:'Concealed',hidden:true}]);
- assert.throws(()=>w.api().tutorData({sheetIndex:1,columns:[1],firstRow:2,lastRow:4}),/Show this worksheet/);
- assert.deepEqual(w.api().tutorInfo().sheets[1].columns,[]);
+ assert.throws(()=>w.api().tutorData({sheetIndex:1,columns:[1],firstRow:2,lastRow:4}),/That worksheet is hidden/);
+ assert.deepEqual(w.api().tutorInfo().sheets.map(s=>s.name),['Practice']);
 });
 for(const command of ['insertColumn','insertRow','deleteColumn','deleteRow'])test(command+' with no hidden spans does not report a visibility change',()=>{
  const w=book();w.select(0,1);

@@ -28,7 +28,7 @@ struct WorksheetAIRead: Codable, Equatable {
 
     /// Adjacent columns become one A1 range ("A2:B10"); others are listed separately. The row-1 headings that travelled
     /// as titles come first, as their own "(headings)" ranges, as on Windows.
-    static func ranges(columns: [Int], headingColumns: [Int], firstRow: Int, lastRow: Int) -> [String] {
+    static func ranges(columns: [Int], headingColumns: [Int], firstRow: Int, lastRow: Int, hiddenRows: String? = nil) -> [String] {
         func runs(_ columns: [Int]) -> [(Int, Int)] {
             var runs: [(Int, Int)] = []
             for column in Set(columns).sorted() {
@@ -40,7 +40,7 @@ struct WorksheetAIRead: Codable, Equatable {
             let first = columnName(run.0) + String(top), last = columnName(run.1) + String(bottom)
             return first == last ? first : first + ":" + last
         }
-        return runs(headingColumns).map { area($0, 1, 1) + " (headings)" } + runs(columns).map { area($0, firstRow, lastRow) }
+        return runs(headingColumns).map { area($0, 1, 1) + " (headings)" } + runs(columns).map { area($0, firstRow, lastRow) + (hiddenRows.map { " (without hidden \($0))" } ?? "") }
     }
 }
 
@@ -165,12 +165,12 @@ struct WorksheetAIRead: Codable, Equatable {
             var tool=row
             switch tool["name"] as? String {
             case "statsdirect_workspace" where worksheetAssist:
-                tool["description"]="List the approved workbook's sheets, their row and column extents, column letters and the current selection. It gives no column headings or cell values: read those with statsdirect_read_data. Rows from firstDataRow to lastDataRow can include hidden or filtered rows: hiddenRows counts them, and visibleRows lists the row ranges that can be read. Do not count hidden rows as data. No unapproved documents are exposed."
+                tool["description"]="List the approved workbook's sheets, their row and column extents, column letters and the current selection. It gives no column headings or cell values: read those with statsdirect_read_data. Hidden worksheets are not listed. When a worksheet has hidden or filtered-out rows or columns, hidden names them: reads leave them out, as StatsDirect's analyses do. Do not count hidden rows as data. No unapproved documents are exposed."
             case "statsdirect_workspace": tool["description"]="List only documents approved for this question, with worksheet headings and selections. No unapproved documents are exposed."
             case "statsdirect_read_document": tool["description"]="Read the approved, fixed report or script/output snapshot. Returns explicit bounds and truncation. Does not read other documents, run R or alter content."
             case "statsdirect_read_data" where worksheetAssist:
-                tool["description"]="Read cells from the approved workbook. For its current selection, pass only the documentId returned by statsdirect_workspace. Keep reads within selected rows unless the user asks for all observations or you need the approved report's recorded range. For explicit ranges, use numeric sheetIndex and column indexes from that tool (0-based) and 1-based worksheet rows. Start with firstDataRow to read data below headings. If a request includes row 1 and it holds column names, that row supplies titles and is excluded from values. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. complete describes the requested range only. Check rowCoverage.firstDataRow, lastDataRow, hasEarlierRows and hasLaterRows for those columns. Read all intended rows before using them for analysis. For R code, use the fixed .statsdirect_data bindings in the returned rCode. StatsDirect shows the user the ranges each reply read. No engine execution is available."
-            case "statsdirect_read_data": tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. No engine execution is available."
+                tool["description"]="Read cells from the approved workbook. For its current selection, pass only the documentId returned by statsdirect_workspace. Keep reads within selected rows unless the user asks for all observations or you need the approved report's recorded range. For explicit ranges, use numeric sheetIndex and column indexes from that tool (0-based) and 1-based worksheet rows. Start with firstDataRow to read data below headings. If a request includes row 1 and it holds column names, that row supplies titles and is excluded from values. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Hidden or filtered-out rows and columns are left out, as in StatsDirect's analyses, and named in hiddenLeftOut; worksheetRows then gives the rows of the values, in order. At most 32 columns and 4,000 cells per read; never silently sampled. complete describes the requested range only. Check rowCoverage.firstDataRow, lastDataRow, hasEarlierRows and hasLaterRows for those columns. Read all intended rows before using them for analysis. For R code, use the fixed .statsdirect_data bindings in the returned rCode. StatsDirect shows the user the ranges each reply read. No engine execution is available."
+            case "statsdirect_read_data": tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Hidden or filtered-out rows and columns are left out, as in StatsDirect's analyses, and named in hiddenLeftOut; worksheetRows then gives the rows of the values, in order. At most 32 columns and 4,000 cells per read; never silently sampled. No engine execution is available."
             default: break
             }
             return tool
@@ -260,7 +260,7 @@ struct WorksheetAIRead: Codable, Equatable {
     /// cannot leak headings. Column titles are left out; `withheld` (a heading that looks like a person identifier,
     /// which the bounded read refuses) is kept, as it carries no heading text and stops a read that would fail.
     static func structure(_ info: [String:Any]) -> [String:Any] {
-        let sheetKeys: Set<String> = ["index","name","hidden","firstDataRow","lastDataRow","hiddenRows","visibleRows","columnCount","columnsTruncated","selection","range","noncontiguousRows"]
+        let sheetKeys: Set<String> = ["index","name","hidden","firstDataRow","lastDataRow","columnCount","columnsTruncated","selection","range","noncontiguousRows"]
         let sheets = (info["sheets"] as? [[String:Any]] ?? []).map { sheet -> [String:Any] in
             var kept = sheet.filter { sheetKeys.contains($0.key) }
             kept["columns"] = (sheet["columns"] as? [[String:Any]] ?? []).map { column -> [String:Any] in
@@ -279,7 +279,7 @@ struct WorksheetAIRead: Codable, Equatable {
     /// The program's own lines for this question (AIQuestionNotes), from what was approved and read for it: the focused
     /// result of the shared report (the one asked about, else the selected one, else the latest) with its source when the
     /// workbook is shared too, or the shared script and its output. Read it after context(). Worksheet AI Assist adds its own.
-    var questionNotes: [String] {
+    var questionNotes: [String] { get async {
         guard !worksheetAssist else { return [] }
         var notes: [String] = []
         if let report, let focus = reportSnapshot?["focusedResult"] as? [String:Any], let id = focus["id"] as? String,
@@ -291,7 +291,7 @@ struct WorksheetAIRead: Codable, Equatable {
             // agreement and direction lines (Windows QuestionLines.ForSnapshot and ForResult).
             if let mean = focus["pairedMeanConfidencePercent"] as? NSDecimalNumber { notes.append(AIQuestionNotes.meanLevel(mean)) }
             if notes.contains(AIQuestionNotes.reportAgreementIncluded), let level = focus["agreementRCodeNote"] as? String { notes.append(level) }
-            if let workbook, let source = AIQuestionNotes.dataSource(record:entry.record,in:workbook) { notes.append(source) }
+            if let workbook, let source = await AIQuestionNotes.dataSource(record:entry.record,in:workbook) { notes.append(source) }
         } else if let scriptSnapshot, scriptSnapshot["language"] as? String == "R" {
             notes += AIQuestionNotes.forScript(source:scriptSnapshot["script"] as? String ?? "",
                                                output:scriptSnapshot["output"] as? String ?? "",
@@ -301,7 +301,7 @@ struct WorksheetAIRead: Codable, Equatable {
         }
         if workbook != nil { notes.append(AIQuestionNotes.dataAvailable) }
         return notes
-    }
+    } }
     /// What the pane says after a question that went without cells because the worksheet in view could not be sent whole
     /// (Windows 5.4.12, WorksheetContext.cs). The third is the Mac's own: it does not share cells that hold errors.
     static let snapshotTooLarge = "No cells went with that question: this worksheet is too large to send whole. To include data, select the cells your question is about, at most 4,000 cells in up to 32 columns, and ask again."
@@ -434,6 +434,7 @@ struct WorksheetAIRead: Codable, Equatable {
     /// a position, and the Mac's own sentence names the box; with them, only a column whose heading cell is empty, titled
     /// "Column " and its letter. None when every title is a heading.
     static func titleNote(_ read: [String:Any]) -> String? {
+        if let note = read["columnTitles"] as? String { return note }   // the read's own, when the row of the headings is hidden
         if read["headerRow"] as? Bool == false { return positionTitles }
         let columns = read["columns"] as? [[String:Any]] ?? []
         let positions = columns.contains { column in
@@ -542,10 +543,10 @@ struct WorksheetAIRead: Codable, Equatable {
             // agrees with the cells read. Only `data` is returned to the provider; `used` stays here.
             let evaluated=try await viewer.learningJavaScript(workbook,"""
                 (() => { const grid = window.statsDirectGrid; \(exampleReadGuard)\(selectionGuard)
-                  const {selectedRows, ...data} = grid.worksheetAIData(\(json), \(trusted));
+                  const {selectedRows, hiddenRowNames, ...data} = grid.worksheetAIData(\(json), \(trusted));
                   if (data.selectionError) return data;
-                  const sheet = grid.tutorInfo().sheets[data.sheetIndex];
-                  return {data, selectedRows, used: {firstDataRow: sheet.firstDataRow, lastDataRow: sheet.lastDataRow, columnCount: sheet.columnCount, columns: sheet.columns.map(c => c.index)},
+                  const sheet = grid.tutorInfo().sheets.find(s => s.index === data.sheetIndex);
+                  return {data, selectedRows, hiddenRowNames, used: {hidden: !!sheet.hidden, firstDataRow: sheet.firstDataRow, lastDataRow: sheet.lastDataRow, columnCount: sheet.columnCount, columns: sheet.columns.map(c => c.index)},
                           headings: data.headerRow ? grid.aiHeadingCells(data.sheetIndex, data.columns.map(c => c.index)) : []}; })()
                 """)
             try check()
@@ -561,11 +562,11 @@ struct WorksheetAIRead: Codable, Equatable {
             ConversationRScript.removeLocalFields(&result, units: !viewer.aiService.isChatGPT)
             // Held until ChatGPTTutor reports the result sent (as Windows does, pull request 44): a result it refuses as
             // larger than 200,000 bytes, or holds back because Stop came first, adds neither R data nor a receipt line.
-            let receipt = Self.receipt(result, used: evaluated["used"] as? [String:Any], headings: evaluated["headings"] as? [Int] ?? [],
+            let receipt = Self.receipt(result, used: evaluated["used"] as? [String:Any], headings: evaluated["headings"] as? [Int] ?? [], hiddenRows: evaluated["hiddenRowNames"] as? String,
                                        workbook: workbook.openedFileURL?.lastPathComponent ?? workbook.title)
             let matchesReport = reportRange.map { range in
                 result["sheet"] as? String == range.sheet && result["firstRow"] as? Int == range.first &&
-                result["lastRow"] as? Int == range.last &&
+                result["lastRow"] as? Int == range.last && evaluated["hiddenRowNames"] == nil &&
                 (result["columns"] as? [[String:Any]])?.compactMap { $0["index"] as? Int } == range.columns
             } ?? false
             pendingReads[id] = WorksheetInput(id: id, code: code, receipt: receipt, subset: subset,
@@ -662,7 +663,8 @@ struct WorksheetAIRead: Codable, Equatable {
     /// its title; a blank heading sends only the stand-in "Column X", not a cell. `headings` are the read columns whose
     /// row-1 cell holds text, taken by the same evaluation as the read (a heading may itself read "Column X"), so only
     /// they are listed as "(headings)", as on Windows.
-    static func receipt(_ result: [String:Any], used: [String:Any]?, headings: [Int], workbook: String) -> WorksheetAIRead? {
+    /// Hidden rows between the first and the last are named: the read left them out.
+    static func receipt(_ result: [String:Any], used: [String:Any]?, headings: [Int], hiddenRows: String? = nil, workbook: String) -> WorksheetAIRead? {
         guard let sheet = result["sheet"] as? String, let first = result["firstRow"] as? Int, let last = result["lastRow"] as? Int,
               let read = result["columns"] as? [[String:Any]] else { return nil }
         let columns = read.compactMap { $0["index"] as? Int }
@@ -671,11 +673,11 @@ struct WorksheetAIRead: Codable, Equatable {
         var whole = false
         if let used, let count = used["columnCount"] as? Int, let usedColumns = used["columns"] as? [Int],
            let firstData = used["firstDataRow"] as? Int, let lastData = used["lastDataRow"] as? Int {
-            whole = count <= 32 && count == usedColumns.count && Set(usedColumns).isSubset(of: Set(columns))
+            whole = used["hidden"] as? Bool != true && count <= 32 && count == usedColumns.count && Set(usedColumns).isSubset(of: Set(columns))
                 && first <= firstData && last >= lastData
         }
         return WorksheetAIRead(workbook: workbook, sheet: sheet,
-                               ranges: WorksheetAIRead.ranges(columns: columns, headingColumns: headingColumns, firstRow: first, lastRow: last),
+                               ranges: WorksheetAIRead.ranges(columns: columns, headingColumns: headingColumns, firstRow: first, lastRow: last, hiddenRows: hiddenRows),
                                partial: !whole)
     }
 }

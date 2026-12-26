@@ -381,7 +381,9 @@ struct AIModel: Equatable {
 struct AIReasoningEffort: Equatable {
     let id: String
     let help: String?
-    var title: String { id == "xhigh" ? "Extra high" : id.prefix(1).uppercased() + id.dropFirst() }
+    /// The provider's own name for the level, where it gives one: Google's program does.
+    var name: String? = nil
+    var title: String { name ?? (id == "xhigh" ? "Extra high" : id.prefix(1).uppercased() + id.dropFirst()) }
 
     static func options(_ rows: Any?) -> [Self] {
         var seen: Set<String> = []

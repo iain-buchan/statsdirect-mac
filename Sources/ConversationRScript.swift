@@ -468,11 +468,13 @@ enum ConversationRScript {
         }
         return result + "\""
     }
-    /// Removes what a worksheet read carries for the local R binding only (each column's rText) before it goes to an AI provider.
+    /// Removes what a worksheet read carries for this Mac only (each column's rText, for the R binding, and the names of the hidden
+    /// rows, for the receipt) before it goes to an AI provider.
     /// A column whose numbers all have a percentage format goes to a provider that is sent the cells with the question
     /// as "unit":"percent","valuesAreFractions":true, so that 0.25 is read as 25% (Windows 5.4.13, WorksheetValueFormat.Project).
     /// ChatGPT, which reads cells itself, has no unit, as on Windows.
     static func removeLocalFields(_ data: inout [String:Any], units: Bool = false) {
+        data.removeValue(forKey: "hiddenRowNames")
         guard let columns = data["columns"] as? [[String:Any]] else { return }
         data["columns"] = columns.map { column in
             var column = column
@@ -503,6 +505,7 @@ enum ConversationRScript {
             values.append("  c(" + (try cells.map { text && !($0 is NSNull) ? try quote($0 as? String ?? String(describing: $0)) : try literal($0) }).joined(separator:", ") + ")")
             names.append(try quote("column_\(index)"))
         }
-        return "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n.statsdirect_data[[" + (try quote(id)) + "]] <- setNames(list(\n" + values.joined(separator:",\n") + "\n), c(" + names.joined(separator:", ") + "))\n"
+        let hidden = (data["hiddenLeftOut"] as? String).map { "# " + $0 + "\n" } ?? ""
+        return hidden + "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n.statsdirect_data[[" + (try quote(id)) + "]] <- setNames(list(\n" + values.joined(separator:",\n") + "\n), c(" + names.joined(separator:", ") + "))\n"
     }
 }

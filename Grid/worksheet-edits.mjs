@@ -5,7 +5,7 @@ import {visibleActiveCell} from './worksheet-appearance.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
 import {findCell} from './find.mjs';
 import {hasData} from './worksheet-r.mjs';
-import {dateSerial, durationDays} from './propensity-sheet.mjs';
+import {dateSerial, durationDays} from './serial.mjs';
 
 // Limit temporary storage while planning an undoable edit. A large, sparse
 // selection need not allocate an entry for every coordinate in the block.

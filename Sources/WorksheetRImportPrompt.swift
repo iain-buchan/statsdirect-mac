@@ -9,6 +9,8 @@ final class WorksheetRImportPrompt: NSObject {
         let rowCount: Int
         let columnCount: Int
         let suggestHeadings: Bool
+        /// The rows and columns among the cells chosen that are hidden, by hand or by a filter, and so are left out.
+        let hiddenRows: Int, hiddenColumns: Int
 
         init?(_ object: [String: Any]?) {
             guard let object,
@@ -20,6 +22,8 @@ final class WorksheetRImportPrompt: NSObject {
             rowCount = rows
             columnCount = columns
             suggestHeadings = object["suggestHeadings"] as? Bool ?? false
+            hiddenRows = Self.positiveInteger(object["hiddenRows"]) ?? 0
+            hiddenColumns = Self.positiveInteger(object["hiddenColumns"]) ?? 0
         }
 
         private static func positiveInteger(_ value: Any?) -> Int? {
@@ -29,8 +33,12 @@ final class WorksheetRImportPrompt: NSObject {
             return integer
         }
 
+        /// "A1:C5 (4 rows × 3 columns, 1 hidden row left out)": the cells as they were chosen, and what R gets of them, which is
+        /// what an analysis reads.
         fileprivate var detail: String {
-            "\(range) (\(Self.count(rowCount, "row")) × \(Self.count(columnCount, "column")))"
+            let hidden = [(hiddenRows, "hidden row"), (hiddenColumns, "hidden column")].filter { $0.0 > 0 }.map { Self.count($0.0, $0.1) }
+            return "\(range) (\(Self.count(rowCount, "row")) × \(Self.count(columnCount, "column"))"
+                + (hidden.isEmpty ? "" : ", " + hidden.joined(separator: " and ") + " left out") + ")"
         }
 
         /// "1 row", "1,048,576 rows": digits with commas, whatever the user's locale (rule 1.4).
@@ -114,6 +122,7 @@ final class WorksheetRImportPrompt: NSObject {
         switch reason {
         case "shape": return "Selected cells (select one rectangle, or whole columns or rows)"
         case "empty": return "Selected cells (no data in the selection)"
+        case "hidden": return "Selected cells (the data in the selection are hidden)"
         default: return "Selected cells (no selection)"
         }
     }

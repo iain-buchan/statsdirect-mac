@@ -184,13 +184,23 @@ extension AIQuestionNotes {
             }
         }
         if report.reportRevision == revision, viewer.active === front, viewer.documents.contains(where: { $0 === report }),
-           let source = dataSource(record:analyses[index].record, in:workbook, recordedRange:recordedRange) { notes.append(source) }
+           let source = await dataSource(record:analyses[index].record, in:workbook, recordedRange:recordedRange),
+           report.reportRevision == revision, viewer.active === front { notes.append(source) }
         return notes
     }
 
+    /// As on Windows (ReportSourceRange.Note), nothing is said while one of those rows is hidden: the analysis used it, and a read
+    /// of the worksheet would leave it out.
     @MainActor static func dataSource(record: String?, in workbook: Document,
-                                      recordedRange: ((RecordedRange) -> Void)? = nil) -> String? {
+                                      recordedRange: ((RecordedRange) -> Void)? = nil) async -> String? {
         guard let path = workbook.workbookSourceURL?.path, let sheets = workbook.aiWorksheet?.sheetNames else { return nil }
-        return dataSource(record:record,workbookPath:path,sheetNames:sheets,recordedRange:recordedRange)
+        var range: RecordedRange?, place: (sheet: String, rows: [[Int]])?
+        let version = workbook.gridVersion
+        guard let note = dataSource(record:record,workbookPath:path,sheetNames:sheets,recordedRange:{ range = $0 },rows:{ place = ($0, $1) }), let place,
+              let hidden = try? await workbook.web.callAsyncJavaScript("return window.statsDirectGrid.hidesRows(name, rows)",
+                                                                       arguments:["name":place.sheet,"rows":place.rows],in:nil,contentWorld:.page) as? Bool,
+              !hidden, workbook.gridVersion == version else { return nil }
+        if let range { recordedRange?(range) }
+        return note
     }
 }

@@ -336,7 +336,17 @@ extension Viewer {
                 let metadata = String(decoding:try JSONSerialization.data(withJSONObject:overview,options:[.sortedKeys]),as:UTF8.self)
                 let tools = TutorTools.definitions.filter { !workspace.allowed.isEmpty || ["statsdirect_method_help","statsdirect_workspace"].contains($0["name"] as? String ?? "") }
                 try workspace.check()
+                // While nothing comes from Google the page says so in place of its own words, until the first sign of an answer
+                // (Windows 5.4.23).
+                var quiet = false
+                let show: @MainActor (GeminiActivity) -> Void = { [weak self,weak doc] now in
+                    guard quiet || now == .quiet else { return }
+                    quiet = now == .quiet
+                    guard let self,let doc,doc.learningRequestID==id else { return }
+                    self.learningScript(doc,"toolActivity",["id":id,"text":quiet ? now.words : "The tutor is thinking…"])
+                }
                 let result = try await self.aiService.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:history,tools:tools,progress:{ [weak self,weak doc] text in
+                    show(.thinking)
                     guard let self,let doc,doc.learningRequestID==id else { return }
                     self.learningScript(doc,"partial",["id":id,"text":text])
                 },toolHandler:{ name, arguments in
@@ -346,7 +356,7 @@ extension Viewer {
                     // An approved workbook whose cells could not go with the question is said as the question goes (Windows 5.4.13).
                     guard let self,let doc,doc.learningRequestID==id,let omitted=workspace.snapshotNotice else { return }
                     self.learningScript(doc,"notice",omitted)
-                })
+                },geminiActivity:show)
                 if approved != nil { keepRContext() }
                 try Task.checkCancellation()
                 guard doc.learningRequestID == id else { return }

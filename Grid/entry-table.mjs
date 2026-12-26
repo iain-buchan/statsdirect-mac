@@ -1,5 +1,6 @@
 import {GridStore, MAX_ROWS, MAX_COLS, KINDS, deriveKind, scanDelimited} from './store.mjs';
 import {screenInput} from './operation-data.mjs';
+import {NUMERIC} from './typed-entry.mjs';
 
 // Embedded analysis tables share the worksheet's typed, sparse storage. Editing one cell
 // does not copy the table; column arrays are materialised only when submitting to the engine.
@@ -40,11 +41,15 @@ export class EntryTable {
     this.store = new GridStore();
     this.store.columns = previous.columns;
     this.dimensions(rows, input.columns.length);
+    const dates = this.prompt.mode === 'DateReplaceMissing', shown = dates || /^(?:Text|Category|GroupIdentifiers)/.test(this.prompt.mode ?? '');
     this.store.setLoaded((function* () {
       for (let c=0; c<input.columns.length; c++) {
-        const values=input.columns[c].values;
+        const {values, serials, date1904}=input.columns[c];
         for (let r=0; r<values.length; r++) {
-          const text=String(values[r] ?? '');
+          // Date and Time Intervals and labels take the dates and times that the worksheet shows, and any other data their numbers. This table
+          // has no first day of its own, so a plain number of a workbook that counts from 1904 becomes the usual number of its day.
+          const day=dates && date1904 && serials?.[r]==null && NUMERIC.test(values[r]) && Number(values[r])>=1 ? Number(values[r])+1462 : null;
+          const text=String(day ?? (shown ? null : serials?.[r]) ?? values[r] ?? '');
           if (text!=='') yield {col:c, row:r, text, kind:KINDS[deriveKind(text)]};
         }
       }
@@ -58,7 +63,7 @@ export class EntryTable {
     const shape=scanDelimited(String(text), '\t', (c,r)=>this.bounds(row+r+1,col+c+1));
     if (!shape.rows) return;
     const oldColumns=this.store.columns.length;
-    this.store.paste(col,row,String(text));
+    this.store.paste(col,row,String(text),'\t',undefined,{literal:true});
     for (let c=oldColumns; c<this.store.columns.length; c++) this.store.columns[c]=`Column ${c+1}`;
     this.dimensions(Math.max(this.store.rows,row+shape.rows),Math.max(this.store.columns.length,col+shape.cols));
     this.error = '';

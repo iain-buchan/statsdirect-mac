@@ -129,6 +129,18 @@ struct WorksheetRPromptDriver {
                   && empty.entireButton.title == "Entire worksheet (no data)" && !empty.entireButton.isEnabled
                   && empty.selectedButton.title == "Selected cells (no data in the selection)" && !empty.selectedButton.isEnabled,
                   "an empty worksheet says it has no data to copy, and both data choices are dimmed")
+        // Hidden rows and columns are left out, and each choice says how many (Windows 5.4.22).
+        func shown(_ rows: Int, _ columns: Int) -> String {
+            WorksheetRImportPrompt(external: false, sheet: "Trial", entire: WorksheetRImportPrompt.Option(["range": "A1:E6", "rowCount": 5, "columnCount": 4,
+                "suggestHeadings": true, "hiddenRows": rows, "hiddenColumns": columns]), selected: nil, selectedReason: "hidden").entireButton.title
+        }
+        try check(shown(1, 1) == "Entire worksheet — A1:E6 (5 rows × 4 columns, 1 hidden row and 1 hidden column left out)"
+                  && shown(150_000, 0) == "Entire worksheet — A1:E6 (5 rows × 4 columns, 150,000 hidden rows left out)"
+                  && shown(0, 2) == "Entire worksheet — A1:E6 (5 rows × 4 columns, 2 hidden columns left out)"
+                  && shown(0, 0) == "Entire worksheet — A1:E6 (5 rows × 4 columns)",
+                  "each data choice says how many hidden rows and columns are left out")
+        try check(WorksheetRImportPrompt.unavailableSelection("hidden") == "Selected cells (the data in the selection are hidden)",
+                  "hidden cells alone are not offered, and the choice says why")
         let reasons: [String?] = ["none", nil, "something else"]
         try check(reasons.allSatisfy { WorksheetRImportPrompt.unavailableSelection($0) == "Selected cells (no selection)" },
                   "no selection is the reason when the grid gives no other")

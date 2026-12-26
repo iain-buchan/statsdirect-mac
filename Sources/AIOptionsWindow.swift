@@ -487,6 +487,11 @@ import Cocoa
             refreshEffort(state == .connected && !claude.isChecking ? claude.effortModel : nil, selected: claude.selectedEffort,
                           loading: false, enabled: !claude.isBusy, defaultHelp: "Use the level Claude sets for this model, even if it changes.")
         }
+        // Google's program reports the levels of its one model (Windows 5.4.22).
+        if let gemini = tutor.gemini {
+            refreshEffort(state == .connected ? gemini.effortModel : nil, selected: gemini.selectedEffort,
+                          loading: false, enabled: !gemini.isBusy, defaultHelp: GeminiText.followGoogle)
+        }
         var activity = [String]()
         if state == .restoring || (provider == .gemini && state == .signingIn) { activity.append(status.stringValue) }
         if reads?.modelsPending == true { activity.append(modelLoading.stringValue) }
@@ -607,7 +612,7 @@ import Cocoa
         allowance.setAccessibilityValue(allowance.stringValue)
         modelNote.stringValue = connected ? chatGPT.modelNotice ?? "" : ""
         modelNote.isHidden = modelNote.stringValue.isEmpty
-        if tutor.claude == nil {
+        if tutor.claude == nil, tutor.gemini == nil {
             refreshEffort(connected && !loadingModels ? chatGPT.effortModel : nil, selected: chatGPT.selectedEffort, loading: loadingModels,
                           defaultHelp: "Follow the model’s recommended reasoning effort, even if it changes.")
         }
@@ -675,7 +680,7 @@ import Cocoa
         refresh()
     }
 
-    /// Advanced and its Reasoning effort, for the model in use: ChatGPT's levels or Claude's.
+    /// Advanced and its Reasoning effort, for the model in use: ChatGPT's levels, Claude's or Gemini's.
     private func refreshEffort(_ model: AIModel?, selected: String?, loading: Bool, enabled: Bool = true, defaultHelp: String) {
         let available = (model?.efforts.count ?? 0) > 1
         if !available { expanded = false }
@@ -713,6 +718,12 @@ import Cocoa
         if let client = tutor.claude {
             do { try client.chooseEffort(level); clearMessage() }
             catch { fail(error.localizedDescription) }
+            refresh()
+            return
+        }
+        if let client = tutor.gemini {
+            client.chooseEffort(level)
+            clearMessage()
             refresh()
             return
         }

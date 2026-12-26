@@ -10,6 +10,7 @@ import {rDataTables} from './r-data.mjs';
 import {measurementColumns, selectedMeasurementColumns, pairedDifferencePlot} from './measurement-columns.mjs';
 import {copilotSelection, tutorInfo, tutorData, worksheetAIData} from './tutor-data.mjs';
 import {headingCells} from './ai-selection.mjs';
+import {hiddenRowNames, hiddenColumnNames, hiddenSubject} from './hidden-names.mjs';
 import {rowRangeText} from './analysis-visibility.mjs';
 import {propensitySheet, selectedColumns} from './propensity-sheet.mjs';
 
@@ -116,58 +117,89 @@ test('the local measurement card counts, checks and plots only visible measureme
   assert.deepEqual(measurementColumns(w,0,picked,'independent').samples.map(s=>s.count),[3,4]);
   assert.match(measurementColumns(w,0,rect(0,1,2,2),'paired').error,/two visible/);
 });
-test('the Learning and AI tools refuse hidden cells, even on a narrower retry or a report grant',()=>{
-  const w=book();
-  const blocked=[{columns:[0],firstRow:2,lastRow:3},{columns:[1],firstRow:2,lastRow:2},{columns:[0],firstRow:3,lastRow:3}];
-  for(const args of blocked){
-    assert.throws(()=>tutorData(w,0,{},args),/hidden|visible/);
-    assert.throws(()=>worksheetAIData(w,0,{},args,{report:{sheet:'Study',columns:args.columns,first:args.firstRow,last:args.lastRow}}),/hidden|visible/);
+test('the Learning and AI tools leave hidden cells out and name them, and refuse a read of hidden cells alone',()=>{
+  const w=book(), left=' hidden in the worksheet and left out, as in StatsDirect\'s analyses.';
+  const all=tutorData(w,0,{},{columns:[0,1,2],firstRow:2,lastRow:12});
+  assert.deepEqual(all.columns.map(c=>[c.index,c.title,c.values]),[[0,'Mass',['10','20',null,'30']],[2,'Dose',['3','4','5','6']]]);
+  assert.deepEqual([all.firstRow,all.lastRow,all.rowCount,all.worksheetRows],[2,6,4,'2, 4-6']);
+  assert.equal(all.hiddenLeftOut,'Rows 3 and 7 and column B are'+left);
+  assert.equal(all.blankRowsOmitted,'Rows 7 to 12 are blank or hidden in every requested column and were left out.');
+  assert.equal(all.range,'A, C · rows 2–6 (without hidden row 3)');
+  // Rows that show only have no note of hidden ones, and a hidden first row still has its number.
+  const shown=tutorData(w,0,{},{columns:[0],firstRow:4,lastRow:6});
+  assert.deepEqual([shown.columns[0].values,'hiddenLeftOut' in shown,'worksheetRows' in shown],[['20',null,'30'],false,false]);
+  assert.deepEqual([tutorData(w,0,{},{columns:[0],firstRow:3,lastRow:4})].map(d=>[d.firstRow,d.worksheetRows,d.columns[0].values]),[[3,'4',['20']]]);
+  const report={sheet:'Study',columns:[1],first:2,last:2};
+  for(const [args,message] of [[{columns:[1],firstRow:2,lastRow:2},'Column B is hidden, and hidden columns are not read.'],
+      [{columns:[0],firstRow:3,lastRow:3},'Row 3 is hidden, and hidden rows are not read.']]){
+    assert.throws(()=>tutorData(w,0,{},args),{message:message+' Ask the user to show the data if they are needed.'});
+    assert.throws(()=>worksheetAIData(w,0,{},args,{report}),/hidden/);
   }
-  assert.deepEqual(tutorData(w,0,{}, {columns:[0],firstRow:4,lastRow:6}).columns[0].values,['20',null,'30']);
   assert.deepEqual(copilotSelection(w,0,{range:range(0,1,3,5)}),{blocked:'hidden'});
+  // An error or a missing formula result in a hidden cell is not part of the read.
+  const faults=book({extra:[{col:0,row:2,text:'#REF!',kind:'error'},{col:0,row:7,text:'',kind:'blank',formula:'A1'}]});
+  const read=tutorData(faults,0,{},{columns:[0]});
+  assert.deepEqual([read.hasErrors,read.hasStaleFormulas,read.columns[0].values],[false,false,['10','20',null,'30']]);
 });
-test('AI metadata, coverage and heading receipts reveal no hidden headings or hidden extent',()=>{
+// Windows' own example (tests/Learning/HiddenCellChecks.cs).
+test('the rows that a filter shows count towards the limit of a read, not those between them',()=>{
+  const cells=[{col:0,row:0,text:'Many',kind:'text'}], spans=[];
+  for(let r=1;r<=9000;r++){cells.push({col:0,row:r,text:String(r%30),kind:'number'});
+    if(r%30!==7){if(spans.length&&spans.at(-1).last===r-1)spans.at(-1).last=r;else spans.push(hidden(r));}}
+  const w=new WorkbookStore();w.load({name:'Many.xlsx',sheets:[{name:'Many',rows:10000,columns:3,headerRow:true,cells,hiddenSpans:spans}]});
+  const data=worksheetAIData(w,0,{},{columns:[0],firstRow:2,lastRow:9001});
+  assert.deepEqual([data.rowCount,data.firstRow,data.lastRow,data.columns[0].values.every(v=>v==='7')],[300,2,8978,true]);
+  assert.deepEqual(data.rowCoverage,{firstDataRow:8,lastDataRow:8978,hasEarlierRows:false,hasLaterRows:false});
+  assert.match(data.worksheetRows,/^8, 38, 68, .*, and more: read fewer rows to have their numbers$/);
+  assert.match(data.hiddenLeftOut,/^Rows 2 to 7, 9 to 37, 39 to 67, 69 to 97, 99 to 127 and 8,[0-9]{3} more are hidden in the worksheet/);
+  assert.throws(()=>worksheetAIData(book({rows:9002,hiddenSpans:[],extra:[{col:0,row:9001,text:'1',kind:'number'}]}),0,{},{columns:[0],firstRow:2}),/not been sampled/);
+});
+test('a read that the user chose keeps that mark when hidden cells are left out of it',()=>{
+  const w=book(), chosen={range:range(0,1,3,5)};
+  const data=worksheetAIData(w,0,chosen,{});
+  assert.deepEqual([data.columns.map(c=>c.index),data.selectedRows],[[0,2],true]);
+  const under=book({hiddenSpans:[hidden(0)]});
+  assert.equal(worksheetAIData(under,0,{range:range(0,1,2,5)},{}).selectedRows,true);
+  assert.equal(worksheetAIData(under,0,{range:range(0,1,2,5)},{lastRow:4}).selectedRows,false);
+});
+test('AI metadata, coverage and heading receipts reveal no hidden headings, and name what a read leaves out',()=>{
   const w=book();
   const info=tutorInfo(w,0,{columns:[0,1,2]}).sheets[0];
   assert.deepEqual(info.columns.map(c=>c.index),[0,2,3]);
   assert.deepEqual(info.selection,[0,2]);
   assert.equal(info.lastDataRow,6);
-  assert.deepEqual([info.hiddenRows,info.visibleRows],[1,[[2,2],[4,6]]]);
+  assert.equal(info.hidden,"Rows 3 and 7 and column B are hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do.");
+  assert.ok(!('hidden' in tutorInfo(ref(),0).sheets[0]));
   assert.deepEqual(headingCells(w,0,[0,1,2]),[0,2]);
   const data=worksheetAIData(w,0,{},{columns:[0],firstRow:4,lastRow:6});
   assert.deepEqual(data.rowCoverage,{firstDataRow:2,lastDataRow:6,hasEarlierRows:true,hasLaterRows:false});
-  const hiddenHeader=book({hiddenSpans:[hidden(0)]});
-  assert.ok(!JSON.stringify(tutorInfo(hiddenHeader,0)).includes('Mass'));
-  assert.throws(()=>tutorData(hiddenHeader,0,{}, {columns:[0],firstRow:2,lastRow:2}),/hidden|visible/);
+  const hiddenHeader=book({hiddenSpans:[hidden(0)]}), under=tutorData(hiddenHeader,0,{},{columns:[0,2],firstRow:1,lastRow:3});
+  assert.ok(!/Mass|Dose|Private heading/.test(JSON.stringify([tutorInfo(hiddenHeader,0),under])));
+  assert.deepEqual([under.columns.map(c=>c.title),under.headerRow,under.firstRow,under.hiddenLeftOut.slice(0,16),'headingsOmitted' in under],
+    [['Column A','Column C'],false,2,'Row 1 is hidden ',false]);
+  assert.match(under.columnTitles,/not supplied because row 1 is hidden/);
+  // A heading that may name a person withholds its column when its row is hidden too.
+  hiddenHeader.sheets[0].store.apply([[0,0,'Patient ID']]);
+  assert.equal(tutorInfo(hiddenHeader,0).sheets[0].columns[0].withheld,true);
+  assert.throws(()=>tutorData(hiddenHeader,0,{},{columns:[0],firstRow:2,lastRow:3}),/cannot be shared/);
 });
-test('the overview counts the hidden rows of the data and gives the runs that can be read, up to a limit',()=>{
-  const sheet=options=>tutorInfo(book(options),0).sheets[0];
-  const counted=({firstDataRow,lastDataRow,hiddenRows,visibleRows})=>({firstDataRow,lastDataRow,hiddenRows,visibleRows});
-  const none=sheet({hiddenSpans:[hidden(1,1,true)]});
-  assert.ok(!('hiddenRows' in none) && !('visibleRows' in none));
-  // Hidden rows after the last visible value say nothing, and a hidden first row withholds the sheet as before.
-  assert.ok(!('hiddenRows' in sheet({hiddenSpans:[hidden(5,20)]})));
-  assert.ok(!('hiddenRows' in sheet({hiddenSpans:[hidden(0),hidden(2)]})));
-  assert.deepEqual(counted(sheet({hiddenSpans:[hidden(1,2)]})),{firstDataRow:2,lastDataRow:7,hiddenRows:2,visibleRows:[[4,7]]});
-  assert.deepEqual(counted(sheet({headerRow:false})),{firstDataRow:1,lastDataRow:6,hiddenRows:1,visibleRows:[[1,2],[4,6]]});
-  const long=[['Mass','ID','Dose','Arm'],...Array.from({length:20},(_,i)=>[i,i,i,'A'])];
-  const every=n=>Array.from({length:n},(_,i)=>hidden(2+2*i));
-  assert.deepEqual(sheet({data:long,hiddenSpans:every(7)}).visibleRows,[[2,2],[4,4],[6,6],[8,8],[10,10],[12,12],[14,14],[16,21]]);
-  const many=sheet({data:long,hiddenSpans:every(8)});
-  assert.equal(many.hiddenRows,8);assert.ok(!('visibleRows' in many));
-  // Each run can be read as it is given.
-  const w=book();
-  for(const [firstRow,lastRow] of tutorInfo(w,0).sheets[0].visibleRows) worksheetAIData(w,0,{},{columns:[0,2],firstRow,lastRow});
+test('hidden rows and columns are named as on Windows',()=>{
+  assert.equal(hiddenRowNames([[3,3]]),'row 4');
+  assert.equal(hiddenRowNames([[3,7],[11,11]]),'rows 4 to 8 and 12');
+  assert.equal(hiddenRowNames([[3,4]]),'rows 4 and 5');
+  assert.equal(hiddenRowNames([[1,1],[3,3],[5,5],[7,7],[9,9],[11,1050]]),'rows 2, 4, 6, 8, 10 and 1,040 more');
+  assert.equal(hiddenColumnNames([[2,5],[7,7]]),'columns C to F and H');
+  assert.deepEqual([hiddenSubject([],[]),hiddenSubject([[13,13]],[]),hiddenSubject([[1,8]],[[2,2]])],['','Row 14 is','Rows 2 to 9 and column C are']);
 });
-test('R preview, aligned data frame and list retain only visible cells and name the actual areas',()=>{
+test('R preview, aligned data frame and list retain only visible cells, name the cells chosen and say what is left out',()=>{
   const w=book({extra:[{col:0,row:7,text:'',kind:'blank',formula:'A1'}]}), selection={range:range(0,0,3,6)};
   const preview=worksheetRImport(w,0,selection);
-  assert.deepEqual([preview.selected.rowCount,preview.selected.columnCount],[5,2]);
+  assert.deepEqual(preview.selected,{range:'A1:C6',rowCount:5,columnCount:2,suggestHeadings:true,hiddenRows:1,hiddenColumns:1});
   for(const list of [false,true]){
     const data=worksheetRImport(w,0,selection,'selected',{headings:true,list});
     assert.deepEqual(data.names,['Mass','Dose']);
     assert.deepEqual(data.columns.map(c=>c.values),[list?['10','20','30']:['10','20',null,'30'],['3','4','5','6']]);
-    assert.equal(data.rangeAll,'A1:A2,C1:C2,A4:A6,C4:C6');
+    assert.deepEqual([data.rangeAll,data.hiddenLeftOut],['A1:C6',"Row 3 and column B are hidden in the worksheet and left out, as in StatsDirect's analyses."]);
     const whole=worksheetRImport(w,0,{},'entire',{headings:true,list});
     assert.deepEqual(whole.columns,worksheetRImport(ref(),0,{},'entire',{headings:true,list}).columns);
     const selected=worksheetRImport(w,0,{rows:[0,1,2,3,4,5,6]},'selected',{headings:true,list});
@@ -215,7 +247,39 @@ test('a hidden error in the last possible row does not prevent a visible copy wi
   const source=analysisMetadata(w,0,{columns:[0]});
   assert.deepEqual([source.rows, source.width],[3,1]);
   assert.deepEqual(snapshotColumns(w,0,{columns:[0],rowOffset:1,header:true})[0].rows,[0,1,2,3]);
-  assert.equal(worksheetRImport(w,0,{}).entire.range,'A1:A3');
+  assert.deepEqual(worksheetRImport(w,0,{}).entire,{range:'A1:P1048576',rowCount:3,columnCount:1,suggestHeadings:false,hiddenRows:1});
+});
+// Windows' own example (tests/WorksheetRExamples, CheckHiddenCells).
+test('data for R leave out hidden rows and columns whichever way the cells are chosen, as on Windows',()=>{
+  const at=(col,row,text,kind='text')=>({col,row,text:String(text),kind}), cells=['id','when','SECRET','score','note'].map((t,c)=>at(c,0,t));
+  for(let r=1;r<=5;r++)cells.push(at(0,r,r,'number'),at(1,r,`2026-01-0${r+4}`,'datetime'),at(2,r,'SECRET '+r),at(3,r,r===3?999:r*10,'number'),at(4,r,r===3?'outlier':'abcde'[r-1]));
+  const make=(hiddenSpans,extra=[])=>{const w=new WorkbookStore();w.load({name:'Trial.xlsx',sheets:[{name:'Trial',rows:100,columns:12,headerRow:true,cells:[...cells,...extra],hiddenSpans}]});return w;};
+  const spans=[{first:3,last:3},{columns:true,first:2,last:2}], w=make(spans);
+  const told=(w,selection,scope='selected')=>{const p=worksheetRImport(w,0,selection)[scope];return p&&`${p.range} ${p.rowCount}x${p.columnCount} without ${p.hiddenRows??0}, ${p.hiddenColumns??0}${p.suggestHeadings?', headings':''}`;};
+  const block=(x,y,width,height)=>({range:range(x,y,width,height)}), whole=(first,last)=>Array.from({length:last-first+1},(_,i)=>first+i);
+  const all='A1:E6 5x4 without 1, 1, headings';
+  for(const [selection,scope] of [[block(0,0,5,6),'selected'],[{},'entire'],[{columns:whole(0,4)},'selected'],[{rows:whole(0,5)},'selected'],[{all:true,columns:[0]},'selected']]){
+    assert.equal(told(w,selection,scope),all);
+    for(const list of [false,true]){
+      const data=worksheetRImport(w,0,selection,scope,{headings:true,list});
+      assert.deepEqual([data.rangeAll,data.names,data.columns.map(c=>c.values)],['A1:E6',['id','when','score','note'],[['1','2','4','5'],['20458','20459','20461','20462'],['10','20','40','50'],['a','b','d','e']]]);
+      assert.equal(data.hiddenLeftOut,"Row 4 and column C are hidden in the worksheet and left out, as in StatsDirect's analyses.");
+      assert.doesNotMatch(JSON.stringify(data),/SECRET|999|outlier/);
+    }
+  }
+  assert.equal(told(w,block(0,0,5,8)),'A1:E8 7x4 without 1, 1, headings');   // the blank rows that were selected stay
+  assert.equal(told(w,{columns:[2,3]}),'C1:D6 5x1 without 1, 1, headings');
+  assert.equal(told(w,{rows:[2,3,4]}),'A3:E5 2x4 without 1, 1');
+  for(const selection of [block(2,0,1,6),{columns:[2]},{rows:[3]}])
+    assert.deepEqual([worksheetRImport(w,0,selection).selected,worksheetRImport(w,0,selection).selectedReason],[null,'hidden']);
+  assert.equal(worksheetRImport(w,0,block(7,0,1,6)).selectedReason,'empty');
+  // Blank rows and columns that only a hidden cell brings into the bounds are not sent, and a hidden first row gives no headings.
+  const further=make([...spans,{first:19,last:19}],[at(7,19,1,'number')]);
+  assert.equal(told(further,{},'entire'),'A1:H20 5x4 without 2, 1, headings');
+  assert.equal(told(further,{columns:whole(0,7)}),'A1:H20 5x7 without 2, 1, headings');
+  assert.equal(told(make([...spans,{first:0,last:0}]),block(0,0,5,6)),'A1:E6 4x4 without 2, 1');
+  const every=make([{first:0,last:5}]);
+  assert.deepEqual([worksheetRImport(every,0,{all:true,columns:[0]}).entire,worksheetRImport(every,0,{all:true,columns:[0]}).selectedReason],[null,'hidden']);
 });
 test('compact reads require their exact visible rows even when a different map has the same length',()=>{
   const w=book(), source=analysisMetadata(w,0,{columns:[0,2]});
@@ -264,7 +328,6 @@ test('a drag across two visible columns around hidden identifiers works locally 
   assert.deepEqual(pairedDifferencePlot(w,0,picked).plot.values,[7,16,24]);
   assert.deepEqual(measurementColumns(w,0,picked,'independent').samples.map(sample=>sample.count),[3,4]);
   assert.deepEqual(copilotSelection(w,0,{range:picked.current.range}),{blocked:'hidden'});
-  assert.throws(()=>tutorData(w,0,{},{columns:[0,1,2],firstRow:2,lastRow:6}),/hidden/);
   // A third visible column, or an endpoint which itself is hidden, is still not a two-column selection.
   for (const width of [2,4]) assert.match(measurementColumns(w,0,rect(0,1,width,5),'paired').error,/two visible/);
 });

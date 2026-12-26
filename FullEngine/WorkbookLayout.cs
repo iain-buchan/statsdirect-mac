@@ -58,8 +58,7 @@ public static partial class WorkbookIO {
         var legacy = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         StyleWriter styles = null;
         if (edits.Any(e => e.Styles?.Count > 0 || e.Settings?.FontName != null || e.Settings?.FontSize != null)) {
-            var pathToStyles = PartRelations(source, "xl/workbook.xml").FirstOrDefault(r => r.type.EndsWith("/styles")).part;
-            if (pathToStyles == null) throw new Exception("This workbook has no styles part. Save it in Excel before editing formats.");
+            var pathToStyles = PartRelations(source, "xl/workbook.xml").First(r => r.type.EndsWith("/styles", StringComparison.OrdinalIgnoreCase)).part;     // WithStyles
             var doc = ReadXml(source, pathToStyles);
             styles = new StyleWriter(doc, edits);
             changes[pathToStyles] = doc;

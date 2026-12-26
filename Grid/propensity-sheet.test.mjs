@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
-import {answered, propensitySheet, selectedColumns, propensityColumns, dateSerial, durationDays} from './propensity-sheet.mjs';
+import {answered, propensitySheet, selectedColumns, propensityColumns} from './propensity-sheet.mjs';
+import {dateSerial, durationDays} from './serial.mjs';
 import {dataSelection, noteSelection} from './worksheet-selection-policy.mjs';
 import {CompactSelection} from '@glideapps/glide-data-grid';
 

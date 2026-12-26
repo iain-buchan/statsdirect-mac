@@ -80,8 +80,9 @@ enum AIQuestionNotes {
 
     /// Use only the pointer frames of a report's run record, and only when they all name one sheet of the approved
     /// workbook. The file path is checked locally and no file name, path, heading or value from the record is returned.
+    /// `rows` is told the sheet and the first and last row of each column.
     static func dataSource(record: String?, workbookPath: String, sheetNames: [String],
-                           recordedRange: ((RecordedRange) -> Void)? = nil) -> String? {
+                           recordedRange: ((RecordedRange) -> Void)? = nil, rows: ((String, [[Int]]) -> Void)? = nil) -> String? {
         guard workbookPath.hasPrefix("/"), let record,
               let object = try? JSONSerialization.jsonObject(with:Data(record.utf8)) as? [String:Any],
               let inputs = object["inputs"] as? [[String:Any]] else { return nil }
@@ -96,7 +97,8 @@ enum AIQuestionNotes {
             guard input["path"] as? String == workbookPath, let name = input["sheet"] as? String,
                   let pointers = input["columns"] as? [[String:Any]], !pointers.isEmpty else { return nil }
             for pointer in pointers {
-                guard pointer["sheet"] == nil || pointer["sheet"] is String else { return nil }
+                // The analysis left out rows between the first and the last, which were hidden: no range names what it read.
+                guard pointer["contiguousSource"] as? Bool != false, pointer["sheet"] == nil || pointer["sheet"] is String else { return nil }
                 let own = pointer["sheet"] as? String ?? name
                 guard !own.isEmpty, sheet == nil || sheet == own,
                       let column = whole(pointer["column"]), (1...16_384).contains(column),
@@ -141,6 +143,7 @@ enum AIQuestionNotes {
             recordedRange?(RecordedRange(sheet: sheet, columns: columns.map { $0.column - 1 },
                                          first: first.first, last: first.last))
         }
+        rows?(sheet, columns.map { [$0.first, $0.last] })
         let place = sameRows
             ? (columns.count == 1 ? "column " : "columns ") + list(columns.map { letter($0.column) }) + ", " + rowLabel(first.first,first.last)
             : list(columns.map { "column \(letter($0.column)) (\(rowLabel($0.first,$0.last)))" })

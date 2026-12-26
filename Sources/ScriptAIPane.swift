@@ -473,14 +473,14 @@ import WebKit
                 if chat.draft == submitted { chat.draft="" }
                 render()
                 let reply=try await viewer.aiService.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
-                    guard let self,self.requestID==token else { return };self.partial=text;self.render()
+                    guard let self,self.requestID==token else { return };self.partial=text;self.replyActivity.gemini=nil;self.render()
                 },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,providerContext:approved,
                 modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } },
                 questionSent:{ [weak self] in
                     sent=true
                     // A shared workbook whose cells could not go with the question is said as the question goes (Windows 5.4.13).
                     if let self, self.requestID==token, self.conversation===chat, let omitted=context.snapshotNotice { self.warn(omitted) }
-                })
+                },geminiActivity:{[weak self] now in if let self,self.requestID==token { self.replyActivity.gemini=now } })
                 try context.check()
                 // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.
                 var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text,"model":reply.model]

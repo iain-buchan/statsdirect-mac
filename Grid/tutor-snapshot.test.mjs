@@ -146,7 +146,7 @@ test('local percentages and dates come from typed snapshot metadata, a read name
   assert.deepEqual(result.columns,[{index:0,localKind:'percent',values:['0.25','0.5']},
     {index:1,localKind:'datetime',values:['2024-01-02 00:00:00','2024-01-04 00:00:00.125']}]);
   assert.deepEqual(read(w,selection).columns,[{index:0,title:'Column A',values:['0.25','0.5'],unit:'percent'},
-    {index:1,title:'Column B',rText:true,values:['2024-01-02 00:00:00','2024-01-04 00:00:00.125']}]);
+    {index:1,title:'Column B',rText:true,values:['2024-01-02','2024-01-04 00:00:00.125']}]);
   assert.deepEqual(w.export(),original);
   w.sheets[0].store.apply([[0,1,'0.3']]);
   assert.deepEqual(local(w,selection).columns[0],{index:0,localKind:'percent',values:['0.3','0.5']});

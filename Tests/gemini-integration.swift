@@ -264,7 +264,7 @@ extension CopilotChecks {
         final class Pages { var opened: [URL] = [] }
         let pages = Pages()
         let transport = GeminiConfiguration(executable:URL(fileURLWithPath:"/usr/bin/python3"),arguments:[fake,profile.path],
-                                            idle:4,reply:12,restore:8,signIn:12,temp:temp,keeper:keeper) { address in
+                                            start:3,quiet:0.7,idle:4,reply:12,restore:8,signIn:12,temp:temp,keeper:keeper) { address in
             pages.opened.append(address)
             // The stand-in's sign-in step waits for this, as Google's waits for the browser.
             let file = profile.appendingPathComponent("opened.jsonl")
@@ -288,6 +288,7 @@ extension CopilotChecks {
         _ = options.providerPopup.sendAction(action,to:options.providerPopup.target)
         v.openAIOptions()
         try await wait("sign-in offered") { !v.openingTutorConnection && options.primary.isEnabled && options.primary.title == "Continue with Google…" }
+        try "levels".write(to:profile.appendingPathComponent("levels.txt"),atomically:true,encoding:.utf8)
         try check(options.providerPopup.titleOfSelectedItem == title && opened.isEmpty && pages.opened.isEmpty && mock.requests.isEmpty &&
                   options.secondary.isHidden && !FileManager.default.fileExists(atPath:profile.appendingPathComponent("calls.jsonl").path),
                   "choosing Gemini without a saved sign-in does not start agy, a browser or a network request")
@@ -309,12 +310,29 @@ extension CopilotChecks {
             }, "Gemini provider, model, Disconnect and Done fit at \(Int(width)) points")
             try ClaudeChecks.render(options.window,"gemini-" + String(Int(width)))
         }
-        options.window.performClose(nil)
         func file(_ name:String) -> URL { profile.appendingPathComponent(name) }
         func recorded(_ name:String = "prompts") -> [String] {
             let data = (try? String(contentsOf:file(name + ".jsonl"), encoding:.utf8)) ?? ""
             return data.split(separator:"\n").compactMap { try? JSONDecoder().decode(String.self, from:Data($0.utf8)) }
         }
+        // Windows 5.4.22: Advanced offers the levels that Google's program reports for its one model.
+        func chooseLevel(_ title: String) throws {
+            guard let choice = options.effortPopup.item(withTitle:title) else { throw CopilotFailure.changed }
+            options.effortPopup.select(choice)
+            _ = options.effortPopup.sendAction(options.effortPopup.action,to:options.effortPopup.target)
+        }
+        let folded: Bool = !options.advanced.isHiddenOrHasHiddenAncestor && options.effortPopup.isHiddenOrHasHiddenAncestor
+        options.advanced.performClick(nil)
+        let levels: [String] = options.effortPopup.itemArray.map(\.title)
+        let followed: Bool = options.effortPopup.indexOfSelectedItem == 0 && options.effortPopup.toolTip == GeminiText.followGoogle
+        try check(folded && !options.effortPopup.isHiddenOrHasHiddenAncestor && levels == ["Model default (High)","Low","Medium","High","Extra"] && followed,
+                  "Advanced lists the levels of Google's model in Google's names, and starts with Google's own")
+        try ClaudeChecks.render(options.window,"gemini-advanced")
+        try chooseLevel("Low")
+        let chosen: Bool = options.effortPopup.titleOfSelectedItem == "Low" && v.aiService.gemini?.selectedEffort == "low"
+        try check(chosen && options.modelLoading.stringValue == "Gemini Helium" && recorded("levels").isEmpty,
+                  "a level is chosen in AI Options and waits for the next question")
+        options.window.performClose(nil)
         func lastPayload() throws -> [String:Any] {
             guard let prompt = recorded().last, let line = prompt.split(separator:"\n").last,
                   let payload = try JSONSerialization.jsonObject(with:Data(line.utf8)) as? [String:Any] else { throw CopilotFailure.invalidReply }
@@ -398,8 +416,8 @@ extension CopilotChecks {
             let question = method ? "Which StatsDirect method fits just my selected \(n) pairs?" : "Use just my selected \(n) pairs"
             let count = recorded().count
             try await ask(question)
-            try check(recorded().count == count+1 && recorded("models").last == "helium",
-                      "one request, Gemini Helium, no automatic retry")
+            try check(recorded().count == count+1 && recorded("models").last == "helium" && recorded("levels").last == "low",
+                      "one request, Gemini Helium at the level chosen, no automatic retry")
             let result = try lastPayload()
             let snapshots = result["approvedSnapshots"] as? [[String:Any]] ?? []
             let sentText: String = recorded().last ?? ""
@@ -433,6 +451,54 @@ extension CopilotChecks {
         try check(recorded().last == "Teach me about sample designs",
                   "editing the public Example ends approval: the question alone is sent")
         try await providerSummaryNeedsSharing(pane:pane,provider:.gemini,requests:{ recorded().count })
+        // Windows 5.4.23: Google's program asks a busy Google again by itself, and says nothing meanwhile. The line beside Stop
+        // says so until the first sign of an answer.
+        let usual = "Reply in progress…", quiet = GeminiActivity.quiet.words, thinking = GeminiActivity.thinking.words
+        func said(_ activity: AIReplyActivity, while busy: () -> Bool) async throws -> (words: [String], fits: Bool) {
+            var words: [String] = [], fits = true
+            let end = ProcessInfo.processInfo.systemUptime + 20
+            while busy(), ProcessInfo.processInfo.systemUptime < end {
+                if !activity.isHidden {
+                    let now = activity.label.stringValue
+                    if words.last != now { words.append(now) } else if activity.label.bounds.width < activity.label.intrinsicContentSize.width - 0.5 { fits = false }
+                }
+                try await Task.sleep(nanoseconds:20_000_000)
+            }
+            return (words, fits)
+        }
+        try "slow-thinking".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        pane.input.string = "What is a slow question?"
+        pane.send()
+        let line = try await said(pane.replyActivity) { pane.isBusy }
+        try check(line.words == [usual,quiet,thinking,usual] && line.fits && pane.replyActivity.isHidden,
+                  "beside Stop the pane says that Google may be busy, then that Gemini is thinking, then as for every reply (\(line.words))")
+        try "stall".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        let slow = "What is a question for a busy Google?"
+        pane.input.string = slow
+        pane.send()
+        try await wait("the word that Google may be busy") { pane.replyActivity.label.stringValue == quiet }
+        try check(!pane.stopButton.isHidden && pane.stopButton.isEnabled && pane.input.string.isEmpty, "Stop is offered during the wait")
+        pane.stopButton.performClick(nil)
+        try await wait("Stop during the wait") { !pane.isBusy }
+        try check(pane.input.string == slow && StreamingChecks.label(pane.view,"worksheet-ai-notice") == "Reply stopped. Your question is kept here.",
+                  "Stop during the wait keeps the question")
+        let waited = recorded().count
+        pane.send()
+        let silent = try await said(pane.replyActivity) { pane.isBusy }
+        try check(silent.words == [usual,quiet] && recorded().count == waited+1 && pane.input.string == slow && v.aiService.recipient != nil
+                  && StreamingChecks.label(pane.view,"worksheet-ai-notice") == GeminiText.notBegun + GeminiText.otherLevel,
+                  "Gemini that never begins is said in Windows' words, the question is ready to try again and the connection stays")
+        try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        pane.input.string = ""
+        v.openAIOptions()
+        try await wait("Advanced again") { !v.openingTutorConnection && !options.advanced.isHiddenOrHasHiddenAncestor }
+        if options.effortPopup.isHiddenOrHasHiddenAncestor { options.advanced.performClick(nil) }
+        try chooseLevel("Model default (High)")
+        options.window.performClose(nil)
+        let atDefault = recorded("levels").count
+        try await ask("What is Google's own level?")
+        try check(v.aiService.gemini?.selectedEffort == nil && recorded("levels").count == atDefault,
+                  "Model default leaves the level to Google again")
         let report = v.makeReport()
         report.title = "PRIVATE_REPORT_TITLE"
         for marker in ["QZ_OLDER_RESULT","QZ_LATEST_RESULT"] {
@@ -675,6 +741,23 @@ extension CopilotChecks {
             }
             return recorded().last ?? ""
         }
+        func lessonLine() async -> String {
+            (try? await learning.web.evaluateJavaScript("document.getElementById('chatStatus')?.textContent") as? String) ?? ""
+        }
+        try "slow-thinking".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        let asked = Task { @MainActor in try await lesson("What is a slow lesson?") }
+        var lessonWords: [String] = []
+        try await wait("the slow lesson begins") { learning.learningTask != nil }
+        while learning.learningTask != nil {
+            let now = await lessonLine()
+            if !now.isEmpty, lessonWords.last != now { lessonWords.append(now) }
+            try await Task.sleep(nanoseconds:20_000_000)
+        }
+        _ = try await asked.value
+        let lessonEnd = await lessonLine()
+        try check(lessonWords == ["The tutor is thinking…",quiet,"The tutor is thinking…"] && lessonEnd.isEmpty,
+                  "Learning says that Google may be busy, and then again that the tutor is thinking (\(lessonWords), \(lessonEnd))")
+        try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
         let lessonA = try await lesson("What is variation QZ_LESSON_A?")
         try check(lessonA == "What is variation QZ_LESSON_A?", "a Learning question with no documents is sent alone, without the lesson")
         let original = v.aiService.recipient

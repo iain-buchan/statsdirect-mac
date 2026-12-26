@@ -45,8 +45,8 @@ void Refuses(Parameter parameter, object answer, ParameterBag context, string me
 bool SupportsSliceMode(DataAcquisitionMode mode, bool embedded) => mode switch {
     DataAcquisitionMode.NumericSkipMissing or DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.CategoryReplaceMissing or
     DataAcquisitionMode.Text or DataAcquisitionMode.DateReplaceMissing or DataAcquisitionMode.NumericPreserveRows or
-    DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows => true,
-    DataAcquisitionMode.GroupIdentifiers or DataAcquisitionMode.CategoryCombineAllColumns or DataAcquisitionMode.TextWithFormulae or
+    DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows or DataAcquisitionMode.CategoryCombineAllColumns => true,
+    DataAcquisitionMode.GroupIdentifiers or DataAcquisitionMode.TextWithFormulae or
     DataAcquisitionMode.TextNoTitles or DataAcquisitionMode.NumericCodingTextToCategories or DataAcquisitionMode.NumericCodingTextToDummies or
     DataAcquisitionMode.Variant => false,
     DataAcquisitionMode.NotSet when embedded => false,
@@ -74,7 +74,7 @@ WorksheetColumn FixtureColumn(DataAcquisitionMode mode, int i, int rows, int dat
     string[] values = Enumerable.Range(0, sourceRows).Select(r => mode switch {
         DataAcquisitionMode.DateReplaceMissing => new DateTime(2026, 1, 1).AddDays(r + i).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         DataAcquisitionMode.Text when r == 0 => i % 2 == 0 ? "008" : "2026-01-03",
-        DataAcquisitionMode.Text or DataAcquisitionMode.CategoryReplaceMissing => $"Level {i + 1}.{r + 1}",
+        DataAcquisitionMode.Text or DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.CategoryCombineAllColumns => $"Level {i + 1}.{r + 1}",
         _ => $"{10 * (i + 1) + r}.25"
     }).ToArray();
     if (rows > 2 || skipMissing) values[1] = "*";
@@ -117,6 +117,11 @@ void CheckAcquiredFrame(FrameParameter parameter, ParameterBag context, Workshee
             int lastCategory = columns.Max(item => Array.FindLastIndex(item.Values, value => value != "" && value != "*") + 1);
             Equal(categories.Data.Select(code => code == Constant.MISSING ? "*" : categories.GroupWithId(code).Label).ToArray(),
                 column.Values.Take(lastCategory).Select(value => value == "" ? "*" : value).ToArray(), "category values and missing positions");
+        } else if (mode == DataAcquisitionMode.CategoryCombineAllColumns) {
+            // The strata, matched sets, subjects or units of the rows: every selected row keeps its place.
+            var categories = (ClassifierVariable)variable;
+            Equal(categories.Data.Select(code => code == Constant.MISSING ? "*" : categories.GroupWithId(code).Label).ToArray(),
+                column.Values.Select(value => value == "" ? "*" : value).Concat(Enumerable.Repeat("*", blankRowsBelow)).ToArray(), "category of each row and missing positions");
         } else if (mode == DataAcquisitionMode.DateReplaceMissing) {
             Equal(((DateVariable)variable).Data, column.Values.Select(value => value == "*" ? DateTime.MinValue :
                 DateTime.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(), "date values");
@@ -160,7 +165,7 @@ void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag contex
         CheckAcquiredFrame(frame, context, columns, answer, beyond);
         pastDataCases.Add((id, mode, KeepsRows(mode) ? "every selected row kept" : "ends at the data"));
     } else {
-        // Combined categories, and text that is not read cell by cell above: the number of rows is what the selection decides.
+        // Text that is not read cell by cell above: the number of rows is what the selection decides.
         var acquired = Parse(frame, answer, context)[frame.Name].AsDataFrame;
         int expected = KeepsRows(mode) ? rows + beyond : EndsAtData(mode) ? rows : throw new Exception("Review the end of a worksheet selection in mode " + mode);
         Equal(new[] { acquired.MinRows, acquired.MaxRows }, new[] { expected, expected }, "rows of a selection run past its data");
@@ -171,6 +176,8 @@ object WorksheetContract(string id, FrameParameter frame, JsonElement descriptor
     // Use the compiled template metadata. In particular, the authored mode is not always the reader used by the host.
     bool sliceMode = SupportsSliceMode(frame.SelectionMode, embedded: !frame.CanSelect);
     bool supportsSlices = frame.CanSelect && sliceMode;
+    // Columns that are read together row by row cannot come from areas of their own (HostParameters.ReadFrame), so an area needs one column.
+    if (frame.SelectionMode == DataAcquisitionMode.CategoryCombineAllColumns) Equal(frame.MaximumColumns(processor, context), 1, "columns of combined categories");
     bool canPivot = frame.ShouldAskForGroupId && frame.DataAcquisitionMode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.NumericSkipMissing;
     var minimum = frame.MinimumColumns(processor, context);
     var maximum = frame.MaximumColumns(processor, context);

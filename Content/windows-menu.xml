@@ -425,6 +425,7 @@
         <menu-item label="&amp;Control" operation="ControlPlot" />
         <menu-item label="&amp;Error Bars" operation="ErrorPlot" />
         <menu-item label="&amp;Forest (Meta-analysis)" operation="CochranePlot" />
+        <menu-item label="Funnel (Comp&amp;are Units)" operation="FunnelPlot" />
         <menu-item label="&amp;Graphical Model Designer" command="graphical-models" tooltip="Draw a causal diagram and review adjustment sets" />
         <menu-item label="&amp;Histogram" operation="HistogramPlot" />
         <menu-item label="H&amp;istogram (Text)" operation="HistogramPlotText" />

@@ -13,7 +13,7 @@ others) the count alone decides. Otherwise the prompt is asked again with Window
   (Formatting.PredictorRowCountMessage), then the rows (Formatting.PredictorRowsMessage), before any reference-category question;
 - every other matched selection (in HostParameters.Parse, after reading): the count (HostParameters.RowCountMessage, the words of
   Windows's GridSelectionProcessor.GetCellEqual), then the rows (Formatting.SelectedRowsMessage). In 5.3.35 these were the other row-matched columns of those five regressions; since 5.3.36
-  they are every selection that a template matches to an earlier one: 145 selections of 68 analyses, with no list of analyses.
+  they are every selection that a template matches to an earlier one: 148 selections of 69 analyses, with no list of analyses.
 
 The Mac differs from Windows where its worksheet does:
 - One answer has one row range for every column chosen, so a second predictor cannot be a row out from the first; a range one row
@@ -22,8 +22,7 @@ The Mac differs from Windows where its worksheet does:
   directly under the header row counts it in as the column's heading, so the message names row 1 as the heading there, as Windows
   does for a selection that includes its heading row. Windows's case of a first value read as a heading in a range a row too long
   is, on the Mac, a range a row lower.
-- No row is hidden, so the matched sets and strata are the rows of their range, and Windows's cases with hidden rows have no Mac
-  form.
+- Where rows are hidden (since Mac 1.3.0) the answer lists the visible rows that its values came from.
 - Typed predictors have no worksheet column to name, so their count is refused as any other selection's (HostParameters.RowCountMessage),
   also before any coding question.
 The fixture is Windows's (A = Group, text; B = Dose; C = Outcome), under titles in row 1, with D = totals and E = a 0/1 indicator.
@@ -99,11 +98,13 @@ def typed(*columns):
 
 
 def worksheet_slices(*parts):
-    slices = [{'column': column, 'firstRow': first, 'lastRow': last, 'hasTitle': title}
-              for column, first, last, title in parts]
-    columns = [{'title': FIXTURE[column][first - 1] if title else FIXTURE[column][0],
-                'values': (FIXTURE[column] + [''] * last)[first - 1 + int(title):last]}
-               for column, first, last, title in parts]
+    """One area for each column: (column, first row, last row, whether its first cell is its heading) and, where rows are hidden, which."""
+    slices, columns = [], []
+    for column, first, last, title, *hidden in parts:
+        cells = FIXTURE[column] + [''] * last
+        rows = [r for r in range(first + int(title), last + 1) if not hidden or r not in hidden[0]]
+        slices.append({'column': column, 'firstRow': first, 'lastRow': last, 'hasTitle': title, **({'visibleRows': rows} if hidden else {})})
+        columns.append({'title': cells[first - 1] if title else cells[0], 'values': [cells[r - 1] for r in rows]})
     return {'source': 'Fixture.xlsx / Data · 2 areas', 'preserveRows': True, 'slices': slices, 'columns': columns,
             'worksheet': {'workbook': 'Fixture.xlsx', 'workbookPath': '/tmp/Fixture.xlsx', 'sheet': 0, 'sheetName': 'Data'}}
 
@@ -266,9 +267,10 @@ def paired_columns():
     session.finish()
 
 
-# By the templates of Windows 5.4.16: 145 selections of 68 analyses must have the length of an earlier selection (144 of 67
-# until the funnel plot that follows a logistic regression, whose unit column is matched to the regression's response).
-MATCHED_SELECTIONS, MATCHED_ANALYSES = 145, 68
+# By the templates of Windows 5.4.25: 148 selections of 69 analyses must have the length of an earlier selection (144 of 67 until
+# 5.4.16, whose funnel plot after a logistic regression matches its unit column to the regression's response; three more in the
+# funnel plot of the Graphics menu, whose events, totals and outcomes are matched to its unit column).
+MATCHED_SELECTIONS, MATCHED_ANALYSES = 148, 69
 CODED_PREDICTORS = ['ConditionalLogisticRegression predictors', 'CoxRegression predictors', 'LogisticRegression predictors',
                     'MultipleLinearRegression predictors', 'PoissonRegression predictors']
 
@@ -294,7 +296,8 @@ def matched_templates():
     for expected in ('MultipleLinearRegression weights', 'LogisticRegression weight', 'PoissonRegression exposure', 'CoxRegression events',
                      'CoxRegression strata', 'ConditionalLogisticRegression case-control', 'SimpleLinearRegression x', 'PolynomialRegression x',
                      'Crossover group1placebo', 'MetaCorrelation n', 'TimeSeriesSummary subjectIds', 'KaplanMeier deaths', 'KaplanMeier groups',
-                     'LogRank deaths', 'ScatterPlot Xnew', 'PetoMeta xr', 'Mantel strata', 'Probit responders', 'Crosstabs c2', 'BarPlot labels'):
+                     'LogRank deaths', 'ScatterPlot Xnew', 'PetoMeta xr', 'Mantel strata', 'Probit responders', 'Crosstabs c2', 'BarPlot labels',
+                     'LogisticRegressionFunnelPlot unit', 'FunnelPlot events', 'FunnelPlot total', 'FunnelPlot outcome'):
         check(expected in matched, f'{expected} is matched to an earlier selection')
     host = (ROOT / 'FullEngine/HostParameters.cs').read_text()
     check('RowMatchedOperations' not in host, 'HostParameters.cs keeps no list of row-matched analyses')
@@ -343,6 +346,34 @@ def matched_selections():
     session.finish()
 
 
+def read_as_heading():
+    """Windows 5.4.25: names selected without their heading lose their first row to it, and the numbers beside them then have a row
+    more. The refusal says which row was read as the heading (Formatting.HeadingRowHint). On the Mac that is a range whose first cell
+    was taken as its heading. Where rows below a heading are hidden, the messages name the heading's row, not the hidden one."""
+    session = Session()
+    hint = ('\r\n\r\nRow 2 was read as the heading of the column that this selection is matched to. If that row holds data, cancel, and '
+            'select each column together with its heading.')
+    units, over = worksheet_slices((0, 2, 7, True)), selected_count_message(6, required=5)
+    for events, label in [(INDICATOR, 'a range of columns'), (worksheet_slices((4, 2, 7, False)), 'an area')]:
+        refused(session, 'FunnelPlot', {'unit': units, 'events': events}, 'events', over + hint, f'events from the row read as the heading of the units, {label}')
+    refused(session, 'FunnelPlot', {'grouping': 'individual', 'unit': units, 'outcome': INDICATOR}, 'outcome', over + hint,
+            'outcomes from the row read as the heading of the units')
+    accepted(session, 'FunnelPlot', {'unit': units, 'events': worksheet([4], 3, 7)}, 'events', 'events beside the units that follow the heading')
+    accepted(session, 'FunnelPlot', {'unit': worksheet([0], 2, 7), 'events': INDICATOR}, 'events', 'units and events under the header row')
+    # Nothing is said about a heading where the rows are too few or too many for another reason, or are not known.
+    refused(session, 'FunnelPlot', {'unit': units, 'events': worksheet([4], 3, 6)}, 'events', selected_count_message(4, required=5), 'events a row short')
+    refused(session, 'FunnelPlot', {'unit': worksheet([0], 2, 7), 'events': worksheet([1], 2, 8)}, 'events', selected_count_message(7), 'events a row long')
+    refused(session, 'FunnelPlot', {'unit': units, 'events': typed(('Case', FIXTURE[4][1:]))}, 'events', over, 'typed events a row long')
+    # Row 3 hidden, between a heading in row 2 and the data.
+    hidden = {3}
+    refused(session, 'FunnelPlot', {'unit': worksheet_slices((0, 2, 8, True, hidden)), 'events': worksheet_slices((1, 2, 8, False, hidden))}, 'events',
+            over + hint, 'events from the row of a heading with a hidden row below it')
+    refused(session, 'KaplanMeier', {'times': worksheet_slices((2, 2, 7, False, hidden)), 'deaths': worksheet_slices((4, 2, 7, False, hidden)),
+                                     'groups': worksheet_slices((0, 2, 8, True, hidden))}, 'groups',
+            selected_message('A', 4, 8, 2, 7, heading=2), 'groups whose heading has a hidden row below it')
+    session.finish()
+
+
 def member(text, name):
     """The C# member `static string name(...)`, from its name to the end of its body or expression, whitespace collapsed."""
     start = text.find('static string ' + name + '(')
@@ -372,10 +403,10 @@ def shared_words():
     """Windows's messages come from the pinned Formatting.cs (5.3.35), which HostParameters.cs calls and does not copy."""
     host = (ROOT / 'FullEngine/HostParameters.cs').read_text()
     pinned = (ROOT / 'FullEngine/Upstream/StatsDirectUI/Utilities/Formatting.cs').read_text()
-    for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage', 'MatchedRowsMessage'):
+    for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage', 'MatchedRowsMessage', 'HeadingRowHint'):
         check(member(pinned, name) is not None, f'the pinned Formatting.cs has {name}')
         check(member(host, name) is None, f'HostParameters.cs keeps no copy of {name}')
-    for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage'):
+    for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage', 'HeadingRowHint'):
         check(f'Formatting.{name}(' in host, f'HostParameters.cs calls Formatting.{name}')
     # The count of any other matched selection is refused in GridSelectionProcessor.GetCellEqual, which is not compiled here, so
     # HostParameters.RowCountMessage does copy its words.
@@ -517,9 +548,21 @@ def sliced_selections():
           'a compacted sample keeps its reproducible read bounds without claiming positional row evidence')
 
     category = asked(session, 'Frequency', {}, 'data', 'each categorical column is acquired separately')
-    combined = asked(session, 'ConditionalLogisticRegression', {}, 'stratum', 'combined matched-set identifiers')
-    check(category.get('supportsSlices') is True and not combined.get('supportsSlices'),
-          'one-category-per-column input supports slices while combined identifiers require a coherent area')
+    check(category.get('supportsSlices') is True, 'one-category-per-column input supports slices')
+    # The column that identifies a matched set, a stratum, a subject or a unit is one column, so it can be an area too: a table can
+    # stand anywhere on a worksheet, its headings above it.
+    for operation, name, earlier in [('ConditionalLogisticRegression', 'stratum', {}), ('CoxRegression', 'strata', {'times': OUTCOME, 'events': INDICATOR, 'predictors': DOSE}),
+                                     ('FunnelPlot', 'unit', {})]:
+        prompt = asked(session, operation, earlier, name, f'{operation} {name}')
+        check(prompt.get('supportsSlices') is True and prompt.get('maxColumns') == 1, f'{operation} {name} can be an area of the worksheet [got {prompt}]')
+    units = worksheet_slices((0, 3, 7, True))
+    result = session.run('FunnelPlot', {'unit': units, 'events': worksheet_slices((4, 4, 7, False)), 'total': worksheet_slices((3, 4, 7, False))})
+    unit = next(value for value in json.loads(result['record'])['inputs'] if value.get('name') == 'unit')
+    check([(c['title'], c['column'], c['rows'], c['hasTitle'], c['hash']) for c in unit['columns']] ==
+          [('B', 1, [3, 7], True, hashlib.sha256('\n'.join(units['columns'][0]['values']).encode()).hexdigest()[:16])] and 'Units (B) = 3' in result['html'],
+          f'the units of a table lower on the worksheet are read below their own heading, and recorded there [got {unit}]')
+    refused(session, 'ConditionalLogisticRegression', {'stratum': worksheet_slices((0, 2, 4, False), (0, 5, 7, False))}, 'stratum',
+            'Choose 1 to 1 columns.', 'matched-set identifiers in two areas')
     session.finish()
 
 
@@ -528,6 +571,7 @@ def main():
     paired_columns()
     matched_templates()
     matched_selections()
+    read_as_heading()
     proposed_rows()
     sliced_selections()
     shared_words()

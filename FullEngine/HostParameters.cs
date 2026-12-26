@@ -105,8 +105,8 @@ internal static class HostParameters {
     static void Grid(Dictionary<string, object> d, int min, int max) { d["kind"] = "grid"; d["minColumns"] = min; d["maxColumns"] = max; d["rows"] = 12; }
     static bool SupportsWorksheetSlices(FrameParameter frame) => frame.CanSelect && frame.SelectionMode is
         DataAcquisitionMode.NumericSkipMissing or DataAcquisitionMode.NumericReplaceMissing or
-        DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.Text or DataAcquisitionMode.DateReplaceMissing or
-        DataAcquisitionMode.NumericPreserveRows or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
+        DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.CategoryCombineAllColumns or DataAcquisitionMode.Text or
+        DataAcquisitionMode.DateReplaceMissing or DataAcquisitionMode.NumericPreserveRows or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
     static void DescribeSpecial(SpecialParameter p, Dictionary<string, object> d) {
         string[] labels = p.SpecialType switch {
             "chi-2-column" => new[] { "Successes", "Failures" }, "chi-3-column" => new[] { "Successes", "Failures", "Score" },
@@ -185,7 +185,8 @@ internal static class HostParameters {
                         && MatchedRows(reference) is int[] all && own.AsSpan().SequenceEqual(all.AsSpan(0, own.Length)) && EndingWith(reference, own.Length, context, host) != null)
                         needed = own.Length;
                     if (f.SelectionMode == DataAcquisitionMode.Text && reference != null && LabelsEveryNumber(frame, needed, reference)) PadLabels(frame, needed);
-                    if (frame.MinRows != needed || frame.MaxRows != needed) throw new ArgumentException(RowCountMessage(needed, frame.MinRows, frame.MaxRows));
+                    if (frame.MinRows != needed || frame.MaxRows != needed) throw new ArgumentException(RowCountMessage(needed, frame.MinRows, frame.MaxRows)
+                        + (HeadingReadFromData(frame, reference) is int headingRow and >= 0 ? Formatting.HeadingRowHint(headingRow) : string.Empty));
                     if (reference != null) CheckSelectedRows(f, frame, reference, needed);
                 } else if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
                     if (!fromWorksheet && !longLayout) throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
@@ -274,9 +275,19 @@ internal static class HostParameters {
     }
     static int[] MatchedRows(DataFrame matched) =>
         WorksheetDataRows(matched.Variables.FirstOrDefault(v => v.Length == matched.MaxRows && v.Origin is WorksheetOrigin)?.Origin as WorksheetOrigin, matched.MaxRows);
-    // The zero-based row read as the heading of a column whose data rows are known, or -1 (Windows WorksheetHeadingRow with every
-    // row visible): the row above its first data row, when its origin counts a heading in.
-    internal static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] - 1 >= origin.TopRow ? rows[0] - 1 : -1;
+    // The zero-based row read as the heading of a column whose data rows are known, or -1 (Windows WorksheetHeadingRow, the nearest
+    // visible selected row above the data). On the Mac a heading that is counted in is always the first row of the range; the rows
+    // between it and the data are hidden.
+    internal static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] > origin.TopRow ? origin.TopRow : -1;
+    // The zero-based worksheet row that was read as the heading of the column that this selection is matched to, where every column of
+    // the selection has it as its first row of data; otherwise -1 (Windows 5.4.25, GridSelectionProcessor.HeadingReadFromData).
+    static int HeadingReadFromData(DataFrame frame, DataFrame matched) {
+        if (matched == null || frame.VariableCount == 0) return -1;
+        var origin = matched.Variables.FirstOrDefault(v => v.Length == matched.MaxRows && v.Origin is WorksheetOrigin)?.Origin as WorksheetOrigin;
+        if (WorksheetDataRows(origin, matched.MaxRows) is not int[] required) return -1;
+        int heading = HeadingRow(origin, required);
+        return heading >= 0 && frame.Variables.All(v => WorksheetDataRows(v.Origin as WorksheetOrigin, v.Length) is int[] rows && rows[0] == heading) ? heading : -1;
+    }
     // Selections of the same rows need not end at the same row where the cells below are empty: one of them can be a whole column, or can have been
     // dragged past its last value (Windows 5.4.22, CellArrayProcessor.EndTogether). This gives the rows that the new selection has to provide: its own,
     // when all the earlier ones can end with it, and otherwise those of the earlier ones. Nothing is changed before the answer has passed every
@@ -497,7 +508,10 @@ internal static class HostParameters {
                 group.NBin++;combined.Data[r]=group.Id;
             }
             combined.Groups=patterns.Values.ToList();frame.Variables.Add(combined);
-            AttachOrigins(input,frame,originMode);
+            // Columns that are read together row by row must come from the same rows, so areas are for one column (as every template has it).
+            if(sliceOrigins==null) AttachOrigins(input,frame,originMode);
+            else if(sliceOrigins.Length==1) combined.Origin=sliceOrigins[0];
+            else throw new ArgumentException("Choose a single worksheet area for this input.");
             if(frame.MaxRows==0)throw new ArgumentException("Enter at least one observation.");
             return frame;
         }

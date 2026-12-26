@@ -76,8 +76,13 @@ limits <- function(precision, tail) {
 }
 inner <- limits(x, 0.025)
 outer <- limits(x, 0.001)
-flag <- ifelse(y > outer[, 2], "above 99.8% limit", ifelse(y > inner[, 2], "above 95% limit",
-        ifelse(y < outer[, 1], "below 99.8% limit", ifelse(y < inner[, 1], "below 95% limit", ""))))
+# A unit is marked only where its own number of events is beyond the limit too. The lines run between whole numbers of events,
+# so a unit can lie just outside a line by less than one event: one event in its only case, for example.
+count_at <- function(p) if (proportion_plot) qbinom(p, round(x), theta) else qpois(p, theta * x)
+above <- function(tail) y > limits(x, tail)[, 2] & y * x > count_at(1 - tail) + 1e-6
+below <- function(tail) y < limits(x, tail)[, 1] & y * x < count_at(tail) - 1e-6
+flag <- ifelse(above(0.001), "above 99.8% limit", ifelse(above(0.025), "above 95% limit",
+        ifelse(below(0.001), "below 99.8% limit", ifelse(below(0.025), "below 95% limit", ""))))
 
 six <- function(v) formatC(v, digits = 6, format = "f")
 cat("Funnel plot:", if (proportion_plot) "risk-adjusted proportion against number of cases" else "observed/expected against expected events", "\n")
@@ -100,5 +105,5 @@ plot(x, y, xlim = c(0, max(x)), ylim = range(y, widest, theta), pch = 16,
 abline(h = theta)
 matlines(grid, grid_inner, lty = 2, col = "black")
 matlines(grid, grid_outer, lty = 1, col = "red")
-beyond <- y > outer[, 2] | y < outer[, 1]
+beyond <- above(0.001) | below(0.001)
 if (any(beyond)) text(x[beyond], y[beyond], levels(units)[beyond], pos = 4, cex = 0.8)

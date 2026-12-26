@@ -1,11 +1,14 @@
-"""Import the Windows Data, Analysis and Graphics trees and resolve offline help."""
+"""Import the Windows Data, Analysis and Graphics trees and resolve offline help.
+
+python3 import_analysis.py FullEngine/Upstream
+The help links are those of the Help that the application carries (Content/Help), so adopt a Help publication first.
+"""
 from pathlib import Path
-import xml.etree.ElementTree as ET, json, re, shutil, hashlib, sys
+import xml.etree.ElementTree as ET, json, shutil, hashlib, sys
 base=Path(__file__).resolve().parent
-source=Path(sys.argv[1]); help_source=Path(sys.argv[2]); menu=source/'StatsDirectUI/Assets/menu.xml'
+source=Path(sys.argv[1]); menu=source/'StatsDirectUI/Assets/menu.xml'
 ns={'m':'http://www.statsdirect.com/schemas/Menu.xsd','s':'http://www.statsdirect.com/schemas/Operation.xsd'}
-aliases={e.get('Name'):e.get('Link').replace('/Content/','Help/').replace('\\','/') for e in ET.parse(help_source/'Project/Advanced/STATSDIRECT.flali').getroot()}
-ids={int(n):aliases[name] for name,n in re.findall(r'#define\s+(\w+)\s+(\d+)',(help_source/'Project/Advanced/SD3ContextID.h').read_text(encoding='utf-8-sig')) if name in aliases}
+ids={int(e.get('ResolvedId')):'Help/'+e.get('Link') for e in ET.parse(base/'Content/Help/Data/Alias.xml').getroot().iter('Map')}
 ops={}
 def convert(node):
     label=node.get('label','').replace('&',''); result={'label':label}

@@ -112,11 +112,10 @@ struct GraphicalChecks {
                   items[i-2].title == "Forest (Meta-analysis)" && items[i-1].title == "Funnel (Compare Units)" &&
                   items[i+1].title == "Histogram" &&
                   items[i+2].title == "Histogram (Text)", "Graphical Model Designer occurs once between Funnel and both Histogram commands, as on Windows")
-        try check(items[i-1].representedObject as? String == "FunnelPlot" && items[i-1].action == #selector(Viewer.openAnalysisOperation(_:)) &&
-                  items[i+1].representedObject as? String == "HistogramPlot" &&
-                  items[i+2].representedObject as? String == "HistogramPlotText" &&
-                  [items[i+1], items[i+2]].allSatisfy { $0.action == #selector(Viewer.openAnalysisOperation(_:)) },
-                  "The funnel and both histogram commands open their analyses")
+        for (item, operation) in [(items[i-1], "FunnelPlot"), (items[i+1], "HistogramPlot"), (items[i+2], "HistogramPlotText")] {
+            let opens = item.representedObject as? String
+            try check(opens == operation && item.action == #selector(Viewer.openAnalysisOperation(_:)), "\(item.title) opens its analysis")
+        }
         let commands = v.worksheetCommands + v.worksheetAIMethods
         try check(v.worksheetAIMethods.contains { $0.id == "TPaired" } &&
                   !commands.contains { [$0.id, $0.label, $0.title].contains { $0.replacingOccurrences(of: " ", with: "").lowercased().hasPrefix("graphicalmodel") } },

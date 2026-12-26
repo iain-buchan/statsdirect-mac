@@ -63,12 +63,20 @@ struct WriteBackTests {
             _=try await v.learningJavaScript(two,"({ok:(statsDirectGrid.\(command)(),true)})")
             try await ProviderLearningTests.wait {let now=try? await v.learningJavaScript(two,shown);return now?["name"] as? String==name && now?["text"] as? String==text}
         }
+        // The data change at once, and the page draws its line a moment later: on 26 December 2026 a hosted run read the page in between.
+        @MainActor func says(_ line:String) async throws -> Bool {
+            for _ in 0..<50 {
+                if ((try? await v.learningJavaScript(two,shown))?["message"] as? String)?.contains(line)==true {return true}
+                try await Task.sleep(nanoseconds:100_000_000)
+            }
+            return false
+        }
         try await step("undo","Second","1")
-        let here=try await v.learningJavaScript(two,shown)
-        try check((here["message"] as? String)?.contains("Undone in worksheet Second")==true,"an Undo in the worksheet on show is named too")
+        let here=try await says("Undone in worksheet Second")
+        try check(here,"an Undo in the worksheet on show is named too")
         try await step("undo","First","1")
-        let told=try await v.learningJavaScript(two,shown)
-        try check((told["message"] as? String)?.contains("Undone in worksheet First")==true,"the worksheet that changed is named")
+        let told=try await says("Undone in worksheet First")
+        try check(told,"the worksheet that changed is named")
         try await step("redo","First","11");try await step("redo","Second","22")
         print("PASS: Undo and Redo go through the edits of both worksheets, the latest first, and show the worksheet that changes")
 

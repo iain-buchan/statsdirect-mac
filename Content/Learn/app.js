@@ -5468,7 +5468,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   var purify_default = createDOMPurify();
 
-  // Learn/node_modules/.pnpm/katex@0.19.1/node_modules/katex/dist/katex.mjs
+  // Learn/node_modules/.pnpm/katex@0.19.2/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -17865,7 +17865,9 @@ Please report this to https://github.com/markedjs/marked.`;
      * Append an array of tokens to the token stack.
      */
     pushTokens(tokens) {
-      this.stack.push(...tokens);
+      for (var token of tokens) {
+        this.stack.push(token);
+      }
     }
     /**
      * Find an macro argument without expanding tokens and append the array of
@@ -18024,7 +18026,7 @@ Please report this to https://github.com/markedjs/marked.`;
       var tokens = expansion.tokens;
       var args = this.consumeArgs(expansion.numArgs, expansion.delimiters);
       if (expansion.numArgs) {
-        tokens = tokens.slice();
+        var pasted = [];
         for (var i2 = tokens.length - 1; i2 >= 0; --i2) {
           var tok = tokens[i2];
           if (tok.text === "#") {
@@ -18033,14 +18035,23 @@ Please report this to https://github.com/markedjs/marked.`;
             }
             tok = tokens[--i2];
             if (tok.text === "#") {
-              tokens.splice(i2 + 1, 1);
+              pasted.push(tok);
             } else if (/^[1-9]$/.test(tok.text)) {
-              tokens.splice(i2, 2, ...args[+tok.text - 1]);
+              var arg = args[+tok.text - 1];
+              if (arg === void 0) {
+                throw new ParseError("Not a valid argument number", tok);
+              }
+              for (var j2 = arg.length - 1; j2 >= 0; --j2) {
+                pasted.push(arg[j2]);
+              }
             } else {
               throw new ParseError("Not a valid argument number", tok);
             }
+          } else {
+            pasted.push(tok);
           }
         }
+        tokens = pasted.reverse();
       }
       this.pushTokens(tokens);
       return tokens.length;
@@ -19594,7 +19605,7 @@ Please report this to https://github.com/markedjs/marked.`;
       return renderError(error, expression, settings2);
     }
   };
-  var version = "0.19.1";
+  var version = "0.19.2";
   var __domTree = {
     Span,
     Anchor,
@@ -26111,7 +26122,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor",
     publisher: "StatsDirectHelpEditor",
-    publishedAtUtc: "2026-12-26T11:40:42.7717655+00:00",
+    publishedAtUtc: "2026-12-26T14:20:15.0664306+00:00",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics-r3",
     sourceCourseSha256: "9b5612fc77767ae5cc8f0bcc87759bd37d8d9da35e1a7b5d36e7a5994f5ac8ff",
@@ -27209,11 +27220,11 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor-import",
     repository: "https://github.com/iain-buchan/statisticalhelp",
-    commit: "64cf7fe3cb57391a69fc6a178d644599aca58577",
+    commit: "ce6713f1044f5c1317758ee3a0e2ed0420cd3078",
     source: "Published/Tutor",
     publisher: "StatsDirectHelpEditor",
     producerSchemaVersion: 1,
-    producerManifestSHA256: "b31413f2589daf99717c3a2fabf4b8dd58cb8379c5c0f2f5233a19d4533d5de9",
+    producerManifestSHA256: "5a160b21c255a83f19709f9779f41eda94616f13fdb5374e6f573d987c7c4d80",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics-r3",
     bankVersion: "2026-11-15-biostatistics-r3-73201fd3c563",
@@ -27221,16 +27232,16 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     reviewWarningCount: 47,
     sha256: {
       "Content/Learn/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
-      "Content/learning-source-manifest.json": "8342c017e6c38dcd92033fa37dbd7dfab5658291bdc199046a9b998e9b5f49cd",
+      "Content/learning-source-manifest.json": "26d22e1dfd8dce77bd0b1610dfa74ddb237bf83d2a1a0a7962e387a24d224ede",
       "Learn/AuthoredTutor/README.md": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
       "Learn/AuthoredTutor/bank.mjs": "670b15c099d0e03d7ea46991dc2a146094cdc6b4ca5beb7db4b15dd9fc84c617",
       "Learn/AuthoredTutor/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
-      "Learn/AuthoredTutor/manifest.json": "b31413f2589daf99717c3a2fabf4b8dd58cb8379c5c0f2f5233a19d4533d5de9",
+      "Learn/AuthoredTutor/manifest.json": "5a160b21c255a83f19709f9779f41eda94616f13fdb5374e6f573d987c7c4d80",
       "Learn/AuthoredTutor/questions.json": "c518da8098587e374701f3d1780678d6c6f6b9382c699509a13521e54aea6d08",
       "Learn/AuthoredTutor/tracks.json": "4d55754bb0de19338402aca455546d77dad4c09eb7edefff70478d342c88bdd2",
       "Learn/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3"
     },
-    publicationManifestSHA256: "8342c017e6c38dcd92033fa37dbd7dfab5658291bdc199046a9b998e9b5f49cd",
+    publicationManifestSHA256: "26d22e1dfd8dce77bd0b1610dfa74ddb237bf83d2a1a0a7962e387a24d224ede",
     publicationManifestPath: "Published/content-manifest.json",
     publicationTutorReviewProofBinding: "authoring-source-before-generated-sync-v1"
   };

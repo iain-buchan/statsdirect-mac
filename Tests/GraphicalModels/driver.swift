@@ -106,15 +106,17 @@ struct GraphicalChecks {
         try check(!v.automaticUpdates && v.updateCheckTask == nil && v.documents.count == 1, "Offline startup with a single worksheet")
         guard let graphics = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Graphics" })?.submenu,
               let i = graphics.items.firstIndex(where: { $0.title == "Graphical Model Designer" }),
-              i > 0, i + 2 < graphics.items.count else { throw failure("Graphics menu position") }
+              i > 1, i + 2 < graphics.items.count else { throw failure("Graphics menu position") }
         let items = graphics.items
         try check(items.filter { $0.title == "Graphical Model Designer" }.count == 1 &&
-                  items[i-1].title == "Forest (Meta-analysis)" && items[i+1].title == "Histogram" &&
-                  items[i+2].title == "Histogram (Text)", "Graphical Model Designer occurs once between Forest and both Histogram commands")
-        try check(items[i+1].representedObject as? String == "HistogramPlot" &&
+                  items[i-2].title == "Forest (Meta-analysis)" && items[i-1].title == "Funnel (Compare Units)" &&
+                  items[i+1].title == "Histogram" &&
+                  items[i+2].title == "Histogram (Text)", "Graphical Model Designer occurs once between Funnel and both Histogram commands, as on Windows")
+        try check(items[i-1].representedObject as? String == "FunnelPlot" && items[i-1].action == #selector(Viewer.openAnalysisOperation(_:)) &&
+                  items[i+1].representedObject as? String == "HistogramPlot" &&
                   items[i+2].representedObject as? String == "HistogramPlotText" &&
                   [items[i+1], items[i+2]].allSatisfy { $0.action == #selector(Viewer.openAnalysisOperation(_:)) },
-                  "Both histogram actions still route to their original analyses")
+                  "The funnel and both histogram commands open their analyses")
         let commands = v.worksheetCommands + v.worksheetAIMethods
         try check(v.worksheetAIMethods.contains { $0.id == "TPaired" } &&
                   !commands.contains { [$0.id, $0.label, $0.title].contains { $0.replacingOccurrences(of: " ", with: "").lowercased().hasPrefix("graphicalmodel") } },

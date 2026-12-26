@@ -210,12 +210,6 @@
           }
         },
         {
-          "name": "accuracy",
-          "kind": "number",
-          "prompt": "Precision of estimates",
-          "value": 1e-09
-        },
-        {
           "name": "centre-continuous-covariates",
           "kind": "boolean",
           "prompt": "Centre continuous covariates",
@@ -421,12 +415,6 @@
           "kind": "option",
           "prompt": "Response data",
           "value": "grouped"
-        },
-        {
-          "name": "accuracy",
-          "kind": "text",
-          "prompt": "Precision of estimates:",
-          "value": "0.0000001"
         },
         {
           "name": "intercept",
@@ -938,12 +926,6 @@
           "kind": "option",
           "prompt": "Response data",
           "value": "true"
-        },
-        {
-          "name": "accuracy",
-          "kind": "text",
-          "prompt": "Precision of estimates:",
-          "value": "0.0000001"
         },
         {
           "name": "intercept",

@@ -579,7 +579,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 
-katex 0.19.1
+katex 0.19.2
 The MIT License (MIT)
 
 Copyright (c) 2013-2020 Khan Academy and other contributors

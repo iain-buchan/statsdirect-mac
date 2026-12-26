@@ -47,7 +47,7 @@ try:
         'centre-continuous-covariates': True
     })
     history = {p['name']: p['value'] for p in cox['history']}
-    assert history['accuracy'] == 1e-9
+    assert 'accuracy' not in history   # never asked since Windows 5.4.29: the fit is always as precise
     assert not any('split' in name.lower() for name in history)
     expected = reference('library(survival); fit <- coxph(Surv(1:12, '
         'c(1,0,1,1,0,1,0,1,1,0,1,1)) ~ c(.1,.8,.2,.7,.4,.9,.3,.6,.5,.8,.2,.9)); '

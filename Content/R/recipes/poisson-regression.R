@@ -1,7 +1,7 @@
 # StatsDirect recipe: Poisson regression of counts with an exposure, as the help shows it in R.
 # From the help's R code (regression_and_correlation/poisson.htm); the data and settings above come from the run.
 # data: response = response, exposure = exposure, predictors... = predictors, weight = weight
-# settings: confidence = gamma, intercept = intercept, precision = accuracy, cov = cov
+# settings: confidence = gamma, intercept = intercept, cov = cov
 # hand-edited: every model and summary uses the same complete rows
 
 keep <- complete.cases(response, predictors, exposure, weight)
@@ -29,18 +29,16 @@ sd_data[sd_own] <- list(response, if (is.null(exposure)) rep(0, length(response)
                         if (is.null(weight)) rep(1, length(response)) else weight)
 sd_terms <- encodeString(names(predictors), quote = "`")
 sd_terms[names(predictors) == "."] <- "I(`.`)"
-precision <- suppressWarnings(as.numeric(sub("[dD]", "e", precision)))
-if (length(precision) != 1L || !is.finite(precision) || precision <= 0) precision <- 1e-7
-precision <- min(precision, 0.01)
 model <- reformulate(sd_terms, response = as.name(sd_own[1]), intercept = intercept)
 fit <- eval(bquote(glm(.(model), offset = .(as.name(sd_own[2])), data = sd_data, family = poisson,
                       weights = .(as.name(sd_own[3])), control = glm.control(maxit = 100))))
-# Establish QR rank at R's default tolerance before refining the full-rank fit.
+# Establish QR rank at R's default tolerance before refining the full-rank fit
+# to the level that StatsDirect uses.
 # A tighter epsilon also tightens rank detection and can resurrect an alias.
 if (fit$converged && !fit$boundary) {
   refit_start <- coef(fit)
   refit_start[is.na(refit_start)] <- 0
-  refit_epsilon <- if (fit$rank == length(refit_start)) precision else 1e-8
+  refit_epsilon <- if (fit$rank == length(refit_start)) 1e-9 else 1e-8
   refined <- update(fit, start = refit_start, control = glm.control(epsilon = refit_epsilon, maxit = 100))
   if (refined$converged && !refined$boundary && refined$rank == fit$rank) fit <- refined
 }

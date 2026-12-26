@@ -179,7 +179,7 @@ def documented_inputs(page, session=None):
         # The dummy column extends beyond this example. Select the same 112 rows
         # as PAIRID and LBWT, as a user selects a rectangle in the worksheet.
         return {'stratum':frame('Regression','PAIRID'),'case-control':frame('Regression','LBWT'),
-            'predictors':frame('Regression','RACE (b)','SMOKE','HT','UI','PTD','LWT',rows=112),'accuracy':'0.000000000001'}
+            'predictors':frame('Regression','RACE (b)','SMOKE','HT','UI','PTD','LWT',rows=112)}
     if page == 'regression_and_correlation/poisson.htm':
         names=['Veterans']+[f'Age group ({age})' for age in ['25-29','30-34','35-39','40-44','45-49','50-54','55-59','60-64','65-69','70+']]
         return {'intercept':True,'has-exposure':'true','response':frame('Regression','Cancers'),

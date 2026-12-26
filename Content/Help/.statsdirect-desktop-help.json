@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-26T11:41:25.4333327+00:00",
-  "sourceSha256": "3f23277ce8263f3f3e48a6e51d49cc1c0b4d5ee5e3b69ae7d2ca2d150d5aeb58",
+  "publishedAtUtc": "2026-12-26T14:21:00.0776927+00:00",
+  "sourceSha256": "0c2e1ab1d36309e04cf3124c66356d014932e7bf6bae8c7a6b1271295f6d7320",
   "entryPage": "index.html",
   "topicCount": 409,
   "searchDocumentCount": 408,
@@ -2337,7 +2337,7 @@
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "60c6fa2d8e3114f94256cc9a80310493c4c344940828483240b30e9c4c7825b3"
+      "sha256": "06ea11a1362208ecfbb867af233b97829df8e76b40a2bc8ca4b7a3f8685e67cc"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -2876,13 +2876,13 @@
     },
     {
       "path": "keyword-index.js",
-      "bytes": 139613,
-      "sha256": "0392948e67f1e80f15c1344154f42fd79b76a53aea8abb7e77c1f1b22041a496"
+      "bytes": 139781,
+      "sha256": "80477e30701373f0b12c8e84add66d0f553ef93efea87479db797e4b2b3d3425"
     },
     {
       "path": "keyword-index.json",
-      "bytes": 102175,
-      "sha256": "02ad79ac8540d1efda5434631c142f133fbeed6d4ffc404dd652b20c1ddc717d"
+      "bytes": 102343,
+      "sha256": "7c465be0e8f97655e88a792965d9634941b6dd2affc9aafe4cf28cff2eccc30f"
     },
     {
       "path": "menus/about.htm",
@@ -3571,8 +3571,8 @@
     },
     {
       "path": "references/reference_list.htm",
-      "bytes": 162647,
-      "sha256": "d1e4de70c1c6d3c6085077a2df52ae3ffbc91e10bfbc1f06ae28ff2116cd3169"
+      "bytes": 163360,
+      "sha256": "7907d57c54903764d49a6a53aea8ef3ae30dafbd84186f8ca469c57961926616"
     },
     {
       "path": "references/reference_sources.htm",
@@ -3586,8 +3586,8 @@
     },
     {
       "path": "regression_and_correlation/conditional_logistic.htm",
-      "bytes": 24926,
-      "sha256": "d0febae0b5a6942357f0d9ec8529a05a1408ea084857131f0012ff0258a411b6"
+      "bytes": 25058,
+      "sha256": "9e82b50818133e25c279ef5a507298c2918808f1b525e65171bc0141adab0a5f"
     },
     {
       "path": "regression_and_correlation/correlation_all_pairs.htm",
@@ -3616,8 +3616,8 @@
     },
     {
       "path": "regression_and_correlation/logistic.htm",
-      "bytes": 44220,
-      "sha256": "86a4b8b1bca64308d8e3390cc495fe138dccb0050a76fb82b9216cb6fe4b7d3f"
+      "bytes": 45361,
+      "sha256": "4a24c26b60641438d3c613eeea7456c0c275751db2685627b302422fe27a3f0d"
     },
     {
       "path": "regression_and_correlation/multiple_linear.htm",
@@ -3641,8 +3641,8 @@
     },
     {
       "path": "regression_and_correlation/poisson.htm",
-      "bytes": 60970,
-      "sha256": "490a24a88ca025a1280850de256b77997486a59d3c8e0538ab91dfab2de4f10c"
+      "bytes": 61171,
+      "sha256": "9aa670055563f4ac304e624fbbaefa704cff1d63b633d11897b982b2995efd40"
     },
     {
       "path": "regression_and_correlation/polynomial.htm",
@@ -5547,7 +5547,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "43c591186825779bc45bab544f2807910ea12dc4818fdc73c9a4973ad3288060"
+      "sha256": "0b3b43bfaa2b5dbd3679eafea3301b4882263fec8d24d341481b9886915866d5"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6156,8 +6156,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 921344,
-      "sha256": "ea137589d174d73d0a96c604f52566ba0a16acafd4401b7d28780ff17a3a92a9"
+      "bytes": 921773,
+      "sha256": "f77b6b25304461ec1493c44db34a30cf30f065754c72d5b340d9b0bde555c5c2"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6171,8 +6171,8 @@
     },
     {
       "path": "survival_analysis/cox_regression.htm",
-      "bytes": 42168,
-      "sha256": "6c17b1972e647bc7ae7f627dbc0bfbcc0cb07e350857704990049c56a7cd45e2"
+      "bytes": 42086,
+      "sha256": "9966795047528fe0b95e3fe072a6a392fef53052cc9464cbe1039ece127d012d"
     },
     {
       "path": "survival_analysis/follow_up_life_table.htm",
@@ -6495,5 +6495,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "aa9136b3781f57873eabf5565d4ad758da7f5772d7c37b232162e745fe5aea9e"
+  "publicationSnapshotSha256": "e8e225e093266a678c031dcdaa3c7be6127b31afcae8e484b2ff01dfd42579bf"
 }

@@ -1,7 +1,7 @@
 # StatsDirect recipe: Logistic regression of grouped counts, as the help shows it in R.
 # From the help's R code (regression_and_correlation/logistic.htm); the data and settings above come from the run.
 # data: total = total, responders = response, predictors... = predictors, weight = weight
-# settings: confidence = gamma, intercept = intercept, precision = accuracy
+# settings: confidence = gamma, intercept = intercept
 # hand-edited: omit incomplete model rows before grouping and all calculations
 
 keep <- complete.cases(responders, total, predictors, weight)
@@ -35,20 +35,17 @@ sd_own <- tail(make.unique(c(names(sd_data), "responders", "nonresponders", "pri
 sd_data[sd_own] <- list(responders, total - responders, if (is.null(weight)) rep(1, length(responders)) else weight)
 sd_terms <- encodeString(names(predictors), quote = "`")
 sd_terms[names(predictors) == "."] <- "I(`.`)" # an actual column, not the formula shorthand
-precision <- suppressWarnings(as.numeric(sub("[dD]", "e", precision)))
-if (length(precision) != 1L || !is.finite(precision) || precision <= 0) precision <- 1e-7
-precision <- min(precision, 0.01)
 model <- reformulate(sd_terms,
                      response = call("cbind", as.name(sd_own[1]), as.name(sd_own[2])), intercept = intercept)
 fit <- eval(bquote(glm(.(model), data = sd_data, family = binomial,
                       weights = .(as.name(sd_own[3])), control = glm.control(maxit = 100))))
 # R also uses epsilon to decide QR rank. Establish rank at its default
-# tolerance, then apply the recorded precision to the full-rank refinement.
+# tolerance, then refine the full-rank fit to the level that StatsDirect uses.
 # Keep the default tolerance when a tighter epsilon could resurrect an alias.
 if (fit$converged && !fit$boundary) {
   refit_start <- coef(fit)
   refit_start[is.na(refit_start)] <- 0
-  refit_epsilon <- if (fit$rank == length(refit_start)) precision else 1e-8
+  refit_epsilon <- if (fit$rank == length(refit_start)) 1e-9 else 1e-8
   refined <- update(fit, start = refit_start, control = glm.control(epsilon = refit_epsilon, maxit = 100))
   if (refined$converged && !refined$boundary && refined$rank == fit$rank) fit <- refined
 }

@@ -560,7 +560,7 @@ function App() {
       // Consume the checked selection and exactly the shift sent for validation.
       if (context?.shift) {
         if (command !== context.shift.command) throw new Error('Choose the worksheet command again.');
-        options = context.shift.options;
+        options = {...context.shift.options, filled:options.filled};
       } else if (workbook.backed && ['insertRow','insertColumn','insertCells','deleteRow','deleteColumn','deleteSpecial','insertSheet','renameSheet','deleteSheet'].includes(command)) {
         throw new Error('Check this worksheet change before applying it.');
       }

@@ -287,7 +287,9 @@ function moveColumns(store,d,removed) {
     store.cols[c]=out;
   }
 }
-export function shiftStep(store,op) {
+// filled: the formulas that calculated columns of an Excel table give the new rows, as the engine found them when it checked the
+// change: [{col,row,count,formulas}]. Those cells are formula cells at once, as in Excel, without a result until Excel works it out.
+export function shiftStep(store,op,filled=[]) {
   const d=dimensions(op);
   checkShiftVisibility(store,op);
   check(store,d);
@@ -312,9 +314,14 @@ export function shiftStep(store,op) {
     for(const [key,value] of store.originals)if(!movedKey(key,d))removedOriginals.set(key,value);
     bytes+=removedOriginals.size*96;
   }
+  for(const {formulas,count} of filled)bytes+=formulas?.reduce((n,text)=>n+48+2*text.length,0)??count*48;
   function update(forward) {
     const direction=forward?d:dimensions(invert(op));
     moveColumns(store,direction,forward?undefined:removed);
+    if(forward)for(const {col,row,count,formulas} of filled) {
+      store.col(col);
+      for(let i=0;i<count;i++)store.cols[col].formula.set(row+i,formulas?.[i]??'=');
+    }
     // The inverse of a partial move left allocates cells to the right.
     // Trim only extra empty columns, preserving sparse columns added by later edits.
     if (!forward) while (store.cols.length>oldExtent && !hasContent(store.cols.at(-1),0,MAX_ROWS)) store.cols.pop();

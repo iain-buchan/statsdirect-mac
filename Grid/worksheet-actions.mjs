@@ -264,7 +264,7 @@ export function worksheetAction(workbook,sheetIndex,selection,command,options={}
   if(tabs.includes(command))return editTabs(workbook,sheetIndex,command,options);
   if(shifts.includes(command)) {
     if(store.locked)throw new Error('This worksheet is locked.');
-    const op=shape(selection,command,options),step=shiftStep(store,op);
+    const op=shape(selection,command,options),step=shiftStep(store,op,options.filled?.filter(f=>f.sheet===sheetIndex));
     return {changed:store.change(step.redo,step.undo,step.bytes,undefined,true)};
   }
   if (store.locked) throw new Error('This worksheet is locked.');

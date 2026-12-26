@@ -17,6 +17,7 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Font, Alignment, PatternFill, Protection
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.filters import AutoFilter
 from openpyxl.worksheet.table import Table
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -407,6 +408,424 @@ class WorksheetTests(unittest.TestCase):
                 else:
                     self.assertEqual(ws['B2'].value, 12)
 
+    def test_page_breaks(self):
+        # Desktop Excel 16: a manual break belongs to the row below it, or to the column on its right.
+        from openpyxl.worksheet.pagebreak import Break, ColBreak
+        self.study['A12'] = 5
+        for row in (4, 9):  # above rows 5 and 10
+            self.study.row_breaks.append(Break(id=row))
+        self.study.row_breaks.append(Break(id=11, min=1, max=3))    # B:D only, for a print area
+        self.study.col_breaks = ColBreak()
+        self.study.col_breaks.append(Break(id=4, max=1048575))      # left of column E
+        self.book.create_sheet('Other').row_breaks.append(Break(id=9))
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        def breaks(sheet=1):
+            root = ET.fromstring(parts(self.out)[f'xl/worksheets/sheet{sheet}.xml'])
+            found = {}
+            for kind in ('rowBreaks', 'colBreaks'):
+                holder = root.find(NS + kind)
+                if holder is None:
+                    continue
+                self.assertEqual(holder.get('manualBreakCount', holder.get('count')), str(len(holder)))
+                found[kind] = [(int(b.get('id')), int(b.get('min', 0)), int(b.get('max'))) for b in holder]
+            return found
+        wide, tall = (0, 16383), (0, 1048575)
+        same = [(4, *wide), (9, *wide), (11, 1, 3)]
+        for steps, rows, columns in (
+                ([shift('insertRows', row=9)], [(4, *wide), (10, *wide), (12, 1, 3)], [(4, *tall)]),
+                ([shift('insertRows', row=8, height=2)], [(4, *wide), (11, *wide), (13, 1, 3)], [(4, *tall)]),
+                ([shift('insertRows', row=10)], [(4, *wide), (9, *wide), (12, 1, 3)], [(4, *tall)]),
+                ([shift('deleteRows', row=9)], [(4, *wide), (10, 1, 3)], [(4, *tall)]),
+                ([shift('deleteRows', row=8)], [(4, *wide), (8, *wide), (10, 1, 3)], [(4, *tall)]),
+                ([shift('deleteRows', row=0, height=4)], [(5, *wide), (7, 1, 3)], [(4, *tall)]),     # none above row 1
+                ([shift('deleteRows', row=0, height=20)], None, [(4, *tall)]),
+                ([shift('insertColumns', col=4)], same, [(5, *tall)]),
+                ([shift('insertColumns', col=5)], same, [(4, *tall)]),
+                ([shift('insertColumns', col=0)], [(4, *wide), (9, *wide), (11, 2, 4)], [(5, *tall)]),
+                ([shift('insertColumns', col=2), shift('insertRows', row=0)], [(5, *wide), (10, *wide), (12, 1, 4)], [(5, *tall)]),
+                ([shift('deleteColumns', col=4)], same, None),
+                ([shift('deleteColumns', col=3)], [(4, *wide), (9, *wide), (11, 1, 2)], [(3, *tall)]),
+                ([shift('deleteColumns', col=1, width=3)], [(4, *wide), (9, *wide)], [(1, *tall)]),
+                ([shift('down', 1, 1)], same, [(4, *tall)]),
+                ([shift('left', 4, 1)], same, [(4, *tall)])):
+            with self.subTest(steps=steps):
+                self.save(opened, [tab(shifts=steps), tab('Other')])
+                self.assertEqual(breaks(), {k: v for k, v in (('rowBreaks', rows), ('colBreaks', columns)) if v})
+                self.assertEqual(breaks(2), {'rowBreaks': [(9, *wide)]})
+
+    # Rows and columns of Excel tables. Every expected answer is desktop Excel's own (16.0, build 20625, tried on 26 December 2026).
+    READS = {   # formulas outside the table: as they are, and after a row at 5 (in the middle), 3 (below the headings), 7 (below the table), 2 (above it)
+        'SUM(Trial[Dose])': ('SUM(Trial[Dose])',) * 4,
+        'C3': ('C3', 'C4', 'C3', 'C4'),
+        'SUM(C3:C4)': ('SUM(C3:C4)', 'SUM(C4:C5)', 'SUM(C3:C4)', 'SUM(C4:C5)'),
+        'SUM(C4:C6)': ('SUM(C4:C7)', 'SUM(C5:C7)', 'SUM(C4:C6)', 'SUM(C5:C7)'),
+        'SUM(C3:C6)': ('SUM(C3:C7)', 'SUM(C3:C7)', 'SUM(C3:C6)', 'SUM(C4:C7)'),
+        'SUM(B3:D6)': ('SUM(B3:D7)', 'SUM(B3:D7)', 'SUM(B3:D6)', 'SUM(B4:D7)'),
+        'SUM(C2:C6)': ('SUM(C2:C7)', 'SUM(C2:C7)', 'SUM(C2:C6)', 'SUM(C3:C7)'),
+        'SUM(C3:C9)': ('SUM(C3:C10)', 'SUM(C4:C10)', 'SUM(C3:C10)', 'SUM(C4:C10)'),
+        'SUM($C$3:$C$6)': ('SUM($C$3:$C$7)', 'SUM($C$3:$C$7)', 'SUM($C$3:$C$6)', 'SUM($C$4:$C$7)'),
+    }
+
+    def trial(self, column='Trial[[#This Row],[Dose]]*2', cells=None, totals=False, names=('Group', 'Dose', 'Double'), **more):
+        """B2:D6 with headings in row 2 and a calculated column in D; cells gives that formula in each of its rows."""
+        from openpyxl.worksheet.table import TableColumn, TableFormula
+        ws = self.study
+        ws.delete_rows(1, 5)
+        for c, name in enumerate(names):
+            ws.cell(2, 2 + c, name)
+        for r, (group, dose) in enumerate([('A', 10), ('B', 20), ('A', 30), ('B', 40)], 3):
+            ws.cell(r, 2, group)
+            ws.cell(r, 3, dose)
+            ws.cell(r, 4, '=' + (cells or (lambda row: column))(r))
+        fields = [TableColumn(id=i + 1, name=n) for i, n in enumerate(names)]
+        fields[2].calculatedColumnFormula = TableFormula(attr_text=column)
+        table = Table(displayName='Trial', ref='B2:D7' if totals else 'B2:D6', tableColumns=fields, **more)
+        if totals:
+            ws['B7'], ws['C7'] = 'Total', '=SUBTOTAL(109,Trial[Dose])'
+            fields[0].totalsRowLabel, fields[1].totalsRowFunction = 'Total', 'sum'
+            table.totalsRowCount, table.totalsRowShown = 1, True
+        table.autoFilter = AutoFilter(ref='B2:D6')
+        ws.add_table(table)
+        ws['A3'], ws['A6'], ws['C9'] = 'left', 'left', 99
+        return ws
+
+    def table(self, part='xl/tables/table1.xml'):
+        return ET.fromstring(parts(self.out)[part])
+
+    def column_formula(self):
+        return self.table().find('.//' + NS + 'calculatedColumnFormula').text
+
+    def test_rows_in_a_table(self):
+        self.trial('C3*2', lambda r: f'C{r}*2')
+        reads = self.book.create_sheet('Reads')
+        for r, text in enumerate(self.READS, 1):
+            reads.cell(r, 1, '=' + re.sub(r'(?<![A-Z\[$])(\$?[A-Z]\$?[0-9]+(?::\$?[A-Z]\$?[0-9]+)?)', r'Study!\1', text))
+            self.study.cell(20 + r, 7, '=' + text)
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        rows = {4: ('B2:D7', 'C3*2', ['C3*2', 'C4*2', 'C5*2', 'C6*2', 'C7*2'], 5), 2: ('B2:D7', 'C3*2', ['C3*2', 'C4*2', 'C5*2', 'C6*2', 'C7*2'], 3),
+                6: ('B2:D6', 'C3*2', ['C3*2', 'C4*2', 'C5*2', 'C6*2'], None), 1: ('B3:D7', 'C4*2', ['C4*2', 'C5*2', 'C6*2', 'C7*2'], None)}
+        for case, (row, (area, column, filled, new)) in enumerate(rows.items()):
+            with self.subTest(row=row + 1):
+                self.shifted(opened, [shift('insertRows', row=row)])
+                book = openpyxl.load_workbook(self.out)
+                ws = book['Study']
+                self.assertEqual((ws.tables['Trial'].ref, ws.tables['Trial'].autoFilter.ref), (area, area))
+                self.assertEqual(self.column_formula(), column)
+                first = int(re.search(r'[0-9]+', area).group()) + 1
+                self.assertEqual([ws.cell(first + i, 4).value for i in range(len(filled))], ['=' + f for f in filled])
+                if new:
+                    self.assertEqual([ws.cell(new, c).value for c in (1, 2, 3)], [None] * 3)
+                for r, (text, moved) in enumerate(self.READS.items(), 1):
+                    self.assertEqual(ws.cell(21 + r, 7).value, '=' + moved[case], text)
+                    self.assertEqual(book['Reads'].cell(r, 1).value.replace('Study!', ''), '=' + moved[case], text)
+        # The new formulas wait for Excel, as every formula does after a shift. The worksheet is told of them, and cannot change them.
+        self.shifted(opened, [shift('insertRows', row=4, height=2)], more=dict(cells={'Study': [number(2, 4, 25), number(2, 5, 26)]}))
+        ws = openpyxl.load_workbook(self.out)['Study']
+        self.assertEqual([ws[a].value for a in ('C5', 'D5', 'C6', 'D6', 'D7')], [25, '=C5*2', 26, '=C6*2', '=C7*2'])
+        self.assertIsNone(openpyxl.load_workbook(self.out, data_only=True)['Study']['D5'].value)
+        self.save(opened, [tab(shifts=[shift('insertRows', row=4)]), tab('Reads')], cells={'Study': [number(3, 4, 7)]}, fail='Study!D5: formula cells are read-only')
+        def filled(*steps):
+            return self.request('validateInserts', id=opened['id'], worksheetEdits=[tab('Reads'), tab(shifts=list(steps))])['filled']
+        self.assertEqual(filled(shift('insertRows', row=4, height=2)), [dict(sheet=1, col=3, row=4, count=2, formulas=['C5*2', 'C6*2'])])
+        self.assertEqual(filled(shift('insertRows', row=4), shift('insertRows', row=2)), [dict(sheet=1, col=3, row=2, count=1, formulas=['C3*2'])])
+        self.assertEqual(filled(shift('insertRows', row=4), shift('insertColumns', col=9)), [])
+        self.assertEqual(filled(shift('insertRows', row=4, height=10001)), [dict(sheet=1, col=3, row=4, count=10001, formulas=None)])
+
+    def test_table_of_one_row(self):
+        ws = self.trial('C3*2+SUM(B3:C3)', lambda r: f'C{r}*2+SUM(B{r}:C{r})')
+        ws.delete_rows(4, 3)
+        ws.tables['Trial'].ref = ws.tables['Trial'].autoFilter.ref = 'B2:D3'
+        rule = DataValidation(type='whole', operator='greaterThan', formula1='0')
+        rule.add('C3')
+        ws.add_data_validation(rule)
+        ws['G1'], ws['G2'] = '=C3', '=SUM(C3)'
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('insertRows', row=2)])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual((ws.tables['Trial'].ref, self.column_formula(), str(ws.data_validations.dataValidation[0].sqref)), ('B2:D4', 'C3*2+SUM(B3:C3)', 'C3:C4'))
+        self.assertEqual([ws[a].value for a in ('C3', 'D3', 'D4', 'G1', 'G2')], [None, '=C3*2+SUM(B3:C3)', '=C4*2+SUM(B4:C4)', '=C4', '=SUM(C4)'])
+
+    def test_rows_deleted_from_a_table(self):
+        self.trial('C3*2', lambda r: f'C{r}*2')
+        self.study['G1'], self.study['G2'], self.study['G9'] = '=SUM(C3:C6)', '=SUM(Trial[Double])', '=C6'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for row, height, area, reads, last, below in ((3, 1, 'B2:D5', 'C3:C5', '=C5', 'C8'), (2, 1, 'B2:D5', 'C3:C5', '=C5', 'C8'), (2, 3, 'B2:D3', 'C3:C3', '=C3', 'C6'),
+                                                      (5, 1, 'B2:D5', 'C3:C5', '=#REF!', 'C8'), (5, 2, 'B2:D5', 'C3:C5', '=#REF!', 'C7'), (6, 1, 'B2:D6', 'C3:C6', '=C6', 'C8')):
+            with self.subTest(row=row + 1, height=height):
+                self.shifted(opened, [shift('deleteRows', row=row, height=height)])
+                ws = openpyxl.load_workbook(self.out).active
+                self.assertEqual((ws.tables['Trial'].ref, ws.tables['Trial'].autoFilter.ref, self.column_formula()), (area, area, 'C3*2'))
+                self.assertIn(ws['G1'].value, (f'=SUM({reads})', f"=SUM({reads.split(':')[0]})"))
+                self.assertEqual(ws['G2'].value, '=SUM(Trial[Double])')
+                self.assertEqual(ws.cell(9 - height, 7).value, last)
+                self.assertEqual(ws[below].value, 99)
+                self.assertEqual(ws['D3'].value, '=C3*2')
+        for row, height, refusal in ((1, 1, 'The headings of an Excel table (B2:D6) cannot be deleted'), (0, 3, 'The headings of an Excel table (B2:D6)'),
+                                     (2, 4, 'keeps at least one row of data'), (2, 9, 'keeps at least one row of data'), (1, 5, 'would delete an Excel table (B2:D6)')):
+            with self.subTest(row=row + 1, height=height):
+                self.shifted(opened, [shift('deleteRows', row=row, height=height)], fail=refusal)
+
+    def test_totals_row_of_a_table(self):
+        self.trial(totals=True)
+        self.study['G1'], self.study['G2'], self.study['G3'] = '=SUM(C3:C6)', '=Trial[[#Totals],[Dose]]', '=C7'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('insertRows', row=6)])  # directly above the totals: a new data row
+        ws, table = openpyxl.load_workbook(self.out).active, self.table()
+        self.assertEqual((table.get('ref'), table.find(NS + 'autoFilter').get('ref'), table.get('totalsRowCount')), ('B2:D8', 'B2:D7', '1'))
+        self.assertEqual([ws[a].value for a in ('C7', 'D7', 'B8', 'C8')], [None, '=Trial[[#This Row],[Dose]]*2', 'Total', '=SUBTOTAL(109,Trial[Dose])'])
+        self.assertEqual([ws[a].value for a in ('G1', 'G2', 'G3')], ['=SUM(C3:C7)', '=Trial[[#Totals],[Dose]]', '=C8'])
+        self.shifted(opened, [shift('insertRows', row=7)])  # below the totals: nothing changes
+        self.assertEqual(self.table().get('ref'), 'B2:D7')
+        for row, height, area in ((6, 1, 'B2:D6'), (5, 2, 'B2:D5')):
+            with self.subTest(row=row + 1, height=height):
+                self.shifted(opened, [shift('deleteRows', row=row, height=height)])
+                ws, table = openpyxl.load_workbook(self.out).active, self.table()
+                self.assertEqual((table.get('ref'), table.find(NS + 'autoFilter').get('ref')), (area, area))
+                self.assertEqual((table.get('totalsRowCount'), table.get('totalsRowShown')), (None, '0'))
+                self.assertFalse([c for c in table.iter(NS + 'tableColumn') if c.get('totalsRowLabel') or c.get('totalsRowFunction')])
+                self.assertEqual([ws[a].value for a in ('G2', 'G3')], ['=Trial[[#Totals],[Dose]]', '=#REF!'])
+        self.shifted(opened, [shift('deleteRows', row=4)])
+        table = self.table()
+        self.assertEqual((table.get('ref'), table.find(NS + 'autoFilter').get('ref'), table.get('totalsRowCount')), ('B2:D6', 'B2:D5', '1'))
+        self.shifted(opened, [shift('deleteRows', row=2, height=4)], fail='keeps at least one row of data')
+        self.shifted(opened, [shift('deleteRows', row=2, height=5)], fail='keeps at least one row of data')
+
+    def test_rules_on_the_rows_of_a_table(self):
+        from openpyxl.formatting.rule import FormulaRule
+        ws = self.trial()
+        rule = DataValidation(type='whole', operator='greaterThan', formula1='0')
+        rule.add('C3:C6')
+        ws.add_data_validation(rule)
+        ws.conditional_formatting.add('D3:D6', FormulaRule(formula=['COUNTIF($C$3:$C$6,$C3)>1'], font=Font(bold=True)))
+        ws.conditional_formatting.add('B4:B5', FormulaRule(formula=['B4=B$3'], font=Font(italic=True)))     # not all of its rows
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for row, part, formula in ((2, 'B5:B6', 'B5=B$4'), (4, 'B4:B6', 'B4=B$3'), (5, 'B4:B6', 'B4=B$3')):
+            with self.subTest(row=row + 1):
+                self.shifted(opened, [shift('insertRows', row=row)])
+                ws = openpyxl.load_workbook(self.out).active
+                self.assertEqual(str(ws.data_validations.dataValidation[0].sqref), 'C3:C7')
+                rules = {str(r.sqref): r.rules[0].formula for r in ws.conditional_formatting}
+                self.assertEqual(rules, {'D3:D7': ['COUNTIF($C$3:$C$7,$C3)>1'], part: [formula]})
+
+    def test_cells_across_a_table(self):
+        self.trial('C3*2', lambda r: f'C{r}*2')
+        self.study['A9'], self.study['E4'] = 'left', 'right'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('down', 1, 4, 3)])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual((ws.tables['Trial'].ref, self.column_formula()), ('B2:D7', 'C3*2'))
+        self.assertEqual([ws[a].value for a in ('B5', 'C5', 'D5', 'B6', 'D6', 'D7', 'C10', 'A3', 'A6', 'A9', 'E4')],
+                         [None, None, '=C5*2', 'A', '=C6*2', '=C7*2', 99, 'left', 'left', 'left', 'right'])
+        self.shifted(opened, [shift('down', 1, 4, 3), shift('up', 1, 4, 3)])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual((ws.tables['Trial'].ref, [ws[a].value for a in ('B5', 'C5', 'D5', 'D6', 'C9', 'A9')]), ('B2:D6', ['A', 30, '=C5*2', '=C6*2', 99, 'left']))
+        for step in (shift('down', 1, 4, 2), shift('down', 2, 4, 2), shift('up', 1, 4, 2), shift('right', 2, 2, 1, 4), shift('left', 2, 2, 1, 4)):
+            with self.subTest(step=step):
+                self.shifted(opened, [step], fail='This would split an Excel table (B2:D6)')
+
+    def test_two_tables_side_by_side(self):
+        self.trial()
+        for r, row in enumerate([('Site', 'Mean')] + [(f'S{i}', i) for i in range(1, 8)], 2):
+            self.study.cell(r, 6, row[0])
+            self.study.cell(r, 7, row[1])
+        self.study.add_table(Table(displayName='Sites', ref='F2:G9'))
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        areas = lambda: {t.displayName: t.ref for t in openpyxl.load_workbook(self.out).active.tables.values()}
+        self.shifted(opened, [shift('insertRows', row=4)], fail='two Excel tables. Select cells across the whole width of one table, and shift them down.')
+        self.shifted(opened, [shift('deleteRows', row=4)], fail='two Excel tables. Select cells across the whole width of one table, and shift them up.')
+        for step, trial, sites in ((shift('insertRows', row=7), 'B2:D6', 'F2:G10'), (shift('deleteRows', row=7), 'B2:D6', 'F2:G8'),
+                                   (shift('insertRows', row=1), 'B3:D7', 'F3:G10'), (shift('down', 5, 4, 2), 'B2:D6', 'F2:G10'), (shift('up', 1, 4, 3), 'B2:D5', 'F2:G9')):
+            with self.subTest(step=step):
+                self.shifted(opened, [step])
+                self.assertEqual(areas(), dict(Trial=trial, Sites=sites))
+
+    def test_columns_deleted_from_a_table(self):
+        self.trial()
+        texts = ['SUM(Trial[Dose])', 'SUM(Trial[[Group]:[Double]])', 'SUM(Trial[[Group]:[Dose]])', 'SUM(Trial[[Dose]:[Double]])', 'COUNTA(Trial[[#All],[Group]:[Dose]])',
+                 'SUM(Trial[Double])', 'Trial[[#Headers],[dose]]']
+        for r, text in enumerate(texts, 1):
+            self.study.cell(20 + r, 1, '=' + text)
+        self.book.defined_names.add(DefinedName('Doses', attr_text='Trial[Dose]'))
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        def saved(*steps, **more):
+            self.shifted(opened, list(steps), more=more or None)
+            book, table = openpyxl.load_workbook(self.out), self.table()
+            ws = book.active
+            self.assertEqual(table.find(NS + 'autoFilter').get('ref'), table.get('ref'))
+            self.assertEqual([ws.cell(int(re.search('[0-9]+', table.get('ref')).group()), i).value for i in range(openpyxl.utils.cell.range_boundaries(table.get('ref'))[0],
+                              openpyxl.utils.cell.range_boundaries(table.get('ref'))[2] + 1)], [c.get('name') for c in table.iter(NS + 'tableColumn')])
+            return book, table, [ws.cell(r, 1).value or ws.cell(r, 2).value for r in range(21, 28)]
+        book, table, formulas = saved(shift('deleteColumns', col=2))
+        self.assertEqual((table.get('ref'), [(c.get('id'), c.get('name')) for c in table.iter(NS + 'tableColumn')]), ('B2:C6', [('1', 'Group'), ('3', 'Double')]))
+        self.assertEqual([book.active.cell(r, 3).value for r in range(3, 7)], ['=#REF!*2'] * 4)
+        self.assertEqual(self.column_formula(), '#REF!*2')
+        self.assertEqual(formulas, ['=SUM(#REF!)', '=SUM(Trial[[Group]:[Double]])', '=SUM(#REF!)', '=SUM(#REF!)', '=COUNTA(#REF!)', '=SUM(Trial[Double])', '=#REF!'])
+        self.assertEqual(book.defined_names['Doses'].attr_text, '#REF!')
+        _, table, formulas = saved(shift('deleteColumns', col=3))
+        self.assertEqual((table.get('ref'), formulas), ('B2:C6', ['=' + texts[0], '=SUM(#REF!)', '=' + texts[2], '=SUM(#REF!)', '=' + texts[4], '=SUM(#REF!)', '=' + texts[6]]))
+        _, table, formulas = saved(shift('left', 1, 1, 1, 5))   # the height of the table only
+        self.assertEqual((table.get('ref'), [c.get('name') for c in table.iter(NS + 'tableColumn')]), ('B2:C6', ['Dose', 'Double']))
+        _, table, _ = saved(shift('deleteColumns', col=0, width=2))
+        self.assertEqual((table.get('ref'), [c.get('name') for c in table.iter(NS + 'tableColumn')]), ('A2:B6', ['Dose', 'Double']))
+        # Then a new column in the shorter table, and a new row: every step reads the table as the one before it left it.
+        book, table, _ = saved(shift('deleteColumns', col=1), shift('insertColumns', col=2), shift('insertRows', row=3))
+        self.assertEqual((table.get('ref'), [c.get('name') for c in table.iter(NS + 'tableColumn')]), ('B2:D7', ['Dose', 'Column1', 'Double']))
+        self.assertEqual(book.active['D4'].value, '=Trial[[#This Row],[Dose]]*2')
+        self.shifted(opened, [shift('deleteColumns', col=1, width=3)], fail='This would delete an Excel table (B2:D6)')
+        self.shifted(opened, [shift('left', 1, 1, 1, 4)], fail='This would split an Excel table (B2:D6)')
+
+    def test_table_headings_with_signs(self):
+        # In a formula Excel writes an apostrophe before each of [ ] # and the apostrophe itself.
+        self.trial("Trial[[#This Row],[Dose '[mg'] '#1]]*2", names=('Group', 'Dose [mg] #1', "It's double"))
+        self.study['G1'], self.study['G2'] = "=SUM(Trial[Dose '[mg'] '#1])", "=SUM(Trial[It''s double])"
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for col, first, second in ((2, '=SUM(#REF!)', "=SUM(Trial[It''s double])"), (3, "=SUM(Trial[Dose '[mg'] '#1])", '=SUM(#REF!)')):
+            self.shifted(opened, [shift('deleteColumns', col=col)])
+            ws = openpyxl.load_workbook(self.out).active
+            self.assertEqual((ws['F1'].value, ws['F2'].value), (first, second))
+
+    def test_formulas_keep_their_text(self):
+        # A change elsewhere in the workbook leaves a formula as it was written, whether its cell holds the text or shares that of another cell.
+        texts = ["SUM(Trial[It''s double])", "SUM(Trial[Dose '[mg'] '#1])", "Trial[[#This Row],[It''s double]]", "SUM( Trial[ [#Data] , [Dose '[mg'] '#1] ] )",
+                 "SUM(Trial[[#All],[Dose '[mg'] '#1]:[It''s double]])", 'SUM(Trial[Weight (kg)])', 'SUM(Trial[[a-b, c]:[p<0.05]])', 'SUM(Trial[Größe\n(cm)])', 'SUM(Trial[])',
+                 "[1]!Other[Dose '[mg']]", 'ROWS(Trial)', "'It''s 1'!A1", "SUM('It''s 1'!A:A)", "SUM('It''s 1'!$1:$2)", '"it\'s ""quoted"" [x] #1"', '{"a","b""c";TRUE,#N/A}',
+                 'IF(A1="","",A1*1.5E-3)', '.5*A1', 'IFERROR(1/0,#DIV/0!)', '_xlfn.XLOOKUP(A1,B1:B2,C1:C2,,0)', '_xlfn.LET(_xlpm.x,A1,_xlpm.x*2)', '_xlfn.ANCHORARRAY(A1)',
+                 'INDEX(A1:B2,1,2):C3', 'OFFSET(A1,1,1,,2)', "'[1]It''s'!A1", '-A1%', '--A1', 'SUM((A1:B2,C1:D2))', 'SUM(A1:B2 B1:C2)', 'A1  +  B1', 'SUM($A:C)', 'SUM(1:1)']
+        self.trial(names=('Group', 'Dose [mg] #1', "It's double"), column='1')
+        for r in range(len(texts)):
+            self.study.cell(10 + r, 8, '=1+1')
+        self.book.create_sheet("It's 1")['A1'] = 1
+        self.book.save(self.source)
+        sheet = parts(self.source)['xl/worksheets/sheet1.xml'].decode()
+        for shared in (False, True):
+            with self.subTest(shared=shared):
+                left = iter(enumerate(texts))
+                def put(match):
+                    i, text = next(left)
+                    return (f'<f t="shared" si="{i}" ref="H{10 + i}">' if shared else '<f>') + text.replace('&', '&amp;').replace('<', '&lt;') + '</f>'
+                repack(self.source, {'xl/worksheets/sheet1.xml': re.sub('<f>1\\+1</f>', put, sheet).encode()})
+                self.shifted(self.open(self.source), [shift('insertRows', row=500)])
+                cells = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml']).iter(NS + 'c')
+                self.assertEqual([c[0].text for c in cells if c.get('r').startswith('H')], texts)
+
+    def test_filter_and_sort_order_of_a_table(self):
+        self.trial()
+        self.book.save(self.source)
+        def with_filter(column):
+            table = parts(self.source)['xl/tables/table1.xml'].decode()
+            wanted = f'<autoFilter ref="B2:D6"><filterColumn colId="{column}"><filters><filter val="10"/></filters></filterColumn></autoFilter>' \
+                     '<sortState ref="B3:D6"><sortCondition ref="C3:C6"/><sortCondition ref="D3:D6" descending="1"/></sortState>'
+            changed, n = re.subn(r'<autoFilter ref="B2:D6"[^>]*/>(<sortState.*?</sortState>)?|<autoFilter ref="B2:D6".*?</autoFilter>(<sortState.*?</sortState>)?', wanted, table)
+            self.assertEqual(n, 1)
+            repack(self.source, {'xl/tables/table1.xml': changed.encode()})
+            return self.open(self.source)
+        def seen():
+            table = self.table()
+            return (table.find(NS + 'autoFilter').get('ref'), [f.get('colId') for f in table.iter(NS + 'filterColumn')],
+                    [e.get('ref') for e in table.iter() if e.tag in (NS + 'sortState', NS + 'sortCondition')])
+        opened = with_filter(1)
+        for step, wanted in ((shift('insertRows', row=2), ('B2:D7', ['1'], ['B3:D7', 'C3:C7', 'D3:D7'])), (shift('insertRows', row=5), ('B2:D7', ['1'], ['B3:D7', 'C3:C7', 'D3:D7'])),
+                             (shift('deleteRows', row=2), ('B2:D5', ['1'], ['B3:D5', 'C3:C5', 'D3:D5'])), (shift('insertRows', row=0), ('B3:D7', ['1'], ['B4:D7', 'C4:C7', 'D4:D7'])),
+                             (shift('deleteColumns', col=1), ('B2:C6', ['0'], ['B3:C6', 'B3:B6', 'C3:C6'])), (shift('deleteColumns', col=3), ('B2:C6', ['1'], ['B3:C6', 'C3:C6']))):
+            with self.subTest(step=step):
+                self.shifted(opened, [step])
+                self.assertEqual(seen(), wanted)
+        # Excel would show the rows again that this filter hides, which the worksheet cannot do.
+        self.shifted(opened, [shift('deleteColumns', col=2)], fail='A filter on this column hides rows of an Excel table (B2:D6). Clear the filter in Excel first.')
+        self.shifted(with_filter(0), [shift('deleteColumns', col=2)])
+        self.assertEqual(seen(), ('B2:C6', ['0'], ['B3:C6', 'C3:C6']))
+
+    def test_table_columns_with_a_query_or_slicer(self):
+        self.trial()
+        self.book.save(self.source)
+        package = parts(self.source)
+        types = package['[Content_Types].xml'].decode()
+        spreadsheet = 'application/vnd.openxmlformats-officedocument.spreadsheetml.'
+        slicer = '<slicerCacheDefinition xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" name="Slicer_Dose" sourceName="Dose"><extLst>' \
+                 '<x:ext xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" uri="{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}">' \
+                 '<x15:tableSlicerCache xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main" tableId="1" column="2"/></x:ext></extLst></slicerCacheDefinition>'
+        repack(self.source, {'xl/slicerCaches/slicerCache1.xml': slicer.encode(), '[Content_Types].xml': types.replace('</Types>',
+               '<Override PartName="/xl/slicerCaches/slicerCache1.xml" ContentType="application/vnd.ms-excel.slicerCache+xml"/></Types>').encode()})
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('deleteColumns', col=2)], fail='A slicer belongs to this column of an Excel table (B2:D6). Delete the slicer in Excel first.')
+        self.shifted(opened, [shift('deleteColumns', col=1)])
+        self.book.save(self.source)
+        query = f'<queryTable xmlns="{NS[1:-1]}" name="Query" connectionId="1"><queryTableRefresh nextId="4"><queryTableFields count="3"><queryTableField id="1" name="Group" tableColumnId="1"/>' \
+                '<queryTableField id="2" name="Dose" tableColumnId="2"/><queryTableField id="3" name="Double" tableColumnId="3" dataBound="0"/></queryTableFields>' \
+                '<sortState ref="B3:D6"><sortCondition ref="C3:C6"/></sortState></queryTableRefresh></queryTable>'
+        links = f'<Relationships xmlns="{PACKAGE[1:-1]}"><Relationship Id="rId1" Type="{REL[1:-1]}/queryTable" Target="../queryTables/queryTable1.xml"/></Relationships>'
+        repack(self.source, {'xl/queryTables/queryTable1.xml': query.encode(), 'xl/tables/_rels/table1.xml.rels': links.encode(), '[Content_Types].xml': types.replace('</Types>',
+               f'<Override PartName="/xl/queryTables/queryTable1.xml" ContentType="{spreadsheet}queryTable+xml"/></Types>').encode()})
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('deleteColumns', col=1)], fail='A query fills this Excel table (B2:D6). Delete its columns in Excel.')
+        self.shifted(opened, [shift('insertRows', row=2)])
+        moved = ET.fromstring(parts(self.out)['xl/queryTables/queryTable1.xml'])
+        self.assertEqual([e.get('ref') for e in moved.iter() if e.get('ref')], ['B3:D7', 'C3:C7'])
+
+    def test_look_of_new_formulas_in_a_table(self):
+        ws = self.trial()
+        for r in range(3, 7):
+            ws.cell(r, 4).number_format = '0.0%'
+        ws['D4'].fill = PatternFill('solid', fgColor='FFFF00')
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for row, colour in ((4, 'FFFF00'), (2, None), (3, None), (6, None)):
+            with self.subTest(row=row + 1):
+                self.shifted(opened, [shift('insertRows', row=row)])
+                cell = openpyxl.load_workbook(self.out).active.cell(row + 1, 4)
+                if row == 6:
+                    self.assertEqual((cell.value, cell.number_format), (None, 'General'))
+                    continue
+                self.assertEqual((cell.value, cell.number_format), ('=Trial[[#This Row],[Dose]]*2', '0.0%'))
+                self.assertEqual(cell.fill.fgColor.rgb[-6:] if cell.fill.patternType else None, colour)
+
+    def test_other_calculated_columns(self):
+        # Without $ a reference keeps its distance from the row; with $ it follows its cell. An array formula stands in its own cell.
+        for column, cells, row, filled, reads in (
+                ('SUM(C$3:C3)', lambda r: f'SUM(C$3:C{r})', 4, 'SUM(C$3:C5)', 'SUM(C$3:C3)'), ('C3/$F$1', lambda r: f'C{r}/$F$1', 4, 'C5/$F$1', 'C3/$F$1'),
+                ('C3/$F$8', lambda r: f'C{r}/$F$8', 4, 'C5/$F$9', 'C3/$F$9'), ('C3/SUM(C$3:C$6)', lambda r: f'C{r}/SUM(C$3:C$6)', 2, 'C3/SUM(C$3:C$7)', 'C3/SUM(C$3:C$7)'),
+                ('N(D2)+C3', lambda r: f'N(D{r-1})+C{r}', 4, 'N(D4)+C5', 'N(D2)+C3'), ('N(D2)+C3', lambda r: f'N(D{r-1})+C{r}', 2, 'N(D2)+C3', 'N(D2)+C3'),
+                ('Study!C3*2', lambda r: f'Study!C{r}*2', 4, 'Study!C5*2', 'Study!C3*2')):
+            with self.subTest(column=column, row=row + 1):
+                self.study._tables.clear()
+                self.trial(column, cells)
+                self.book.save(self.source)
+                self.shifted(self.open(self.source), [shift('insertRows', row=row)])
+                self.assertEqual((openpyxl.load_workbook(self.out).active.cell(row + 1, 4).value, self.column_formula()), ('=' + filled, reads))
+        self.study._tables.clear()
+        self.trial('SUM(Trial[[#This Row],[Dose]]*{1,2})')
+        self.book.save(self.source)
+        table = parts(self.source)['xl/tables/table1.xml'].decode()
+        sheet = parts(self.source)['xl/worksheets/sheet1.xml'].decode()
+        repack(self.source, {'xl/tables/table1.xml': table.replace('<calculatedColumnFormula>', '<calculatedColumnFormula array="1">').encode(),
+                             'xl/worksheets/sheet1.xml': re.sub(r'<c r="(D[3-6])"([^>]*)><f>', r'<c r="\1"\2 cm="1"><f t="array" ref="\1">', sheet).encode()})
+        self.assertIn(b't="array" ref="D3"', parts(self.source)['xl/worksheets/sheet1.xml'])
+        self.shifted(self.open(self.source), [shift('insertRows', row=4)])
+        cell = next(c for c in ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml']).iter(NS + 'c') if c.get('r') == 'D5')
+        self.assertEqual((cell.get('cm'), cell[0].get('t'), cell[0].get('ref'), cell[0].text), ('1', 'array', 'D5', 'SUM(Trial[[#This Row],[Dose]]*{1,2})'))
+
+    def test_table_without_headings(self):
+        self.trial('C3*2', lambda r: f'C{r}*2', headerRowCount=0)
+        table = self.study.tables['Trial']
+        table.ref, table.autoFilter = 'B3:D6', None
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for step, area, column, values in ((shift('insertRows', row=2), 'B4:D7', 'C4*2', [None, '=C4*2', '=C5*2']), (shift('insertRows', row=3), 'B3:D7', 'C3*2', ['=C3*2', '=C4*2', '=C5*2']),
+                                           (shift('deleteRows', row=2), 'B3:D5', 'C3*2', ['=C3*2', '=C4*2', '=C5*2']), (shift('deleteRows', row=1, height=2), 'B2:D4', 'C2*2', ['=C3*2', '=C4*2', None])):
+            with self.subTest(step=step):
+                self.shifted(opened, [step])
+                ws = openpyxl.load_workbook(self.out).active
+                self.assertEqual((self.table().get('ref'), self.column_formula(), [ws.cell(r, 4).value for r in (3, 4, 5)]), (area, column, values))
+
     def test_ordered_shifts_and_rename(self):
         self.study['C4'] = '=B3'
         self.book.save(self.source)
@@ -431,8 +850,8 @@ class WorksheetTests(unittest.TestCase):
         opened = self.open(self.source)
         for operation, refusal in ((shift('insertRows', row=5), 'last row'),
                                    (shift('right', row=4), 'last column'),
-                                   (shift('deleteColumns', col=1), 'table'),
-                                   (shift('up', 1, 1), 'table'),
+                                   (shift('deleteColumns', col=0, width=2), 'delete an Excel table'),
+                                   (shift('up', 1, 1), 'split an Excel table'),
                                    (shift('left', 4, 4), 'merged'),
                                    (shift('insertRows', row=1, height=0), 'Invalid'),
                                    (shift('unknown'), 'Invalid')):

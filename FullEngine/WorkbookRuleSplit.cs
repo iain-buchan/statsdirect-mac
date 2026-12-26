@@ -19,9 +19,18 @@ public static partial class WorkbookIO {
             first + ":" + Cell(area.LastRow,area.LastColumn);
     }
 
-    // The formula of a rule as another of its cells reads it. A relative reference that passes the last row or column
-    // goes on from the first, as in Excel: A1<>A1048576 on all of column A compares each row with the one above.
-    sealed class Relocation(int rows, int cols) : CopyVisitor {
+    // Excel writes an apostrophe before [ ] # and ' in the name of a table column: Trial[Dose '[mg']]. The parser reads the name
+    // without them, and its own copy of the formula lacks them, which Excel cannot read. Such a reference keeps its text.
+    abstract class FormulaCopy : CopyVisitor {
+        static TransformedSymbol Same(ModContext ctx, SymbolRange range) => TransformedSymbol.CopyOriginal(ctx.Formula,range);
+        public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
+        public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, string table, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
+        public override TransformedSymbol ExternalStructureReference(ModContext ctx, SymbolRange range, int book, string table, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
+    }
+
+    // The formula of a rule, or one that cells share, as another cell reads it. A relative reference that passes the last row or
+    // column goes on from the first, as in Excel: A1<>A1048576 on all of column A compares each row with the one above.
+    sealed class Relocation(int rows, int cols) : FormulaCopy {
         static int On(int n, int edge) => ((n-1) % edge + edge) % edge + 1;
         RowCol At(RowCol c) => new(c.RowType, c.RowType == ReferenceAxisType.Relative ? On(c.RowValue+rows,MaxRows) : c.RowValue,
             c.ColumnType, c.ColumnType == ReferenceAxisType.Relative ? On(c.ColumnValue+cols,MaxCols) : c.ColumnValue, c.Style);
@@ -143,8 +152,10 @@ public static partial class WorkbookIO {
         var groups = new Dictionary<string,(string[] patterns,List<FormulaRegion> areas)>();
         int count = 0;
         foreach (var area in areas)
-            foreach (var (first,last,target) in PartitionRule(area,here,step,cuts,reach)) {
+            foreach (var (first,last,moved) in PartitionRule(area,here,step,cuts,reach)) {
                 if (++count > MaxRulePieces) throw ComplexRule();
+                // Exactly the data rows of an Excel table: the rule covers the rows directly below the headings too.
+                var target = here && first == area.FirstRow+1 && refs.Tables.Any(t=>t.GrowsAbove(area)) ? moved with { FirstRow=moved.FirstRow-step.Size } : moved;
                 // The first cell speaks for its strip. In rows, Excel lets it do so even when its own reference passes the
                 // end of the sheet and the others do not: the row above row 1 then breaks the rule in the rows below it.
                 int from = Math.Max(first,lowest), to = Math.Min(last,highest), cell = 2*(to-from+1) > last-first ? from : first;

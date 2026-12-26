@@ -148,7 +148,7 @@ extension Viewer {
                 self.status.stringValue = ""
                 guard self.active === doc, doc.workbookID == id, !doc.fileBusy else { return }
                 switch result {
-                case .success: self.callSheetCommand(doc, action, token:ticket)
+                case .success(let reply): self.callSheetCommand(doc, action, options:["filled":reply["filled"] ?? []], token:ticket)
                 case .failure(let error): self.showError(error.localizedDescription, worksheetReadFor:doc)
                 }
             }

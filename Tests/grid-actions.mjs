@@ -49,10 +49,11 @@ async function preflight(plan) {
   const reply=await request('validateInserts',{id,...plan});
   assert(reply.ok);
   checks++;
+  return reply;
 }
 async function structural(command,selection=rect(),options={},sheet=0) {
-  await preflight(prepareShift(book,sheet,selection,command,options));
-  apply(command,selection,options,sheet);
+  const {filled}=await preflight(prepareShift(book,sheet,selection,command,options));
+  apply(command,selection,{...options,filled},sheet);
 }
 async function write(title,values,position='FirstColumn',range=null,sheet=0) {
   const target=book.sheets[sheet],store=target.store;
@@ -459,6 +460,30 @@ try {
       assert.deepEqual(data().hiddenSpans,spans);
       if (foreign) assert(data().filterRowsBlocked);
       else assert.equal(data().autoFilter.query,'keep');
+      break;
+    }
+    // A row inserted in an Excel table has the formulas of its calculated columns at once, as in Excel.
+    case 'tables': {
+      const formulas=()=>[2,3,4,5,6,7].map(r=>data().formula(3,r)||'');
+      const before=formulas(),count=book.formulaCells;
+      await structural('insertRow',rect(0,4));
+      const after=formulas();
+      assert.deepEqual(after,['C3*2','C4*2','C5*2','C5*2','C6*2','']);
+      assert(data().readOnly(3,4)&&data().formulaUnavailable(3,4)&&!data().readOnly(2,4));
+      assert.equal(book.formulaCells,count+1);
+      assert(book.undo()>=0);assert.deepEqual(formulas(),before);
+      assert(book.redo()>=0);assert.deepEqual(formulas(),after);
+      history();
+      assert(data().type([[1,4,'C'],[2,4,'25']]));book.changed();
+      await structural('insertCells',rect(1,2,3,2),{direction:'down'});
+      assert.deepEqual(formulas(),['C3*2','C4*2',...after.slice(0,4)]);
+      await structural('insertRow',rect(0,20),{},0);
+      await structural('renameSheet',rect(),{name:'Trial data'},0);
+      assert.deepEqual(formulas(),['C3*2','C4*2',...after.slice(0,4)]);
+      await structural('deleteRow',rect(0,3));
+      assert.deepEqual(formulas(),['C3*2',...after.slice(0,5)]);
+      await save('saved');
+      assert.deepEqual(formulas(),[3,4,5,6,7,8].map(r=>`C${r}*2`));
       break;
     }
     case 'clipboard': {

@@ -92,14 +92,14 @@ public static partial class WorkbookIO {
     // With hold, the results that Excel saved stay in the file: no cell changes its value or its place. Lost says that a formula
     // refers to a deleted worksheet, so that they no longer hold.
     static string TransformWorkbook(string source, string staging, List<WorksheetEdit> settings, bool tabs,
-                                    List<SheetInserts> legacy, List<SheetData> patches, bool hold, out bool lost) {
+                                    List<SheetInserts> legacy, List<SheetData> patches, bool hold, out bool lost, List<FilledColumn> filled = null) {
         bool anyLost = false;
         var groups = new List<SheetInserts>(legacy);
         string path = source;
         int pass = 0;
-        void Write(List<SheetInserts> inserts, List<WorksheetEdit> changes = null, string sheet = null, Shift step = null, int applied = 0) {
+        void Write(List<SheetInserts> inserts, List<WorksheetEdit> changes = null, string sheet = null, Shift step = null, int applied = 0, Action<int,int,string> tell = null) {
             string next = Path.Combine(staging, $"structure-{++pass}.xlsx");
-            anyLost |= InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings, applied, hold);
+            anyLost |= InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings, applied, hold, tell);
             if (path != source) File.Delete(path);
             path = next;
         }
@@ -113,7 +113,15 @@ public static partial class WorkbookIO {
             } else for (int i = 0; i < edit.Shifts.Count; i++) {
                 var step = edit.Shifts[i];
                 if (step.Kind == "insertColumns") Write(new() { new(edit.SourceName, new() { new(step.Col, step.Width) }) }, applied: i + 1);
-                else Write(new(), sheet: edit.SourceName, step: step);
+                else {
+                    // The page has marked the formulas of the earlier steps, as each was made.
+                    var latest = filled != null && i == edit.Shifts.Count - 1 ? new SortedDictionary<int, List<string>>() : null;
+                    Write(new(), sheet: edit.SourceName, step: step, tell: latest == null ? null : (row, col, formula) => {
+                        if (!latest.TryGetValue(col, out var texts)) latest[col] = texts = new();
+                        texts.Add(formula);
+                    });
+                    filled?.AddRange((latest ?? new()).Select(c => new FilledColumn(settings.IndexOf(edit), c.Key - 1, step.Start - 1, c.Value.Count, c.Value.Count > 10000 ? null : c.Value)));
+                }
             }
         }
         if (tabs || groups.Count != 0) Write(groups, tabs ? settings : null);
@@ -135,7 +143,7 @@ public static partial class WorkbookIO {
     // neighbours. Read those columns from a second cursor on the original XML
     // and merge two sorted sparse row streams. Memory is bounded by row width.
     static void ShiftData(ZipArchiveEntry entry, XmlReader reader, XmlWriter writer, string sheet, ColumnReferences refs,
-                          Dictionary<string,string> shared, Shift step) {
+                          Dictionary<string,(string text,int row,int col)> shared, Shift step) {
         bool band = step.Vertical && !step.Whole;
         IEnumerable<(int index, XElement row)> Rows(XmlReader cursor, bool moving) {
             int index = 0;
@@ -174,8 +182,8 @@ public static partial class WorkbookIO {
         using var stream = band ? entry.Open() : null;
         using var second = band ? XmlReader.Create(stream) : null;
         if (band && !second.ReadToFollowing("sheetData", MainNs)) throw new Exception("Cannot read the worksheet.");
-        using var moved = band ? Rows(second, true).GetEnumerator() : null;
-        bool pending = band && moved.MoveNext();
+        using var moved = FilledRows(refs, step).Concat(band ? Rows(second, true) : Enumerable.Empty<(int index, XElement row)>()).GetEnumerator();
+        bool pending = moved.MoveNext();
         writer.WriteStartElement(reader.Prefix, "sheetData", MainNs);
         writer.WriteAttributes(reader, false);
         foreach (var (index, row) in Rows(reader, false)) {

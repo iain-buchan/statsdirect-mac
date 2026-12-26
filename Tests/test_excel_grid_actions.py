@@ -158,6 +158,27 @@ class GridWorkbook(unittest.TestCase):
             self.assertEqual(s.row_dimensions[3].hidden,x is b)
             self.assertEqual(s['D4'].comment.text if s['D4'].comment else None,'changed before shift' if x is b else None)
 
+    def test_rows_in_a_table(self):
+        from openpyxl.worksheet.table import Table, TableColumn, TableFormula
+        book = openpyxl.Workbook()
+        s = book.active
+        s.title = 'Study'
+        for r, row in enumerate([('Group', 'Dose', 'Double'), ('A', 10), ('B', 20), ('A', 30), ('B', 40)], 2):
+            for c, value in enumerate(row, 2):
+                s.cell(r, c, value)
+            if r > 2:
+                s.cell(r, 4, f'=C{r}*2')
+        fields = [TableColumn(id=i, name=n) for i, n in enumerate(('Group', 'Dose', 'Double'), 1)]
+        fields[2].calculatedColumnFormula = TableFormula(attr_text='C3*2')
+        s.add_table(Table(displayName='Trial', ref='B2:D6', tableColumns=fields))
+        s['G1'] = '=SUM(Trial[Dose])'
+        book.save(self.directory/'seed.xlsx')
+        s = self.flow('tables')['Trial data']
+        self.assertEqual(s.tables['Trial'].ref, 'B2:D8')
+        self.assertEqual([[c.value for c in row] for row in s['B2:D8']], [['Group', 'Dose', 'Double'], [None, None, '=C3*2'], ['A', 10, '=C4*2'],
+                         ['B', 20, '=C5*2'], ['C', 25, '=C6*2'], ['A', 30, '=C7*2'], ['B', 40, '=C8*2']])
+        self.assertEqual(s['G1'].value, '=SUM(Trial[Dose])')
+
     def test_shift(self):
         b = self.flow('shift')
         self.assertEqual(list(b['Study'].values),[('ID','Value','Category','Derived'),(1,12,None,'=B2+B3'),(2,16,'two',None),(3,None,'three',None)])

@@ -88,7 +88,8 @@ public static partial class WorkbookIO {
         var added = new HashSet<XElement>();
         var fieldIds = fields.Select(f=>(long)f.Attribute("id")).ToHashSet();
         long nextId = fieldIds.Max()+1;
-        foreach (var ins in refs.For(sheet)) {
+        var insertions = refs.For(sheet); var latest = new HashSet<XElement>();
+        foreach (var ins in insertions) {
             if (ins.Col < first) { first+=ins.Count; last+=ins.Count; }
             else if (ins.Col < last) {
                 int at = ins.Col-first+1;
@@ -98,6 +99,7 @@ public static partial class WorkbookIO {
                     // Differential formats describe the column, independently of its ID.
                     foreach (var a in fields[Math.Max(0,at-1)].Attributes().Where(a=>a.Name.LocalName is "headerRowDxfId" or "dataDxfId" or "totalsRowDxfId" or "headerRowCellStyle" or "dataCellStyle" or "totalsRowCellStyle")) field.Add(new XAttribute(a));
                     fields.Insert(at+i,field); added.Add(field);
+                    if (ReferenceEquals(ins,insertions[^1])) latest.Add(field);
                 }
                 last+=ins.Count;
             }
@@ -107,8 +109,9 @@ public static partial class WorkbookIO {
         var used = new HashSet<string>(fields.Where(f=>!added.Contains(f)).Select(f=>(string)f.Attribute("name")),StringComparer.OrdinalIgnoreCase);
         var data = patches?.FirstOrDefault(p=>p.Name.Equals(pending?.Name ?? refs.Destination(sheet),StringComparison.OrdinalIgnoreCase));
         bool hasHeaders = (int?)root.Attribute("headerRowCount") != 0;
-        for (int i=0;i<fields.Count;i++) {
-            var field = fields[i]; if (!added.Contains(field)) continue;
+        // The columns of the latest insertion are named last: the page has the names of the earlier ones.
+        foreach (int i in Enumerable.Range(0,fields.Count).Where(i=>added.Contains(fields[i])).OrderBy(i=>latest.Contains(fields[i]))) {
+            var field = fields[i];
             int col = first+i;
             // Cell patches are in final coordinates, whereas a mixed sequence
             // expands this table in an intermediate workbook. Read (and de-dup)
@@ -123,7 +126,8 @@ public static partial class WorkbookIO {
             ColumnData edit = data?.Columns.GetValueOrDefault(patchCol-1);
             int at = edit?.Rows.IndexOf(patchRow-1) ?? -1;
             string requested = hasHeaders && at >= 0 ? edit.TextAt(at) : null;
-            string name = string.IsNullOrWhiteSpace(requested) ? "Column1" : requested;
+            string name = requested;
+            if (string.IsNullOrWhiteSpace(name)) { int number = 1; while (used.Contains("Column"+number)) number++; name = "Column"+number; }     // as Excel names it
             if (name.Length > 255) name = name.Substring(0,255);
             string stem = name; for (int suffix=2; !used.Add(name); suffix++) {
                 string tail = suffix.ToString(CultureInfo.InvariantCulture);
@@ -131,6 +135,7 @@ public static partial class WorkbookIO {
             }
             field.SetAttributeValue("name",Escape(name));
             if (!hasHeaders) continue;
+            if (latest.Contains(field)) refs.Told?.Headings.Add((sheet,row,col,name));
             if (!headers.TryGetValue(sheet,out var rows)) headers[sheet] = rows = new();
             if (!rows.TryGetValue(row,out var cells)) rows[row] = cells = new();
             cells.Add(new XElement(S+"c",new XAttribute("r",ColumnName(col)+row),new XAttribute("t","inlineStr"),new XElement(S+"is",new XElement(S+"t",Escape(name)))));

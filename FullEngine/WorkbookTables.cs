@@ -3,12 +3,25 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO.Compression;
 using System.Linq;
+using System.Text.Json.Serialization;
 using System.Xml.Linq;
 using ClosedXML.Parser;
 
 public static partial class WorkbookIO {
-    // The formulas that a calculated column of a table gives new rows, for the page, which counts from 0. The text of a great many is left out.
-    public sealed record FilledColumn(int Sheet, int Col, int Row, int Count, List<string> Formulas);
+    // What a table gives new cells, for the page, which counts from 0: the formulas of a calculated column, whose text is left out where they
+    // are a great many; the heading of a new column. Below: new cells right under a heading take the number format of the data below them.
+    public sealed record FilledColumn(int Sheet, int Col, int Row, int Count, List<string> Formulas = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Below = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Heading = null);
+    // The same as it is found, counted from 1 in the changed worksheet. Of several insertions only the last one is told: the page has the others.
+    sealed class TableGifts {
+        public SortedDictionary<int, List<string>> Formulas { get; } = new();
+        public List<int> Below { get; } = new();
+        public List<(string sheet, int row, int col, string name)> Headings { get; } = new();
+        public IEnumerable<FilledColumn> Rows(int sheet, Shift step) =>
+            Formulas.Select(c => new FilledColumn(sheet, c.Key - 1, step.Start - 1, c.Value.Count, c.Value.Count > 10000 ? null : c.Value))
+                .Concat(Below.Select(col => new FilledColumn(sheet, col - 1, step.Start - 1, step.Size, Below: true)));
+    }
 
     // Rows inserted in an Excel table and deleted from it, and columns deleted from it, as desktop Excel 16 does them (tried on
     // 26 December 2026). Positions count from 1 and are those before the shift, unless they are called new.
@@ -16,6 +29,7 @@ public static partial class WorkbookIO {
         public string Part { get; private init; }
         public XDocument Document { get; private init; }
         public int Left { get; private init; }
+        public int Right => right;
         public bool Grows { get; private set; }     // the inserted rows become data rows of the table
         Shift step;
         string sheet, address;
@@ -25,7 +39,7 @@ public static partial class WorkbookIO {
         bool totals;                                // it loses its totals row
         int newFirst, newLast, newTop, newBottom;
         readonly HashSet<string> lost = new(StringComparer.OrdinalIgnoreCase);
-        // The cells that a calculated column gives the new rows: how they look, and Excel's mark of a formula with a dynamic array.
+        // The cells of the data row beside the new ones: how they look, and Excel's mark of a formula with a dynamic array.
         readonly Dictionary<int, (string style, string metadata)> looks = new();
 
         XElement Root => Document.Root;
@@ -122,7 +136,9 @@ public static partial class WorkbookIO {
         public bool GrowsAbove(FormulaRegion area) => Grows && step.Start == first && area.FirstRow + 1 == first && area.LastRow + 1 == last &&
             area.FirstColumn + 1 >= Left && area.LastColumn + 1 <= right;
 
-        // The cell whose look a new cell takes: the data row above, or the first one where the rows go directly below the headings.
+        // The data row beside the new ones: the one above, or the first one where the rows go directly below the headings.
+        public bool BelowHeadings => Grows && step.Start == first;
+        public string StyleOf(int col) => looks.GetValueOrDefault(col).style;
         public bool Shows(int row, int col) => Grows && row == (step.Start > first ? step.Start - 1 : first) && col >= Left && col <= right;
         public void Look(int col, string style, string metadata) => looks[col] = (style, metadata);
 
@@ -188,26 +204,18 @@ public static partial class WorkbookIO {
         List<(int col, string text, bool same, bool array)> calculated;
 
         // The cells of a new row that its calculated columns fill. Excel works out their results.
-        public IEnumerable<XElement> Fill(int row, Action<int,int,string> tell) {
+        public IEnumerable<(int col, XElement cell)> Fill(int row, TableGifts told) {
             foreach (var (col, text, same, array) in calculated ??= Calculated()) {
                 string at = ColumnName(col) + row.ToString(CultureInfo.InvariantCulture), formula = same ? text : Relocate(text, newFirst, col, row, col);
-                var (style, metadata) = looks.GetValueOrDefault(col);
-                tell?.Invoke(row, col, formula);
-                yield return new XElement(S + "c", new XAttribute("r", at), style == null ? null : new XAttribute("s", style),
+                string metadata = looks.GetValueOrDefault(col).metadata;
+                if (told != null) {
+                    if (!told.Formulas.TryGetValue(col, out var texts)) told.Formulas[col] = texts = new();
+                    texts.Add(formula);
+                }
+                yield return (col, new XElement(S + "c", new XAttribute("r", at),
                     array && metadata != null ? new XAttribute("cm", metadata) : null,
-                    new XElement(S + "f", array ? new[] { new XAttribute("t", "array"), new XAttribute("ref", at) } : null, formula));
+                    new XElement(S + "f", array ? new[] { new XAttribute("t", "array"), new XAttribute("ref", at) } : null, formula)));
             }
-        }
-    }
-
-    // The new rows of a worksheet that hold formulas of its tables' calculated columns.
-    static IEnumerable<(int index, XElement row)> FilledRows(ColumnReferences refs, Shift step) {
-        var tables = refs.Tables.Where(t => t.Grows).OrderBy(t => t.Left).ToList();
-        if (tables.Count == 0) yield break;
-        for (int row = step.Start; row < step.Start + step.Size; row++) {
-            var cells = tables.SelectMany(t => t.Fill(row, refs.Filled)).ToList();
-            if (cells.Count == 0) yield break;
-            yield return (row, new XElement(S + "row", new XAttribute("r", row), cells));
         }
     }
 }

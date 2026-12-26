@@ -57,8 +57,8 @@ public static partial class WorkbookIO {
         // Results hold: no cell changes its value or its place. Values on a new worksheet can reach a formula only by INDIRECT or a run of worksheets.
         public bool Hold { get; init; }
         public bool NewValues { get; init; }
-        public CellStyles Styles { get; init; }     // where columns are inserted
-        public Action<int,int,string> Filled { get; init; }     // told of each formula that an Excel table gives a new row
+        public CellStyles Styles { get; init; }     // where cells are inserted
+        public TableGifts Told { get; init; }       // where the page asks what Excel tables give new cells
         bool AnyDeleted => destinations != null && sheetOrder.Any(Deleted);
         public bool MayFollow(string formula) => (NewValues || AnyDeleted) && formula.Contains("INDIRECT(", StringComparison.OrdinalIgnoreCase);
         public bool Deleted(string sheet) => destinations != null && sheet != null && !destinations.ContainsKey(sheet);
@@ -263,7 +263,7 @@ public static partial class WorkbookIO {
     // True when a formula refers to a deleted worksheet or its table.
     static bool InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null, List<WorksheetEdit> tabs = null,
                                       string shiftSheet = null, Shift shift = null, List<WorksheetEdit> settings = null, int applied = 0, bool hold = false,
-                                      Action<int,int,string> filled = null) {
+                                      TableGifts told = null) {
         using var source = ZipFile.OpenRead(sourcePath);
         var package = new Package(source, true);
         var book = ReadXml(source, "xl/workbook.xml");
@@ -273,8 +273,8 @@ public static partial class WorkbookIO {
             inserts = inserts.Where(s => origins[s.Name] != null).Select(s => s with { Name = origins[s.Name] }).ToList();
         }
         var refs = new ColumnReferences(inserts, names, tabs, shiftSheet, shift, settings) {
-            Hold = hold, Filled = filled, NewValues = patches?.Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) == true,
-            Styles = inserts.Any(s => s.Inserts?.Count > 0) ? CellStyles.Open(source) : null
+            Hold = hold, Told = told, NewValues = patches?.Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) == true,
+            Styles = shift?.Insert == true || inserts.Any(s => s.Inserts?.Count > 0) ? CellStyles.Open(source) : null
         };
         foreach (var info in package.Sheets.Where(s => refs.Deleted(s.Name)))
             foreach (var (type, part) in PartRelations(source, info.Entry).Where(r => r.type.EndsWith("/table")))
@@ -708,16 +708,20 @@ public static partial class WorkbookIO {
         // Shared masters may follow their dependants in a valid file. Collect them first.
         var shared = new Dictionary<string,(string text,int row,int col)>();
         bool extendedPriorities = false;
+        var step = refs.Step(sheet);
+        var fresh = step?.Insert == true ? new NewCells(step,refs) : null;
         using (var input = entry.Open()) using (var scan = XmlReader.Create(input)) {
             int row = 0, col = 0;
             while (scan.Read()) {
                 if (scan.NodeType == XmlNodeType.Element && scan.LocalName == "cfRule" && scan.NamespaceURI != MainNs)
                     extendedPriorities = true;
                 if (scan.NodeType != XmlNodeType.Element || scan.NamespaceURI != MainNs) continue;
-                if (scan.LocalName == "row") { row = int.TryParse(scan.GetAttribute("r"), out var rowIndex) ? rowIndex : row+1; col = 0; }
+                if (scan.LocalName == "col") fresh?.ReadColumns(scan);
+                if (scan.LocalName == "row") { row = int.TryParse(scan.GetAttribute("r"), out var rowIndex) ? rowIndex : row+1; col = 0; fresh?.ReadRow(scan,row); }
                 if (scan.LocalName == "c") {
                     if (scan.GetAttribute("r") is string address) (row,col) = ParseAddress(address); else col++;
-                    if (refs.Step(sheet) != null) foreach (var table in refs.Tables) if (table.Shows(row,col)) table.Look(col,scan.GetAttribute("s"),scan.GetAttribute("cm"));
+                    if (step != null) foreach (var table in refs.Tables) if (table.Shows(row,col)) table.Look(col,scan.GetAttribute("s"),scan.GetAttribute("cm"));
+                    fresh?.ReadCell(row,col,scan.GetAttribute("s"));
                 }
                 if (scan.LocalName != "f" || scan.GetAttribute("t") != "shared") continue;
                 string id = scan.GetAttribute("si");
@@ -732,12 +736,11 @@ public static partial class WorkbookIO {
         bool more = reader.Read();
         int rowNumber = 0;
         bool formatsWritten = false;
-        var step = refs.Step(sheet);
         var edits = refs.AnyMoves && refs.Moving?.Whole != false ? refs.RuleEdits().ToList() : null;
         while (more) {
             if (step != null && reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == MainNs) {
                 if (reader.LocalName == "sheetData") {
-                    ShiftData(entry, reader, writer, sheet, refs, shared, step);
+                    ShiftData(entry, reader, writer, sheet, refs, shared, step, fresh);
                     more = reader.Read();
                     continue;
                 }

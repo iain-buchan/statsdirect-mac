@@ -83,6 +83,7 @@ public static partial class WorkbookIO {
         readonly XElement parent;
         readonly List<XElement> items;
         readonly List<(NumberFormat format, bool shownDate)> formats = new();
+        readonly Dictionary<int, string> codes = new();     // the workbook's own number formats
         readonly Dictionary<(int, int), string> variants = new();
         Dictionary<string, int> known;
         bool changed;
@@ -92,7 +93,6 @@ public static partial class WorkbookIO {
             CompleteStyles(document.Root);     // the first cell format is that of every cell that names none
             parent = document.Root.Element(S + "cellXfs");
             items = parent.Elements(S + "xf").ToList();
-            var codes = new Dictionary<int, string>();
             foreach (var f in document.Root.Element(S + "numFmts")?.Elements(S + "numFmt") ?? Enumerable.Empty<XElement>())
                 codes[(int)f.Attribute("numFmtId")] = (string)f.Attribute("formatCode") ?? "";
             foreach (var xf in items) {
@@ -143,6 +143,12 @@ public static partial class WorkbookIO {
             int at = Index(style);
             return at >= items.Count || ((int?)items[at].Attribute("numFmtId") ?? 0) == General ? style : Variant(at, General);
         }
+        // The same look with the number format of another style.
+        public string WithNumberFormat(string style, string other) {
+            int at = Index(style), format = Format(Index(other));
+            return Format(at) == format ? style : Variant(at, format);
+        }
+        int Format(int at) => at < items.Count ? (int?)items[at].Attribute("numFmtId") ?? General : General;
         static XElement Plain() => new(S + "xf", new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0), new XAttribute("xfId", 0));
         static int Index(string style) => int.TryParse(style, NumberStyles.None, CultureInfo.InvariantCulture, out int at) ? at : 0;
         string Variant(int at, int format) {
@@ -158,7 +164,8 @@ public static partial class WorkbookIO {
                 index = items.Count;
                 if (index >= 65490) throw new Exception("This workbook already contains too many distinct cell formats.");
                 parent.Add(xf); items.Add(xf); known.Add(Key(xf), index);
-                formats.Add((ParseFormat(format, null), false));
+                string code = codes.GetValueOrDefault(format);
+                formats.Add((ParseFormat(format, code), code == ShownDate));
                 parent.SetAttributeValue("count", items.Count);
                 changed = true;
             }

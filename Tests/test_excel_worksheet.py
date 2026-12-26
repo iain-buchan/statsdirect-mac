@@ -783,10 +783,50 @@ class WorksheetTests(unittest.TestCase):
                 self.shifted(opened, [shift('insertRows', row=row)])
                 cell = openpyxl.load_workbook(self.out).active.cell(row + 1, 4)
                 if row == 6:
-                    self.assertEqual((cell.value, cell.number_format), (None, 'General'))
+                    self.assertEqual((cell.value, cell.number_format), (None, '0.0%'))   # below the table: a plain row, which looks like the one above
                     continue
                 self.assertEqual((cell.value, cell.number_format), ('=Trial[[#This Row],[Dose]]*2', '0.0%'))
                 self.assertEqual(cell.fill.fgColor.rgb[-6:] if cell.fill.patternType else None, colour)
+
+    def test_headings_of_new_columns_in_a_table(self):
+        """As in Excel they are Column1, Column2 and so on. The page is told those of the latest insertion and keeps the others."""
+        self.trial()
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        insert = lambda col, width=1: shift('insertColumns', col=col, width=width)
+        for steps, headings in (([insert(2, 2)], [(2, 1, 'Column1'), (3, 1, 'Column2')]), ([insert(3), insert(2)], [(2, 1, 'Column2')]),
+                                ([insert(2), shift('insertRows'), insert(4)], [(4, 2, 'Column2')]), ([insert(2), shift('insertRows', row=8)], []),
+                                ([insert(1)], []), ([insert(4)], [])):
+            with self.subTest(steps=steps):
+                told = self.request('validateInserts', id=opened['id'], worksheetEdits=[tab(shifts=steps)])['filled']
+                self.assertEqual([(f['col'], f['row'], f['heading']) for f in told if 'heading' in f], headings)
+        self.shifted(opened, [insert(2, 2)])
+        self.assertEqual([c.get('name') for c in self.table().iter(NS + 'tableColumn')], ['Group', 'Column1', 'Column2', 'Dose', 'Double'])
+        self.assertEqual([c.value for c in openpyxl.load_workbook(self.out).active[2]][1:6], ['Group', 'Column1', 'Column2', 'Dose', 'Double'])
+
+    def test_row_right_below_the_headings_of_a_table(self):
+        """As in Excel, it has the number formats of the data and otherwise the look of the headings. The page is told which columns differ."""
+        from datetime import datetime
+        ws = self.trial()
+        for c, code in ((2, 'General'), (3, 'dd/mm/yyyy'), (4, '0.0%')):
+            ws.cell(2, c).fill = PatternFill('solid', fgColor='FFFF00')
+            ws.cell(2, c).number_format = '@' if c < 4 else '0.0%'
+            for r in range(3, 7):
+                ws.cell(r, c).number_format = code
+        ws['C3'], ws['A2'].number_format = datetime(2026, 12, 26), '@'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        steps = [shift('insertRows', row=2, height=2)]
+        self.shifted(opened, steps)
+        saved = openpyxl.load_workbook(self.out).active
+        for r in (3, 4):
+            self.assertEqual([(saved.cell(r, c).number_format, saved.cell(r, c).fill.fgColor.rgb[-6:]) for c in (2, 3, 4)],
+                             [('General', 'FFFF00'), ('dd/mm/yyyy', 'FFFF00'), ('0.0%', 'FFFF00')])
+            self.assertEqual([saved.cell(r, c).value for c in range(1, 5)], [None, None, None, '=Trial[[#This Row],[Dose]]*2'])
+        self.assertEqual(saved['A3'].number_format, '@')        # beside the table
+        told = self.request('validateInserts', id=opened['id'], worksheetEdits=[tab(shifts=steps)])['filled']
+        self.assertEqual([(f['col'], f['row'], f['count'], f['formulas'] is None, f.get('below')) for f in told],
+                         [(3, 2, 2, False, None), (1, 2, 2, True, True), (2, 2, 2, True, True)])
 
     def test_other_calculated_columns(self):
         # Without $ a reference keeps its distance from the row; with $ it follows its cell. An array formula stands in its own cell.
@@ -1913,6 +1953,88 @@ class WorksheetTests(unittest.TestCase):
         self.assertEqual(saved(insert(0), at=0), ('General', None, {2: (24, False), 3: (31, True)}))
         self.assertEqual(saved(shift('insertColumns', col=1, width=2), insert(3), at=3),
                          ('General', 'FFFFEE00', {**{n: (24, False) for n in (1, 2, 3, 4)}, 5: (31, True)}))
+
+    def test_new_cells_look_like_those_above_or_on_their_left(self):
+        """As in StatsDirect for Windows and in Excel, a new row looks like the row above it and has its height."""
+        from openpyxl.styles import Alignment, Border, Font, Side
+        ws = self.book.create_sheet('Looks', 0)
+        self.book.remove(self.study)
+        self.study = ws
+        ws.title = 'Study'
+        looks = dict(A=('dd/mm/yyyy', 'FFFFEE00', dict(bold=True)), B=('0.0%', 'FF00EE00', dict(italic=True, size=14)), C=('@', None, dict(color='FFFF0000')))
+        for r in range(1, 7):
+            for c, (code, fill, font) in enumerate(looks.values(), 1):
+                cell = ws.cell(r, c, r * 10 + c)
+                if r not in (1, 3): continue
+                cell.number_format, cell.font, cell.alignment = code, Font(**font), Alignment(horizontal='center')
+                cell.border = Border(bottom=Side('thin'))
+                if fill: cell.fill = PatternFill('solid', fgColor=fill)
+        ws.row_dimensions[1].height, ws.row_dimensions[3].height = 45, 30
+        ws.column_dimensions['E'].fill = PatternFill('solid', fgColor='FF0000EE')
+        ws['E3'], ws['E4'] = 1, 2                                 # plain cells in a column that has a look
+        for r in (3, 4, 5): ws.row_dimensions[r].outlineLevel = 1
+        ws.row_dimensions[5].hidden = True
+        ws.row_dimensions[6].fill = PatternFill('solid', fgColor='FFEE00EE')
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        def look(cell):
+            return (cell.number_format, cell.font.b, cell.font.i, cell.font.sz, cell.font.color.rgb if cell.font.color else None, cell.alignment.horizontal,
+                    cell.border.bottom.style, cell.fill.fgColor.rgb if cell.fill.fill_type else None)
+        def saved(*steps):
+            self.shifted(opened, list(steps))
+            self.assertEqual(inconsistencies(self.out), [])
+            sheet = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+            self.rows = {int(r.get('r')): r for r in sheet.iter(NS + 'row')}
+            self.assertEqual(sorted(self.rows), list(self.rows))
+            for row in self.rows.values():
+                columns = [openpyxl.utils.cell.coordinate_from_string(c.get('r'))[0] for c in row]
+                self.assertEqual(columns, sorted(set(columns), key=lambda n: (len(n), n)))
+            return openpyxl.load_workbook(self.out).active
+        def attributes(r): return {k: v for k, v in self.rows[r].attrib.items() if k in ('ht', 'customHeight', 'hidden', 'outlineLevel', 'customFormat')}
+        plain = look(ws['B2'])
+        # Below row 3: two rows like it, empty, in its outline group and as high. The rows below keep what they had.
+        sheet = saved(shift('insertRows', row=3, height=2))
+        for r in (4, 5):
+            self.assertEqual([look(sheet.cell(r, c)) for c in range(1, 6)], [look(ws.cell(3, c)) for c in range(1, 6)])
+            self.assertEqual([sheet.cell(r, c).value for c in range(1, 6)], [None] * 5)
+            self.assertEqual(attributes(r), dict(ht='30', customHeight='1', outlineLevel='1'))
+            self.assertEqual([c.get('s') for c in self.rows[r] if c.get('r') == f'E{r}'], ['0'])
+        self.assertEqual([look(sheet.cell(6, c)) for c in (1, 2, 3)], [plain] * 3)
+        self.assertEqual(sheet['A6'].value, 41)
+        # Right below the headings: like the headings. In row 1: plain. Below a hidden row: shown, and no longer in the group.
+        sheet = saved(shift('insertRows', row=1))
+        self.assertEqual([look(sheet.cell(2, c)) for c in (1, 2, 3)], [look(ws.cell(1, c)) for c in (1, 2, 3)])
+        self.assertEqual(attributes(2), dict(ht='45', customHeight='1'))
+        sheet = saved(shift('insertRows', row=0))
+        self.assertNotIn(1, self.rows)
+        sheet = saved(shift('insertRows', row=5))
+        self.assertEqual(attributes(6) if 6 in self.rows else {}, {})
+        # A look of the whole row is that of the new row too.
+        sheet = saved(shift('insertRows', row=6))
+        self.assertEqual((attributes(7), self.rows[7].get('s')), (dict(customFormat='1'), self.rows[6].get('s')))
+        # A second row takes the look of the first, and the step after it finds both.
+        sheet = saved(shift('insertRows', row=3), shift('insertRows', row=4), shift('deleteRows', row=2))
+        self.assertEqual([look(sheet.cell(r, 2)) for r in (3, 4, 5)], [look(ws['B3']), look(ws['B3']), plain])
+        # Cells that move down leave cells that look like those above them; the row keeps its height.
+        sheet = saved(shift('down', col=1, row=3, width=2, height=1))
+        self.assertEqual([look(sheet.cell(4, c)) for c in (1, 2, 3)], [plain, look(ws['B3']), look(ws['C3'])])
+        self.assertEqual(([sheet.cell(4, c).value for c in (1, 2, 3)], attributes(4)), ([41, None, None], dict(outlineLevel='1')))
+        self.assertEqual([look(sheet.cell(5, c)) for c in (2, 3)], [plain] * 2)
+        # In a row with a look of its own they are plain where those above are.
+        sheet = saved(shift('down', col=1, row=5, width=2))
+        self.assertEqual([c.get('s') for c in self.rows[6] if c.get('r') in ('B6', 'C6')], ['0', '0'])
+        # Cells that move to the right leave cells that look like those on their left, without the number format.
+        sheet = saved(shift('right', col=1, row=1, width=2, height=2))
+        for c in (2, 3):
+            self.assertEqual(look(sheet.cell(3, c)), ('General',) + look(ws['A3'])[1:])
+            self.assertEqual(look(sheet.cell(2, c)), plain)
+        self.assertEqual([look(sheet.cell(3, c)) for c in (4, 5)], [look(ws['B3']), look(ws['C3'])])
+        self.assertEqual(look(saved(shift('right', col=0, row=2))['A3']), plain)
+        # A value typed in a new cell takes the format there, as anywhere else.
+        book = self.save(opened, [tab(shifts=[shift('insertRows', row=3)])], {'Study': [number(1, 3, 0.25), dict(col=0, row=3, text='45', kind='number')]})
+        kinds = {(c['col'], c['row']): (c['text'], c['kind']) for c in book['sheets'][0]['cells']}
+        self.assertEqual(kinds[1, 3], ('0.25', 'number'))
+        self.assertEqual(openpyxl.load_workbook(self.out).active['B4'].number_format, '0.0%')
 
     def test_comments(self):
         self.rich()

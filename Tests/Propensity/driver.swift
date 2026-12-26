@@ -141,6 +141,18 @@ struct PropensityChecks {
         return (values, columns.map { ($0["letter"] as? String ?? "", $0["name"] as? String ?? "") }, answer["refused"] as? String)
     }
 
+    /// The number of a worksheet column from its letters, and the letters from its number: A is 1 and CR is 96.
+    static func columnNumber(_ letters: String) -> Int {
+        var number = 0
+        for letter in letters.unicodeScalars { number = number * 26 + Int(letter.value) - 64 }
+        return number
+    }
+    static func columnLetters(_ number: Int) -> String {
+        var rest = number, letters = ""
+        while rest > 0 { rest -= 1; letters = String(UnicodeScalar(UInt8(65 + rest % 26))) + letters; rest /= 26 }
+        return letters
+    }
+
     // MARK: The run
 
     /// The application runs in a fresh home, away from the user's own settings and files.

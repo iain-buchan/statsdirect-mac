@@ -1,15 +1,23 @@
+import {excelCells, shownOnly} from './excel-clipboard.mjs';
 import {MAX_COLS, MAX_ROWS, delimitedText, parseDelimited, scanDelimited, CSV_FILE_LIMIT, utf8Length} from './store.mjs';
 import {NUMERIC, readEntry, readingNote} from './typed-entry.mjs';
 import {pasteFootprint} from './worksheet-view.mjs';
 export {clipboardCells} from './worksheet-view.mjs';
 
+// What the app knows of copied cells beyond their text: which of them were text, for a copy made in StatsDirect (copiedTextCells), or the
+// cells as Excel holds them, for one made in Excel. The options of a paste, with what the worksheet says where Excel's cells cannot be used.
+export function knownCells(text,known) {
+  if (!known) return {};
+  if (!('excel' in known)) return {wasText:(c,r)=>known.cells[r*known.columns+c]==='1'};
+  const cell=excelCells(text,known.excel);
+  return cell ? {cell} : {note:shownOnly(text,known)};
+}
 // The store normally streams a plain paste. An explicit target that exactly
 // tiles the source is bounded by pasteFootprint and applied in one Undo step.
-export function pasteBlock(store,x,y,text,range,textCells) {
-  const wasText=textCells && ((c,r)=>textCells.cells[r*textCells.columns+c]==='1');
+export function pasteBlock(store,x,y,text,range,copied) {
   const {cols,rows,repeats}=range && (range.width>1 || range.height>1) ? pasteFootprint(x,y,text,range) : {repeats:1};
-  if (repeats===1) return store.paste(x,y,text,'\t',undefined,{wasText});
-  const source=parseDelimited(text), cells=store.pasting({wasText});
+  if (repeats===1) return store.paste(x,y,text,'\t',undefined,copied);
+  const source=parseDelimited(text), cells=store.pasting(copied);
   for (let r=0; r<rows; r++) {
     const row=source[r%source.length];
     for (let c=0; c<cols; c++) cells.put(x+c,y+r,row[c%row.length],c%row.length,r%source.length);
@@ -28,15 +36,16 @@ export function copiedTextCells(store,rows,columns) {
   return matters ? {columns:columns.length,cells} : undefined;
 }
 // Short entries such as 1-2 or 1:40 may be labels, so after a paste that made dates or times of them the worksheet says so.
-export function pastedNote(store,x,y,text) {
+export function pastedNote(store,x,y,text,{cell,note:lost=''}={}) {
+  if (cell) return '';
   let count=0, first;
   if (/\d\s*[-/:.]\s*\d/.test(text)) scanDelimited(text,'\t',(c,r,field)=>{
     const note=field.length<40 && readingNote(field,store.kind(x+c,y+r),store.entry(x+c,y+r));
     if (note) { count++; first??=[field.trim(),store.kind(x+c,y+r)==='datetime'?'date':'time',store.entry(x+c,y+r)]; }
   });
-  if (!count) return '';
+  if (!count) return lost;
   const became=count===1 ? `${first[0]} became the ${first[1]} ${first[2]}` : `${count.toLocaleString()} short entries became dates or times, for example ${first[0]} the ${first[1]} ${first[2]}`;
-  return `${became}. To keep labels as text, choose Undo, give the cells the Text format in Format Cells…, and paste again.`;
+  return `${lost && lost+' '}${became}. To keep labels as text, choose Undo, give the cells the Text format in Format Cells…, and paste again.`;
 }
 
 // A full style copy may replace a formatted cell in the original Excel file.
@@ -82,8 +91,10 @@ export class WorksheetClipboard {
     const snapshot = this.#snapshot;
     if (!snapshot || !Number.isInteger(changeCount) || snapshot.changeCount !== changeCount || text !== snapshot.text) {
       if (mode === 'formats') throw new Error('Copy cells in this workbook first. Plain text has no cell formats.');
-      const x = destination.col(0), y = destination.row(0), changed = pasteBlock(store,x,y,text,destination.range,textCells);
-      const message = mode === 'values' ? 'Pasted values' : 'Pasted plain text. StatsDirect keeps formula text without calculating it.', note = changed && pastedNote(store,x,y,text);
+      const x = destination.col(0), y = destination.row(0), copied = knownCells(text,textCells);
+      const changed = pasteBlock(store,x,y,text,destination.range,{...copied,keepFormats:mode==='values'}), note = changed && pastedNote(store,x,y,text,copied);
+      const message = mode === 'values' ? 'Pasted values' : copied.cell ? 'Pasted values and number formats from Excel. StatsDirect does not calculate its formulas.' :
+        'Pasted plain text. StatsDirect keeps formula text without calculating it.';
       return {changed,message:note ? `${mode === 'values' ? 'Pasted values.' : message} ${note}` : message};
     }
     if ((mode==='formats' || mode==='all') && (snapshot.stylesOmitted || store.stylesOmitted))

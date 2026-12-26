@@ -84,7 +84,8 @@ def _cells(cells, styles):
     flush()
     return records
 
-def _biff8(sheets, date1904):
+def _biff8(sheets, date1904, more=b'', every_sheet=b''):
+    """`more`: records of the workbook, before its sheets. `every_sheet`: records of each sheet, before its cells."""
     custom, styles = _formats(sheets)
     globals_ = [_bof(0x0005), _record(0x00E1, struct.pack('<H', 0x04B0)), _record(0x0042, struct.pack('<H', 1200)),
                 _record(0x0022, struct.pack('<H', 1 if date1904 else 0))]
@@ -97,13 +98,13 @@ def _biff8(sheets, date1904):
     globals_ += xfs
     # BOUNDSHEET: each sheet's name and the stream offset of its BOF, filled in once the offsets are known.
     bound = [_record(0x0085, struct.pack('<IBB', 0, 0, 0) + _unicode(name, '<B')) for name, _ in sheets]
-    head = b''.join(globals_)
+    head = b''.join(globals_) + more
     tail = _record(0x000A)
     position = len(head) + sum(len(b) for b in bound) + len(tail)
     bodies = []
     for (name, cells), record in zip(sheets, bound):
         rows = [r for r, *_ in cells] or [0]; cols = [c for _, c, *_ in cells] or [0]
-        body = [_bof(0x0010), _record(0x0200, struct.pack('<IIHHH', min(rows), max(rows) + 1, min(cols), max(cols) + 1, 0))]
+        body = [_bof(0x0010), _record(0x0200, struct.pack('<IIHHH', min(rows), max(rows) + 1, min(cols), max(cols) + 1, 0)), every_sheet]
         body += _cells(cells, styles)
         body.append(_record(0x000A))
         bodies.append((position, b''.join(body)))

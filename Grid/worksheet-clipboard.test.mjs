@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
 import {worksheetView,visibleCells} from './worksheet-view.mjs';
 import {delimitedText,MAX_ROWS} from './store.mjs';
-import {WorksheetClipboard,clipboardCells,copiedTextCells,pasteBlock,pastedNote} from './worksheet-clipboard.mjs';
+import {WorksheetClipboard,clipboardCells,copiedTextCells,knownCells,pasteBlock,pastedNote} from './worksheet-clipboard.mjs';
 
 function example(hiddenSpans=[]) {
   const w = new WorkbookStore();
@@ -274,9 +274,9 @@ test('A label that was text where it was copied stays text in any workbook, and 
     const kept=[['1-2','text'],['2020-06-05','datetime'],['5','text'],['5','number'],['1.01:30:00','timespan'],['0012','text']];
     const clipboard=new WorksheetClipboard(), columns=[0,1,2,3,4,5], text=clipboard.capture(from,[0],columns,'copy'), textCells=clipboard.textCells(text);
     assert.equal(text,'1-2\t2020-06-05\t5\t5\t25:30:00\t0012');assert.deepEqual(textCells,{columns:6,cells:'101001'});assert.equal(clipboard.textCells(text+' '),undefined);
-    const other=sheet();assert.ok(pasteBlock(other,0,0,text,undefined,textCells));assert.deepEqual(kinds(other),kept);assert.equal(pastedNote(other,0,0,text),'');
+    const other=sheet();assert.ok(pasteBlock(other,0,0,text,undefined,knownCells(text,textCells)));assert.deepEqual(kinds(other),kept);assert.equal(pastedNote(other,0,0,text),'');
     // Repeated over a selection of whole multiples, and through Paste Special in another workbook.
-    assert.ok(pasteBlock(other,0,4,text,{x:0,y:4,width:6,height:3},textCells));assert.deepEqual(kinds(other,6),kept);other.undo();assert.equal(other.get(0,6),'');
+    assert.ok(pasteBlock(other,0,4,text,{x:0,y:4,width:6,height:3},knownCells(text,textCells)));assert.deepEqual(kinds(other,6),kept);other.undo();assert.equal(other.get(0,6),'');
     const special=new WorksheetClipboard().paste(other,worksheetView(other).pasteAt(0,8),{mode:'values',text,changeCount:3,textCells});
     assert.deepEqual(kinds(other,8),kept);assert.equal(special.message,'Pasted values');
     // Text from another program is read. With nothing that could be read otherwise, the copy says nothing of its cells.

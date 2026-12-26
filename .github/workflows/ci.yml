@@ -200,6 +200,7 @@ jobs:
           python3 Tests/test_excel_inserts.py .build/workbook-driver
           python3 Tests/test_excel_structures.py .build/workbook-driver
           python3 Tests/test_excel_compatibility.py .build/workbook-driver "$(command -v node)"
+          python3 Tests/test_excel_copy.py .build/workbook-driver
           python3 Tests/test_data_files.py .build/data-file-driver "$(command -v node)"
       - name: Worksheet R import rules and examples
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}

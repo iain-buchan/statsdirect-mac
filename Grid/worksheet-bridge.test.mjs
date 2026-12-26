@@ -576,6 +576,31 @@ test('a toolbar paste token cannot approve a hidden destination',()=>{
   assert.ok(dialog);assert.equal(w.text()[1][1],'');
   dialog.finish(true);w.render();assert.equal(w.text()[1][1],'B');
 });
+test('cells copied in Excel arrive whole from the menu, the toolbar and a right-click, and after the question about hidden cells',()=>{
+  // The app hands over what Excel shows and, beside it, the cells that the engine read from Excel's own copy.
+  const shown='3.14\t5-Jun\r\n', cells=(column,kind,value,format)=>({column,rows:[0],kinds:[kind],values:[value],formats:[format]});
+  const excel={excel:{rows:1,columns:2,hiddenRows:[],hiddenColumns:[],formats:['0.00','d-mmm'],cells:[cells(0,1,3.14159,0),cells(1,3,'2025-06-05 00:00:00',1)]}};
+  const row=(w,columns,at)=>w.api().columnValues({columns,first:at,last:at}).columns.map(c=>c.kinds[0]+' '+c.values[0]).join(', ');
+  const whole='number 3.14159, datetime 2025-06-05';
+  const w=worksheet({hiddenRow:false});
+  w.select(2,9);w.api().editCommand('paste',shown,excel);w.render();
+  assert.equal(row(w,[2,3],10),whole);
+  assert.match(w.textOf(({props})=>props.role==='status'),/^Pasted data · Undo/);
+  w.api().undo();w.render();assert.equal(row(w,[2,3],10),'blank , blank ');
+  const token=clipboardRequest(w,'paste');
+  w.api().gridContextCommand(token,'paste',shown,excel);w.render();
+  assert.equal(row(w,[2,3],10),whole);
+  // Column B is hidden, so the first two cells need a yes: the answer must not lose the cells.
+  w.select(0,19);w.api().editCommand('paste',shown,excel);w.render();
+  const question=w.find(({type})=>type?.name==='HiddenPasteDialog');
+  assert.ok(question);assert.equal(w.text()[19],undefined);
+  question.finish(true);w.render();
+  assert.deepEqual(w.text()[19].slice(0,2),['3.14159','2025-06-05']);
+  // Without Excel's cells the text is pasted, and the worksheet says what is missing.
+  w.select(2,29);w.api().editCommand('paste',shown,{excel:null});w.render();
+  assert.match(row(w,[2,3],30),/^number 3.14, datetime /);
+  assert.match(w.textOf(({props})=>props.role==='status'),/The full values could not be read from Excel/);
+});
 
 // Sharing and visible extent at the actual worksheet bridge.
 const cell=(col,row,text,kind='text')=>({col,row,text,kind});

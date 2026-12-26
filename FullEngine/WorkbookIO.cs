@@ -81,19 +81,20 @@ public static partial class WorkbookIO {
     static readonly XNamespace PackageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
     const string MainNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
-    public static string Execute(string input) {
-        try {
-            var request = JsonSerializer.Deserialize<Request>(input, json) ?? throw new Exception("Missing workbook request.");
-            object result = request.Action switch {
-                "open" => Open(request.Path, request.Snapshot, request.Password),
-                "save" => Save(request),
-                "exportXls" => ExportXls(request),
-                "validateInserts" => ValidateInsertions(request),
-                "close" => Close(request.Id),
-                _ => throw new Exception("Unknown workbook action.")
-            };
-            return JsonSerializer.Serialize(result, json);
-        } catch (ExcelDataReader.Exceptions.InvalidPasswordException) {
+    public static string Execute(string input) => Answer(() => {
+        var request = JsonSerializer.Deserialize<Request>(input, json) ?? throw new Exception("Missing workbook request.");
+        return request.Action switch {
+            "open" => Open(request.Path, request.Snapshot, request.Password),
+            "save" => Save(request),
+            "exportXls" => ExportXls(request),
+            "validateInserts" => ValidateInsertions(request),
+            "close" => Close(request.Id),
+            _ => throw new Exception("Unknown workbook action.")
+        };
+    });
+    static string Answer(Func<object> work) {
+        try { return JsonSerializer.Serialize(work(), json); }
+        catch (ExcelDataReader.Exceptions.InvalidPasswordException) {
             return JsonSerializer.Serialize(new { error = "This workbook needs its opening password.", code = "workbookPassword" }, json);
         } catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }, json); }
     }
@@ -1033,7 +1034,8 @@ public static partial class WorkbookIO {
         }
         return date ? FormatDate : time ? FormatTime : FormatNumber;
     }
-    static void ReadSheet(ZipArchive zip, Package package, SheetInfo info, SheetData data, ref int count, ref int formulaCount, ref int rows, ref int cols, bool valuesOnly = false) {
+    // With a copied range (WorkbookClipboard.cs), only its cells are read, each with its number format as its extra text.
+    static void ReadSheet(ZipArchive zip, Package package, SheetInfo info, SheetData data, ref int count, ref int formulaCount, ref int rows, ref int cols, bool valuesOnly = false, FormulaRegion copied = null) {
         var entry = Entry(zip, info.Entry) ?? throw new Exception("The worksheet part " + info.Entry + " is missing.");
         using var stream = entry.Open();
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { IgnoreWhitespace = true });
@@ -1083,6 +1085,7 @@ public static partial class WorkbookIO {
             if (reader.NodeType != XmlNodeType.Element) continue;
             if (reader.LocalName == "row") {
                 rowNumber = int.TryParse(reader.GetAttribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var rn) ? rn : rowNumber + 1;
+                if (copied != null && rowNumber - 1 > copied.LastRow) break;
                 HideUnwritten(rowNumber - 1);
                 nextRow = Math.Max(nextRow, rowNumber);
                 if (Set("hidden") || Zero("ht") || noDefaultHeight && reader.GetAttribute("ht") == null) data.Hide(false, rowNumber - 1, rowNumber - 1);
@@ -1092,6 +1095,7 @@ public static partial class WorkbookIO {
             if (reader.LocalName != "c") continue;
             var address = reader.GetAttribute("r");
             if (address != null) { var (r, c) = ParseAddress(address); if (r > 0) rowNumber = r; colNumber = c; } else colNumber++;
+            if (copied != null && (rowNumber - 1 < copied.FirstRow || rowNumber - 1 > copied.LastRow || colNumber - 1 < copied.FirstColumn || colNumber - 1 > copied.LastColumn)) continue;
             string type = reader.GetAttribute("t"), style = reader.GetAttribute("s");
             if (!valuesOnly && style != null && int.TryParse(style, out int id) && id > 0 && id < package.DisplayStyles.Count &&
                 package.DisplayStyles[id] is CellStyle display && rowNumber > 0 && colNumber > 0 && rowNumber <= MaxRows && colNumber <= MaxCols) {
@@ -1159,6 +1163,7 @@ public static partial class WorkbookIO {
             if (kind == 0 && !hasFormula && extra.Length == 0) continue;
             if (cellText.Length == 0 && kind != 1) kind = 0;
             if (kind == 0 && valuesOnly) continue;   // empty text too, as the compatibility reader leaves it out
+            if (copied != null) extra = int.TryParse(style, NumberStyles.None, CultureInfo.InvariantCulture, out int xf) ? package.DisplayStyles.ElementAtOrDefault(xf)?.NumberFormat ?? "" : "";
             int row0 = rowNumber - 1, col0 = colNumber - 1;
             if (row0 < 0 || col0 < 0 || row0 >= MaxRows || col0 >= MaxCols) continue;
             data.Column(col0).Add(row0, kind, num, cellText, formula, extra);
@@ -2115,6 +2120,13 @@ public static partial class WorkbookIO {
 
     [UnmanagedCallersOnly]
     public static IntPtr Invoke(IntPtr input) => Marshal.StringToCoTaskMemUTF8(Execute(Marshal.PtrToStringUTF8(input) ?? "{}"));
+    // Cells copied in Excel (WorkbookClipboard.cs). The copy can be a workbook of many megabytes, so it comes as it is, not inside JSON.
+    [UnmanagedCallersOnly]
+    public static IntPtr InvokeCopied(IntPtr copy, nint length) => Marshal.StringToCoTaskMemUTF8(Answer(() => {
+        var bytes = new byte[length];
+        Marshal.Copy(copy, bytes, 0, bytes.Length);
+        return ReadCopiedCells(bytes);
+    }));
     [UnmanagedCallersOnly]
     public static void Free(IntPtr result) => Marshal.FreeCoTaskMem(result);
 }

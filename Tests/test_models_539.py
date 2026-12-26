@@ -388,7 +388,7 @@ def p_agrees(expression, cells):
 
 def poisson_answers(columns, predictors, intercept, exposed, weighted):
     """Models539PoissonAnswers, as the Mac form asks them."""
-    answers = {'response': select(columns, 0), 'predictors': select(columns, *predictors), 'grouping': 'individual', 'accuracy': PRECISION,
+    answers = {'response': select(columns, 0), 'predictors': select(columns, *predictors), 'accuracy': PRECISION,
                'intercept': intercept, 'weights': weighted, 'has-exposure': 'true' if exposed else 'false'}
     if weighted:
         answers['weight'] = select(columns, 1)

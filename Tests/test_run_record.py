@@ -1275,8 +1275,8 @@ plots_drawn = []; printed_sections = []
 # only when no observer is marked as the reference standard, and the example (2570f206) marks observer 1
 PARENT_ANSWERS = {'UniversalAgreementSimulateExactP': {'reference': None}}
 # a follow-on that asks for a column of its own beside the parent's rows carries the parent's data in its own example, and the parent is
-# run on those: the funnel plot's unit column (Windows 5.4.16) names the hospital of each row of the regression
-PARENT_FROM_OWN_EXAMPLE = {'LogisticRegressionFunnelPlot'}
+# run on those: the unit column of a funnel plot (Windows 5.4.16, and 5.4.28 after Poisson regression) names the hospital of each row of the regression
+PARENT_FROM_OWN_EXAMPLE = {'LogisticRegressionFunnelPlot', 'PoissonRegressionFunnelPlot'}
 # follow-ons with no report step (they write their result to the worksheet alone) leave no record, as on Windows: they must run, and leave none
 FOLLOW_ON_NO_REPORT_STEP = {'CoxBaselineToWorksheet', 'LogisticRegressionFitToWorksheet', 'PoissonRegressionFitToWorksheet', 'SimpleLinearRegressionCI'}
 follow_on_problems = []; inherited_frames = 0; without_record = 0
@@ -1418,14 +1418,14 @@ check('intercept <- FALSE' in script and 'weight <- c(1, 2, 1, 2, 1, 2)' in scri
 # Poisson regression of counts alone (no exposure) with one predictor, then with an exposure and prior weights
 counts = [2, 3, 6, 7, 8, 9, 10, 12, 15]; xp = list(range(1, 10))
 state, record, script, r, report = option_run('PoissonRegression', [('response', [('counts', counts)]), ('predictors', [('xp', xp)])],
-                                              {'gamma': 0.95, 'grouping': 'individual', 'accuracy': '0.0000001', 'intercept': True, 'weights': False, 'has-exposure': 'false'})
+                                              {'gamma': 0.95, 'accuracy': '0.0000001', 'intercept': True, 'weights': False, 'has-exposure': 'false'})
 check('exposure <- NULL' in script, 'the Poisson script of counts alone has no exposure')
 engine_coef = numbers(report, r'^\S+ b\d+ = (-?[0-9.]+)'); r_coef = numbers(r, r'^.+ b\d+ = (-?[0-9.]+)  z = ')
 print('      Poisson of counts alone: engine b %s, R b %s' % (shown(engine_coef), shown(r_coef)), flush=True)
 check(agree(r_coef, engine_coef) and len(engine_coef) == 2, 'R\'s Poisson regression of the counts alone with one predictor gives the engine\'s two coefficients')
 exposure = [10, 12, 15, 14, 16, 15, 18, 20, 22]; pw = [1, 1, 2, 1, 2, 1, 1, 2, 1]
 state, record, script, r, report = option_run('PoissonRegression', [('response', [('counts', counts)]), ('exposure', [('exposure', exposure)]), ('weight', [('pw', pw)]), ('predictors', [('xp', xp)])],
-                                              {'gamma': 0.95, 'grouping': 'individual', 'accuracy': '0.0000001', 'intercept': True, 'weights': True, 'has-exposure': 'true'})
+                                              {'gamma': 0.95, 'accuracy': '0.0000001', 'intercept': True, 'weights': True, 'has-exposure': 'true'})
 engine_coef = numbers(report, r'^\S+ b\d+ = (-?[0-9.]+)'); r_coef = numbers(r, r'^.+ b\d+ = (-?[0-9.]+)  z = ')
 print('      Poisson with an exposure and prior weights: engine b %s, R b %s' % (shown(engine_coef), shown(r_coef)), flush=True)
 check('weight <- c(1, 1, 2, 1, 2, 1, 1, 2, 1)' in script and agree(r_coef, engine_coef) and len(engine_coef) == 2, 'R\'s Poisson regression with the exposure as an offset and the prior weights gives the engine\'s coefficients')
@@ -1615,7 +1615,7 @@ def exact_run(operation, inputs, settings):
     return state, json.loads(state['record']), script['text'], run_r(script['text']), report_text(state.get('html'))
 # Poisson regression at 99%
 state, record, script, r, report = option_run('PoissonRegression', [('response', [('counts', counts)]), ('exposure', [('exposure', exposure)]), ('predictors', [('xp', xp)])],
-                                              {'gamma': 0.99, 'grouping': 'individual', 'accuracy': '0.0000001', 'intercept': True, 'weights': False, 'has-exposure': 'true'})
+                                              {'gamma': 0.99, 'accuracy': '0.0000001', 'intercept': True, 'weights': False, 'has-exposure': 'true'})
 interval('Poisson rate ratio limits at 99%', script, 'confidence <- 0.99', pair_of(r, r'^xp -?[0-9.]+ -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)'), pair_of(report, r'^xp b\d+ = -?[0-9.]+ -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)'))
 # conditional logistic regression at 99%, with a predictor whose title has a space
 state, record, script, r, report = option_run('ConditionalLogisticRegression', [('stratum', [('pair', pair)]), ('case-control', [('case', case_control)]), ('predictors', [('Smoking status', exposure1)])],

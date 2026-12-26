@@ -11,6 +11,7 @@ import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {dateEntry} from './typed-entry.mjs';
 import {EntryTable} from './entry-table.mjs';
+import {excelValues,shownOnly} from './excel-clipboard.mjs';
 import {rowRangeText} from './analysis-visibility.mjs';
 import {columnsWanted,worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,sortSource,sliceHeadingChoices,sliceHeading,sliceData,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
@@ -197,7 +198,7 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
     setDataCol(d=>available(d)?d:undefined);setIdCols(a=>a.filter(available));setBlockCol(b=>available(b)?b:undefined);setOutcomeCols(a=>a.filter(available));},[source]);
   const [table,setTable]=useState(()=>new EntryTable(p,null,sheetAnswer?undefined:initial));
   const [revision,refresh]=useState(0),[showTitles,setShowTitles]=useState(false);
-  const [selection,setSelection]=useState(empty),[cell,setCell]=useState(''),[error,setError]=useState(table.error);
+  const [selection,setSelection]=useState(empty),[cell,setCell]=useState(''),[error,setError]=useState(table.error),[pasted,setPasted]=useState('');
   const container=useRef<HTMLDivElement>(null),[width,setWidth]=useState(700);
   const grid=useRef<DataEditorRef>(null);
   useEffect(()=>{
@@ -240,8 +241,14 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
     });
   },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols,drafts,described,headingError,sliceError,groupEditor,groupRanges,p]);
   const apply=(change:()=>void)=>{try{if(loading)return;change();table.error='';setError('');refresh(n=>n+1);}catch(e){setError((e as Error).message);}};
-  const paste=(text:string)=>apply(()=>table.paste(text,c,r));
-  useEffect(()=>{window.statsDirectOperation.pasteText=paste;return()=>{delete window.statsDirectOperation.pasteText;};});
+  // Cells copied in Excel come with their full values. The Paste command of the menu brings them only to a table that has the keyboard.
+  const paste=(text:string,known?:any)=>apply(()=>{
+    const values=excelValues(text,known?.excel);
+    if(values)table.pasteValues(values,c,r);else table.paste(text,c,r);
+    setPasted(values?'':shownOnly(text,known));
+  });
+  const pasteKeys=(text:string,known?:any)=>{if(!container.current?.contains(document.activeElement))return false;paste(text,known);return true;};
+  useEffect(()=>{Object.assign(window.statsDirectOperation,{pasteText:paste,pasteKeys});return()=>{delete window.statsDirectOperation.pasteText;delete window.statsDirectOperation.pasteKeys;};});
   function edit(value:string){apply(()=>store.apply([[c,r,value]]));}
   if(longOnly&&!longLayout&&!sliceError)return <div className="data-input"><p>This layout needs a live worksheet with a data column and group identifiers. Entered data and lesson examples use separate columns.</p><button type="button" onClick={onChooseColumns}>Use separate columns</button><button type="button" onClick={()=>{setUseSheet(true);native('refresh');}}>Refresh worksheet</button></div>;
   return <div className="data-input"><p className="hint">{p.mode?.startsWith('Text')?'Select labels or text for this step.':'Select measurements or counts for this step.'}</p>
@@ -268,8 +275,8 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
       <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">{suggestedRows.matched&&!rowOverride?'The row range is that of the earlier selection, which this one is matched to row by row.':'The row range follows the selected cells or columns.'} {source.hiddenSpans?.length?'Hidden rows and columns are excluded. ':''}Missing cells inside this range retain their worksheet positions.</p>}</>}
     </>:<fieldset disabled={loading} aria-busy={loading}>{loading&&<p role="status">Loading selected worksheet data…</p>}<div className="grid-tools"><button type="button" onClick={()=>{window.statsDirectOperation.pasteText=paste;native('paste');}}>Paste data</button>{!p.fixedRows&&<button type="button" disabled={rows===MAX_ROWS} onClick={()=>apply(()=>table.dimensions(Math.min(MAX_ROWS,rows+10),titles.length))}>+ 10 rows</button>}{titles.length<table.maxColumns&&<button type="button" onClick={()=>apply(()=>table.dimensions(rows,titles.length+1))}>+ Column</button>}{titles.length>p.minColumns&&<button type="button" onClick={()=>apply(()=>{table.dimensions(rows,titles.length-1);setSelection(empty);})}>Remove last column</button>}<span>{rows} rows × {titles.length} columns</span></div>
       {p.rowLabels&&<p>Rows: {p.rowLabels.join(' / ')}</p>}<label className="cell-editor">Row {r+1}, column {c+1}<input value={cell} aria-label="Selected data cell" onChange={e=>{setCell(e.target.value);edit(e.target.value);}} onKeyDown={e=>{const movement=cellMovement(e);if(movement){e.preventDefault();e.stopPropagation();selectAdjacentCell([c,r],movement,titles.length,rows,setSelection,grid.current);}}}/></label>
-      <div ref={container} className="grid"><div className="grid-frame"><DataEditor ref={grid} provideEditor={arrowKeyEditor} trapFocus width={Math.min(width,40+170*titles.length)} height={Math.min(300,36+34*rows+(40+170*titles.length>width?16:0))} rowMarkerWidth={40} headerHeight={36} rowHeight={34} columns={titles.map(title=>({title,width:170}))} rows={rows} rowMarkers="number" getCellsForSelection={true} getCellContent={([x,y])=>({kind:GridCellKind.Text,data:store.get(x,y),displayData:store.get(x,y),allowOverlay:!loading,readonly:loading})} gridSelection={selection} onGridSelectionChange={setSelection} onCellsEdited={items=>{apply(()=>store.apply(items.filter(({value})=>value.kind===GridCellKind.Text).map(({location:[x,y],value})=>[x,y,value.data])));return true;}} onPaste={(target,values)=>{apply(()=>table.pasteValues(values,target[0],target[1]));return false;}} smoothScrollX smoothScrollY/></div></div>
-      <details onToggle={e=>setShowTitles(e.currentTarget.open)}><summary>Column names</summary>{showTitles&&titles.map((title,i)=><label className="field" key={i}>Column {i+1}<input value={title} onChange={e=>apply(()=>{store.columns[i]=e.target.value;})}/></label>)}</details><p className="hint">Paste tab-separated cells without headings or totals. Use * for a missing observation. Blank trailing rows are ignored.</p></fieldset>}
+      <div ref={container} className="grid"><div className="grid-frame"><DataEditor ref={grid} provideEditor={arrowKeyEditor} trapFocus width={Math.min(width,40+170*titles.length)} height={Math.min(300,36+34*rows+(40+170*titles.length>width?16:0))} rowMarkerWidth={40} headerHeight={36} rowHeight={34} columns={titles.map(title=>({title,width:170}))} rows={rows} rowMarkers="number" getCellsForSelection={true} getCellContent={([x,y])=>({kind:GridCellKind.Text,data:store.get(x,y),displayData:store.get(x,y),allowOverlay:!loading,readonly:loading})} gridSelection={selection} onGridSelectionChange={setSelection} onCellsEdited={items=>{apply(()=>store.apply(items.filter(({value})=>value.kind===GridCellKind.Text).map(({location:[x,y],value})=>[x,y,value.data])));return true;}} onPaste={(target,values)=>{setPasted('');apply(()=>table.pasteValues(values,target[0],target[1]));return false;}} smoothScrollX smoothScrollY/></div></div>
+      <details onToggle={e=>setShowTitles(e.currentTarget.open)}><summary>Column names</summary>{showTitles&&titles.map((title,i)=><label className="field" key={i}>Column {i+1}<input value={title} onChange={e=>apply(()=>{store.columns[i]=e.target.value;})}/></label>)}</details>{pasted&&<p role="status" className="hint">{pasted}</p>}<p className="hint">Paste tab-separated cells without headings or totals. Use * for a missing observation. Blank trailing rows are ignored.</p></fieldset>}
 
     {p.mode?.includes('Coding')&&<p className="hint">Text columns are treated as categories. The engine will ask about reference categories when dummy coding is needed.</p>}{error&&<p role="alert" className="error">{error}</p>}
   </div>;
@@ -305,14 +312,23 @@ function useDataReason(p:any){
   };
   return {reason:baseline.current.changed?'':p.error,seen};
 }
-function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register}:{p:any,source:any,onSubmit:(v:any)=>void,onCancel:()=>void,initial:any,busy:boolean,embedded?:boolean,register?:(reader:()=>any)=>void}) {
-  const initialValue=()=>initial??(p.kind==='options'?Object.fromEntries(p.options.map((o:any)=>[o.value,o.selected])):['fields','settings'].includes(p.kind)?p.initial??Object.fromEntries(p.fields.map((o:any)=>[o.name,o.defaultValue??''])):p.kind==='selectList'?(p.defaultValue??[]):p.defaultValue??(p.kind==='option'?p.options[0]?.value:'')??'');
+function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register}:{p:any,source:any,onSubmit:(v:any)=>void,onCancel:()=>void,initial:any,busy:boolean,embedded?:boolean,register?:(reader:(preview?:boolean)=>any)=>void}) {
+  const initialValue=()=>initial??(p.kind==='options'?Object.fromEntries(p.options.map((o:any)=>[o.value,o.selected])):['fields','settings'].includes(p.kind)?p.initial??Object.fromEntries(p.fields.map((o:any)=>[o.name,o.defaultValue??''])):p.kind==='selectList'?(p.defaultValue??[]):p.defaultValue??'');
   const [value,setValue]=useState<any>(initialValue),[error,setError]=useState(''); const gridValue=useRef<()=>any>(()=>{throw new Error('Enter or select data.');}); const resolving=useRef(false);const {reason,seen}=useDataReason(p);
   const optionsPage=p.kind==='settings'||p.name==='graphicsOptions';
-  const entered=()=>p.kind==='grid'?gridValue.current():p.date?dateEntry(value):value;
-  useLayoutEffect(()=>{register?.(()=>entered());},[value,p.kind,register]);
+  const heading=p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title;
+  // A set of options with no default opens with none chosen. A run without an answer marks them and stays on the form.
+  const [unanswered,setUnanswered]=useState(false),choices=useRef<HTMLDivElement>(null);
+  const entered=(preview=false)=>{
+    if(p.kind==='option'&&!p.options.some((o:any)=>o.value===value)){
+      if(!preview){setUnanswered(true);choices.current?.querySelector('input')?.focus();}
+      throw new Error(`Please choose one of the options under “${heading}”.`);
+    }
+    return p.kind==='grid'?gridValue.current():p.date?dateEntry(value):value;
+  };
+  useLayoutEffect(()=>{register?.((preview?:boolean)=>entered(preview));},[value,p.kind,register]);
   const tutorKey=useRef(Symbol());
-  useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:entered()}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
+  useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:entered(true)}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
   const Container=embedded?'div':'form';
   if(p.confirmPadding)return <section role="alertdialog" aria-labelledby="padding-title" aria-describedby="padding-warning"
     onKeyDown={e=>{if(e.key==='Escape'&&!busy){e.preventDefault();onSubmit(false);}}}>
@@ -324,11 +340,11 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
     </div>
   </section>;
   function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=entered();setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError(submitError(e));}}
-  return <Container className={embedded?'embedded-prompt':optionsPage?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{reason&&<p className="error" role="alert">{reason}</p>}
+  return <Container className={embedded?'embedded-prompt':optionsPage?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{heading}{unanswered&&' - please choose one'}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{reason&&<p className="error" role="alert">{reason}</p>}
     {p.kind==='settings'?<><p>These defaults are saved for new analyses. Analyses already open keep their current settings.</p><div className="settings">{p.fields.map((f:any)=><div key={f.name} className="field">{f.kind==='boolean'?<label><input type="checkbox" disabled={f.disabled} checked={!!value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.checked})}/>{f.prompt}</label>:<label>{f.prompt}<select aria-label={f.prompt} value={value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.value})}>{f.options.map((o:any)=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}{f.note&&<span className="hint">{f.note}</span>}</div>)}</div><p className="hint" hidden={!p.fields.some((f:any)=>f.name==='use-default-ci')}>Turn off “Use a default confidence interval” to choose confidence separately for each analysis. Methods that require an explicit confidence or probability still ask for it.</p></>:
     p.kind==='boolean'&&embedded?<label className="field checkbox-field"><input type="checkbox" checked={value===true} onChange={e=>setValue(e.target.checked)}/>{p.prompt}</label>:p.kind==='boolean'?<div className="yesno"><label><input type="radio" name={`boolean-${p.name}`} checked={value===true} onChange={()=>setValue(true)}/>Yes</label><label><input type="radio" name={`boolean-${p.name}`} checked={value!==true} onChange={()=>setValue(false)}/>No</label></div>:
     p.kind==='options'?<div className="choices">{p.options.map((o:any)=><label key={o.value}><input type="checkbox" checked={!!value[o.value]} onChange={e=>setValue({...value,[o.value]:e.target.checked})}/>{o.label}</label>)}</div>:
-    p.kind==='option'?<div className="choices">{p.options.map((o:any)=><label key={o.value}><input type="radio" name={`choice-${p.name}`} checked={value===o.value} onChange={()=>setValue(o.value)}/>{o.label}</label>)}</div>:
+    p.kind==='option'?<div className={unanswered?'choices unanswered':'choices'} ref={choices}>{p.options.map((o:any)=><label key={o.value}><input type="radio" name={`choice-${p.name}`} aria-invalid={unanswered||undefined} checked={value===o.value} onChange={()=>{setValue(o.value);setUnanswered(false);setError('');}}/>{o.label}</label>)}</div>:
     p.kind==='selectList'?<div className="choices">{p.allowNone&&!p.multiple&&<label><input type="radio" name={`list-${p.name}`} checked={value.length===0} onChange={()=>setValue([])}/>None</label>}{p.options.map((o:any)=><label key={o.value}><input type={p.multiple?'checkbox':'radio'} name={`list-${p.name}`} checked={value.includes(Number(o.value))} onChange={e=>setValue(p.multiple?(e.target.checked?[...value,Number(o.value)]:value.filter((x:number)=>x!==Number(o.value))):[Number(o.value)])}/>{o.label}</label>)}</div>:
     p.kind==='grid'?<DataInput onChooseColumns={()=>onSubmit({layout:"columns"})} p={p} source={source} initial={initial??p.initial} fieldOnly={embedded} onChange={f=>{gridValue.current=f;seen(f);}}/>:
     p.kind==='fields'?<OptionFields fields={p.fields} value={value} setValue={setValue}/>:
@@ -372,11 +388,11 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
   </fieldset></form>;
 }
 function AnalysisForm({p,source,busy,initial,onSubmit,embedded=false,register}:{p:any,source:any,busy:boolean,initial?:any,onSubmit:(v:any)=>void,embedded?:boolean,register?:(reader:()=>any)=>void}) {
-  const readers=useRef(new Map<string,()=>any>()),values=useRef<any>({...p.values,...initial?.values}),timer=useRef<ReturnType<typeof setTimeout>>(),resolving=useRef(false);
+  const readers=useRef(new Map<string,(preview?:boolean)=>any>()),values=useRef<any>({...p.values,...initial?.values}),timer=useRef<ReturnType<typeof setTimeout>>(),resolving=useRef(false);
   const [error,setError]=useState('');
   const read=(preview=false)=>{
     const next={...values.current};
-    for(const field of p.fields)try{next[field.name]=readers.current.get(field.name)?.()??next[field.name];}catch(e){if(!preview)throw e;}
+    for(const field of p.fields)try{next[field.name]=readers.current.get(field.name)?.(preview)??next[field.name];}catch(e){if(!preview)throw e;}
     return {values:next,preview};
   };
   const latest=useRef({p,busy,onSubmit});latest.current={p,busy,onSubmit};

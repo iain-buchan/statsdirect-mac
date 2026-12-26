@@ -50,6 +50,50 @@ struct FormControlTests {
             _=try await v.learningJavaScript(doc,"({ok:(statsDirectOperation.update({state:'input',token:\(token),prompt:{...controlFixture,error:'Correct this test value'}}),true)})")
             try await ProviderLearningTests.wait {(try? await v.learningJavaScript(doc,"({ok:!!document.querySelector('[role=alert]')&&formEqual(statsDirectOperation.tutorSnapshot().inputs[0]?.value,\(sentJSON))})"))?["ok"] as? Bool==true}
         }
+        // A set of options with no default (Poisson regression: with or without exposure) opens with none chosen. A run without an answer
+        // marks the set and sends nothing; the option that is then chosen is sent. The set stands on its own page or on an analysis form.
+        let set:[String:Any]=["kind":"option","name":"exposure","prompt":"Response data","defaultValue":NSNull(),
+            "options":[["value":"false","label":"Counts of events only"],["value":"true","label":"Counts of events and exposure"]]]
+        for form in [false,true] {
+            token+=1;capture.answer=nil
+            func offer(_ values:[String:Any]) async throws {
+                let prompt=form ? ["kind":"form","name":"form-choice","fields":[set],"values":values] : set
+                let json=String(decoding:try JSONSerialization.data(withJSONObject:prompt),as:UTF8.self)
+                _=try await v.learningJavaScript(doc,"({ok:(statsDirectOperation.update({state:'input',token:\(token),prompt:\(json)}),true)})")
+            }
+            try await offer([:])
+            func shows(_ heading:String,_ checked:Int,_ marked:Bool) async throws {
+                let test="({ok:document.querySelector('.prompt-body h2')?.innerText==='\(heading)'&&document.querySelectorAll('.choices input').length===2&&document.querySelectorAll('.choices input:checked').length===\(checked)&&document.querySelectorAll('.choices.unanswered input[aria-invalid=true]').length===\(marked ? 2 : 0)&&!!document.querySelector('.error')===\(marked)})"
+                try await ProviderLearningTests.wait {(try? await v.learningJavaScript(doc,test))?["ok"] as? Bool==true}
+            }
+            // The mark is drawn beside the options, so that they stay where the pointer is.
+            func place() async throws -> Double? {try await v.learningJavaScript(doc,"({left:document.querySelector('.choices input').getBoundingClientRect().left})")["left"] as? Double}
+            try await shows("Response data",0,false)
+            let left=try await place()
+            _=try await v.learningJavaScript(doc,"({ok:(document.querySelector('form').requestSubmit(),true)})")
+            try await shows("Response data - please choose one",0,true)
+            let marked=try await place()
+            guard let left,left==marked else {throw ChatGPTTutor.Failure(message:"The options moved when they were marked: \(String(describing:left)) to \(String(describing:marked))")}
+            guard capture.answer==nil else {throw ChatGPTTutor.Failure(message:"An option was sent that nobody chose: \(capture.answer!)")}
+            _=try await v.learningJavaScript(doc,"({ok:(document.querySelectorAll('.choices input')[1].click(),true)})")
+            try await shows("Response data",1,false)
+            if form {
+                // A changed form asks the engine at once which questions follow, and takes no Run until it has the answer.
+                try await ProviderLearningTests.wait {capture.answer != nil}
+                let asked=capture.answer!["value"] as? [String:Any]
+                guard asked?["preview"] as? Bool==true,(asked?["values"] as? [String:Any])?["exposure"] as? String=="true" else {throw ChatGPTTutor.Failure(message:"The changed form did not ask what follows: \(capture.answer!)")}
+                token+=1
+                try await offer(["exposure":"true"])
+                try await ProviderLearningTests.wait {(try? await v.learningJavaScript(doc,"({ok:!document.querySelector('form button[type=submit]').disabled})"))?["ok"] as? Bool==true}
+                try await shows("Response data",1,false)
+            }
+            capture.answer=nil
+            _=try await v.learningJavaScript(doc,"({ok:(document.querySelector('form').requestSubmit(),true)})")
+            try await ProviderLearningTests.wait {capture.answer != nil}
+            let sent=capture.answer!["value"],values=(sent as? [String:Any])?["values"] as? [String:Any]
+            guard (form ? values?["exposure"] : sent) as? String=="true" else {throw ChatGPTTutor.Failure(message:"The chosen option was not sent: \(capture.answer!)")}
+        }
+        print("PASS: a set of options with no default opens with none chosen, asks for a choice and sends the one chosen, alone and on an analysis form")
         print("PASS: \(fixtures.count) native shared control variants retain engine defaults, submit and restore rejected answers; optional single-choice lists can return to None")
     }
 }

@@ -436,7 +436,9 @@ foreach(var operation in TemplateFactory.Operations.Values.OrderBy(o=>o.Name)) {
                 var start=date.HasDefaultValue?date.DefaultValue(processor,context):DateTime.Today;
                 defaultValue=start.ToString(start.TimeOfDay==TimeSpan.Zero?"yyyy-MM-dd":"yyyy-MM-dd HH:mm:ss");retained=new DateTime(2024,5,6,13,14,15);break;
             case OptionParameter o:
-                defaultValue=o.DefaultValue(processor,context);var available=o.Options.Where(x=>x.AvailableIf(processor,context)).ToArray();
+                var available=o.Options.Where(x=>x.AvailableIf(processor,context)).ToArray();
+                // As on Windows, a list that drops down opens at its first entry; buttons without a default open with none chosen.
+                defaultValue=o.DefaultValue(processor,context)??(o.OptionFormatType==OptionFormatType.Dropdown?available.FirstOrDefault()?.Value:null);
                 Equal(fresh.GetProperty("options").EnumerateArray().Select(x=>x.GetProperty("value").GetString()).ToArray(),available.Select(x=>x.Value).ToArray(),"available choices");
                 retained=available.LastOrDefault()?.Value;break;
             case OptionsParameter o:

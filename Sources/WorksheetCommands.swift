@@ -194,7 +194,7 @@ extension Viewer {
         case "pasteSpecial":
             alert.messageText = "Paste Special"
             choices = [("All","all"), ("Formulas","formulas"), ("Values","values"), ("Formats","formats")]
-            alert.informativeText = "To include formats, copy cells from this workbook. StatsDirect cannot recalculate Excel formulas."
+            alert.informativeText = "Cells copied in Excel keep their number formats. To include all formats, copy cells from this workbook. StatsDirect cannot recalculate Excel formulas."
             if info["hiddenRows"] as? Bool == true || info["hiddenColumns"] as? Bool == true {
                 alert.informativeText += " Pasting across hidden rows or columns will also change the hidden cells."
                 careful = true
@@ -231,7 +231,7 @@ extension Viewer {
                     return
                 }
                 var options: [String: Any] = ["mode":choices[index].1,"text":text,"changeCount":clipboardVersion,"confirmed":true]
-                options["textCells"] = self.textCellsOnClipboard
+                options["textCells"] = self.textCellsOnClipboard ?? self.excelCellsOnClipboard().flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                 self.callSheetCommand(doc, action, options:options, token:token)
             default: self.applySheetStructure(doc, action, options:["direction":choices[index].1], token:token)
             }

@@ -127,7 +127,7 @@ extension Viewer {
             defaults["selectGroupsByIdentifier"] = body["value"] as? Bool ?? false
             UserDefaults.standard.set(defaults, forKey: SavedOptions.analysis)
         case "paste":
-            if let text = NSPasteboard.general.string(forType: .string) { web.evaluateJavaScript("window.statsDirectOperation?.pasteText?.(\(jsString(text)))") }
+            if let clipboard = worksheetClipboardArguments() { web.evaluateJavaScript("window.statsDirectOperation?.pasteText?.(\(clipboard))") }
         case "start":
             startOperation(doc)
         case "answer":

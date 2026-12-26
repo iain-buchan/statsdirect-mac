@@ -10,7 +10,7 @@ test('form readers are registered in layout effects', () => {
   const source = readFileSync(new URL('./operation.tsx', import.meta.url), 'utf8');
   const handovers = [
     /use(Layout)?Effect\(\(\)=>\{\s*onChange\(\(\)=>\{\s*if\(!useSheet\)return table\.input/,
-    /use(Layout)?Effect\(\(\)=>\{register\?\.\(\(\)=>entered\(\)\);\}/,
+    /use(Layout)?Effect\(\(\)=>\{register\?\.\(\(preview\?:boolean\)=>entered\(preview\)\);\}/,
     /use(Layout)?Effect\(\(\)=>\{register\?\.\(\(\)=>read\(\)\);\}\)/,
   ];
   for (const pattern of handovers) {

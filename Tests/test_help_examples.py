@@ -182,7 +182,7 @@ def documented_inputs(page, session=None):
             'predictors':frame('Regression','RACE (b)','SMOKE','HT','UI','PTD','LWT',rows=112),'accuracy':'0.000000000001'}
     if page == 'regression_and_correlation/poisson.htm':
         names=['Veterans']+[f'Age group ({age})' for age in ['25-29','30-34','35-39','40-44','45-49','50-54','55-59','60-64','65-69','70+']]
-        return {'grouping':'individual','intercept':True,'has-exposure':'true','response':frame('Regression','Cancers'),
+        return {'intercept':True,'has-exposure':'true','response':frame('Regression','Cancers'),
             'exposure':frame('Regression','Subject-years'),'predictors':frame('Regression',*names)}
     if page == 'survival_analysis/wei_lachin.htm':
         return {'gid':frame('Survival','Treatment Gp'),'nr':4, **{f'Select data for {role} (repeat {i})':frame('Survival',f'{col} m{i}') for i in range(1,5) for role,col in [('TIMES','time'),('CENSORSHIP','censor')]}}

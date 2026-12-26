@@ -66,46 +66,14 @@ public static partial class WorkbookIO {
             bool date1904 = ReaderDate1904(reader);
             var formats = new Dictionary<int, NumberFormat>();   // each number format the workbook uses, by its sections
             LegacyNumbers own = null;                        // the file's own numbers, read once a date or time needs them
+            LegacyNumbers Own() {
+                if (own != null) return own;
+                using var again = File.OpenRead(path);
+                return own = LegacyNumbers.Read(again, password);
+            }
             do {
                 var data = new SheetData { Name = reader.Name ?? $"Sheet {sheets.Count + 1}" };
-                int count = 0, rows = 0, cols = 0, widthsRead = 0;
-                while (reader.Read()) {
-                    // Depth is the actual worksheet row, including intervening blank rows.
-                    int row = reader.Depth;
-                    // ExcelDataReader exposes hidden rows/columns as zero sizes.
-                    // FieldCount can grow as more data arrives in single-pass mode.
-                    if (reader.RowHeight == 0) data.Hide(false, row, row);
-                    while (widthsRead < reader.FieldCount) {
-                        if (reader.GetColumnWidth(widthsRead) == 0) data.Hide(true, widthsRead, widthsRead);
-                        widthsRead++;
-                    }
-                    for (int col = 0; col < reader.FieldCount; col++) {
-                        var value = reader.GetValue(col);
-                        var error = reader.GetCellError(col);
-                        if (value == null && error == null) continue;
-                        if (row < 0 || row >= MaxRows || col >= MaxCols)
-                            throw new Exception("The workbook contains data outside Excel's worksheet dimensions.");
-                        byte kind; double num = double.NaN; string text = ""; bool percent = false;
-                        if (error != null) { kind = 6; text = ErrorText(error.Value); }
-                        else switch (value) {
-                            case double or int or DateTime or TimeSpan:
-                                int formatId = reader.GetNumberFormatIndex(col);
-                                if (!formats.TryGetValue(formatId, out var numberFormat)) formats[formatId] = numberFormat = ParseFormat(formatId, reader.GetNumberFormatString(col));
-                                double? exact = null;
-                                if (value is DateTime or TimeSpan) exact = (own ??= LegacyNumbers.Read(path, password)).Find(sheets.Count, reader.Name, row, col);
-                                double serial = exact ?? ReaderSerial(value, date1904);
-                                // Only the section of the format that applies to the value counts (RULES 3.9, amendment 1).
-                                ClassifyNumber(serial, double.IsFinite(serial) ? numberFormat.KindFor(serial, out percent) : FormatNumber, date1904, out kind, out num, out text);
-                                break;
-                            case bool b: kind = 5; text = b ? "TRUE" : "FALSE"; break;
-                            case string s: kind = 2; text = s; break;
-                            default: throw new Exception("The workbook contains an unrecognised cell value.");
-                        }
-                        if (kind == 2 && text.Length == 0) continue;
-                        data.Column(col).Add(row, kind, num, text, "", percent ? PercentExtra : "");
-                        count++; rows = Math.Max(rows, row + 1); cols = Math.Max(cols, col + 1);
-                    }
-                }
+                var (count, rows, cols) = ReadValues(reader, data, sheets.Count, date1904, formats, Own);
                 string snapshot = null;
                 if (snapshotDir != null) {
                     Directory.CreateDirectory(snapshotDir);
@@ -131,6 +99,58 @@ public static partial class WorkbookIO {
                 return ImportValues(path, snapshotDir, password, singlePass: false);
             throw;
         }
+    }
+
+    // The cells of the sheet that the compatibility reader is at. With a copied range (WorkbookClipboard.cs), only its cells are
+    // read, each with its number format as its extra text, as ReadSheet reads them.
+    static (int count, int rows, int cols) ReadValues(IExcelDataReader reader, SheetData data, int sheet, bool date1904,
+        Dictionary<int, NumberFormat> formats, Func<LegacyNumbers> own, FormulaRegion copied = null) {
+        int count = 0, rows = 0, cols = 0, widthsRead = 0;
+        while (reader.Read()) {
+            // Depth is the actual worksheet row, including intervening blank rows.
+            int row = reader.Depth;
+            if (copied != null && row > copied.LastRow) break;
+            // ExcelDataReader exposes hidden rows/columns as zero sizes.
+            // FieldCount can grow as more data arrives in single-pass mode.
+            if (reader.RowHeight == 0) data.Hide(false, row, row);
+            while (widthsRead < reader.FieldCount) {
+                if (reader.GetColumnWidth(widthsRead) == 0) data.Hide(true, widthsRead, widthsRead);
+                widthsRead++;
+            }
+            for (int col = 0; col < reader.FieldCount; col++) {
+                if (copied != null && (row < copied.FirstRow || col < copied.FirstColumn || col > copied.LastColumn)) continue;
+                var value = reader.GetValue(col);
+                var error = reader.GetCellError(col);
+                if (value == null && error == null) continue;
+                if (row < 0 || row >= MaxRows || col >= MaxCols)
+                    throw new Exception("The workbook contains data outside Excel's worksheet dimensions.");
+                byte kind; double num = double.NaN; string text = ""; bool percent = false;
+                if (error != null) { kind = 6; text = ErrorText(error.Value); }
+                else switch (value) {
+                    case double or int or DateTime or TimeSpan:
+                        int formatId = reader.GetNumberFormatIndex(col);
+                        if (!formats.TryGetValue(formatId, out var numberFormat)) formats[formatId] = numberFormat = ParseFormat(formatId, reader.GetNumberFormatString(col));
+                        double? exact = null;
+                        if (value is DateTime or TimeSpan) exact = own().Find(sheet, reader.Name, row, col);
+                        double serial = exact ?? ReaderSerial(value, date1904);
+                        // Only the section of the format that applies to the value counts (RULES 3.9, amendment 1).
+                        ClassifyNumber(serial, double.IsFinite(serial) ? numberFormat.KindFor(serial, out percent) : FormatNumber, date1904, out kind, out num, out text);
+                        break;
+                    case bool b: kind = 5; text = b ? "TRUE" : "FALSE"; break;
+                    case string s: kind = 2; text = s; break;
+                    default: throw new Exception("The workbook contains an unrecognised cell value.");
+                }
+                if (kind == 2 && text.Length == 0) continue;
+                string extra = percent ? PercentExtra : "";
+                if (copied != null) {
+                    int id = reader.GetNumberFormatIndex(col);
+                    extra = id == 0 ? "" : BuiltInCodes.GetValueOrDefault(id) ?? reader.GetNumberFormatString(col) ?? "";
+                }
+                data.Column(col).Add(row, kind, num, text, "", extra);
+                count++; rows = Math.Max(rows, row + 1); cols = Math.Max(cols, col + 1);
+            }
+        }
+        return (count, rows, cols);
     }
 
     // ---- Numbers, dates and times from the compatibility reader ---------------------------
@@ -206,10 +226,9 @@ public static partial class WorkbookIO {
             return styles;
         }
 
-        public static LegacyNumbers Read(string path, string password) {
+        public static LegacyNumbers Read(Stream file, string password) {
             var numbers = new LegacyNumbers();
             try {
-                using var file = File.OpenRead(path);
                 var head = new byte[8];
                 int got = file.Read(head, 0, head.Length);
                 file.Position = 0;
@@ -268,7 +287,7 @@ public static partial class WorkbookIO {
         // data starts with its column (u32) and its cell style (24 bits); the number follows at offset 8.
         const int BrtRowHdr = 0x00, BrtCellRk = 0x02, BrtCellReal = 0x05, BrtFmlaNum = 0x09, BrtFmt = 0x2C, BrtXF = 0x2F,
             BrtBundleSh = 0x9C, BrtBeginCellXFs = 0x269, BrtEndCellXFs = 0x26A;
-        static IEnumerable<(int type, byte[] data, int size)> Records(Stream stream) {
+        internal static IEnumerable<(int type, byte[] data, int size)> Records(Stream stream) {
             var buffer = new byte[256];
             while (true) {
                 int b = stream.ReadByte(); if (b < 0) yield break;
@@ -281,7 +300,7 @@ public static partial class WorkbookIO {
                 yield return (type, buffer, size);
             }
         }
-        static string WideString(byte[] data, ref int at) {
+        internal static string WideString(byte[] data, ref int at) {
             int length = (int)BitConverter.ToUInt32(data, at); at += 4;
             if (length == -1) return null;   // XLNullableWideString
             var text = System.Text.Encoding.Unicode.GetString(data, at, length * 2); at += length * 2;

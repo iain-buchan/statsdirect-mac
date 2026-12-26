@@ -8,6 +8,7 @@ import {MethodHelpButton} from './MethodHelpButton';
 import { ContingencyTable, example, trendScores, validate } from './contingency.mjs';
 import {ResultPreview} from './ResultPreview';
 import {screenSelection} from './operation-data.mjs';
+import {excelValues,shownOnly} from './excel-clipboard.mjs';
 import options from './chi-options.json';
 import { selectAdjacentCell, cellMovement, arrowKeyEditor } from './navigation';
 
@@ -35,7 +36,16 @@ function App() {
     if (container.current) observer.observe(container.current);
     window.statsDirectChiSquare = {
       setState: (running: boolean, text: string, error = false) => { setBusy(running); setCancelling(false); setMessage(text); setFailed(error); },
-      pasteText: (text: string) => { if (current.current.busy) return; attempt(() => { const [c,r] = current.current.selection.current?.cell ?? [0,0]; table.paste(c,r,text); changed(); setMessage('Pasted counts. Review category labels and table dimensions.'); }); },
+      // Cells copied in Excel come with their full values. The Paste command of the menu brings them only to a table that has the keyboard.
+      pasteText: (text: string, known?: any) => {
+        if (current.current.busy) return;
+        attempt(() => {
+          const [c,r] = current.current.selection.current?.cell ?? [0,0], values = excelValues(text,known?.excel);
+          if (values) table.pasteValues(c,r,values); else table.paste(c,r,text);
+          changed(); setMessage(`Pasted counts. Review category labels and table dimensions. ${values ? '' : shownOnly(text,known)}`.trim());
+        });
+      },
+      pasteKeys: (text: string, known?: any) => { if (!container.current?.contains(document.activeElement)) return false; window.statsDirectChiSquare.pasteText(text,known); return true; },
       showResult: (r:any) => {setResult(r);window.scrollTo(0,0);},
       resultKept: (name:string) => setResult((r:any)=>r?{...r,kept:name}:r),
       error: (text:string) => {setMessage(text);setFailed(true);},

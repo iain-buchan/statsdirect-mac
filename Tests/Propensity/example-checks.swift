@@ -112,9 +112,9 @@ extension PropensityChecks {
         let held = try await read(book, "Regression"), people = try people()
         let letters = ["CI", "CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR"]
         let headings = ["Training ID", "Training", "Age (training)", "Education", "Race (training)", "Married", "No diploma", "Earnings 1974", "Earnings 1975", "Earnings 1978"]
-        let block = held.names.suffix(10)
+        let block = held.names.filter { letters.contains($0.0) }
         try check(held.names.count > 20 && block.map(\.0) == letters && block.map(\.1) == headings,
-                  "the training variables are columns CI to CR, the last ten")
+                  "the training variables are columns CI to CR")
         var differences = 0
         for (j, letter) in letters.enumerated() {
             let values = held.columns[letter] ?? []
@@ -200,10 +200,13 @@ extension PropensityChecks {
         try check(v.active === guide.document, "columns are chosen only on the guide's own worksheet, and the guide says which that is")
         try await front(v, book)
         try await sheet(book, "Regression")
-        try await grid(book, "selectCells({x:95,y:1,width:2,height:1})")
+        // The last column with a heading and the empty one after it, wherever a later version of the workbook ends.
+        guard let last = try await read(book, "Regression").names.last?.0 else { throw failure("No column with a heading") }
+        let end = columnNumber(last)
+        try await grid(book, "selectCells({x:\(end - 1),y:1,width:2,height:1})")
         try await front(v, guide.document)
         try await press(guide, "#useSelection")
-        try await until(guide, "q('#notice').innerText.includes('Column CS is hidden or has no heading') && role('baseline')===''", "a selection with a column that has no heading assigns nothing")
+        try await until(guide, "q('#notice').innerText.includes('Column \(columnLetters(end + 1)) is hidden or has no heading') && role('baseline')===''", "a selection with a column that has no heading assigns nothing")
         try await front(v, book)
         try await grid(book, "selectCells({x:88,y:2,width:7,height:2})")
         try await front(v, guide.document)

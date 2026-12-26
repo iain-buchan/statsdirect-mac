@@ -28,7 +28,14 @@ internal static class HostParameters {
             case IntegerParameter n: d["kind"] = "integer"; d["defaultValue"] = previous?.IsInt32 == true ? previous.AsInt32 : n.DefaultValue(processor, context); d["min"] = n.MinimumValue; d["max"] = n.MaximumValue; break;
             case StringParameter s: d["kind"] = "text"; d["defaultValue"] = previous?.IsString == true ? previous.AsString : s.DefaultValue(processor, context); d["maxLength"] = s.MaxLength; break;
             case DateParameter date: d["kind"] = "text"; d["date"] = true; d["defaultValue"] = DateEntry(previous?.AsObject is DateTime savedDate ? savedDate : date.HasDefaultValue ? date.DefaultValue(processor, context) : DateTime.Today); break;
-            case OptionParameter o: d["kind"] = "option"; d["options"] = o.Options.Where(x => x.AvailableIf(processor, context)).Select(x => Choice(x.Value, x.Label)).ToArray(); d["defaultValue"] = previous?.IsString == true ? previous.AsString : o.DefaultValue(processor, context); break;
+            case OptionParameter o:
+                var offered = o.Options.Where(x => x.AvailableIf(processor, context)).ToArray();
+                d["kind"] = "option"; d["options"] = offered.Select(x => Choice(x.Value, x.Label)).ToArray();
+                // As on Windows, a list that drops down opens at its first entry. A set of buttons with no default opens with none chosen, and the
+                // person must choose: counts of events with or without their exposure are different analyses.
+                d["defaultValue"] = previous?.IsString == true ? previous.AsString
+                    : o.DefaultValue(processor, context) ?? (o.OptionFormatType == OptionFormatType.Dropdown ? offered.FirstOrDefault()?.Value : null);
+                break;
             case OptionsParameter o: d["kind"] = "options"; d["options"] = o.Options.Select(x => Choice(x.Name, x.Label, Previous(x.Name,context)?.AsObject is bool selected ? selected : x.Selected)).ToArray(); break;
             case FrameParameter f:
                 Grid(d, f.MinimumColumns(processor, context), f.MaximumColumns(processor, context));

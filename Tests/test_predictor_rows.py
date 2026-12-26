@@ -270,7 +270,7 @@ def paired_columns():
 # By the templates of Windows 5.4.25: 148 selections of 69 analyses must have the length of an earlier selection (144 of 67 until
 # 5.4.16, whose funnel plot after a logistic regression matches its unit column to the regression's response; three more in the
 # funnel plot of the Graphics menu, whose events, totals and outcomes are matched to its unit column).
-MATCHED_SELECTIONS, MATCHED_ANALYSES = 148, 69
+MATCHED_SELECTIONS, MATCHED_ANALYSES = 149, 70
 CODED_PREDICTORS = ['ConditionalLogisticRegression predictors', 'CoxRegression predictors', 'LogisticRegression predictors',
                     'MultipleLinearRegression predictors', 'PoissonRegression predictors']
 
@@ -297,7 +297,7 @@ def matched_templates():
                      'CoxRegression strata', 'ConditionalLogisticRegression case-control', 'SimpleLinearRegression x', 'PolynomialRegression x',
                      'Crossover group1placebo', 'MetaCorrelation n', 'TimeSeriesSummary subjectIds', 'KaplanMeier deaths', 'KaplanMeier groups',
                      'LogRank deaths', 'ScatterPlot Xnew', 'PetoMeta xr', 'Mantel strata', 'Probit responders', 'Crosstabs c2', 'BarPlot labels',
-                     'LogisticRegressionFunnelPlot unit', 'FunnelPlot events', 'FunnelPlot total', 'FunnelPlot outcome'):
+                     'LogisticRegressionFunnelPlot unit', 'PoissonRegressionFunnelPlot unit', 'FunnelPlot events', 'FunnelPlot total', 'FunnelPlot outcome'):
         check(expected in matched, f'{expected} is matched to an earlier selection')
     host = (ROOT / 'FullEngine/HostParameters.cs').read_text()
     check('RowMatchedOperations' not in host, 'HostParameters.cs keeps no list of row-matched analyses')

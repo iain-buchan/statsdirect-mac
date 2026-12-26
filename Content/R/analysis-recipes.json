@@ -642,6 +642,11 @@
     "detail": "Poisson regression of counts with an exposure, as the help shows it in R.",
     "inherits": "PoissonRegression"
   },
+  "PoissonRegressionFunnelPlot": {
+    "file": "poisson-regression-funnel-plot.R",
+    "detail": "Funnel plot of units after a Poisson regression, with exact 95% and 99.8% limits.",
+    "inherits": "PoissonRegression"
+  },
   "PoissonRegressionIRR": {
     "file": "poisson-regression.R",
     "detail": "Poisson regression of counts with an exposure, as the help shows it in R.",

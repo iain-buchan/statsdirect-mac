@@ -159,9 +159,10 @@ extension Viewer: WKScriptMessageHandler {
         copiedTextCells = (body["textCells"] as? [String: Any]).map { (worksheetPasteboard.changeCount, $0) }
     }
     var textCellsOnClipboard: [String: Any]? { copiedTextCells?.changeCount == worksheetPasteboard.changeCount ? copiedTextCells?.cells : nil }
-    /// The arguments of a paste command for the page.
+    /// The arguments of a paste command for the page: the text, and what is known of the copied cells beyond it.
     func worksheetClipboardArguments() -> String? {
         guard let text = worksheetPasteboard.string(forType: .string) else { return nil }
+        if let cells = excelCellsOnClipboard() { return jsString(text) + "," + cells }
         guard let cells = textCellsOnClipboard, let data = try? JSONSerialization.data(withJSONObject: cells) else { return jsString(text) }
         return jsString(text) + "," + String(decoding: data, as: UTF8.self)
     }

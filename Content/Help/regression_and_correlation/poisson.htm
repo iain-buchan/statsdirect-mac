@@ -158,6 +158,25 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>StatsDirect does not exclude/drop covariates from its Poisson regression if they are highly correlated with one another. Models that are not of full (rank = number of parameters) rank are fully estimated in most circumstances, but you should usually consider combining or excluding variables, or possibly excluding the constant term. You should seek expert statistical if you find yourself in this situation.</p>
         <p> </p>
+        <p><u>Funnel plot</u>
+        </p>
+        <p>The funnel plot compares units, such as hospitals or wards, by setting the number of events of each one against the number that your model predicts for its own mix of patients (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-a">Spiegelhalter, 2005a</a>). It suits events that can happen more than once, such as infections per 1,000 bed-days. If each person either has the event or does not, as with death after an operation, use the funnel plot that follows a <a href="logistic.htm">logistic regression</a>.</p>
+        <p> </p>
+        <p>Choose Funnel plot from the further analyses offered with the results, then select the worksheet column that identifies the unit of each row. A unit can have several rows, such as one for each type of ward. Units outside the 99.8% limits are named on the plot, and the report marks each unit outside the 95% or 99.8% limits. The page on the <a href="../graphics/funnel.htm">funnel plot to compare units</a> explains how to read the plot, and there is a worked example at the end of this page.</p>
+        <p> </p>
+        <p>You can plot either of these against the expected number of events, which decides how far a rate can stray by chance:</p>
+        <ul>
+            <li><b>Risk-adjusted rate</b>: the ratio of observed to expected events multiplied by the overall rate. The target is the overall rate, or one that you enter. This plot needs an exposure (person-time).</li>
+            <li><b>Observed/expected</b>, with a target of 1.</li>
+        </ul>
+        <p>The option to allow for over-dispersion widens the limits when units differ by more than chance explains, for example because infections come in outbreaks (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-b">Spiegelhalter, 2005b</a>; <a href="../references/reference_list.htm#ref-spiegelhalter-2012">Spiegelhalter et al., 2012</a>).</p>
+        <p> </p>
+        <p>A unit outside the limits is a signal to look further, not a verdict. Check the data first, then whether the model lacks a risk factor that differs between the units, and only then the unit's performance.</p>
+        <p> </p>
+        <p>The limits are exact Poisson limits. They are calculated as for the funnel plot to compare units, but with the expected number of events, <i>E</i>, in place of <i>n</i>, the Poisson distribution with mean <i>E</i> in place of the binomial distribution, and the square root scale in place of the arcsine square root scale for over-dispersion. If you enter a target rate, the mean is <i>E</i> × target / overall rate.</p>
+        <p> </p>
+        <p>The plot is not offered for a model fitted with prior weights. It is in StatsDirect for Windows from version 5.4.28 and for Mac from version 1.3.3.</p>
+        <p> </p>
         <p><u>Technical validation</u>
         </p>
         <p>The deviance function is:</p>
@@ -204,7 +223,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><a href="../references/reference_list.htm#ref-armitage-2001">From Armitage et al. (2001)</a>:</p>
         <p>Test workbook (Regression worksheet: Cancers, Subject-years, Veterans, Age group).</p>
         <p> </p>
-        <p>To analyse these data using StatsDirect you must first open the test workbook using the file open function of the file menu. Next generate a set of dummy variables to represent the levels of the "Age group" variable using the <a href="../data_preparation/dummy_variables.htm">Dummy Variables</a> function of the Data menu. Then select Poisson from the Regression and Correlation section of the Analysis menu. Click on the option "Counts of events and exposure (person-time), and select the response data type as "Individual". <a href="../workbook/selecting_data.htm">Select</a> the column marked "Cancers" when asked for the response. Then select "Subject-years" when asked for person-time. Then select "Veterans", "Age group (25-29)" , "Age group (30-34)" etc. in one action when you are asked for predictors.</p>
+        <p>To analyse these data using StatsDirect you must first open the test workbook using the file open function of the file menu. Next generate a set of dummy variables to represent the levels of the "Age group" variable using the <a href="../data_preparation/dummy_variables.htm">Dummy Variables</a> function of the Data menu. Then select Poisson from the Regression and Correlation section of the Analysis menu. Choose "Counts of events and exposure (person-time)" for the response data and click Run. <a href="../workbook/selecting_data.htm">Select</a> the column marked "Cancers" when asked for the response. Then select "Subject-years" when asked for person-time. Then select "Veterans", "Age group (25-29)" , "Age group (30-34)" etc. in one action when you are asked for predictors.</p>
         <p> </p>
         <p>For this example:</p>
         <p> </p>
@@ -659,6 +678,302 @@ for (i in 1:12) {
       six(s[i, 1] / (s[i, 2] * sqrt(scale))),
       pv(2 * pnorm(-abs(s[i, 1] / (s[i, 2] * sqrt(scale))))), "\n")
 }</pre>
+            </div>
+        </details>
+        <p> </p>
+        <p><u>Example of a funnel plot</u>
+        </p>
+        <p>Test workbook (Regression worksheet: Hospital, Infections, Bed-days, Surgical, Intensive care).</p>
+        <p> </p>
+        <p>These invented data are the numbers of hospital-acquired infections, and the bed-days in which they arose, on three types of ward in ten hospitals:</p>
+        <table style="margin-left: 0;margin-right: auto;">
+            <tr>
+                <td><b>Hospital</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Medical wards</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Surgical wards</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Intensive care</b></td>
+            </tr>
+            <tr>
+                <td>Alder</td>
+                <td style="text-align: right;padding-left: 1em;">18 in 21,400</td>
+                <td style="text-align: right;padding-left: 1em;">23 in 12,800</td>
+                <td style="text-align: right;padding-left: 1em;">8 in 1,900</td>
+            </tr>
+            <tr>
+                <td>Birch</td>
+                <td style="text-align: right;padding-left: 1em;">11 in 8,200</td>
+                <td style="text-align: right;padding-left: 1em;">11 in 5,100</td>
+                <td style="text-align: right;padding-left: 1em;">4 in 600</td>
+            </tr>
+            <tr>
+                <td>Cedar</td>
+                <td style="text-align: right;padding-left: 1em;">15 in 14,600</td>
+                <td style="text-align: right;padding-left: 1em;">21 in 9,300</td>
+                <td style="text-align: right;padding-left: 1em;">9 in 1,200</td>
+            </tr>
+            <tr>
+                <td>Elm</td>
+                <td style="text-align: right;padding-left: 1em;">61 in 30,500</td>
+                <td style="text-align: right;padding-left: 1em;">49 in 17,900</td>
+                <td style="text-align: right;padding-left: 1em;">23 in 3,100</td>
+            </tr>
+            <tr>
+                <td>Hazel</td>
+                <td style="text-align: right;padding-left: 1em;">11 in 9,700</td>
+                <td style="text-align: right;padding-left: 1em;">15 in 7,600</td>
+                <td style="text-align: right;padding-left: 1em;">29 in 4,800</td>
+            </tr>
+            <tr>
+                <td>Laurel</td>
+                <td style="text-align: right;padding-left: 1em;">17 in 18,300</td>
+                <td style="text-align: right;padding-left: 1em;">16 in 10,400</td>
+                <td style="text-align: right;padding-left: 1em;">9 in 1,500</td>
+            </tr>
+            <tr>
+                <td>Maple</td>
+                <td style="text-align: right;padding-left: 1em;">5 in 5,300</td>
+                <td style="text-align: right;padding-left: 1em;">6 in 2,900</td>
+                <td style="text-align: right;padding-left: 1em;">4 in 300</td>
+            </tr>
+            <tr>
+                <td>Oak</td>
+                <td style="text-align: right;padding-left: 1em;">13 in 25,800</td>
+                <td style="text-align: right;padding-left: 1em;">16 in 15,200</td>
+                <td style="text-align: right;padding-left: 1em;">8 in 2,400</td>
+            </tr>
+            <tr>
+                <td>Rowan</td>
+                <td style="text-align: right;padding-left: 1em;">17 in 12,100</td>
+                <td style="text-align: right;padding-left: 1em;">11 in 6,700</td>
+                <td style="text-align: right;padding-left: 1em;">9 in 900</td>
+            </tr>
+            <tr>
+                <td>Willow</td>
+                <td style="text-align: right;padding-left: 1em;">24 in 16,900</td>
+                <td style="text-align: right;padding-left: 1em;">19 in 11,500</td>
+                <td style="text-align: right;padding-left: 1em;">14 in 1,700</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>The worksheet has a row for each type of ward in each hospital, so 30 rows. Surgical and Intensive care are 1 for that type of ward and 0 otherwise; medical wards, with 0 in both, are the type that the others are compared with.</p>
+        <p> </p>
+        <p>To draw the plot in StatsDirect, open the test workbook by choosing Example workbook from the Help menu, and click its Regression worksheet. Then:</p>
+        <ol>
+            <li>Select Poisson from the Regression and Correlation section of the Analysis menu. Choose "Counts of events and exposure (person-time)", leave the other options as they are and click Run.</li>
+            <li>Select the column marked "Infections" when you are prompted for the response, the column marked "Bed-days" when prompted for the exposure, and the columns marked "Surgical" and "Intensive care" together when prompted for the predictors.</li>
+            <li>Choose Funnel plot from the further analyses offered with the results, and select the column marked "Hospital" when you are prompted for the unit.</li>
+            <li>Leave the options as they are (the risk-adjusted rate, the overall rate as the target and no allowance for over-dispersion) and click Run.</li>
+        </ol>
+        <p>In the Poisson regression, the incidence rate ratio against medical wards is 1.595175 for surgical wards and 5.391644 for intensive care.</p>
+        <p> </p>
+        <p>For the funnel plot:</p>
+        <p> </p>
+        <p>Plot: risk-adjusted rate per 1,000 against expected events<br />Units (Hospital) = 10<br />Events observed = 496<br />Events expected = 496</p>
+        <p>Bed-days = 280600<br />Overall rate per 1,000 = 1.767641</p>
+        <p>Target = 1.767641 (overall rate)<br />Limits: exact Poisson</p>
+        <p> </p>
+        <table style="margin-left: 0;margin-right: auto;">
+            <tr>
+                <td><b>Unit</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Bed-days</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Observed</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Expected</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Observed/expected</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Risk-adjusted rate per 1,000</b></td>
+                <td style="padding-left: 1em;"><b>95% limits</b></td>
+                <td style="padding-left: 1em;"><b>99.8% limits</b></td>
+                <td> </td>
+            </tr>
+            <tr>
+                <td>Alder</td>
+                <td style="text-align: right;padding-left: 1em;">36100</td>
+                <td style="text-align: right;padding-left: 1em;">49</td>
+                <td style="text-align: right;padding-left: 1em;">61.400334</td>
+                <td style="text-align: right;padding-left: 1em;">0.798041</td>
+                <td style="text-align: right;padding-left: 1em;">1.41065</td>
+                <td style="padding-left: 1em;">1.325232 to 2.209141</td>
+                <td style="padding-left: 1em;">1.098296 to 2.490993</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Birch</td>
+                <td style="text-align: right;padding-left: 1em;">13900</td>
+                <td style="text-align: right;padding-left: 1em;">26</td>
+                <td style="text-align: right;padding-left: 1em;">23.080546</td>
+                <td style="text-align: right;padding-left: 1em;">1.12649</td>
+                <td style="text-align: right;padding-left: 1em;">1.991229</td>
+                <td style="padding-left: 1em;">1.043282 to 2.487959</td>
+                <td style="padding-left: 1em;">0.705284 to 2.972225</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Cedar</td>
+                <td style="text-align: right;padding-left: 1em;">25100</td>
+                <td style="text-align: right;padding-left: 1em;">45</td>
+                <td style="text-align: right;padding-left: 1em;">42.345084</td>
+                <td style="text-align: right;padding-left: 1em;">1.062697</td>
+                <td style="text-align: right;padding-left: 1em;">1.878467</td>
+                <td style="padding-left: 1em;">1.23356 to 2.298278</td>
+                <td style="padding-left: 1em;">0.968434 to 2.644763</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Elm</td>
+                <td style="text-align: right;padding-left: 1em;">51500</td>
+                <td style="text-align: right;padding-left: 1em;">133</td>
+                <td style="text-align: right;padding-left: 1em;">89.357523</td>
+                <td style="text-align: right;padding-left: 1em;">1.488403</td>
+                <td style="text-align: right;padding-left: 1em;">2.630962</td>
+                <td style="padding-left: 1em;">1.400635 to 2.133552</td>
+                <td style="padding-left: 1em;">1.208839 to 2.363569</td>
+                <td style="padding-left: 1em;">above 99.8% limit</td>
+            </tr>
+            <tr>
+                <td>Hazel</td>
+                <td style="text-align: right;padding-left: 1em;">22100</td>
+                <td style="text-align: right;padding-left: 1em;">55</td>
+                <td style="text-align: right;padding-left: 1em;">56.259329</td>
+                <td style="text-align: right;padding-left: 1em;">0.977616</td>
+                <td style="text-align: right;padding-left: 1em;">1.728073</td>
+                <td style="padding-left: 1em;">1.304528 to 2.228366</td>
+                <td style="padding-left: 1em;">1.070275 to 2.524339</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Laurel</td>
+                <td style="text-align: right;padding-left: 1em;">30200</td>
+                <td style="text-align: right;padding-left: 1em;">42</td>
+                <td style="text-align: right;padding-left: 1em;">50.685745</td>
+                <td style="text-align: right;padding-left: 1em;">0.828635</td>
+                <td style="text-align: right;padding-left: 1em;">1.46473</td>
+                <td style="padding-left: 1em;">1.279864 to 2.253688</td>
+                <td style="padding-left: 1em;">1.033446 to 2.566619</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Maple</td>
+                <td style="text-align: right;padding-left: 1em;">8500</td>
+                <td style="text-align: right;padding-left: 1em;">15</td>
+                <td style="text-align: right;padding-left: 1em;">13.613957</td>
+                <td style="text-align: right;padding-left: 1em;">1.10181</td>
+                <td style="text-align: right;padding-left: 1em;">1.947605</td>
+                <td style="padding-left: 1em;">0.822363 to 2.703064</td>
+                <td style="padding-left: 1em;">0.415796 to 3.359407</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Oak</td>
+                <td style="text-align: right;padding-left: 1em;">43400</td>
+                <td style="text-align: right;padding-left: 1em;">37</td>
+                <td style="text-align: right;padding-left: 1em;">74.283961</td>
+                <td style="text-align: right;padding-left: 1em;">0.498089</td>
+                <td style="text-align: right;padding-left: 1em;">0.880442</td>
+                <td style="padding-left: 1em;">1.364835 to 2.168871</td>
+                <td style="padding-left: 1em;">1.156256 to 2.422791</td>
+                <td style="padding-left: 1em;">below 99.8% limit</td>
+            </tr>
+            <tr>
+                <td>Rowan</td>
+                <td style="text-align: right;padding-left: 1em;">19700</td>
+                <td style="text-align: right;padding-left: 1em;">37</td>
+                <td style="text-align: right;padding-left: 1em;">32.597724</td>
+                <td style="text-align: right;padding-left: 1em;">1.135049</td>
+                <td style="text-align: right;padding-left: 1em;">2.006358</td>
+                <td style="padding-left: 1em;">1.158622 to 2.373216</td>
+                <td style="padding-left: 1em;">0.86622 to 2.771503</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Willow</td>
+                <td style="text-align: right;padding-left: 1em;">30100</td>
+                <td style="text-align: right;padding-left: 1em;">57</td>
+                <td style="text-align: right;padding-left: 1em;">52.375795</td>
+                <td style="text-align: right;padding-left: 1em;">1.088289</td>
+                <td style="text-align: right;padding-left: 1em;">1.923704</td>
+                <td style="padding-left: 1em;">1.28811 to 2.245832</td>
+                <td style="padding-left: 1em;">1.04659 to 2.553058</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>Units outside the 95% limits = 2<br />Units outside the 99.8% limits = 2</p>
+        <p> </p>
+        <p>
+            <img src="../resources/images/funnelrates.png" alt="Funnel plot of the example: the risk-adjusted rate of infections per 1,000 bed-days of each of ten hospitals against its expected number of infections, with the overall rate, 1.77, as a horizontal line. The 95% and 99.8% limits are wide on the left and narrow on the right. Elm lies above the 99.8% limits and Oak below them." width="566" height="400" border="0" style="-ms-interpolation-mode: bicubic;" />
+        </p>
+        <p> </p>
+        <ul>
+            <li><b>Elm</b> had 133 infections where the model expects about 89 for its mix of wards. Its risk-adjusted rate, 2.63 per 1,000 bed-days, lies above the 99.8% limits.</li>
+            <li><b>Oak</b> had 37 infections where the model expects about 74. Its rate, 0.88, lies below the 99.8% limits.</li>
+            <li><b>Hazel</b> has an unadjusted rate of 2.49, almost as high as Elm's 2.58. But 22% of its bed-days were in intensive care, against 4% to 6% elsewhere. The model expects 56 infections for that mix of wards and Hazel had 55, so it lies almost on the target.</li>
+            <li><b>Maple</b>, the smallest hospital, is 10% above its expected number, well within the wide limits of a small unit.</li>
+        </ul>
+        <p>Elm and Oak need a closer look, starting with how their infections were counted: a very low rate can mean that some are not recorded.</p>
+        <p> </p>
+        <details class="rcode">
+            <summary class="rcode"><img class="rlogo" src="../resources/images/rcode/r-logo.png" alt="R" title="R code for this example" style="width: 26px;height: 20px;" /> R code</summary>
+            <div>
+                <p class="rcodenote">This R code reproduces the funnel plot above. It needs no packages and was checked with R 4.6.2. Paste it into R, or save it as a script and run it. For your own data, <b>Continue in R</b> on the result in the report writes the script for you.</p>
+                <pre class="rcode" xml:space="preserve"># Funnel plot after a Poisson regression: the StatsDirect help example (infections in ten
+# invented hospitals; the test workbook's Regression worksheet columns Hospital, Infections,
+# Bed-days, Surgical and Intensive care) in R
+hospital &lt;- rep(c("Alder", "Birch", "Cedar", "Elm", "Hazel", "Laurel", "Maple", "Oak",
+                  "Rowan", "Willow"), each = 3)
+ward &lt;- rep(c("Medical", "Surgical", "Intensive care"), times = 10)
+infections &lt;- c(18, 23, 8, 11, 11, 4, 15, 21, 9, 61, 49, 23, 11, 15, 29,
+                17, 16, 9, 5, 6, 4, 13, 16, 8, 17, 11, 9, 24, 19, 14)
+days &lt;- c(21400, 12800, 1900, 8200, 5100, 600, 14600, 9300, 1200, 30500, 17900, 3100,
+          9700, 7600, 4800, 18300, 10400, 1500, 5300, 2900, 300, 25800, 15200, 2400,
+          12100, 6700, 900, 16900, 11500, 1700)
+
+# The Poisson regression has the kind of ward as its predictor, with medical wards as the
+# group that the others are compared with, and the log of the bed-days as its offset.
+ward &lt;- relevel(factor(ward), "Medical")
+fit &lt;- glm(infections ~ ward + offset(log(days)), family = poisson)
+
+# Each hospital's observed and expected infections, and its risk-adjusted rate per 1,000
+# bed-days: observed / expected times the overall rate, which is the target.
+bed_days &lt;- tapply(days, hospital, sum)
+observed &lt;- tapply(infections, hospital, sum)
+expected &lt;- tapply(fitted(fit), hospital, sum)
+overall &lt;- 1000 * sum(infections) / sum(days)
+rate &lt;- observed / expected * overall
+
+# The exact Poisson limit at cumulative probability p (Spiegelhalter, 2005), as a rate: r is
+# the smallest number of infections whose cumulative probability reaches p where e are
+# expected, and a interpolates between whole numbers of infections.
+limit &lt;- function(e, p) {
+  r &lt;- qpois(p, e)
+  a &lt;- (ppois(r, e) - p) / dpois(r, e)
+  overall * pmax(0, (r - a) / e)
+}
+
+# A hospital is marked only where its own number of infections is beyond the limit: where
+# so many or more, or so few or fewer, have a probability of no more than the tail area.
+many &lt;- ppois(observed - 1, expected, lower.tail = FALSE)
+few &lt;- ppois(observed, expected)
+mark &lt;- ifelse(many &lt;= 0.001, "above 99.8% limit", ifelse(many &lt;= 0.025, "above 95% limit",
+        ifelse(few &lt;= 0.001, "below 99.8% limit", ifelse(few &lt;= 0.025, "below 95% limit", ""))))
+
+six &lt;- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+cat("Events observed =", sum(observed), "  Events expected =", six(sum(expected)), "\n")
+cat("Bed-days =", sum(days), "  Overall rate per 1,000 =", six(overall), "\n")
+for (h in names(observed)) {
+  cat(h, bed_days[h], observed[h], six(expected[h]), six(observed[h] / expected[h]), six(rate[h]),
+      six(limit(expected[h], 0.025)), "to", six(limit(expected[h], 0.975)),
+      six(limit(expected[h], 0.001)), "to", six(limit(expected[h], 0.999)), mark[h], "\n")
+}
+
+# The plot: the 95% limits are dashed and the 99.8% limits solid.
+e &lt;- seq(0.5, max(expected), length.out = 400)
+plot(expected, rate, xlim = c(0, max(expected)), ylim = c(0, 3.5), col = "steelblue",
+     xlab = "Expected events", ylab = "Risk-adjusted rate per 1,000",
+     main = "Funnel plot of Infections by Hospital")
+abline(h = overall, col = "grey40")
+for (p in c(0.025, 0.975)) lines(e, limit(e, p), lty = 2)
+for (p in c(0.001, 0.999)) lines(e, limit(e, p), col = "red")
+named &lt;- grepl("99.8", mark)
+text(expected[named], rate[named], names(rate)[named], pos = 2, cex = 0.8)</pre>
             </div>
         </details>
         <p> </p>

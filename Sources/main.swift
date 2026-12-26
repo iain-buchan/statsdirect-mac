@@ -182,9 +182,10 @@ final class Document {
 // to the context menu, from what the editor reported at the right-click.
 final class ReportWebView: WKWebView {
     weak var document: Document?
-    /// The key pressed last. WebKit refuses an accent (Option-E) where a report has no place for text, before the page hears of the
-    /// key. The page then opens a line there and asks for the key once more (Report/editor.mjs). It is sent as soon as WebKit takes
-    /// text again, which it does a moment later, unless another key has been pressed since.
+    /// The key pressed last. WebKit refuses an accent (Option-E) where a page has no place for text, before the page hears of the
+    /// key. The page then makes one, a line in a report or the cell of a worksheet, and asks for the key once more (Report/editor.mjs,
+    /// firstKey in Grid/build.mjs). It is sent as soon as WebKit takes text again, which it does a moment later, unless another key
+    /// has been pressed since.
     private var lastKey: NSEvent?
     override func keyDown(with event: NSEvent) { lastKey = event; super.keyDown(with: event) }
     /// The page of a report hears that the keyboard goes before WebKit lets go of the selection, and that it is back after WebKit has

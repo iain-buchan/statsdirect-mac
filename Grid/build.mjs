@@ -8,14 +8,23 @@ await mkdir(out, {
   recursive: true
 });
 // Glide opens a cell for a typed character only where it is one of ASCII's: the £ of £5 and the É of Émile were lost as the first key. Here any
-// visible character opens it. A Glide that decides in other words stops the build, so that this is looked at again.
+// visible character opens it. An accent that is typed before its letter (Option-E, then E) opens it as Return does, with its text selected, on
+// a page that defines statsDirectAccent: WebKit has refused the accent, as nothing was open, and the page asks the app for it once more. A Glide
+// that decides in other words stops the build, so that this is looked at again.
 const firstKey = {name: 'first-key', setup(bundle) {
   let changed = 0;
   bundle.onLoad({filter: /[\\/]glide-data-grid[\\/]dist[\\/]esm[\\/]data-editor[\\/]data-editor\.js$/}, async file => {
-    const source = await readFile(file.path, 'utf8'), ascii = '/[ -~]/g.test(event.key)';
-    if (source.split(ascii).length !== 2) throw new Error('Glide has changed how a key opens a cell: see firstKey in Grid/build.mjs.');
+    let source = await readFile(file.path, 'utf8');
+    for (const [glide, here] of [
+      [/event\.key\.length === 1 &&\s+\/\[ -~\]\/g\.test\(event\.key\)/g,
+        String.raw`(/^(?: |[^\p{C}\p{Z}])$/u.test(event.key) || event.key === "Dead" && globalThis.statsDirectAccent !== undefined)`],
+      [/reselect\(event\.bounds, true, event\.key\)/g, 'reselect(event.bounds, true, event.key === "Dead" ? globalThis.statsDirectAccent() : event.key)']
+    ]) {
+      if (source.match(glide)?.length !== 1) throw new Error('Glide has changed how a key opens a cell: see firstKey in Grid/build.mjs.');
+      source = source.replace(glide, () => here);
+    }
     changed++;
-    return {contents: source.replace(ascii, String.raw`/^(?: |[^\p{C}\p{Z}])$/u.test(event.key)`), loader: 'js'};
+    return {contents: source, loader: 'js'};
   });
   bundle.onEnd(() => { if (!changed) throw new Error('Glide has moved the file that firstKey in Grid/build.mjs changes.'); });
 }};

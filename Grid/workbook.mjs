@@ -136,9 +136,16 @@ export class WorkbookStore {
     this.imported = true;
     this.backed = !!workbook.id && !workbook.dataCopy;
     this.importNotice = workbook.importNotice ?? '';
+    this.savedNotice = workbook.savedNotice ?? this.importNotice;
     this.formulaCount = workbook.formulaCount;
     this.edited = false;
     return Math.max(0, sheets.findIndex(s => !s.hidden));
+  }
+  // The workbook has been saved to Excel under this name. The metadata that the forms and the Tutor read has the name of its file, and a
+  // notice that asks for the save has had its day.
+  saved(name) {
+    this.name = String(name);
+    this.importNotice = this.savedNotice;
   }
   // How many formula cells the workbook has now; formulaCount is what the file held.
   get formulaCells() {

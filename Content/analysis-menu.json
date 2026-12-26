@@ -611,7 +611,8 @@
           {
             "label": "Propensity Scores and Regression",
             "command": "propensity-scores",
-            "tooltip": "Choose worksheet variables, match or weight two groups by propensity score, then review balance and compare outcomes"
+            "tooltip": "Choose worksheet variables, match or weight two groups by propensity score, then review balance and compare outcomes",
+            "help": "Help/regression_and_correlation/propensity_scores.htm"
           }
         ]
       },
@@ -1654,7 +1655,8 @@
             {
               "label": "Propensity Scores and Regression",
               "command": "propensity-scores",
-              "tooltip": "Choose worksheet variables, match or weight two groups by propensity score, then review balance and compare outcomes"
+              "tooltip": "Choose worksheet variables, match or weight two groups by propensity score, then review balance and compare outcomes",
+              "help": "Help/regression_and_correlation/propensity_scores.htm"
             }
           ]
         },
@@ -1836,6 +1838,10 @@
         {
           "label": "Forest (Meta-analysis)",
           "operation": "CochranePlot"
+        },
+        {
+          "label": "Funnel (Compare Units)",
+          "operation": "FunnelPlot"
         },
         {
           "label": "Graphical Model Designer",
@@ -3079,6 +3085,12 @@
       "help": "Help/graphics/forest.htm",
       "instant": false
     },
+    "FunnelPlot": {
+      "id": "FunnelPlot",
+      "title": "Funnel plot of proportions",
+      "help": "Help/graphics/funnel.htm",
+      "instant": false
+    },
     "HistogramPlot": {
       "id": "HistogramPlot",
       "title": "Histogram plot",
@@ -3146,5 +3158,5 @@
       "instant": false
     }
   },
-  "sourceSHA256": "1b167f5edd1806f1810657941feb6f16952e1750b02f5ed0749c5592d80cd1a2"
+  "sourceSHA256": "fcd0d4a746e802743ecdc1d0fb3d95fdf09bbf6abb1f4ecae3ea6df68cd32231"
 }

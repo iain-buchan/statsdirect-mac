@@ -158,6 +158,61 @@ class GridWorkbook(unittest.TestCase):
             self.assertEqual(s.row_dimensions[3].hidden,x is b)
             self.assertEqual(s['D4'].comment.text if s['D4'].comment else None,'changed before shift' if x is b else None)
 
+    def test_look_of_new_cells(self):
+        from openpyxl.styles import Font, PatternFill
+        from openpyxl.worksheet.table import Table
+        book = openpyxl.Workbook()
+        s, t = book.active, book.create_sheet('Table')
+        s.title = 'Study'
+        for r in range(1, 7):
+            for c in range(1, 4):
+                cell = s.cell(r, c, r * 10 + c)
+                if r < 3:
+                    cell.number_format = {1: 'General', 2: '0.0%' if r == 2 else '@', 3: 'dd/mm/yyyy'}[c]
+                    cell.font = Font(bold=r == 1, italic=r == 2)
+                    if c < 3: cell.fill = PatternFill('solid', fgColor='FFFFEE00' if r == 1 else 'FF00EE00')
+        for r, row in enumerate([('Seen', 'Rate'), (46000, 0.5), (46001, 0.25)], 2):
+            for c, value in enumerate(row, 2):
+                cell = t.cell(r, c, value)
+                if r == 2: cell.fill = PatternFill('solid', fgColor='FFFFEE00')
+                cell.number_format = '@' if r == 2 else 'dd/mm/yyyy' if c == 2 else '0%'
+        t.add_table(Table(displayName='Visits', ref='B2:C4'))
+        book.save(self.directory/'seed.xlsx')
+        result = self.flow('looks')
+        self.assertEqual([c.value for c in result['Table']['C'][1:5]], ['Rate', None, 0.5, 0.25])
+        self.assertEqual(result['Table'].tables['Visits'].ref, 'B2:C5')
+        self.assertEqual([(c.number_format, c.fill.fgColor.rgb) for c in result['Table']['B3:C3'][0]], [('dd/mm/yyyy', 'FFFFEE00'), ('0%', 'FFFFEE00')])
+
+    def table_book(self):
+        from openpyxl.worksheet.table import Table, TableColumn, TableFormula
+        book = openpyxl.Workbook()
+        s = book.active
+        s.title = 'Study'
+        for r, row in enumerate([('Group', 'Dose', 'Double'), ('A', 10), ('B', 20), ('A', 30), ('B', 40)], 2):
+            for c, value in enumerate(row, 2):
+                s.cell(r, c, value)
+            if r > 2:
+                s.cell(r, 4, f'=C{r}*2')
+        fields = [TableColumn(id=i, name=n) for i, n in enumerate(('Group', 'Dose', 'Double'), 1)]
+        fields[2].calculatedColumnFormula = TableFormula(attr_text='C3*2')
+        s.add_table(Table(displayName='Trial', ref='B2:D6', tableColumns=fields))
+        s['G1'] = '=SUM(Trial[Dose])'
+        book.save(self.directory/'seed.xlsx')
+
+    def test_new_columns_in_a_table(self):
+        self.table_book()
+        s, names = self.flow('headings')['Study'], ['Group', 'Week', 'Column3', 'Column2', 'Dose', 'Double']
+        self.assertEqual((s.tables['Trial'].ref, [c.name for c in s.tables['Trial'].tableColumns]), ('B3:G7', names))
+        self.assertEqual([c.value for c in s[3]][1:7], names)
+
+    def test_rows_in_a_table(self):
+        self.table_book()
+        s = self.flow('tables')['Trial data']
+        self.assertEqual(s.tables['Trial'].ref, 'B2:D8')
+        self.assertEqual([[c.value for c in row] for row in s['B2:D8']], [['Group', 'Dose', 'Double'], [None, None, '=C3*2'], ['A', 10, '=C4*2'],
+                         ['B', 20, '=C5*2'], ['C', 25, '=C6*2'], ['A', 30, '=C7*2'], ['B', 40, '=C8*2']])
+        self.assertEqual(s['G1'].value, '=SUM(Trial[Dose])')
+
     def test_shift(self):
         b = self.flow('shift')
         self.assertEqual(list(b['Study'].values),[('ID','Value','Category','Derived'),(1,12,None,'=B2+B3'),(2,16,'two',None),(3,None,'three',None)])

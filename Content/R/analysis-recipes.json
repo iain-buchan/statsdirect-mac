@@ -267,6 +267,10 @@
     "detail": "Friedman and Cochran Q tests of a two way layout, as the help shows them in R.",
     "inherits": "Friedman"
   },
+  "FunnelPlot": {
+    "file": "funnel-plot.R",
+    "detail": "Funnel plot of the units' proportions of events, with exact 95% and 99.8% limits."
+  },
   "Gini": {
     "file": "gini.R",
     "detail": "Gini coefficient of inequality with bootstrap intervals, as the help shows it in R."

@@ -57,10 +57,11 @@ jobs:
           corepack enable
           for dir in Grid Report Learn; do (cd "$dir" && pnpm install --frozen-lockfile); done
           python3 -m pip install openpyxl nbformat==5.11.1
-      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         if: inputs.suite == 'report' || inputs.suite == 'startup' || inputs.suite == 'integration' || inputs.release_tag == ''
         with:
           r-version: release
+          install-macos-utils: false
       - name: Get the packaged runtime
         if: inputs.release_tag != ''
         shell: bash

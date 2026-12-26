@@ -65,7 +65,7 @@ if __name__=='__main__':
   yield menu
   for child in menu.get('children',[]):yield from nodes(child)
  commands=[n for menu in catalog['menus'] for n in nodes(menu) if 'operation' in n]
- assert len(commands)==224 and len(catalog['operations'])==208
+ assert len(commands)==225 and len(catalog['operations'])==209
  import xml.etree.ElementTree as ET
  windows=ET.parse(ROOT/'Content/windows-menu.xml')
  expected=[(n.get('label','').replace('&',''),n.get('operation')) for n in windows.iter() if n.get('operation')]
@@ -77,7 +77,7 @@ if __name__=='__main__':
   else:
    id,state=s.start(name);assert state['state']=='input',(name,state);s.close(id)
  assert not any(d.get('unavailable') for d in catalog['operations'].values())
- print('PASS: all 224 menu commands, 208 offline help links and 208 input hosts (LOESS and method comparison regression through R), nothing deferred',flush=True)
+ print('PASS: all 225 menu commands, 209 offline help links and 209 input hosts (LOESS and method comparison regression through R), nothing deferred',flush=True)
  id,state=s.start('ExactSign');old=state['token']
  other,other_state=s.start('TPaired');assert other_state['state']=='input'
  s.request(action='answer',id=id,token=old,value='NaN');state=s.wait(id)

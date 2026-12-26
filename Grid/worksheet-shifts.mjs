@@ -1,6 +1,6 @@
 // Physical coordinates are zero based. An inserted address belongs to its
 // operation object, so deleting it and inserting another cannot revive a link.
-import {MAX_ROWS, MAX_COLS, Column, columnName} from './store.mjs';
+import {MAX_ROWS, MAX_COLS, Column, columnName, kindIndex} from './store.mjs';
 
 const reverse = {insertRows:'deleteRows',deleteRows:'insertRows',insertColumns:'deleteColumns',
   deleteColumns:'insertColumns',up:'down',down:'up',right:'left',left:'right'};
@@ -152,33 +152,43 @@ export function projectedMerges(regions,inserts) {
   for (const insert of inserts) regions=shiftedRegions(regions,dimensions(legacyShift(insert)),true,true);
   return regions;
 }
-// As in Excel, a new column takes the width and the look of the column on its left. The writer does the same to the file
-// (InsertColumnStyles and InsertedCellStyles in FullEngine/WorkbookStructures.cs), so only what this session changed on the left is
-// saved for the new column. It takes no number format, which would turn 45 typed beside a column of dates into a date.
+// As in Excel, new cells take the look of the cells above them, or of those on their left where cells or columns move to the right. A
+// new column has the width of that column too. The writer does the same to the file (WorkbookNewCells.cs and WorkbookStructures.cs in
+// FullEngine), so only what this session changed there is saved for the new cells. From the left they take no number format, which would
+// turn 45 typed beside a column of dates into a date. below: the columns whose number format is that of the data below the new cells.
 const MAX_LOOKS=262144;
-function inheritLeft(store,attrs,d) {
-  const left=d.at-1, first=d.at, end=Math.min(MAX_COLS,d.at+d.n);
-  for(const key of ['widths','initialWidths']) {
-    const width=store[key].get(left);
-    if(width>0)for(let col=first;col<end;col++)attrs[key].set(col,width);
+function inheritLook(store,attrs,d,below) {
+  const from=d.at-1, end=Math.min(d.vertical?MAX_ROWS:MAX_COLS,d.at+d.n);
+  if(d.whole&&!d.vertical)for(const key of ['widths','initialWidths']) {
+    const width=store[key].get(from);
+    if(width>0)for(let col=d.at;col<end;col++)attrs[key].set(col,width);
   }
-  const looks=new Map(), cells={};
+  const plain=new Map(), cells={};
+  const withoutNumberFormat=format=>{
+    if(!plain.has(format)) {
+      const {numberFormat:_,...look}=format;
+      plain.set(format,Object.keys(look).length?look:null);
+    }
+    return plain.get(format);
+  };
   for(const key of ['formats','initialFormats']) {
     cells[key]=[];
     for(const [cell,format] of store[key]) {
-      const [col,row]=cell.split(',').map(Number);
-      if(col!==left)continue;
-      if(!looks.has(format)) {
-        const {numberFormat:_,...look}=format;
-        looks.set(format,Object.keys(look).length?look:null);
-      }
-      if(looks.get(format))cells[key].push([row,looks.get(format)]);
+      const [col,row]=cell.split(',').map(Number), across=d.vertical?col:row;
+      if((d.vertical?row:col)!==from || across<d.cross || across>=d.end || below.has(col))continue;
+      const look=d.vertical?format:withoutNumberFormat(format);
+      if(look)cells[key].push([across,look]);
     }
-    if(cells[key].length*(end-first)>MAX_LOOKS)return; // Many wide insertions beside a long formatted column: left to the file.
+    for(const col of below) {
+      const above=store[key].get(col+','+from), numberFormat=store[key].get(col+','+d.at)?.numberFormat;
+      const look=above&&withoutNumberFormat(above);
+      if(look||numberFormat)cells[key].push([col,numberFormat?{...look,numberFormat}:look]);
+    }
+    if(cells[key].length*(end-d.at)>MAX_LOOKS)return; // Many new cells beside a long formatted row or column: left to the file.
   }
-  for(const key in cells)for(const [row,look] of cells[key])for(let col=first;col<end;col++)attrs[key].set(col+','+row,look);
+  for(const key in cells)for(const [across,look] of cells[key])for(let i=d.at;i<end;i++)attrs[key].set(d.vertical?across+','+i:i+','+across,look);
 }
-function layout(store,d,legacy) {
+function layout(store,d,legacy,below=new Set()) {
   // Both worksheet commands and analysis output shift these pending edits.
   // An empty cell may still carry an unsaved clear, comment or format.
   if (d.add) {
@@ -220,8 +230,8 @@ function layout(store,d,legacy) {
           throw new Error('No room to insert. This would remove column widths.');
       }
     }
-    if(d.add && d.at)inheritLeft(store,attrs,d);
   }
+  if(d.add && d.at)inheritLook(store,attrs,d,below);
   return attrs;
 }
 export function trackLegacy(store,ins,forward) {
@@ -287,11 +297,17 @@ function moveColumns(store,d,removed) {
     store.cols[c]=out;
   }
 }
-export function shiftStep(store,op) {
+// filled: what Excel tables give the new cells, as the engine found it when it checked the change: [{col,row,count,formulas}]. The new
+// cells of calculated columns are formula cells at once, as in Excel, without a result until Excel works it out, and a new column has its
+// "heading", which is text like any other. An entry with "below" names a column whose new cells take the number format of the data below,
+// as they stand right under its heading.
+export function shiftStep(store,op,filled=[]) {
   const d=dimensions(op);
+  const below=new Set(filled.filter(f=>f.below).map(f=>f.col)), headings=filled.filter(f=>f.heading);
+  filled=filled.filter(f=>!f.below&&!f.heading);
   checkShiftVisibility(store,op);
   check(store,d);
-  const next=layout(store,d,false);
+  const next=layout(store,d,false,below);
   const prior=Object.fromEntries(Object.keys(next).map(key=>[key,store[key]]));
   const oldExtent=store.cols.length,oldRows=store.rows,oldColumns=store.columns.slice(),oldCSV=store.csvRows;
   const removed=new Map(), removedOriginals=new Map();
@@ -312,9 +328,16 @@ export function shiftStep(store,op) {
     for(const [key,value] of store.originals)if(!movedKey(key,d))removedOriginals.set(key,value);
     bytes+=removedOriginals.size*96;
   }
+  for(const {formulas,count} of filled)bytes+=formulas?.reduce((n,text)=>n+48+2*text.length,0)??count*48;
+  for(const {heading} of headings)bytes+=48+2*heading.length;
   function update(forward) {
     const direction=forward?d:dimensions(invert(op));
     moveColumns(store,direction,forward?undefined:removed);
+    if(forward)for(const {col,row,count,formulas} of filled) {
+      store.col(col);
+      for(let i=0;i<count;i++)store.cols[col].formula.set(row+i,formulas?.[i]??'=');
+    }
+    if(forward)for(const {col,row,heading} of headings)store.col(col).write(row,kindIndex('text'),NaN,heading);
     // The inverse of a partial move left allocates cells to the right.
     // Trim only extra empty columns, preserving sparse columns added by later edits.
     if (!forward) while (store.cols.length>oldExtent && !hasContent(store.cols.at(-1),0,MAX_ROWS)) store.cols.pop();

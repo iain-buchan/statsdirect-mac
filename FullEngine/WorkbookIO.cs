@@ -295,12 +295,13 @@ public static partial class WorkbookIO {
         // The original is kept as a private copy so later edits on disk do not change what is patched. The copy is taken
         // first and the cells are read from it, so the grid and the copy hold the same workbook even when the file is
         // replaced while it is read (by a sync client, or Excel's AutoSave).
-        string copy = null;
+        string copy = null, importNotice = null, savedNotice = null;
         if (!dataCopy) {
             if (snapshotDir != null && !Directory.Exists(snapshotDir)) { Directory.CreateDirectory(snapshotDir); madeFolder = true; }
             copy = System.IO.Path.Combine(snapshotDir ?? System.IO.Path.GetTempPath(), $"statsdirect-workbook-{id}.xlsx");
             written.Add(copy);
             CopyContents(path, copy);
+            (importNotice, savedNotice) = MendTableNames(copy);
         }
         GraphicalAttachment attachment = null;
         bool structureProtected;
@@ -352,11 +353,11 @@ public static partial class WorkbookIO {
             sheets.Select(s => s.Name).ToList(),
             sheets.Where(s => s.FilterBlocked == true || s.AutoFilter != null).ToDictionary(s => s.Name, s => s.FilterBlocked == true),
             sheets.ToDictionary(s => s.Name, s => s.HiddenSpans ?? new(), StringComparer.OrdinalIgnoreCase), formulaInputs);
-        var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaInputs, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
+        var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaInputs, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count), importNotice, savedNotice };
         if (attachment == null) return result;
         if (attachment.Warning != null)
-            return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount, graphicalModelsWarning = attachment.Warning };
-        return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount,
+            return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount, importNotice, savedNotice, graphicalModelsWarning = attachment.Warning };
+        return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount, importNotice, savedNotice,
             graphicalModels = attachment.Models, graphicalAnchors = attachment.Anchors };
         } catch {
             foreach (var file in written) { try { File.Delete(file); } catch { } }

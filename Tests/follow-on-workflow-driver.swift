@@ -363,7 +363,7 @@ final class FollowOnStage: @unchecked Sendable {
             let names = (inputs["unit"]![0]["values"] as! [String])
             let listed = Set(names).allSatisfy { html.contains($0) }
             try check(values != nil && values == expected, "The funnel plot \(label) from the worksheet differs from the same run with the column entered: \(String(describing: values)) against \(String(describing: expected))")
-            try check(values?["units"] as? Double == 8 && values?["unittitle"] as? String == "hospital", "The funnel plot \(label) reads eight hospitals from the worksheet column: \(String(describing: values))")
+            try check(values?["units"] as? Double == 8 && html.contains("Units (hospital) = 8<"), "The funnel plot \(label) reads eight hospitals from the worksheet column: \(String(describing: values))")
             try check(listed && html.contains("<svg"), "The funnel plot \(label) lists the eight hospitals and draws its chart")
             try check(child.operationSnapshotSourceID == sheet.id, "The funnel plot \(label) stands on the regression's worksheet")
             _ = try await request(v, ["action": "release", "id": reference])

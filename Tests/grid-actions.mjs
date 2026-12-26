@@ -49,10 +49,11 @@ async function preflight(plan) {
   const reply=await request('validateInserts',{id,...plan});
   assert(reply.ok);
   checks++;
+  return reply;
 }
 async function structural(command,selection=rect(),options={},sheet=0) {
-  await preflight(prepareShift(book,sheet,selection,command,options));
-  apply(command,selection,options,sheet);
+  const {filled}=await preflight(prepareShift(book,sheet,selection,command,options));
+  apply(command,selection,{...options,filled},sheet);
 }
 async function write(title,values,position='FirstColumn',range=null,sheet=0) {
   const target=book.sheets[sheet],store=target.store;
@@ -459,6 +460,85 @@ try {
       assert.deepEqual(data().hiddenSpans,spans);
       if (foreign) assert(data().filterRowsBlocked);
       else assert.equal(data().autoFilter.query,'keep');
+      break;
+    }
+    // New cells look the same on the page as in the file that is saved, whether the look above them is that of the file or of this session.
+    case 'looks': {
+      const look=(c,r)=>data().formats.get(c+','+r)||{}, looks=(rows,columns=[0,1,2,3])=>rows.map(r=>columns.map(c=>({...look(c,r)})));
+      const [heading,first,second]=looks([0,1,2]);
+      assert(heading[0].bold&&first[1].numberFormat==='0.0%'&&!second[1].bold);
+      await structural('insertRow',rect(0,2,1,2));
+      assert.deepEqual(looks([2,3,4]),[first,first,second]);
+      history();
+      assert(data().type([[1,2,'5']]));book.changed();
+      assert.equal(data().entry(1,2),'5%');                                    // read in the format that the cell took
+      view('formatCells',rect(1,4),{format:{bold:true,fontName:'Arial',fontSize:12,background:'#BADA55'}});  // an unsaved look
+      const edited=looks([4])[0];
+      await structural('insertRow',rect(0,5));
+      assert.deepEqual(looks([5]),[edited]);
+      await structural('insertCells',rect(1,3,2,1),{direction:'down'});
+      assert.deepEqual(looks([3],[1,2]),[first.slice(1,3)]);
+      await structural('insertCells',rect(2,1),{direction:'right'});
+      const {numberFormat,...plain}=first[1];
+      assert(numberFormat);assert.deepEqual(look(2,1),plain);
+      await structural('insertRow',rect(0,1));
+      assert.deepEqual(looks([1]),[heading]);
+      await structural('insertRow',rect(0,0));
+      assert.deepEqual(looks([0]),[[{},{},{},{}]]);
+      const shown=()=>looks(Array.from({length:12},(_,r)=>r),[0,1,2,3,4]),before=shown();
+      await save('first');
+      assert.deepEqual(shown(),before);
+      // Right under the headings of a table: the number formats of the data, and otherwise the look of the headings.
+      {
+        const table=book.sheets[1].store,at=(c,r)=>({...(table.formats.get(c+','+r)||{})});
+        const headings=[1,2].map(c=>at(c,1)),rows=[1,2].map(c=>at(c,2));
+        await structural('insertRow',rect(0,2),{},1);
+        const expected=headings.map((h,i)=>{const {numberFormat:_,...rest}=h;return rows[i].numberFormat?{...rest,numberFormat:rows[i].numberFormat}:rest;});
+        assert.deepEqual([1,2].map(c=>at(c,2)),expected);
+        await save('saved');
+        const again=book.sheets[1].store;
+        assert.deepEqual([1,2].map(c=>({...(again.formats.get(c+',2')||{})})),expected);
+      }
+      break;
+    }
+    // A column inserted in an Excel table has its heading at once, as in Excel. The heading is text that can be typed over.
+    case 'headings': {
+      const headings=row=>[1,2,3,4,5,6].map(c=>data().get(c,row));
+      await structural('insertColumn',rect(2,3,2));
+      assert.deepEqual(headings(1),['Group','Column1','Column2','Dose','Double','']);
+      history();
+      assert(data().type([[2,1,'Week']]));book.changed();
+      await structural('insertRow',rect(0,0));
+      await structural('insertColumn',rect(3,3));
+      const after=headings(2);
+      assert.deepEqual(after,['Group','Week','Column3','Column2','Dose','Double']);
+      history();
+      await save('saved');
+      assert.deepEqual(headings(2),after);
+      break;
+    }
+    // A row inserted in an Excel table has the formulas of its calculated columns at once, as in Excel.
+    case 'tables': {
+      const formulas=()=>[2,3,4,5,6,7].map(r=>data().formula(3,r)||'');
+      const before=formulas(),count=book.formulaCells;
+      await structural('insertRow',rect(0,4));
+      const after=formulas();
+      assert.deepEqual(after,['C3*2','C4*2','C5*2','C5*2','C6*2','']);
+      assert(data().readOnly(3,4)&&data().formulaUnavailable(3,4)&&!data().readOnly(2,4));
+      assert.equal(book.formulaCells,count+1);
+      assert(book.undo()>=0);assert.deepEqual(formulas(),before);
+      assert(book.redo()>=0);assert.deepEqual(formulas(),after);
+      history();
+      assert(data().type([[1,4,'C'],[2,4,'25']]));book.changed();
+      await structural('insertCells',rect(1,2,3,2),{direction:'down'});
+      assert.deepEqual(formulas(),['C3*2','C4*2',...after.slice(0,4)]);
+      await structural('insertRow',rect(0,20),{},0);
+      await structural('renameSheet',rect(),{name:'Trial data'},0);
+      assert.deepEqual(formulas(),['C3*2','C4*2',...after.slice(0,4)]);
+      await structural('deleteRow',rect(0,3));
+      assert.deepEqual(formulas(),['C3*2',...after.slice(0,5)]);
+      await save('saved');
+      assert.deepEqual(formulas(),[3,4,5,6,7,8].map(r=>`C${r}*2`));
       break;
     }
     case 'clipboard': {

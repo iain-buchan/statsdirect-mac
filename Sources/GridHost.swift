@@ -31,6 +31,7 @@ extension Viewer: WKScriptMessageHandler {
                 web.evaluateJavaScript("window.statsDirectGrid.setWorksheetCommands(\(String(decoding: commands, as: UTF8.self)))")
             }
             if doc.pendingCSV != nil { loadPendingCSV(doc) } else { loadPendingWorkbook(doc) }
+        case "repeatAccent": (web as? ReportWebView)?.repeatAccent()
         case "worksheetRangesPicked": finishWorksheetRangePick(doc, body)
         case "worksheetCommand":
             if let id = body["id"] as? String { openWorksheetCommand(id, source: doc) }

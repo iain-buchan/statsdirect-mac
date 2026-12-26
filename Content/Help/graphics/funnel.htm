@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en" data-help-target="desktop" data-help-skin="flare" data-help-root="../" data-current-topic="graphics/funnel.htm"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Funnel Plot to Compare Units - StatsDirect</title><link rel="icon" type="image/x-icon" href="../resources/images/sd3.ico"><link rel="stylesheet" href="../help-viewer.css"><link rel="stylesheet" href="../resources/help-editor-runtime/topic.css"><style>#help-topic-body{margin:0;padding:1em;font:10pt Arial,sans-serif;line-height:normal;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}#help-topic-body img,#help-topic-body svg{max-width:100%;height:auto}#help-topic-body details.rcode{margin:1em 0}#help-topic-body details.rcode>div{margin-left:18px}#help-topic-body summary{cursor:pointer}#help-topic-body details.rcode>summary{font-weight:bold;color:#2c5f8a}#help-topic-body details.rcode>summary{list-style:none}#help-topic-body details.rcode>summary::-webkit-details-marker{display:none}#help-topic-body details.rcode>summary:before{content:"";display:inline-block;width:.45em;height:.45em;border-right:.15em solid #2c5f8a;border-bottom:.15em solid #2c5f8a;margin-left:.1em;margin-right:.65em;vertical-align:.12em;transform:rotate(-45deg);transition:transform .15s ease}#help-topic-body details.rcode[open]>summary:before{transform:rotate(45deg);vertical-align:.22em}#help-topic-body .help-topic-nav{font-size:9pt;margin-bottom:1em}#help-topic-body .help-equation{display:inline-block;max-width:100%;overflow:visible;vertical-align:middle}#help-topic-body mjx-container{max-width:100%}#help-topic-body .help-equation mjx-assistive-mml{width:1px!important;height:1px!important}#help-topic-body .help-equation.help-equation-artwork{display:inline!important;vertical-align:baseline!important;overflow:visible!important}
+#help-topic-body .help-equation-artwork>img.help-equation-original{display:inline;vertical-align:baseline;border:0;padding:0;margin:0;max-width:none;height:auto}
+#help-topic-body .help-equation-accessible{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}#help-topic-body .help-embedded .help-topic-nav{display:none}
+html[data-help-skin] #help-topic-body *,html[data-help-skin] #help-topic-body *::before,html[data-help-skin] #help-topic-body *::after{box-sizing:border-box}
+@media screen{html[data-help-skin] #help-topic-body{transform:translateZ(0);padding-top:calc(1em + .1px)}}
+html[data-help-skin="flare"] #help-topic-body img{max-width:none}
+html[data-help-skin="clean-blue"] #help-topic-body{background:#f4f8fc!important}
+html[data-help-skin="clean-blue"] #help-topic-body a:not(svg a):not(math a){color:#124f7c!important}
+html[data-help-skin="warm-paper"] #help-topic-body{background:#fffaf0!important}
+html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){color:#704310!important}
+@media print{html[data-help-skin] #help-topic-body{background:#fff!important}html[data-help-skin] #help-topic-body a:not(svg a):not(math a){color:#000!important}#help-topic-body .help-topic-nav{display:none}}</style><script>window.MathJax={tex:{inlineMath:[['$','$'],['\\(','\\)']],displayMath:[['$$','$$'],['\\[','\\]']]},options:{skipHtmlTags:['script','noscript','style','textarea','pre','code'],ignoreHtmlClass:'help-math-ignore',processHtmlClass:'help-equation-live'},svg:{fontCache:'local'}};</script><script defer src="../resources/help-editor-runtime/mathjax/tex-mml-svg.js"></script></head>
+<body><header><a class="help-identity" href="../contents.htm" aria-label="StatsDirect Help home"><img class="help-logo" src="../resources/images/sd3helplogo.png" width="228" height="33" alt="StatsDirect StatisticalHelp"></a><form id="search-form" role="search"><label class="visually-hidden" for="search">Search help</label><div class="search-row"><input id="search" type="search" placeholder="Search"><button type="submit" aria-label="Search"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4.5 4.5"/></svg></button></div></form><strong class="desktop-help-title">StatsDirect Help</strong><button id="navigation-toggle" type="button" aria-controls="help-navigation" aria-expanded="false" aria-label="Browse topics"><svg aria-hidden="true" viewBox="0 0 22 17"><path d="M0 1.5h22M0 8.5h22M0 15.5h22"/></svg>Browse topics</button></header>
+<main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
+        <h1>
+            Funnel Plot to Compare Units</h1>
+        <p> </p>
+        <p>Menu location: <b>Graphics_Funnel (Compare Units)</b>.</p>
+        <p> </p>
+        <h2>Purpose</h2>
+        <p>This plot shows which units, such as hospitals or surgeons, have a proportion of events that differs from a target by more than chance would readily explain. Each unit's proportion (of deaths after an operation, for example) is plotted against its number of cases. A horizontal line marks the target. The control limits on either side of it show how far a unit that performs on target may stray by chance (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-a">Spiegelhalter, 2005a</a>).</p>
+        <p>Chance moves the proportion of a small unit much more than that of a large one. The limits are therefore wide for small units and narrow for large ones, which gives the plot its funnel shape. A ranked list of units (a league table) hides this: small units tend to appear at its top and bottom by chance alone.</p>
+        <p>The proportions are <b>not adjusted</b> for differences in risk between the units' cases. If you have the risk factors of each case and can fit a <a href="../regression_and_correlation/logistic.htm">logistic regression</a> model, use the risk-adjusted funnel plot that is offered with its results. Use the plot described here when no such model can be fitted, or to show the proportions as they were observed. The funnel plot that is used to look for <a href="../meta_analysis/bias_detection.htm">bias in a meta-analysis</a> is a different plot.</p>
+        <p>Funnel (Compare Units) is in StatsDirect for Windows from version 5.4.25 and for Mac from version 1.3.2.</p>
+        <p> </p>
+        <h2>Data preparation</h2>
+        <p>Your data can have either of two layouts:</p>
+        <ul>
+            <li><b>Grouped</b>: one row for each unit, with columns for the unit, its number of events and its total number of cases. You can use a table copied from an Excel pivot table as it is: a last line that holds the totals of the other lines, such as Grand Total, is left out.</li>
+            <li><b>Individual</b>: one row for each case, with columns for the unit and for the outcome, which is 1 for an event or 0 for no event. StatsDirect counts the cases and the events of each unit.</li>
+        </ul>
+        <p>Rows of the same unit are added together. A row with a missing value is left out, so enter 0 for a unit that had no events. The report says what was left out. Select each column together with its heading.</p>
+        <p> </p>
+        <h2>Options</h2>
+        <ul>
+            <li><b>Target proportion</b>: the overall proportion of events in your data, or a proportion that you enter, such as a national figure or an agreed standard. A target that you enter moves the limits, not the units.</li>
+            <li><b>Allow for over-dispersion between units</b>: units often vary more than chance explains, because their cases differ in ways that were not recorded. If many units lie outside the limits for this reason, the limits no longer pick out the unusual ones. This option estimates the extra variation and widens the limits to allow for it.</li>
+        </ul>
+        <p> </p>
+        <h2>Reading the plot</h2>
+        <p>Of the units that perform on target, about 1 in 20 lies outside the 95% limits by chance, but only about 1 in 500 lies outside the 99.8% limits. Units outside the 99.8% limits are named on the plot. The report gives the limits of every unit and marks each unit that is outside either pair.</p>
+        <p>A unit outside the limits is a signal to look further, not a verdict. Check the data first, then whether the unit's cases were at higher or lower risk than those of the other units, and only then its performance.</p>
+        <p> </p>
+        <h2>Technical validation</h2>
+        <p>If a unit of <i>n</i> cases performs on target, its number of events has a <a href="../distributions/binomial.htm">binomial distribution</a> with the target as the probability of an event. The control limit at a cumulative probability <i>p</i> is:</p>
+        <p style="padding-left: 2em;">limit = (<i>r</i> − <i>a</i>) / <i>n</i>, where <i>a</i> = [<i>F</i>(<i>r</i>) − <i>p</i>] / <i>f</i>(<i>r</i>)</p>
+        <p>Here <i>r</i> is the smallest number of events whose cumulative probability <i>F</i>(<i>r</i>) is at least <i>p</i>, and <i>f</i>(<i>r</i>) is the probability of exactly <i>r</i> events. The 95% limits use <i>p</i> = 0.025 and 0.975, and the 99.8% limits use <i>p</i> = 0.001 and 0.999; these correspond to about two and three standard deviations from the target. The term <i>a</i> interpolates between whole numbers of events, which gives smoother lines (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-a">Spiegelhalter, 2005a</a>).</p>
+        <p>As the lines run between whole numbers of events, a unit with few cases can lie just outside a line although its result is not so unusual: a surgeon whose only case had the event, for example. StatsDirect therefore marks a unit as outside a limit only if its own number of events is beyond that limit. That is, at the target, the probability of so many events or more (or of so few or fewer) is no more than 2.5% for the 95% limits or 0.1% for the 99.8% limits. The report names any unit that is outside a line but is not marked. <a href="../references/reference_list.htm#ref-manktelow-2012">Manktelow and Seaton (2012)</a> compare ways of setting these limits.</p>
+        <p>The allowance for over-dispersion uses the arcsine square root scale, on which the proportion of a unit of <i>n</i> cases has a variance of about 1/(4<i>n</i>). Each unit's distance from the target is divided by its standard deviation to give a z-score. The z-scores below the 10th percentile or above the 90th are moved to that percentile (Winsorised), which limits the influence of extreme units, and the mean of the squared z-scores is the over-dispersion factor, φ. If φ is greater than (<i>k</i> − 1)/<i>k</i> for <i>k</i> units, the variance between units, τ², is estimated by the method of moments and added to 1/(4<i>n</i>). The limits then lie 1.96 and 3.09 standard deviations from the target on that scale (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-b">Spiegelhalter, 2005b</a>; <a href="../references/reference_list.htm#ref-spiegelhalter-2012">Spiegelhalter et al., 2012</a>).</p>
+        <p> </p>
+        <h2>Example</h2>
+        <p>Test workbook (Graphics worksheet: Hospital, Deaths, Operations).</p>
+        <p>These invented data are the numbers of deaths after the same operation in eight hospitals:</p>
+        <table style="margin-left: 0;margin-right: auto;">
+            <tr>
+                <td><b>Hospital</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Deaths</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Operations</b></td>
+            </tr>
+            <tr>
+                <td>Hospital A</td>
+                <td style="text-align: right;padding-left: 1em;">35</td>
+                <td style="text-align: right;padding-left: 1em;">400</td>
+            </tr>
+            <tr>
+                <td>Hospital B</td>
+                <td style="text-align: right;padding-left: 1em;">13</td>
+                <td style="text-align: right;padding-left: 1em;">160</td>
+            </tr>
+            <tr>
+                <td>Hospital C</td>
+                <td style="text-align: right;padding-left: 1em;">86</td>
+                <td style="text-align: right;padding-left: 1em;">900</td>
+            </tr>
+            <tr>
+                <td>Hospital D</td>
+                <td style="text-align: right;padding-left: 1em;">11</td>
+                <td style="text-align: right;padding-left: 1em;">80</td>
+            </tr>
+            <tr>
+                <td>Hospital E</td>
+                <td style="text-align: right;padding-left: 1em;">19</td>
+                <td style="text-align: right;padding-left: 1em;">240</td>
+            </tr>
+            <tr>
+                <td>Hospital F</td>
+                <td style="text-align: right;padding-left: 1em;">102</td>
+                <td style="text-align: right;padding-left: 1em;">600</td>
+            </tr>
+            <tr>
+                <td>Hospital G</td>
+                <td style="text-align: right;padding-left: 1em;">4</td>
+                <td style="text-align: right;padding-left: 1em;">120</td>
+            </tr>
+            <tr>
+                <td>Hospital H</td>
+                <td style="text-align: right;padding-left: 1em;">15</td>
+                <td style="text-align: right;padding-left: 1em;">320</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>To draw the plot in StatsDirect, open the test workbook by choosing Example workbook from the Help menu, and click its Graphics worksheet. Then select Funnel (Compare Units) from the Graphics menu. Leave the options as they are (grouped data, the overall proportion as the target and no allowance for over-dispersion) and click Run. Select the column marked "Hospital" when you are prompted for the unit, the column marked "Deaths" when prompted for the number of events and the column marked "Operations" when prompted for the total number of cases.</p>
+        <p> </p>
+        <p>For this example:</p>
+        <p> </p>
+        <p>Units (Hospital) = 8<br />Cases = 2820<br />Events = 285<br />Overall proportion of events = 0.101064<br />Target = 0.101064 (overall proportion)<br />Limits: exact binomial</p>
+        <p> </p>
+        <table style="margin-left: 0;margin-right: auto;">
+            <tr>
+                <td><b>Unit</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Cases</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Events</b></td>
+                <td style="text-align: right;padding-left: 1em;"><b>Proportion</b></td>
+                <td style="padding-left: 1em;"><b>95% limits</b></td>
+                <td style="padding-left: 1em;"><b>99.8% limits</b></td>
+                <td> </td>
+            </tr>
+            <tr>
+                <td>Hospital A</td>
+                <td style="text-align: right;padding-left: 1em;">400</td>
+                <td style="text-align: right;padding-left: 1em;">35</td>
+                <td style="text-align: right;padding-left: 1em;">0.0875</td>
+                <td style="padding-left: 1em;">0.071175 to 0.130276</td>
+                <td style="padding-left: 1em;">0.056142 to 0.149167</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Hospital B</td>
+                <td style="text-align: right;padding-left: 1em;">160</td>
+                <td style="text-align: right;padding-left: 1em;">13</td>
+                <td style="text-align: right;padding-left: 1em;">0.08125</td>
+                <td style="padding-left: 1em;">0.053422 to 0.147156</td>
+                <td style="padding-left: 1em;">0.032016 to 0.178488</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Hospital C</td>
+                <td style="text-align: right;padding-left: 1em;">900</td>
+                <td style="text-align: right;padding-left: 1em;">86</td>
+                <td style="text-align: right;padding-left: 1em;">0.095556</td>
+                <td style="padding-left: 1em;">0.081241 to 0.120632</td>
+                <td style="padding-left: 1em;">0.070748 to 0.132804</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Hospital D</td>
+                <td style="text-align: right;padding-left: 1em;">80</td>
+                <td style="text-align: right;padding-left: 1em;">11</td>
+                <td style="text-align: right;padding-left: 1em;">0.1375</td>
+                <td style="padding-left: 1em;">0.033121 to 0.165704</td>
+                <td style="padding-left: 1em;">0.005603 to 0.211662</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Hospital E</td>
+                <td style="text-align: right;padding-left: 1em;">240</td>
+                <td style="text-align: right;padding-left: 1em;">19</td>
+                <td style="text-align: right;padding-left: 1em;">0.079167</td>
+                <td style="padding-left: 1em;">0.062549 to 0.138732</td>
+                <td style="padding-left: 1em;">0.043723 to 0.163656</td>
+                <td style="padding-left: 1em;"> </td>
+            </tr>
+            <tr>
+                <td>Hospital F</td>
+                <td style="text-align: right;padding-left: 1em;">600</td>
+                <td style="text-align: right;padding-left: 1em;">102</td>
+                <td style="text-align: right;padding-left: 1em;">0.17</td>
+                <td style="padding-left: 1em;">0.076763 to 0.124953</td>
+                <td style="padding-left: 1em;">0.06413 to 0.140052</td>
+                <td style="padding-left: 1em;">above 99.8% limit</td>
+            </tr>
+            <tr>
+                <td>Hospital G</td>
+                <td style="text-align: right;padding-left: 1em;">120</td>
+                <td style="text-align: right;padding-left: 1em;">4</td>
+                <td style="text-align: right;padding-left: 1em;">0.033333</td>
+                <td style="padding-left: 1em;">0.045828 to 0.154205</td>
+                <td style="padding-left: 1em;">0.021932 to 0.190697</td>
+                <td style="padding-left: 1em;">below 95% limit</td>
+            </tr>
+            <tr>
+                <td>Hospital H</td>
+                <td style="text-align: right;padding-left: 1em;">320</td>
+                <td style="text-align: right;padding-left: 1em;">15</td>
+                <td style="text-align: right;padding-left: 1em;">0.046875</td>
+                <td style="padding-left: 1em;">0.067609 to 0.133721</td>
+                <td style="padding-left: 1em;">0.051078 to 0.155048</td>
+                <td style="padding-left: 1em;">below 99.8% limit</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>Units outside the 95% limits = 3<br />Units outside the 99.8% limits = 2</p>
+        <p> </p>
+        <p>
+            <img src="../resources/images/funnelunits.png" alt="Funnel plot of the example: the proportion of deaths of each of eight hospitals against its number of operations, with the overall proportion, 0.1, as a horizontal line. The 95% and 99.8% limits are wide on the left and narrow on the right. Hospital F lies above the 99.8% limits and Hospital H below them." width="566" height="400" border="0" style="-ms-interpolation-mode: bicubic;" />
+        </p>
+        <p> </p>
+        <ul>
+            <li><b>Hospital F</b> had 102 deaths in 600 operations (17%), where about 61 would be expected at the overall proportion of 10.1%. It lies above the 99.8% limits.</li>
+            <li><b>Hospital H</b> had 15 deaths in 320 operations (4.7%), where about 32 would be expected. It lies below the 99.8% limits.</li>
+            <li><b>Hospital G</b> had 4 deaths in 120 operations (3.3%) and lies between the 95% and the 99.8% limits. This is weaker evidence: if all eight hospitals performed on target, the chance that at least one would be marked at the 95% limits is about one in four.</li>
+            <li><b>Hospital D</b> has the second highest proportion, 13.75%, but it had only 80 operations and lies well within the limits. A league table would place it next to Hospital F.</li>
+        </ul>
+        <p>Hospitals F and H need a closer look, starting with their data and the risk of their patients. An allowance for over-dispersion would not suit this example: with only eight hospitals, the two that stand apart supply most of the extra variation themselves.</p>
+        <p> </p>
+        <details class="rcode">
+            <summary class="rcode"><img class="rlogo" src="../resources/images/rcode/r-logo.png" alt="R" title="R code for this example" style="width: 26px;height: 20px;" /> R code</summary>
+            <div>
+                <p class="rcodenote">This R code reproduces the example above. It needs no packages and was checked with R 4.6.2. Paste it into R, or save it as a script and run it. For your own data, <b>Continue in R</b> on the result in the report writes the script for you.</p>
+                <pre class="rcode" xml:space="preserve"># Funnel plot to compare units: the StatsDirect help example (deaths after an operation in
+# eight invented hospitals; the test workbook's Graphics worksheet columns Hospital, Deaths
+# and Operations) in R
+hospital &lt;- paste("Hospital", LETTERS[1:8])
+deaths &lt;- c(35, 13, 86, 11, 19, 102, 4, 15)
+operations &lt;- c(400, 160, 900, 80, 240, 600, 120, 320)
+
+# The target is the overall proportion of deaths.
+proportion &lt;- deaths / operations
+target &lt;- sum(deaths) / sum(operations)
+
+# The exact binomial limit at cumulative probability p (Spiegelhalter, 2005): r is the
+# smallest number of deaths whose cumulative probability at the target reaches p, and a
+# interpolates between whole numbers of deaths.
+limit &lt;- function(n, p) {
+  r &lt;- qbinom(p, n, target)
+  a &lt;- (pbinom(r, n, target) - p) / dbinom(r, n, target)
+  pmax(0, (r - a) / n)
+}
+
+# A hospital is marked only where its own number of deaths is beyond the limit: where so
+# many deaths or more, or so few or fewer, have a probability at the target of no more
+# than the tail area.
+many &lt;- pbinom(deaths - 1, operations, target, lower.tail = FALSE)
+few &lt;- pbinom(deaths, operations, target)
+mark &lt;- ifelse(many &lt;= 0.001, "above 99.8% limit", ifelse(many &lt;= 0.025, "above 95% limit",
+        ifelse(few &lt;= 0.001, "below 99.8% limit", ifelse(few &lt;= 0.025, "below 95% limit", ""))))
+
+six &lt;- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+cat("Cases =", sum(operations), "  Events =", sum(deaths), "  Target =", six(target), "\n")
+for (i in seq_along(hospital)) {
+  n &lt;- operations[i]
+  cat(hospital[i], n, deaths[i], six(proportion[i]), six(limit(n, 0.025)), "to", six(limit(n, 0.975)),
+      six(limit(n, 0.001)), "to", six(limit(n, 0.999)), mark[i], "\n")
+}
+
+# The plot: the 95% limits are dashed and the 99.8% limits solid.
+n &lt;- 1:max(operations)
+plot(operations, proportion, xlim = c(0, max(operations)), ylim = c(0, 0.22), col = "steelblue",
+     xlab = "Number of cases", ylab = "Proportion", main = "Funnel plot of Deaths by Hospital")
+abline(h = target, col = "grey40")
+for (p in c(0.025, 0.975)) lines(n, limit(n, p), lty = 2)
+for (p in c(0.001, 0.999)) lines(n, limit(n, p), col = "red")
+named &lt;- grepl("99.8", mark)
+text(operations[named], proportion[named], hospital[named], pos = 4, cex = 0.8)</pre>
+            </div>
+        </details>
+    <footer class="help-shared-footer">
+      <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>
+    </footer></div></article></main><button class="navigation-shade" type="button" aria-label="Close Navigation Panel" hidden></button><script>
+if(new URLSearchParams(location.search).get('content')==='1'){
+  const topic=document.getElementById('help-topic-body');document.documentElement.classList.add('help-content-only');document.body.replaceChildren(...topic.childNodes);document.body.id='help-topic-body';document.body.className=topic.className;
+  const request=new URLSearchParams(location.search).get('sdHelpLoad');
+  if(request&&parent!==window)window.addEventListener('load',async()=>{
+    try{
+      await window.MathJax?.startup?.promise;
+      const base=new URL(location.href);base.searchParams.delete('content');base.searchParams.delete('sdHelpLoad');
+      const copy=document.body.cloneNode(true);copy.querySelectorAll('script').forEach(node=>node.remove());
+      for(const element of copy.querySelectorAll('*')){
+        for(const attribute of [...element.attributes]){
+          if(!['href','src','xlink:href'].includes(attribute.name))continue;
+          const value=attribute.value;if(!value||value.startsWith('#')&&element.closest('svg,math'))continue;
+          try{element.setAttributeNS(attribute.namespaceURI,attribute.name,new URL(value,base).href);}catch{/* Keep non-URL artwork attributes unchanged. */}
+        }
+        if(element.hasAttribute('style'))element.setAttribute('style',element.getAttribute('style').replace(/url\((['"]?)([^)'"\s]+)\1\)/gi,(all,quote,url)=>url.startsWith('#')?all:'url("'+new URL(url,base).href+'")'));
+      }
+      parent.postMessage({type:'statsdirect-help-content',request,url:base.href,html:copy.innerHTML},'*');
+    }catch{parent.postMessage({type:'statsdirect-help-content',request,error:true},'*');}
+  },{once:true});
+}
+</script><script src="../contents-data.js"></script><script src="../search-index.js"></script><script src="../keyword-index.js"></script><script src="../help-viewer.js"></script></body></html>

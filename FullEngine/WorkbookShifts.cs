@@ -92,16 +92,21 @@ public static partial class WorkbookIO {
     // With hold, the results that Excel saved stay in the file: no cell changes its value or its place. Lost says that a formula
     // refers to a deleted worksheet, so that they no longer hold.
     static string TransformWorkbook(string source, string staging, List<WorksheetEdit> settings, bool tabs,
-                                    List<SheetInserts> legacy, List<SheetData> patches, bool hold, out bool lost) {
+                                    List<SheetInserts> legacy, List<SheetData> patches, bool hold, out bool lost, List<FilledColumn> filled = null) {
         bool anyLost = false;
         var groups = new List<SheetInserts>(legacy);
         string path = source;
         int pass = 0;
-        void Write(List<SheetInserts> inserts, List<WorksheetEdit> changes = null, string sheet = null, Shift step = null, int applied = 0) {
+        void Write(List<SheetInserts> inserts, List<WorksheetEdit> changes = null, string sheet = null, Shift step = null, int applied = 0, TableGifts told = null) {
             string next = Path.Combine(staging, $"structure-{++pass}.xlsx");
-            anyLost |= InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings, applied, hold);
+            anyLost |= InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings, applied, hold, told);
             if (path != source) File.Delete(path);
             path = next;
+            if (told == null) return;
+            foreach (var edit in settings ?? new())
+                filled.AddRange(told.Headings.Where(h => h.sheet.Equals(edit.SourceName, StringComparison.OrdinalIgnoreCase))
+                    .Select(h => new FilledColumn(settings.IndexOf(edit), h.col - 1, h.row - 1, 1, Heading: h.name)));
+            if (step != null) filled.AddRange(told.Rows(settings.FindIndex(e => e.SourceName == sheet), step));
         }
         foreach (var edit in settings ?? new()) {
             if (edit.Shifts == null) continue;
@@ -112,11 +117,13 @@ public static partial class WorkbookIO {
                 if (edit.Shifts.Count > 0) groups.Add(new(edit.Name, edit.Shifts.Select(s => new Insert(s.Col, s.Width)).ToList()));
             } else for (int i = 0; i < edit.Shifts.Count; i++) {
                 var step = edit.Shifts[i];
-                if (step.Kind == "insertColumns") Write(new() { new(edit.SourceName, new() { new(step.Col, step.Width) }) }, applied: i + 1);
-                else Write(new(), sheet: edit.SourceName, step: step);
+                // The page has marked what the earlier steps gave, as each was made.
+                var told = filled != null && i == edit.Shifts.Count - 1 ? new TableGifts() : null;
+                if (step.Kind == "insertColumns") Write(new() { new(edit.SourceName, new() { new(step.Col, step.Width) }) }, applied: i + 1, told: told);
+                else Write(new(), sheet: edit.SourceName, step: step, told: told);
             }
         }
-        if (tabs || groups.Count != 0) Write(groups, tabs ? settings : null);
+        if (tabs || groups.Count != 0) Write(groups, tabs ? settings : null, told: filled != null ? new() : null);
         lost = anyLost;
         return path;
     }
@@ -135,7 +142,7 @@ public static partial class WorkbookIO {
     // neighbours. Read those columns from a second cursor on the original XML
     // and merge two sorted sparse row streams. Memory is bounded by row width.
     static void ShiftData(ZipArchiveEntry entry, XmlReader reader, XmlWriter writer, string sheet, ColumnReferences refs,
-                          Dictionary<string,string> shared, Shift step) {
+                          Dictionary<string,(string text,int row,int col)> shared, Shift step, NewCells fresh) {
         bool band = step.Vertical && !step.Whole;
         IEnumerable<(int index, XElement row)> Rows(XmlReader cursor, bool moving) {
             int index = 0;
@@ -167,6 +174,7 @@ public static partial class WorkbookIO {
                     if (!row.Elements(S + "c").Any()) continue;
                     row = new XElement(S + "row", new XAttribute("r", next), row.Elements(S + "c"));
                 }
+                fresh?.Beside(row, next);
                 AdjustFeaturesInRow(row, sheet, refs);
                 yield return (next, row);
             }
@@ -174,8 +182,8 @@ public static partial class WorkbookIO {
         using var stream = band ? entry.Open() : null;
         using var second = band ? XmlReader.Create(stream) : null;
         if (band && !second.ReadToFollowing("sheetData", MainNs)) throw new Exception("Cannot read the worksheet.");
-        using var moved = band ? Rows(second, true).GetEnumerator() : null;
-        bool pending = band && moved.MoveNext();
+        using var moved = (fresh?.Rows() ?? Enumerable.Empty<(int index, XElement row)>()).Concat(band ? Rows(second, true) : Enumerable.Empty<(int index, XElement row)>()).GetEnumerator();
+        bool pending = moved.MoveNext();
         writer.WriteStartElement(reader.Prefix, "sheetData", MainNs);
         writer.WriteAttributes(reader, false);
         foreach (var (index, row) in Rows(reader, false)) {

@@ -524,13 +524,55 @@ def category_slice_tails(session, engine):
           'a changed categorical tail cannot satisfy the relocation hash', brief(not_found))
 
 
+def units_lower_on_the_sheet(session, engine):
+    """A funnel plot of a table whose headings are in row 10, each column an area of its own: too many values for the record to hold."""
+    count, first = 2400, 10
+    units = [f'Hospital {1 + k * 7 % 12}' for k in range(count)]
+    operations = [20 + k * 13 % 31 for k in range(count)]
+    deaths = [k * 5 % 4 for k in range(count)]
+    units[5], deaths[9] = '', ''   # a row without its unit, and one without its deaths: both left out
+    columns = [('Hospital', 1, units), ('Deaths', 3, deaths), ('Operations', 4, operations)]
+
+    def area(title, column, values):
+        return {'source': 'audit.xlsx / Data · 1 area', 'preserveRows': True, 'columns': supplied('data', [(title, values)])['columns'],
+                'slices': [{'column': column, 'firstRow': first, 'lastRow': first + count, 'hasTitle': True}],
+                'worksheet': {'workbook': 'audit.xlsx', 'sheet': 0, 'sheetName': 'Data'}}
+    names = ['unit', 'events', 'total']
+    native = session.run('FunnelPlot', {name: area(*column) for name, column in zip(names, columns)}, PREFS)
+    record = json.loads(native['record'])
+    pointers = [next(entry for entry in record['inputs'] if entry.get('name') == name) for name in names]
+    check('data' not in record and [(p['columns'][0]['column'], p['columns'][0]['rows'], p['columns'][0]['hasTitle'], p['columns'][0]['hash']) for p in pointers] ==
+          [(column + 1, [first, first + count], True, record_hash(values)) for _, column, values in columns],
+          'the units, events and totals of a table lower on the sheet are recorded where they stand', pointers)
+    frames = [supplied(name, [(title, values)]) for name, (title, _, values) in zip(names, columns)]
+    read = engine.script(record, 'Funnel plot', frames)
+    check(quiet(read), 'the saved funnel plot of that table is read again without a false change', brief(read))
+    kept = [(u, d, n) for u, d, n in zip(units, deaths, operations) if u != '' and d != '']
+    order = list(dict.fromkeys(u for u in units if u != ''))   # as the column first names them, in a row that is left out too
+    cases = [sum(n for u, _, n in kept if u == name) for name in order]
+    events = [sum(d for u, d, _ in kept if u == name) for name in order]
+    # The report's own rows, and R's, against sums made here.
+    text = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', native['html']))
+    places = [text.find(f'{name} {n} {d} ') for name, n, d in zip(order, cases, events)]
+    check(-1 not in places and places == sorted(places) and f'Cases = {sum(cases)}' in text,
+          'the report counts the cases and events of each unit, in the order of the column', text[:600])
+    attempt('R counts the same cases and events of each unit from the saved run',
+            lambda: run_r(read['text'] + '\nstopifnot(identical(labels, ' + r_strings_vector(order) + '), all(cases == c(' + ', '.join(map(str, cases))
+                          + ')), all(observed == c(' + ', '.join(map(str, events)) + ')))\n', 'UNITS_LOWER_OK'))
+
+
+def r_strings_vector(values):
+    return 'c(' + ', '.join(json.dumps(v) for v in values) + ')'
+
+
 if __name__ == '__main__':
     session, engine = Session(), Engine()
     try:
         for label, group in [('Saved paired t, padded by 5.3.6', padded_pairs), ('Saved one way, two columns padded by 5.3.6', atomic_padding),
                              ('Saved frequency, longer range first', frequency),
                              ('Saved kappa, unequal ranges', kappa), ('Disjoint spans relocate independently', disjoint_relocation),
-                             ('Saved categorical slice tails', category_slice_tails)]:
+                             ('Saved categorical slice tails', category_slice_tails),
+                             ('Units of a table lower on the sheet', units_lower_on_the_sheet)]:
             try:
                 group(session, engine)
             except Exception as error:   # a group that could not be run through is a failure of its own

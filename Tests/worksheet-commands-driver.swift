@@ -335,6 +335,38 @@ extension AnalysisWorkflowTests {
             try await wait { try await yes(reopened,"document.getElementById('cellValue').value==='10'") }
         }
         try check(true,"typing over a number stores the value that was typed with its format, as one Undo step")
+        // An accent comes before its letter (Option-E, then E). The cell opens with its text selected and the page asks the app for the accent once
+        // more, for the open cell; when nothing follows, the cell keeps its value. Only a real keyboard composes the letter: that is tried by hand.
+        _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+        try await wait { try await yes(reopened,"document.querySelector('label[for=cellValue]')?.textContent==='A2'") }
+        _ = try await js(reopened,"""
+            window.accents=0;window.askApp=globalThis.statsDirectAccent;globalThis.statsDirectAccent=()=>{window.accents++;};
+            window.pressed=key=>new KeyboardEvent('keydown',{key,altKey:key==='Dead',bubbles:true,cancelable:true});
+            (()=>{const canvas=document.querySelector('[data-testid=data-grid-canvas]');canvas.focus();canvas.dispatchEvent(pressed('Dead'));})();true
+            """)
+        try await wait { try await yes(reopened,"(()=>{const cell=document.querySelector('#portal textarea');return !!cell&&cell===document.activeElement&&cell.value==='10'&&cell.selectionStart===0&&cell.selectionEnd===2})()") }
+        try check(try await yes(reopened,"window.accents===1&&window.askApp!==undefined"), "an accent typed over a cell opens it with its text selected and is asked for once")
+        _ = try await js(reopened,"document.querySelector('#portal textarea').dispatchEvent(pressed('Enter'));true")
+        try await wait { try await yes(reopened,"!document.querySelector('#portal textarea')") }
+        try await column("10,20,30,777")
+        // An accent without a letter: WebKit names the Return or Escape that ends it by both characters.
+        for (ending, first) in [("\\u001b","10"),("\\r","´")] {
+            _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+            try await wait { try await yes(reopened,"document.querySelector('label[for=cellValue]')?.textContent==='A2'") }
+            _ = try await js(reopened,"(()=>{const canvas=document.querySelector('[data-testid=data-grid-canvas]');canvas.focus();canvas.dispatchEvent(pressed('Dead'));})();true")
+            try await wait { try await yes(reopened,"!!document.querySelector('#portal textarea')") }
+            _ = try await js(reopened,"""
+                (()=>{const cell=document.querySelector('#portal textarea');
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(cell,'´');cell.dispatchEvent(new Event('input',{bubbles:true}));})();true
+                """)
+            _ = try await js(reopened,"document.querySelector('#portal textarea').dispatchEvent(pressed('´\(ending)'));true")
+            try await wait { try await yes(reopened,"!document.querySelector('#portal textarea')") }
+            try await column(first + ",20,30,777")
+        }
+        _ = try await js(reopened,"statsDirectGrid.undo();true")
+        try await column("10,20,30,777")
+        try check(true,"an accent without a letter is entered by Return and given up by Escape")
+        _ = try await js(reopened,"globalThis.statsDirectAccent=window.askApp;true")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});statsDirectGrid.worksheetCommand('formatCells',{format:{numberFormat:'0%'}});true")
         try await press("4",sign:true)
         try await column("0.04,20,30,777")

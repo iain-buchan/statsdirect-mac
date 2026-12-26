@@ -1,3 +1,6 @@
+// A workbook was opened just before, and the editor takes it in a moment later on a slow machine. If that happens while "Discard
+// unsaved changes?" is open, the editor stops and says so, as it should: the first click waits until the workbook is listed.
+await until(()=>!by('refresh').disabled&&!by('read').disabled&&by('book').selectedOptions[0]?.textContent.includes('Coaching study'),'the workbook that was opened just before');
 const native=Object.getPrototypeOf(window.webkit.messageHandlers.graphicalModels), saved=native.postMessage;
 let resume;
 try {

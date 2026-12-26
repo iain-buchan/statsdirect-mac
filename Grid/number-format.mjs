@@ -45,7 +45,7 @@ function sections(code) {
 // One section: the text before and after the digits, and how the digits are written.
 const COLOUR = /^(?:black|blue|cyan|green|magenta|red|white|yellow|color ?\d{1,2})$/i;
 function section(code) {
-  let before = '', after = '', digits;
+  let before = '', after = '', digits, colour = false;
   for (const [part] of code.matchAll(/"[^"]*"?|\\.|[_*].|\[[^\]]*\]?|[#0?,]*[#0?](?:\.[#0?]*)?(?:E[+-]0+)?|\.[#0?]+|./gs)) {
     let text = '';
     if (part[0] === '"') { if (part.length < 2 || !part.endsWith('"')) return; text = part.slice(1, -1); }
@@ -53,7 +53,7 @@ function section(code) {
     else if (part[0] === '_' || part[0] === '*') continue;                     // room for a character, or one that fills the cell
     else if (part[0] === '[') {
       const inside = part.slice(1, -1);
-      if (inside[0] === '$') text = inside.slice(1).split('-')[0]; else if (!COLOUR.test(inside)) return;
+      if (inside[0] === '$') text = inside.slice(1).split('-')[0]; else if (COLOUR.test(inside)) colour = true; else return;
     }
     else if (/[#0?]/.test(part)) { if (digits !== undefined) return; digits = part; continue; }
     else if (/[-+$/():!^&'~{}<>= %]|\p{Sc}/u.test(part)) text = part;
@@ -65,7 +65,7 @@ function section(code) {
   if (whole.endsWith(',') || whole.startsWith(',')) return;                    // thousands left out
   if (power && !/^0$/.test(whole)) return;
   const least = decimals.replace(/#+$/, '').length;
-  return {before, after, grouped: whole.includes(','), percent: /%/.test(tokens(code)), power,
+  return {before, after, colour, grouped: whole.includes(','), percent: /%/.test(tokens(code)), power,
     options: {minimumIntegerDigits: Math.max(1, (whole.match(/0/g) ?? []).length), minimumFractionDigits: least, maximumFractionDigits: decimals.length,
       useGrouping: whole.includes(',')}, bare: !whole.includes('0')};
 }
@@ -94,7 +94,9 @@ function numberText(number, format) {
     text = write(value, part.options);
     if (part.bare) text = text.replace(/^(-?)0(?=\.|$)/, '$1');                // # and ? show no zero of their own
   }
-  return ((text[0] === '-' ? '-' : '') + part.before + text.replace(/^-/, '') + part.after).trim() || undefined;
+  // Only a colour tells a negative number in 0.00;[Red]0.00, and the worksheet does not draw it: the number keeps its minus sign.
+  const minus = text[0] === '-' || own && part.colour && ['before','after'].every(side => part[side].trim() === parts[0][side].trim());
+  return ((minus ? '-' : '') + part.before + text.replace(/^-/, '') + part.after).trim() || undefined;
 }
 // The nearest fraction with a denominator of one, two or three figures, as in 1 1/2.
 function fractionText(value, largest) {

@@ -114,6 +114,9 @@ test('A number is shown in its format as Excel shows it, and as it is stored whe
     [5,'_-"£"* #,##0.00_-;\\-"£"* #,##0.00_-;_-"£"* "-"??_-;_-@_-','£5.00','currency'],[0,'_-"£"* #,##0.00_-;\\-"£"* #,##0.00_-;_-"£"* "-"??_-;_-@_-','£-','currency'],
     [999900,'0.00E+00','1.00E+06','scientific'],[0.0015,'0.00E+00','1.50E-03','scientific'],[0,'0.00E+00','0.00E+00','scientific'],[1/3,'# ?/?','1/3','fraction'],[-1.5,'# ?/?','-1 1/2','fraction'],
     [2,'# ?/?','2','fraction'],[5,'0.00" kg"','5.00 kg','number'],[0.5,'#.00','.50','number'],[5,'00000','00005','number'],[-0.001,'0.00','-0.00','number'],
+    // Excel tells a negative number by its colour alone, which the worksheet does not draw; without a colour the format hides the sign in Excel too.
+    [-5.4321,'0.00;[Red]0.00','-5.43','number'],[5.4321,'0.00;[Red]0.00','5.43','number'],[-1234.5,'"£"#,##0.00;[Red]"£"#,##0.00','-£1,234.50','currency'],
+    [-0.065,'0.0%;[Red]0.0%','-6.5%','percent'],[-5,'0.0_ ;[Red]0.0\\ ','-5.0','number'],[-5,'0" up";[Red]0" down"','5 down','number'],[-5,'0.00;0.00','5.00','number'],
     // Not understood in full: a condition, thousands left out, two groups of digits, General in a section, a date or a time for a plain number.
     [5,'[>0]0.0;0','5','number'],[1500000,'0.0,,"M"','1500000','number'],[123456789,'000-00-0000','123456789','number'],[5,'General;[Red]-General','5','number'],
     [5,'dd/mm/yyyy','5','date'],[5,'[$-809]dd mmmm yyyy','5','date'],[0.5,'h:mm','0.5','time'],[1.5,'[h]:mm','1.5','time'],[5,'@','5','text'],

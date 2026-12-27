@@ -25,12 +25,6 @@ enum CopilotSetupRequest {
     static let guideTitle = "Set up Microsoft Copilot for your organisation"
     static let guide = "Help/basics/copilot_setup.htm"
 
-    /// A draft with no recipient. A line break in a mailto address is CRLF (RFC 6068).
-    static let draft: URL = {
-        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        func encoded(_ text: String) -> String {
-            text.replacingOccurrences(of: "\n", with: "\r\n").addingPercentEncoding(withAllowedCharacters: plain)!
-        }
-        return URL(string: "mailto:?subject=" + encoded(subject) + "&body=" + encoded(body))!
-    }()
+    /// A draft with no recipient.
+    static let draft = mailDraft(subject: subject, body: body)
 }

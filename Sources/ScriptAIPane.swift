@@ -29,6 +29,7 @@ import WebKit
     private let quickItem=NSMenuItem(title:"Quick answers on this computer",action:nil,keyEquivalent:"")
     private let copilotDraftItem=NSMenuItem(title:"Prepare draft for Copilot",action:nil,keyEquivalent:"")
     private let copilotUsageItem=NSMenuItem(title:"",action:nil,keyEquivalent:"")
+    private let reportItem=NSMenuItem(title:AnswerReport.command,action:nil,keyEquivalent:"")
     unowned let viewer: Viewer
     let view=NSView()
     let transcript: AIConversationView
@@ -98,7 +99,7 @@ import WebKit
         // options out of a keyboard user's reach (Claude's retest, 12 December 2026).
         for button in [close,fresh,connection,contextButton] { button.controlSize = .small }
         // More, for Microsoft Copilot, Claude and Google Gemini: quick answers on this computer and a draft for the provider.
-        // For Copilot alone, the requests since launch.
+        // For Copilot alone, the requests since launch. For every provider, last, the report of an answer once there is one.
         copilotMore.identifier=NSUserInterfaceItemIdentifier("script-ai-more");copilotMore.controlSize = .small
         copilotMore.autoenablesItems=false;copilotMore.setAccessibilityLabel("More");copilotMore.toolTip="More"
         let title=NSMenuItem(title:"More",action:nil,keyEquivalent:"");copilotMore.menu?.addItem(title)
@@ -112,7 +113,12 @@ import WebKit
         copilotDraftItem.identifier=NSUserInterfaceItemIdentifier("copilot-draft");copilotDraftItem.target=self
         copilotDraftItem.action=#selector(prepareCopilotDraft);copilotDraftItem.toolTip=WorksheetEconomy.draftHelp
         copilotUsageItem.identifier=NSUserInterfaceItemIdentifier("copilot-usage");copilotUsageItem.isEnabled=false
-        for item in [quickItem,copilotDraftItem,copilotUsageItem] { copilotMore.menu?.addItem(item) }
+        reportItem.identifier=NSUserInterfaceItemIdentifier("report-answer");reportItem.target=self;reportItem.action=#selector(reportAnswer)
+        for item in [quickItem,copilotDraftItem,copilotUsageItem,reportItem] { copilotMore.menu?.addItem(item) }
+        transcript.reportAnswer={ [weak self] in
+            guard let self,self.hasAIAnswer else { return nil }
+            return { [weak self] in self?.reportAnswer() }
+        }
         copilotMore.menu?.delegate=self
         input.changed={ [weak self] in self?.draftEdited() }
         let header=NSStackView(views:[heading,copilotMore,fresh,close]);header.spacing=6
@@ -583,10 +589,15 @@ import WebKit
         }
         updateControls()
     }
+    /// Whether the conversation holds an answer from the AI, which can be reported to StatsDirect.
+    private var hasAIAnswer: Bool { conversation?.messages.contains(where:AnswerReport.isAnswer) == true }
+    @objc private func reportAnswer() { if !viewer.aiService.reportAnswer() { showNotice(AnswerReport.noMail) } }
     private func updateCopilotMenu() {
         let tutor=viewer.aiService, provider=tutor.provider
         let show = !tutor.isChatGPT && !TutorPolicy.disabled
-        copilotMore.isHidden = !show
+        reportItem.isHidden = !hasAIAnswer
+        copilotMore.isHidden = !show && reportItem.isHidden
+        for item in [quickItem,copilotDraftItem,copilotUsageItem] { item.isHidden = !show }
         guard show else { return }
         copilotUsageItem.isHidden = provider != .copilot
         if provider == .copilot { copilotUsageItem.title=tutor.copilotUsageText }

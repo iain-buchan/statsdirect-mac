@@ -26,6 +26,15 @@ import WebKit
         DispatchQueue.global().asyncAfter(deadline:.now()+160) { if !CommandLine.arguments.contains("--stay-open") { print("FAIL: script AI timed out");fflush(stdout);exit(1) } }
         app.run()
     }
+    /// The More button beside a script, and the lines of its menu that show.
+    @MainActor static func more(_ view: NSView) -> (hidden: Bool, lines: [String])? {
+        if view.identifier?.rawValue == "script-ai-more", let button = view as? NSPopUpButton, let menu = button.menu {
+            menu.delegate?.menuNeedsUpdate?(menu)
+            return (button.isHidden, menu.items.dropFirst().filter { !$0.isHidden }.map(\.title))
+        }
+        for child in view.subviews { if let found = more(child) { return found } }
+        return nil
+    }
     @MainActor static func text(_ ai: ScriptAIPane) async -> String {
         (try? await ai.transcript.web.evaluateJavaScript("document.body.innerText")) as? String ?? ""
     }
@@ -154,6 +163,7 @@ import WebKit
         try check(ai.shareScript.state == .off && ai.shareWorkbook.state == .off && !ai.sendButton.isEnabled,"sharing starts off and unsigned Send is disabled")
         try await Task.sleep(nanoseconds:150_000_000)
         try check(turns()==0 && !requests().contains{$0["method"] as? String=="thread/start"},"opening the dock sends no question, document metadata or data")
+        try check(more(ai.view)?.hidden == true,"with ChatGPT, More is not shown beside a script before there is an answer")
         _=try await v.chatGPTTutor.signIn();try await v.chatGPTTutor.refreshAccount()
         ai.input.string="NO_SHARING";ai.sendButton.performClick(nil)
         // Reliability audit D5: the next question, typed while the first is on its way, stays in the box.
@@ -165,6 +175,9 @@ import WebKit
         try check(sentText().contains("NO_SHARING") && !sentText().contains("NEXT_DRAFT"),"reliability audit D5: only the question sent goes out, not the next draft (Script AI, sharing off)")
         ai.input.string=""
         try check(turns()==1,"question-only round trip excludes script and workbook names/content")
+        try await wait { !ai.isBusy }
+        let answered = more(ai.view)
+        try check(answered?.hidden == false && answered?.lines == [AnswerReport.command],"with an answer, More is there to report it to StatsDirect: \(answered?.lines ?? [])")
         ai.shareScript.performClick(nil);ai.shareWorkbook.performClick(nil)
         try check(!ai.sendButton.isEnabled && !ai.acknowledgement.isHidden,"sharing requires a separate no-identifiers confirmation")
         ai.input.string="  DATA_TEST \n";ai.send()

@@ -5,7 +5,7 @@ ROOT="$PWD"
 source Scripts/native-build-flags.sh
 BASE="${1:-$ROOT/StatsDirect.app}"
 TEST_WORK="$(mktemp -d "$ROOT/.build/script-ai.XXXXXX")"
-trap 'rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
+trap 'bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"; rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
 TEST_APP="$TEST_WORK/StatsDirect Script AI Test.app"
 python3 - "$TEST_WORK" <<'PY'
 from pathlib import Path
@@ -17,7 +17,7 @@ SOURCES=()
 for source in Sources/*.swift; do
   if [[ "$source" != 'Sources/main.swift' ]]; then SOURCES+=("$source"); fi
 done
-if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == "Tests/copilot-driver.swift" ]]; then SOURCES+=(Tests/audit-learning.swift Tests/audit-provider-sheet.swift Tests/audit-script-history.swift Tests/audit-worksheet.swift Tests/audit-worksheet-history.swift Tests/ai-economy-benchmark.swift Tests/local-guide-workflow.swift Tests/copilot-economy.swift Tests/worksheet-economy.swift Tests/gemini-integration.swift Tests/antigravity-stand-in.swift Tests/claude-fixture.swift Tests/copilot-request-checks.swift Tests/ai-streaming-checks.swift); fi
+if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == "Tests/copilot-driver.swift" ]]; then SOURCES+=(Tests/audit-learning.swift Tests/audit-provider-sheet.swift Tests/audit-script-history.swift Tests/audit-worksheet.swift Tests/audit-worksheet-history.swift Tests/ai-economy-benchmark.swift Tests/local-guide-workflow.swift Tests/copilot-economy.swift Tests/worksheet-economy.swift Tests/gemini-integration.swift Tests/antigravity-stand-in.swift Tests/claude-fixture.swift Tests/copilot-request-checks.swift Tests/answer-report-checks.swift Tests/ai-streaming-checks.swift); fi
 if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == "Tests/live-ai-driver.swift" ]]; then SOURCES+=(Tests/live-ai-columns.swift); fi
 swiftc "${STATSDIRECT_SWIFT_FLAGS[@]}" -emit-executable -module-name StatsDirectTest -emit-module-path "$TEST_WORK/StatsDirectTest.swiftmodule" -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache "${SOURCES[@]}" "$TEST_WORK/Viewer.swift" "${STATSDIRECT_AI_TEST_DRIVER:-Tests/script-ai-driver.swift}" -o "$TEST_WORK/driver" -framework Cocoa -framework WebKit -framework PDFKit -framework Security
 cp -cR "$BASE" "$TEST_APP"

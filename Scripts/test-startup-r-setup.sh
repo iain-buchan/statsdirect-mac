@@ -10,6 +10,7 @@ TEST_APP="$TEST_WORK/StatsDirect Startup Test.app"
 # Keep this isolated fixture out of Finder's Open With menu after the test.
 cleanup() {
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$TEST_APP" >/dev/null 2>&1 || true
+  bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"
   rm -rf "$TEST_WORK"
 }
 trap cleanup EXIT

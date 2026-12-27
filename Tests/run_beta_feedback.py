@@ -67,4 +67,5 @@ try:
                         # and keeps its run folders, session folders and packages in the tests' own R folder (reliability audit T1)
                         'STATSDIRECT_R_FOLDER':str(r_folder)})
 finally:
+    subprocess.run(['bash',str(root/'Scripts/forget-test-app.sh'),str(bundle)])
     shutil.rmtree(bundle, ignore_errors=True)   # the copied app and driver are not kept; logs and exports stay in .build

@@ -13,7 +13,7 @@ if [[ -n "$KEEP" && ( "$KEEP" != *.app || -e "$KEEP" || -L "$KEEP" ) ]]; then
 fi
 mkdir -p .build
 TEST_WORK="$(mktemp -d "$ROOT/.build/graphical-models.XXXXXX")"
-trap 'rm -rf "$TEST_WORK"' EXIT
+trap 'bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"; rm -rf "$TEST_WORK"' EXIT
 TEST_APP="$TEST_WORK/StatsDirect Graphical Models Test.app"
 # The editor runs without R. No user packages are needed for this suite.
 export STATSDIRECT_R_FOLDER="$TEST_WORK/R" STATSDIRECT_R_WORKING_FOLDER="$TEST_WORK"

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-26T14:21:00.0776927+00:00",
-  "sourceSha256": "0c2e1ab1d36309e04cf3124c66356d014932e7bf6bae8c7a6b1271295f6d7320",
+  "publishedAtUtc": "2026-12-26T21:05:07.0375564+00:00",
+  "sourceSha256": "c6497fad1222a7788e23121ba3a28e745038d9bd486905276d6739c6c1b1b61e",
   "entryPage": "index.html",
   "topicCount": 409,
   "searchDocumentCount": 408,
@@ -2256,8 +2256,8 @@
     },
     {
       "path": "basics/learning.htm",
-      "bytes": 14657,
-      "sha256": "beccd687fb60381d8bc351cdaefd3d8ff8a07395df6b0ad367bf5c9a919e99e1"
+      "bytes": 14836,
+      "sha256": "9ed5962e629e2d9d723fb61ae744eb974229917d1693301471f785d6d1153aeb"
     },
     {
       "path": "basics/licence.htm",
@@ -2331,13 +2331,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 23180,
-      "sha256": "bb0cff2c3def76fd6fc392e3de3e84db41581797b1fcd571029578e0175fb6bd"
+      "bytes": 23487,
+      "sha256": "b62165740c8aa10ed4cd4b3ef083e312f4f7f73b925eacb749ffaf6156b2db2e"
     },
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "06ea11a1362208ecfbb867af233b97829df8e76b40a2bc8ca4b7a3f8685e67cc"
+      "sha256": "44dde4838ee0e1bd3a7f137455d09b5a0d7c799e1c0ccc5d173dc1a2ba431af1"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5547,7 +5547,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "0b3b43bfaa2b5dbd3679eafea3301b4882263fec8d24d341481b9886915866d5"
+      "sha256": "a6626c23c3995b0f86862e215f4ea8338736bdabb7285a4bf6820f0a146a11ba"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6156,8 +6156,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 921773,
-      "sha256": "f77b6b25304461ec1493c44db34a30cf30f065754c72d5b340d9b0bde555c5c2"
+      "bytes": 921895,
+      "sha256": "bb10316a35e6dcec3659d96721458e60f18db459538ccb592c25f2b498883932"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6495,5 +6495,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "e8e225e093266a678c031dcdaa3c7be6127b31afcae8e484b2ff01dfd42579bf"
+  "publicationSnapshotSha256": "1f652e40661c7a824827cc5d933a62c800169200b2da104a13c736a00c836003"
 }

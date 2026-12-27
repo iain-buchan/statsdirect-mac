@@ -30,6 +30,8 @@ import WebKit
     /// Whole-reply actions carry the displayed R blocks in order. The host checks them against its saved reply.
     enum ReplyCodeAction: String { case copyAllR, openAllR, runAllR }
     var replyCodeAction: ((ReplyCodeAction, String, String, [String]) -> Bool)?
+    /// The report of an AI answer, for the right-click menu: asked for each time it opens, nil where there is no answer yet.
+    var reportAnswer: (() -> (() -> Void)?)?
     var worksheetStarter: ((String, WorksheetStarter) -> Void)?
     var worksheetAction: ((String, String, String) -> Void)?
     var worksheetDisplayFailed: ((Bool) -> Void)?
@@ -65,7 +67,9 @@ import WebKit
         config.userContentController.add(self,name:"statsDirectAI")
         // Copy answers the page, so that "Copied" is shown only when something was copied.
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"statsDirectAICopy")
-        web=WKWebView(frame:.zero,configuration:config);web.navigationDelegate=self;web.uiDelegate=self
+        let conversation=AIConversationWebView(frame:.zero,configuration:config)
+        conversation.reportAnswer={ [weak self] in self?.reportAnswer?() }
+        web=conversation;web.navigationDelegate=self;web.uiDelegate=self
         web.setAccessibilityLabel("AI conversation");web.translatesAutoresizingMaskIntoConstraints=false;web.isHidden = !state.isEmpty
         view.addSubview(web,positioned:.below,relativeTo:failureNotice)
         NSLayoutConstraint.activate([web.topAnchor.constraint(equalTo:view.topAnchor),web.bottomAnchor.constraint(equalTo:view.bottomAnchor),web.leadingAnchor.constraint(equalTo:view.leadingAnchor),web.trailingAnchor.constraint(equalTo:view.trailingAnchor)])

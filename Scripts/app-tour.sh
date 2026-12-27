@@ -8,6 +8,7 @@ source Scripts/native-build-flags.sh
 BASE="${STATSDIRECT_APP:-$ROOT/StatsDirect.app}"
 OUT="${1:-$ROOT/.build/app-tour}"
 TEST_WORK="$(mktemp -d "$ROOT/.build/app-tour.XXXXXX")"
+trap 'bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"; rm -rf "$TEST_WORK"' EXIT
 TEST_APP="$TEST_WORK/StatsDirect Tour.app"
 python3 - "$TEST_WORK" <<'PY'
 from pathlib import Path

@@ -97,6 +97,10 @@ import Cocoa
     }
     var policy: AIProviderPolicy { synchronise(); return current }
     var provider: AIProvider { policy.provider }
+    /// Hands an email draft to the user's own email program. Nothing is sent by StatsDirect.
+    var openMailDraft: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// Opens a draft to StatsDirect about an AI answer. False: no email program could open it.
+    func reportAnswer() -> Bool { openMailDraft(AnswerReport.draft(provider: provider.name)) }
     var isChatGPT: Bool { policy.allows(.chatGPT) }
     var runtime: TutorRuntimeInstaller? { isChatGPT ? chat.runtime : nil }
     var recipient: String? { isChatGPT ? chat.recipient : (copilot?.recipient ?? claude?.recipient ?? gemini?.recipient) }

@@ -20,6 +20,7 @@ cleanup() {
   if [[ "${STATSDIRECT_KEEP_CONSOLE_TEST_APP:-0}" == 1 ]]; then
     printf 'Retained diagnostic test app: %s\n' "$TEST_APP"
   else
+    bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"
     rm -rf "$TEST_WORK"
   fi
   rm -rf "$WORKER_OBJECT_DIRECTORY"

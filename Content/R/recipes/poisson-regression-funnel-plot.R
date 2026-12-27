@@ -101,6 +101,10 @@ grid <- seq(max(expected) / 2000, max(expected), length.out = 300)
 grid_inner <- limits(grid, 0.025)
 grid_outer <- limits(grid, 0.001)
 widest <- limits(min(x), 0.001)
+# The limits rise without end as the expected events go to none. Where those of the smallest unit would press the
+# units together at the bottom, the plot ends at its highest unit, or at the limit of the middle unit where that is higher.
+needed <- max(y, theta, limits(median(x), 0.001)[2])
+if (widest[2] > 1.5 * needed) widest[2] <- needed
 plot(x, y, xlim = c(0, max(x)), ylim = range(y, widest, theta), pch = 16, xlab = "Expected events",
      ylab = if (rate_plot) paste0("Risk-adjusted rate", per_text) else "Observed / expected", main = "Funnel plot")
 abline(h = theta)

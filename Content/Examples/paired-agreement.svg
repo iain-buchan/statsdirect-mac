@@ -88,7 +88,7 @@
   <text x="590.5" y="723">
     <tspan dy="0.8em" style="font-family:'Arial',sans-serif;font-size:20px;fill:#000000;text-anchor:middle;">Mean ((PEFR Before + PEFR After) / 2)</tspan>
   </text>
-  <g transform="translate(77,385)">
+  <g transform="translate(67.4,385)">
     <text x="0" y="0" transform="rotate(-90)">
       <tspan dy="0" style="font-family:'Arial',sans-serif;font-size:20px;fill:#000000;text-anchor:middle;">Difference (PEFR Before - PEFR After)</tspan>
     </text>

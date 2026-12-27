@@ -23,6 +23,8 @@ extension CopilotChecks {
     }
     /// The lines of the menu that WebKit opens for a right-click over an element of a page. None where no menu opens.
     static func rightClick(_ web: WKWebView, _ element: String) async throws -> [NSMenuItem] {
+        // A new conversation is hidden until it has been drawn, and nobody can click on it before.
+        try await wait("the page to right-click at \(element)") { !web.isHiddenOrHasHiddenAncestor }
         let name = String(decoding: try JSONEncoder().encode(element), as: UTF8.self)
         let place = """
             (()=>{const e=document.querySelector(\(name));if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();

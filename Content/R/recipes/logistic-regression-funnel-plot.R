@@ -103,6 +103,10 @@ grid <- if (proportion_plot) seq(1, max(cases)) else seq(max(expected) / 2000, m
 grid_inner <- limits(grid, 0.025)
 grid_outer <- limits(grid, 0.001)
 widest <- limits(min(x), 0.001)
+# The limits of observed / expected rise without end as the expected events go to none. Where those of the smallest unit would press the
+# units together at the bottom, the plot ends at its highest unit, or at the limit of the middle unit where that is higher.
+needed <- max(y, theta, limits(median(x), 0.001)[2])
+if (!proportion_plot && widest[2] > 1.5 * needed) widest[2] <- needed
 plot(x, y, xlim = c(0, max(x)), ylim = range(y, widest, theta), pch = 16,
      xlab = if (proportion_plot) "Number of cases" else "Expected events",
      ylab = if (proportion_plot) "Risk-adjusted proportion" else "Observed / expected", main = "Funnel plot")

@@ -42,9 +42,17 @@ Mac 1.2.12 keeps the caret inside a result, which that code (and Windows 5.4.19'
 
 WebKit also lets go of the selection when another document or pane takes the keyboard, and has the caret at the start of the report when the report gets it back. The page hears of this late, and not of all of it, so the app tells it when the keyboard goes and when it is back (`ReportWebView` in `Sources/main.swift`), and `Content/Mac/report-host.js` puts the caret or the selection back. `focusResult`, with which Windows gives the keyboard to a new result, is not called here: the app loads the page again for each new result, so no earlier selection is left in it.
 
-A selected chart is a caret at the nearest text for WebKit, so a click just there would leave the chart selected. `Content/Mac/report-host.js` lets go of the chart when WebKit is about to place the caret (`selectstart` after `mousedown`; a press on the scroll bar has no `selectstart`), and `Content/Mac/report.css` hides that caret while a chart is selected. Where a report has only charts WebKit sends no `selectionchange` either; the same file sends one for a selection that the page makes.
+Since Windows 5.4.33 the shared editor puts the caret beside a chart after a click there (`besidePicture` in `editor.mjs`) and lets go of a selected chart at a press elsewhere (`start`). `Content/Mac/report-host.js` adds what the Mac needs:
 
-`export.mjs` is the Mac's own file, with Windows' rule for the opened line. `Tests/report-deletion-checks.swift` types with key events, and as an input method does, where results were, at the edges of charts and after changes of tabs, and `Tests/report-chart-keys-checks.swift` presses the editing keys on charts (both run with `--deletion-only`).
+- The shared editor lets go at every press outside its toolbar. On a Mac that would also be a press with the Control key, which opens the shortcut menu with its Copy and Cut, and one on a scroll bar that lies on the page. For these two what was selected is put back at once. Near an edge where such a bar can lie, `selectstart` tells that WebKit is about to place the caret: the press is one on the page, and the chart is let go of after all.
+- For WebKit a selected chart is a caret at the nearest text, and `Content/Mac/report.css` hides that caret while a chart is selected.
+- Beside a chart that begins or ends a line of text there is no place for typing, and WebKit drops the letters. After a click there the caret goes to the text of that line, where letters typed on a selected chart go as well.
+- In the first heading of a result a click beside a chart meets two rules of the shared editor: `besidePicture` puts the caret there, and then the rule for headings (`installDeletion` in `deletion.mjs`) selects the whole result, which the next letter would replace. The caret stays.
+- The click that ends a drag of a chart's marker belongs to the marker, which has the pointer's capture. WebKit on macOS 15 sends it to the chart's frame when the pointer has left the marker, and to the shared editor that is a click beside the chart: the chart was let go of after its size had changed. The page stops that click.
+
+Where a report has only charts WebKit sends no `selectionchange` either; the same file sends one for a selection that the page makes.
+
+`export.mjs` is the Mac's own file, with Windows' rule for the opened line. `Tests/report-deletion-checks.swift` types with key events, and as an input method does, where results were, at the edges of charts and after changes of tabs, `Tests/report-chart-keys-checks.swift` presses the editing keys on charts, and `Tests/report-chart-clicks-checks.swift` clicks beside charts and drags them (all run with `--deletion-only`; the clicks alone with `--chart-clicks-only`).
 
 The prebuilt browser bundle and dependency licences are included in `Content/Report`; normal app builds need no JavaScript package installation. Rebuild after changing report JavaScript:
 

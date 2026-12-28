@@ -1,2 +1,6 @@
 allowBuilds:
   esbuild: true
+# pnpm holds back every package for a day after its publication. This one version, as in Windows 5.4.33, was let through by the owner's decision
+# on 28 December 2026. The line has no effect from 29 December 2026, 10:08 UTC: take it out with the next update.
+minimumReleaseAgeExclude:
+  - emf-converter@5.1.3

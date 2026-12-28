@@ -21,6 +21,8 @@ const pictureAlignments={justifyLeft:'left',justifyCenter:'center',justifyRight:
 const allowed=new Set([...toggles,'fontName','fontSize','formatBlock','foreColor','hiliteColor','indent','outdent','lineSpacing','removeFormat','pictureWidth','pictureFit']);
 const blockSelector='p,h1,h2,h3,h4,h5,h6,li,div,blockquote,td,th,pre';
 const inlineStyled='font,b,strong,i,em,u,s,strike,del,sub,sup,span,mark,code,small,big';
+// What a caret can go into on its way to the edge of a text.
+const textSelector='p,div,h1,h2,h3,h4,h5,h6,pre,blockquote,ul,ol,li,a,b,em,font,i,s,small,span,strong,u';
 const mac=/Mac|iPhone|iPad/.test(navigator.platform);
 const key=label=>mac?'⌘'+label:'Ctrl+'+label;
 const shiftKey=label=>mac?'⇧⌘'+label:'Ctrl+Shift+'+label;
@@ -291,6 +293,23 @@ function lineBesidePicture(letters=true) {
     if(after&&after===edgePicture(entry.firstChild,false,tables)){insertTextAfterPicture(after,'start');return;}
   }
 }
+// A click beside a picture, in its frame or in the margin of the page. The caret goes to the text that follows the picture, for a click
+// right of its middle or below it, or to the text before it. Where the result has no text there, a line is opened.
+function besidePicture(media,event) {
+  const box=media.querySelector('svg,img').getBoundingClientRect(),y=event.clientY;
+  const after=y>=box.bottom||y>=box.top&&event.clientX>=box.left+box.width/2,step=after?'nextSibling':'previousSibling';
+  const block=pictureBlock(media,entryOf(media));
+  let next=block[step];while(sourceSpace(next))next=next[step];
+  const words=next?.nodeType===Node.TEXT_NODE;
+  if(!words&&(!next?.matches?.(textSelector)||next.contentEditable==='false'||edgePicture(next,!after,true))) {
+    if(insertTextAfterPicture(media,after?'end':'start'))return;
+    next=null; // The picture is at the edge of a line of text.
+  }
+  const caret=document.createRange();
+  if(words)caret.setStart(next,after?0:next.length);else if(after)caret.setStartAfter(block);else caret.setStartBefore(block);
+  caret.collapse(true);selectRange(caret);
+  if(next&&!words){caretAtEdge(next,!after);remember();}
+}
 // The picture with its protected container and the wrappers, such as a paragraph, that hold nothing else.
 function pictureBlock(media,entry) {
   let block=media;
@@ -466,7 +485,7 @@ function caretAtEdge(entry,end) {
   for(;;) {
     child=end?node.lastChild:node.firstChild;
     while(child&&sourceSpace(child))child=end?child.previousSibling:child.nextSibling;
-    if(child?.nodeType!==Node.ELEMENT_NODE||!child.matches('p,div,h1,h2,h3,h4,h5,h6,pre,blockquote,ul,ol,li,a,b,em,font,i,s,small,span,strong,u')||child.contentEditable==='false')break;
+    if(child?.nodeType!==Node.ELEMENT_NODE||!child.matches(textSelector)||child.contentEditable==='false')break;
     node=child;
   }
   // Before the line break that ends or holds open the line: a paste after it would start another line.
@@ -737,7 +756,7 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   const hooks={isEditing:()=>editing,serialize,protect,lineBesidePicture:()=>lineBesidePicture(false),detach:()=>{},post:m=>post(m),remember,
     // The host has heard of these results as they are now, and of those taken out.
     heard:(kept,gone)=>{kept.forEach(remeasure);for(const entry of gone)snapshots.delete(entry.dataset.resultId);},
-    meant:placeBeside};
+    meant:placeBeside,besidePicture};
   // In a report without any text there is no place for a caret, and Chromium lets go of a selected chart there at every key, before
   // the page hears of it: Copy, Cut, Delete and typing had nothing to act on. The selection is put back first.
   for(const kind of ['keydown','keyup'])window.addEventListener(kind,event=>{
@@ -764,7 +783,15 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
     window.addEventListener(type,releaseServicePlace,true);
   document.addEventListener('selectionchange',offerServicePlace);
   document.addEventListener('selectionchange',()=>{settleCaret();finishEdgeLine();remember();updateControls();});
-  document.addEventListener('pointerdown',event=>{keptLine=null;if(inRegion(event.target))pendingSize=null;});
+  document.addEventListener('pointerdown',event=>{
+    keptLine=null;if(inRegion(event.target))pendingSize=null;
+    // The browser takes a selected chart for a caret at the end of the text nearest to it. A press just there changed nothing, and the
+    // chart stayed selected. So a press that is not on the selection lets go of one without text. The scroll bars are not the page.
+    const selection=window.getSelection(),page=document.documentElement;
+    if(editing&&!event.defaultPrevented&&!event.button&&!event.shiftKey&&!event.target.closest('.report-controls,#report-toolbar')&&
+       event.clientX<page.clientWidth&&event.clientY<page.clientHeight&&!selection.isCollapsed&&
+       (selectedPicture()||!selection.toString().trim()))selection.removeAllRanges();
+  });
   // The whole page is the report's: a click puts the caret at the nearest place for typing. The browser does so only within the region,
   // which ends part of the way down the page, and has no place below a result that ends with a picture or a table, nor above one that
   // begins with it: a line is opened there.
@@ -782,9 +809,9 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
     if(own||event.target===root)return;
     const box=root.getBoundingClientRect(),near=(place,low,high)=>Math.max(low+1,Math.min(place,high-1));
     const x=near(event.clientX,box.left,box.right),y=near(y0,box.top,box.bottom);
-    const media=document.elementFromPoint(x,y)?.closest('.report-media');let range=document.caretRangeFromPoint(x,y);
-    if(media&&inRegion(media)){range=document.createRange();range.selectNode(media);}
-    if(range&&inRegion(range.startContainer))selectRange(range);
+    const media=document.elementFromPoint(x,y)?.closest('.report-media'),range=document.caretRangeFromPoint(x,y);
+    if(media&&inRegion(media))besidePicture(media,event);
+    else if(range&&inRegion(range.startContainer))selectRange(range);
   });
   document.addEventListener('compositionstart',event=>{
     if(!editing||!inRegion(event.target)||field(event.target)||event.target.closest('.report-controls'))return;

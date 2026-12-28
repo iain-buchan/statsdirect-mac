@@ -42,7 +42,7 @@ body.report-editing{padding-top:14px}.report-editing .report-body{outline:1px da
 @media print{.report-chart-resize{display:none!important}}
 @media print{.report-media>svg,.report-media>img{outline:none!important}.report-editing .report-media::after{display:none}}
 .report-picture-tools{display:inline-flex;align-items:center;gap:4px;padding-left:6px;border-left:1px solid #d7e6e2}.report-picture-tools[hidden]{display:none}.report-picture-tools input[data-format=pictureWidth]{width:58px}.report-editing .report-media:focus{outline:none}
-.report-editing .report-media-selected>svg,.report-editing .report-media-selected>img{background:#f2faf7}.report-media-selected{cursor:grab}.report-drop-caret{position:absolute;width:2px;margin:0;background:#16776b;pointer-events:none;z-index:15}
+.report-editing .report-media-selected>svg,.report-editing .report-media-selected>img{background:#f2faf7}.report-media-selected>svg,.report-media-selected>img{cursor:grab}.report-drop-caret{position:absolute;width:2px;margin:0;background:#16776b;pointer-events:none;z-index:15}
 /* Mac shell: always-editable report, with all commands outside its content. */
 .report-editing #report-results { min-height: 55vh; outline: none; }
 

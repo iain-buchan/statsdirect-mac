@@ -146,5 +146,6 @@ extension ReportExportTests {
             v.remove(doc)
         }
         print("PASS: a click beside a selected chart puts the caret there"); fflush(stdout)
+        try await clicksBesideCharts(v)
     }
 }

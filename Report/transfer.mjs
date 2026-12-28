@@ -30,6 +30,10 @@ function contains(range,node) {
   const other=fullRange(node);
   return range.compareBoundaryPoints(Range.START_TO_START,other)<=0&&range.compareBoundaryPoints(Range.END_TO_END,other)>=0;
 }
+function exactly(range,node) {
+  const other=fullRange(node);
+  return !range.compareBoundaryPoints(Range.START_TO_START,other)&&!range.compareBoundaryPoints(Range.END_TO_END,other);
+}
 function intersects(range,node) {
   const other=fullRange(node);
   return range.compareBoundaryPoints(Range.END_TO_START,other)<0&&range.compareBoundaryPoints(Range.START_TO_END,other)>0;
@@ -245,9 +249,12 @@ function pointerTransfers() {
     skipClick=false;
     if(pending||!host.isEditing()||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||blocked(event.target))return;
     const entry=entryOf(event.target);if(!entry)return;
-    const media=element(event.target)?.closest('.report-media');
+    // The frame of a picture goes across the page. Beside the picture it is the page: a press there leaves the picture alone, and the
+    // click puts the caret beside it (besidePicture in editor.mjs). Only a larger selection is dragged from there.
+    const media=element(event.target)?.closest('.report-media'),beside=!!media&&event.target===media;
     const selected=currentRange(),range=media&&!(selected&&!selected.collapsed&&contains(selected,media))?fullRange(media):selected;
     if(!range||range.collapsed)return;
+    if(beside&&exactly(range,media)){event.preventDefault();return;}
     if(!media) {
       const point=document.caretRangeFromPoint(event.clientX,event.clientY);
       if(!point||!range.isPointInRange(point.startContainer,point.startOffset)||![...range.getClientRects()].some(rect=>event.clientX>=rect.left&&event.clientX<=rect.right&&event.clientY>=rect.top&&event.clientY<=rect.bottom))return;
@@ -255,7 +262,7 @@ function pointerTransfers() {
     const record=capture(segments(range));if(!record)return;
     event.preventDefault();selectRange(range);
     const root=region();
-    pending={record,media,body:root,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,moving:false};
+    pending={record,media,beside,body:root,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,moving:false};
     try{root.setPointerCapture(event.pointerId);}catch{} // Synthetic native regression events.
   });
   document.addEventListener('pointermove',event=>{
@@ -272,7 +279,8 @@ function pointerTransfers() {
       // Pointer capture retargets the ensuing click to the editable region.
       // Its default action can clear the protected picture selection, so finish
       // a plain picture click here and leave text-caret clicks to their path.
-      selectRange(fullRange(previous.media));skipClick=true;
+      if(previous.beside)host.besidePicture(previous.media,event);else selectRange(fullRange(previous.media));
+      skipClick=true;
     } else {const target=dropRange(event);if(target)selectRange(target.range);}
   });
   document.addEventListener('pointercancel',clear);
@@ -299,7 +307,9 @@ export function installTransfer(options) {
   document.addEventListener('click',event=>{
     if(!host.isEditing()||event.target.closest('.report-controls'))return;
     const media=event.target.closest('.report-media');
-    if(media&&!media.hidden&&entryOf(media))selectRange(fullRange(media));
+    if(!media||media.hidden||!entryOf(media))return;
+    // Assistive technology clicks the frame when it means the picture: such a click has no count.
+    if(event.target===media&&event.detail)host.besidePicture(media,event);else selectRange(fullRange(media));
   });
   document.addEventListener('selectionchange',()=>{
     const range=currentRange();

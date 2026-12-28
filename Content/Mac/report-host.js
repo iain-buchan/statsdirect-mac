@@ -131,8 +131,41 @@
     return range?[range.startContainer,range.startOffset,range.endContainer,range.endOffset]:[];
   }
   document.addEventListener('selectionchange',()=>{told=selected();});
+  // Beside a chart that begins or ends a line of text there is no place for typing: WebKit drops the letters. The shared editor puts the caret there after
+  // a click beside such a chart (besidePicture). After a click it goes to the text of that line instead, as do letters typed with the chart selected.
+  function besideText(range) {
+    const at=range.startContainer,line=range.collapsed&&at.nodeType===1&&root.contains(at)&&!at.closest('.report-media')&&at.closest('p,h1,h2,h3,h4,h5,h6,pre');
+    if(!line||!line.querySelector('.report-media'))return range;
+    const chart=node=>node.nodeType===1&&node.matches('.report-media'),before=[],after=[];
+    const walker=document.createTreeWalker(line,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,node=>node.parentElement.closest('.report-media')?NodeFilter.FILTER_REJECT:
+      (node.nodeType===3?/[^ \t\r\n\f]/.test(node.data):node.matches('.report-media,br,img,svg'))?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP);
+    while(walker.nextNode())range.comparePoint(walker.currentNode,0)<0?before.unshift(walker.currentNode):after.push(walker.currentNode);
+    if([before,after].some(side=>side.length&&!chart(side[0])))return range;
+    for(const side of [before,after]) {
+      const text=side.findIndex(node=>!chart(node));
+      if(text<0)continue;
+      const place=document.createRange();if(side===before)place.setStartBefore(side[text-1]);else place.setStartAfter(side[text-1]);
+      place.collapse(true);return place;
+    }
+    return range;
+  }
+  // In the first heading of a result the shared editor has two rules for that click: besidePicture puts the caret beside the chart, and then the rule for
+  // headings (installDeletion, Report/deletion.mjs) selects the whole result, which the next letter would replace. The caret stays.
+  let clicked=null;
+  window.addEventListener('click',event=>{
+    if(event.target.closest?.('.report-controls,#report-toolbar'))return;
+    clicked={chart:event.target.closest?.('.report-media'),caret:null};
+    setTimeout(()=>{
+      const selection=window.getSelection(),range=root.isContentEditable&&selection.rangeCount?selection.getRangeAt(0):null,place=range&&besideText(range);
+      clicked=null;if(place!==range){selection.removeAllRanges();selection.addRange(place);} // WebKit had put it there
+    });
+  },true);
   const addRange=Selection.prototype.addRange;
   Selection.prototype.addRange=function(range) {
+    if(clicked) {
+      range=clicked.caret&&!range.collapsed?clicked.caret:besideText(range);
+      if(clicked.chart&&range.collapsed)clicked.caret=range.cloneRange();
+    }
     addRange.call(this,range);
     setTimeout(()=>{const now=selected();if(now.some((part,index)=>part!==told[index]))document.dispatchEvent(new Event('selectionchange'));});
   };
@@ -150,6 +183,21 @@
     if(!pressed||!root.isContentEditable||selection.isCollapsed)return;
     if([...root.querySelectorAll('.report-media')].some(media=>selection.containsNode(media)))selection.removeAllRanges();
   });
+  // The shared editor lets go of a selected chart at every press outside its toolbar (start, Report/editor.mjs). Two presses on a Mac leave the
+  // selection as it is: one with the Control key, which opens the shortcut menu with its Copy and Cut, and one on a scroll bar that lies on the page.
+  // For them what was selected is put back at once. Near an edge where such a bar can lie, selectstart tells that WebKit is about to place the caret:
+  // the press is one on the page, and the chart is let go of after all.
+  let kept=null,dropped=false;
+  window.addEventListener('pointerdown',event=>{
+    const selection=window.getSelection(),page=document.documentElement;dropped=false;
+    const edge=event.clientX>=page.clientWidth-20||event.clientY>=page.clientHeight-20;
+    kept=(event.ctrlKey||edge)&&root.isContentEditable&&selection.rangeCount&&!selection.isCollapsed?selection.getRangeAt(0).cloneRange():null;
+  },true);
+  window.addEventListener('pointerdown',()=>{
+    const selection=window.getSelection(),range=kept;kept=null;
+    if(range&&!selection.rangeCount){selection.addRange(range);dropped=true;setTimeout(()=>{dropped=false;});}
+  });
+  document.addEventListener('selectstart',()=>{if(dropped){dropped=false;window.getSelection().removeAllRanges();}});
   // F1 never reaches this page: the app takes the key, and asks here for the result that the toolbar's Method Help would explain.
   // WebKit lets go of the selection when another document or pane takes the keyboard, and has the caret at the start of the report when the
   // report gets it back. The page does not hear of all this, or late, so the app says when the keyboard goes and when it is back

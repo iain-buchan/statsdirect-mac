@@ -163,6 +163,8 @@ extension ReportExportTests {
                 if resized {
                     let marker = try await at(c.entry, ".report-chart-resize")
                     try await drag(marker, [marker[0] + 44, marker[1] + 22])
+                    // On macOS 15 the click that ends this drag goes to the chart's frame, as the pointer has left the marker. On newer versions the test sends one there.
+                    _ = try await js("cm.root.querySelector('.report-media').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1,clientX:\(marker[0] + 44),clientY:\(marker[1] + 22)}));0")
                     let larger = try await comes("cm.root.querySelector('svg').getBoundingClientRect().width>150")
                     try await expect("the marker's drag makes the chart larger", larger)
                     let steps = try await told(doc, steps: 1)

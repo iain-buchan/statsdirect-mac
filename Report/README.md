@@ -48,6 +48,7 @@ Since Windows 5.4.33 the shared editor puts the caret beside a chart after a cli
 - For WebKit a selected chart is a caret at the nearest text, and `Content/Mac/report.css` hides that caret while a chart is selected.
 - Beside a chart that begins or ends a line of text there is no place for typing, and WebKit drops the letters. After a click there the caret goes to the text of that line, where letters typed on a selected chart go as well.
 - In the first heading of a result a click beside a chart meets two rules of the shared editor: `besidePicture` puts the caret there, and then the rule for headings (`installDeletion` in `deletion.mjs`) selects the whole result, which the next letter would replace. The caret stays.
+- The click that ends a drag of a chart's marker belongs to the marker, which has the pointer's capture. WebKit on macOS 15 sends it to the chart's frame when the pointer has left the marker, and to the shared editor that is a click beside the chart: the chart was let go of after its size had changed. The page stops that click.
 
 Where a report has only charts WebKit sends no `selectionchange` either; the same file sends one for a selection that the page makes.
 

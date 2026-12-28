@@ -149,6 +149,11 @@
     }
     return range;
   }
+  // The click that ends a drag of a chart's marker is the marker's, wherever the pointer is by then. On macOS 15 WebKit sends it to the chart's frame when
+  // the pointer has left the marker, and to the shared editor that is a click beside the chart, which lets go of it. Newer versions send it to the marker.
+  let marker=false;
+  window.addEventListener('pointerdown',event=>{marker=!!event.target.closest?.('.report-chart-resize');},true);
+  window.addEventListener('click',event=>{if(marker&&event.detail&&!event.target.closest?.('.report-chart-resize'))event.stopImmediatePropagation();},true);
   // In the first heading of a result the shared editor has two rules for that click: besidePicture puts the caret beside the chart, and then the rule for
   // headings (installDeletion, Report/deletion.mjs) selects the whole result, which the next letter would replace. The caret stays.
   let clicked=null;

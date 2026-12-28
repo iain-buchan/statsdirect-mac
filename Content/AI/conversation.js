@@ -5464,7 +5464,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   var purify_default = createDOMPurify();
 
-  // Learn/node_modules/.pnpm/katex@0.19.2/node_modules/katex/dist/katex.mjs
+  // Learn/node_modules/.pnpm/katex@0.19.4/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -6325,17 +6325,17 @@ Please report this to https://github.com/markedjs/marked.`;
       var node = document.createElement("img");
       node.src = this.src;
       node.alt = this.alt;
-      node.className = "mord";
+      node.className = createClass(this.classes);
       Object.assign(node.style, this.style);
       return node;
     }
     toMarkup() {
-      var markup = '<img src="' + escape(this.src) + '"' + (' alt="' + escape(this.alt) + '"');
+      var markup = '<img src="' + escape(this.src) + '"' + (' alt="' + escape(this.alt) + '"') + (' class="' + escape(createClass(this.classes)) + '"');
       var styles2 = cssStyleToString(this.style);
       if (styles2) {
         markup += ' style="' + escape(styles2) + '"';
       }
-      markup += "'/>";
+      markup += "/>";
       return markup;
     }
   };
@@ -10676,7 +10676,7 @@ Please report this to https://github.com/markedjs/marked.`;
     return new TextNode(text3);
   };
   var makeRow = function makeRow2(body) {
-    if (body.length === 1) {
+    if (body.length === 1 && !(body[0] instanceof DocumentFragment)) {
       return body[0];
     } else {
       return new MathNode("mrow", body);
@@ -19601,7 +19601,7 @@ Please report this to https://github.com/markedjs/marked.`;
       return renderError(error, expression, settings);
     }
   };
-  var version = "0.19.2";
+  var version = "0.19.4";
   var __domTree = {
     Span,
     Anchor,

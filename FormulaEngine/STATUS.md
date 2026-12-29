@@ -205,10 +205,11 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the tests are Excel for Mac's. On 29 December 2026 the engine was also run on Windows and compared with Excel 16 for
 Windows (build 20625, United Kingdom):
 
-- The engine's own tests pass there, all 254, from the same source.
-- 144,373 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
-  known too, the two Excels agree in 141,326 of 141,784.
-- Of the 96,289 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ
+- The engine's own tests passed there, all 254 that there were, from the same source. What was put right later that day has been
+  tested on the Mac only.
+- 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
+  known too, the two Excels agree in 145,648 of 146,103.
+- Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ
   (functions of complex numbers, `SIN(PI())`, `COS(PI()/2)`); about a dozen are texts; the others are `IRR({-1,1})`, one RATE, AMORDEGRC
   with next to nothing left at the end, MID from character 2^31 and `EDATE(@range,1)`.
 - **Texts that are compared or put in order.** For some characters the two Excels have rules of their own, and this engine has those of

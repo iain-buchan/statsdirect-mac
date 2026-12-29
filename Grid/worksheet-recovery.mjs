@@ -45,7 +45,7 @@ function encode(index, {name,store}, sequence) {
     })];
   });
   const formats = step.metadata?.valueEdits?.map(([key,,value]) => [key,value.numberFormat]) ?? [];
-  // The formulas that went with the step (GridStore.formulasTaken), by their cells.
+  // The formulas that went with the step (GridStore.formulasTaken), by their cells. What took their places is among the patches.
   if (step.taken) {
     check(step.taken.length <= 10000);
     return pack(step.newRows,step.newCols,patches,formats,step.taken);
@@ -101,23 +101,12 @@ function replay(w, payload, sequence) {
       check(key === col+','+row && position(col,cols) && position(row,rows) && typeof numberFormat === 'string');
       return [key,{...store.formats.get(key),numberFormat}];
     }), valueFormats);
-    check(store.applyBatches(withCells(batches,taken),rows,cols,[],metadata,false,taken && new Set(taken.map(x => x.join(',')))));
+    check(store.applyBatches(batches,rows,cols,[],metadata,false,taken && new Set(taken.map(x => x.join(',')))));
   }
   // Verify the patches made by the normal store, including its protected-cell,
   // formula and history checks, before exposing the new document.
   check(encode(index,w.sheets[index],sequence) === payload);
   return index;
-}
-
-// The record leaves out a cell whose formula went while its value stayed the same. It is emptied like the others.
-function withCells(batches, taken = []) {
-  for (const [col,row] of taken) {
-    let b = batches.find(x => x.col === col);
-    if (!b) batches.push(b = {col,rows:[],nums:[],texts:new Map(),kinds:[],recoveryInputs:[]});
-    if (b.rows.includes(row)) continue;
-    b.rows.push(row); b.nums.push(NaN); b.kinds.push('blank'); b.recoveryInputs.push(null);
-  }
-  return batches;
 }
 
 export class WorksheetJournal {

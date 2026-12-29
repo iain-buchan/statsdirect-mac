@@ -388,6 +388,15 @@ export class GridStore {
     index.byColumn.set(c, spans);
     return spans;
   }
+  // The array formulas of the worksheet with the ranges the file gives them, and what the formula session fills of them now
+  // (calculationAreas, engine-calculation.mjs). Null where it fills none. Made of the two as they stand: a formula that goes takes its range along.
+  get calculationRegions() {
+    const {formulaRegions: formulas, calculationAreas: areas} = this, count = formulas.length;
+    if (!areas) return null;
+    if (this.joinedRegions?.formulas !== formulas || this.joinedRegions.count !== count || this.joinedRegions.areas !== areas)
+      this.joinedRegions = {formulas, count, areas, all: [...formulas, ...areas]};
+    return this.joinedRegions.all;
+  }
   // Whether a cell of column c from row first to row last lies in an array, spill or What-If Data Table result.
   formulaResultIn(c, first, last) {
     const spans = this.formulaResultSpans(c), i = firstIndex(spans.length, k => spans[k].lastRow >= first);
@@ -475,6 +484,13 @@ export class GridStore {
     const stashed = this.originals.get(`${c},${r}`);
     if (stashed) return stashed;
     return {col: c, row: r, text: col.get(r), kind: KINDS[col.kindAt(r)], formula: col.formula.get(r) ?? '', ...(col.extra.get(r) ?? {})};
+  }
+  // The value that a cell has from the file is kept before the first change to it: a save writes what differs from it (WorkbookStore.exportCells).
+  keepLoaded(c, r) {
+    const col = this.cols[c], flags = col.flagsAt(r);
+    if (!(flags & LOADED) || flags & MODIFIED) return;
+    this.originals.set(`${c},${r}`, this.loaded(c, r));
+    col.setFlags(r, flags | MODIFIED);
   }
   count() {
     let n = 0;
@@ -757,7 +773,10 @@ export class GridStore {
       const units=source ? resultKind : previousKind;
       if(units===undefined) col.calculationKinds?.delete(r);
       else (col.calculationKinds??=new Map()).set(r,units);
-      const empty=source || authored==='~C~';
+      this.keepLoaded(c,r);
+      // Undo brings back what the cell held: a value, also one that had taken the place of an earlier formula (~C~), or a formula, whose
+      // result is worked out anew.
+      const empty=!back || source;
       col.write(r,empty?BLANK:kind,empty?NaN:num,empty?'':value);
       if(source)col.formula.set(r,source);else col.formula.delete(r);
       if(authored)this.authoredFormulas.set(key,authored);else this.authoredFormulas.delete(key);
@@ -959,6 +978,8 @@ export class GridStore {
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
         const explicit = b.kinds?.[i], format = this.formats.size ? this.entryFormat(c, r) : undefined;
         let original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
+        // What a formula of the file gave says nothing of the kind of a value that takes its place.
+        if (original?.formula) original = undefined;
         // As in Excel, a number typed over text is a number, and one typed in a cell with Excel's Text format is text. A column's name stays text.
         if (typed && numberFormat(format).kind === 'text') original = {kind: 'text'};
         else if (typed && original?.kind === 'text' && !(this.headerRow && r === 0) && !this.stylesOmitted) original = undefined;
@@ -980,7 +1001,9 @@ export class GridStore {
           }
           throw new Error(this.protectedFormula(before, r));
         }
-        if (text === current && kind === oldKind) continue;
+        // What takes the place of a formula is part of the step also where it is what the formula gave: Redo and the recovery of the
+        // worksheet write it into a cell that may show no result yet.
+        if (!goes && text === current && kind === oldKind) continue;
         if (text && merged?.some(m=>r>=m.firstRow && r<=m.lastRow && (c!==m.firstColumn || r!==m.firstRow)))
           throw new Error('Only the top left cell of a merged range can hold a value. Unmerge the cells in Excel first.');
         rowsOut[k] = r;
@@ -1101,19 +1124,26 @@ export class GridStore {
     if (slots.length) this.dropEmptyPages(this.emptySlots(slots));
   }
   clearSpills(keepBounds=false) {
-    if (!this.calculationRegions) return;
+    if (!this.calculationAreas) return;
     // The cells an array fills keep their last results until the formula session's next answer replaces them
     // (engine-calculation.mjs); they are stale meanwhile, and read-only as before. Before rows or columns move they
     // are emptied like any other, and the session's answer fills them where they belong.
     if (keepBounds) return;
     this.clearOrdinarySpillSlots(this.calculationSlots);
-    this.calculationRegions=this.calculationSlots=this.formulaIndex=null;
+    this.calculationAreas=this.calculationSlots=this.formulaIndex=null;
+  }
+  // Whether a step writes into cells that an array fills now: Undo of a deletion brings back the value that was in the array's way. The
+  // cells are the array's until then, and are emptied before the step's own values come.
+  writesIntoArray(step) {
+    const areas = this.calculationAreas;
+    return !!areas && step.patches.some(({col, rows}) => rows.some(r => this.formulaResult(col, r) &&
+      areas.some(a => col >= a.firstColumn && col <= a.lastColumn && r >= a.firstRow && r <= a.lastRow)));
   }
   replay(step, forward) {
     const rewording = rewords(step);
     // How the formulas of the workbook read before the change, for its Undo (WorkbookStore.reworded).
     if (rewording && forward) step.texts = this.formulaTexts?.();
-    this.clearSpills(!step.inserts?.length && !step.metadata?.movesCells && !step.frees);
+    this.clearSpills(!step.inserts?.length && !step.metadata?.movesCells && !step.frees && !this.writesIntoArray(step));
     this.replayStep(step, forward);
     if (rewording) this.reworded?.(forward ? null : step.texts);
     // The formula session is told which cells the step touched (formula-session.mjs).
@@ -1146,10 +1176,7 @@ export class GridStore {
           const r = p.rows[i], flags = col.flagsAt(r);
           part.flags[i]=flags;
           part.written=i+1;
-          if (flags & LOADED && !(flags & MODIFIED)) {
-            this.originals.set(`${p.col},${r}`, this.loaded(p.col, r));
-            col.setFlags(r, LOADED | MODIFIED);
-          }
+          this.keepLoaded(p.col, r);
           if (side.input) col.setFlags(r, (col.flagsAt(r) & (LOADED | MODIFIED)) | (side.input[i] << INPUT_SHIFT));
           col.write(r, side.kind[i], side.num[i], side.text.get(i) ?? '');
         }
@@ -1176,6 +1203,14 @@ export class GridStore {
     if (step.oldRows !== undefined) {
       this.rows = forward ? step.newRows : step.oldRows;
       this.growColumns(forward ? step.newCols : step.oldCols);
+      this.showAreas();
+    }
+  }
+  // The worksheet reaches as far as the arrays fill it, also after an Undo that takes its size back.
+  showAreas() {
+    for (const {lastColumn, lastRow} of this.calculationAreas ?? []) {
+      if (lastColumn >= this.columns.length) this.growColumns(lastColumn + 1);
+      if (lastRow >= this.rows) this.rows = lastRow + 1;
     }
   }
   undo() {

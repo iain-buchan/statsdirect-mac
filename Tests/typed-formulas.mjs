@@ -2,109 +2,15 @@
 // (Grid) with the app's formula engine, reader and writer, through the workbook driver: a new workbook, one from a text file, a
 // values-only copy of an older file, and Excel workbooks; before and after rows, columns and worksheets change, with Undo and Redo;
 // then saved, and what the file holds is read back.
-import {spawn} from 'node:child_process';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import assert from 'node:assert/strict';
-import test, {after} from 'node:test';
-import {WorkbookStore} from '../Grid/workbook.mjs';
-import {FormulaSession} from '../Grid/formula-session.mjs';
-import {EngineCalculation} from '../Grid/engine-calculation.mjs';
-import {checkColumnData, columnValues} from '../Grid/analysis-source.mjs';
+import test from 'node:test';
+import {checkColumnData} from '../Grid/analysis-source.mjs';
 import {worksheetPrintHTML} from '../Grid/printing.mjs';
 import {csvWorkbook} from '../Grid/csv.mjs';
 import {canSaveTabularDocument} from '../Grid/graphical-book.mjs';
-import {encodeSnapshot} from '../Grid/snapshot.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 import {planWriteBack} from '../Grid/write-back.mjs';
-
-const [driverPath, engine = 'StatsDirect.app/Contents/Frameworks/StatsDirectEngine.dylib'] = process.argv.slice(2);
-const work = mkdtempSync(join(tmpdir(), 'typed-formulas-'));
-const driver = spawn(driverPath, [engine], {stdio: ['pipe', 'pipe', 'inherit']});
-const waiting = [];
-let buffered = '', files = 0;
-driver.stdout.setEncoding('utf8');
-driver.stdout.on('data', chunk => {
-  buffered += chunk;
-  for (let at; (at = buffered.indexOf('\n')) >= 0;) { waiting.shift()?.(buffered.slice(0, at)); buffered = buffered.slice(at + 1); }
-});
-const line = text => new Promise(resolve => { waiting.push(resolve); driver.stdin.write(text + '\n'); });
-const host = async request => {
-  const reply = JSON.parse(await line(JSON.stringify(request)));
-  if (reply.error) throw Error(reply.error);
-  return reply;
-};
-after(() => { driver.stdin.end(); rmSync(work, {recursive: true, force: true}); });
-
-const none = {length: 0, toArray: () => []};
-const block = (x, y, width = 1, height = 1) => ({current: {cell: [x, y], range: {x, y, width, height}, rangeStack: []}, columns: none, rows: none});
-const at = row => block(0, row);
-
-// The page as main.tsx sets it up, and the app's side of its channel (FormulaHost.swift) and of a save (ExcelHost.swift).
-// The settings go with a workbook as Sources/WorksheetRegion.swift gives them: text in a cell is read by them.
-const months = 'january february march april may june july august september october november december jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
-const UK = {order: 'dmy', monthFirst: false, separator: '/', decimalSeparator: '.', groupingSeparator: ',', currency: '£', currencyBehind: false, months};
-const US = {...UK, order: 'mdy', monthFirst: true, currency: '$'}, Germany = {...UK, separator: '.', decimalSeparator: ',', groupingSeparator: '.', currency: '€', currencyBehind: true};
-function page(data, region = UK) {
-  const w = new WorkbookStore(), log = [];
-  let session = null;
-  const link = w.session = new FormulaSession(w, async text => {
-    if (self.broken || !(session ?? data?.id)) throw Error('The formula session is not available.');
-    return {reply: await line('formula ' + (session ?? data.id) + ' ' + text), hostMs: 0};
-  }, entry => log.push(entry));
-  link.open = async values => {
-    const snapshot = join(work, ++files + '.scol'), id = 'session-' + files;
-    writeFileSync(snapshot, encodeSnapshot(values));
-    if (session) await line(JSON.stringify({action: 'close', id: session}));
-    session = id;
-    return (await host({action: 'session', id, snapshot, region})).formulaSession;
-  };
-  w.enableFormulaAuthoring();
-  const calc = w.calculator = new EngineCalculation(w, () => {}, link);
-  calc.load({});
-  if (data) w.load(data);
-  const settled = async () => { for (let i = 0; i < 6; i++) { await link.queue; await new Promise(r => setImmediate(r)); } };
-  const act = async change => { const made = change(); w.changed(); await settled(); return made; };
-  const cell = (address, sheet = 0) => {
-    const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address);
-    return [w.sheets[sheet].store, [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0) - 1, row - 1];
-  };
-  const self = {
-    w, link, calc, log, settled, act,
-    type: (address, text, sheet) => act(() => { const [store, c, r] = cell(address, sheet); return store.type([[c, r, text]]); }),
-    get: (address, sheet) => { const [store, c, r] = cell(address, sheet); return store.formulasStale && store.readOnly(c, r) ? '(waiting)' : store.get(c, r); },
-    formula: (address, sheet) => { const [store, c, r] = cell(address, sheet); return store.formulaNow(c, r); },
-    run: (command, x, y, width, height, options = {}, sheet = 0) => act(() => worksheetAction(w, sheet, block(x, y, width, height), command, options)),
-    undo: () => act(() => assert.notEqual(w.undo(), -1, 'nothing to undo')),
-    redo: () => act(() => assert.notEqual(w.redo(), -1, 'nothing to redo')),
-    values: (column, first, last, sheet = 0) => columnValues(w, sheet, {columns: [column], first, last}),
-    // Saved as excelSnapshot sends it (main.tsx), and opened again.
-    async save(name = ++files + '.xlsx') {
-      await w.formulasSettled();
-      const path = join(work, name), snapshot = join(work, ++files + '.scol'), {sheets} = w.exportColumns(), worksheetEdits = w.worksheetEdits(), holds = calc.holdsForSave();
-      writeFileSync(snapshot, encodeSnapshot(sheets));
-      const saved = await host({action: 'save', path, snapshot, ...(data?.id && !data.dataCopy ? {id: data.id} : {}), ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}),
-        inserts: sheets.filter(s => s.inserts?.length).map(({name, inserts}) => ({name, inserts}))});
-      return {...saved, path, opened: await host({action: 'open', path, region})};
-    },
-  };
-  return self;
-}
-// A workbook of these worksheets, {name, cells: {A1: value}}, as a text file or an R file gives it; `=` begins a formula.
-const cellsOf = cells => Object.entries(cells).map(([address, value]) => {
-  const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address), formula = typeof value === 'string' && value.startsWith('=') ? value : undefined;
-  return {col: [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0) - 1, row: row - 1, text: formula ? '' : String(value), kind: formula ? 'blank' : typeof value === 'number' ? 'number' : 'text', ...(formula ? {formula} : {})};
-});
-const loose = (name, sheets, more = {}) => ({name, formulaCount: 0, sheets: sheets.map(s => ({name: s.name, rows: 20, columns: 8, headerRow: false, ...s.more, cells: cellsOf(s.cells)})), ...more});
-// An Excel workbook with these worksheets, opened.
-async function excel(sheets) {
-  const path = join(work, ++files + '.xlsx');
-  await host({action: 'save', path, sheets: sheets.map(({name, cells}) => ({name, cells: cellsOf(cells)}))});
-  return page(await host({action: 'open', path, region: UK}));
-}
-// What a file holds, as the reader gives it: the formulas by their cells.
-const fileFormulas = opened => Object.fromEntries(opened.sheets.flatMap((s, i) => s.cells.filter(x => x.formula).map(x => [(i ? s.name + '!' : '') + String.fromCharCode(65 + x.col) + (x.row + 1), x.formula])));
+import {page, excel, loose, fileFormulas, at, UK, US, Germany} from './formula-page.mjs';
 
 test('a new workbook: a formula is worked out as it is typed, follows its cells, serves an analysis and is saved', async () => {
   const p = page();

@@ -219,8 +219,6 @@ export function applyAll(sheets, reply, moved = false) {
       if (a) a.file = f;
     }
     for (const a of list) {
-      if (a.lastColumn >= store.columns.length) store.growColumns(a.lastColumn + 1);
-      if (a.lastRow >= store.rows) store.rows = a.lastRow + 1;
       const f = a.file;
       for (let c = a.firstColumn; c <= a.lastColumn; c++) {
         const col = store.col(c), formulas = col.formula.size > 0;
@@ -233,7 +231,8 @@ export function applyAll(sheets, reply, moved = false) {
       }
     }
     store.calculationSlots = list.length ? filledCells(list) : null;
-    store.calculationRegions = list.length ? [...store.formulaRegions, ...list] : null;
+    store.calculationAreas = list.length ? list : null;
+    store.showAreas();
     store.formulaIndex = null;
     if (list.length) store.mayProject = true;
     store.localCalculation = true;
@@ -445,7 +444,9 @@ export class EngineCalculation {
     const started = session.now();
     let whole = false, fetchMs = 0, results;
     try {
-      if (changed && !this.behind && !this.moved && arraysText(changed) === this.arrays) results = applyChanged(w.sheets, changed).results;
+      // Where the page has emptied the cells of arrays (GridStore.clearSpills), a list of changes does not fill them again.
+      const filled = w.sheets.reduce((n, {store}) => n + (store.calculationAreas?.length ?? 0), 0);
+      if (changed && !this.behind && !this.moved && arraysText(changed) === this.arrays && filled === (changed.arrays?.length ?? 0)) results = applyChanged(w.sheets, changed).results;
       else {
         whole = true;
         this.behind = true;

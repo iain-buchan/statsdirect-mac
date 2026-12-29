@@ -402,7 +402,7 @@ test('planned result columns cannot cut a live spill whose recorded anchor was o
   const s=sheet(), output=frame('Ranks',['1','2','3']);
   const at=c=>({columns:[c],firstRow:2,lastRow:4});
   s.formulaRegions=[{arrayKind:'dynamic',firstRow:2,lastRow:2,firstColumn:3,lastColumn:3}];
-  s.calculationRegions=[{...s.formulaRegions[0],lastRow:50001,lastColumn:4}];
+  s.calculationAreas=[{...s.formulaRegions[0],lastRow:50001,lastColumn:4}];
   s.growColumns(6);
   for(const [where,c] of [['AfterSelection',3],['BeforeSelection',4],['ReplaceSelection',4]]){
     assert.throws(()=>planWriteBack(s,[output],where,at(c),{backed:true}),/array|read-only/);

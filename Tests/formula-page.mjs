@@ -1,0 +1,173 @@
+// The worksheet page's own model (Grid) with the app's formula engine, reader and writer, through the workbook driver, for the tests
+// that take formulas from typing to the saved file (typed-formulas.mjs, formula-history.mjs): DRIVER [ENGINE] are the first arguments of
+// the program.
+import {spawn} from 'node:child_process';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+import {after} from 'node:test';
+import {WorkbookStore} from '../Grid/workbook.mjs';
+import {columnName} from '../Grid/store.mjs';
+import {FormulaSession} from '../Grid/formula-session.mjs';
+import {EngineCalculation} from '../Grid/engine-calculation.mjs';
+import {columnValues} from '../Grid/analysis-source.mjs';
+import {encodeSnapshot} from '../Grid/snapshot.mjs';
+import {worksheetAction} from '../Grid/worksheet-actions.mjs';
+import {WorksheetJournal} from '../Grid/worksheet-recovery.mjs';
+
+const [driverPath, engine = 'StatsDirect.app/Contents/Frameworks/StatsDirectEngine.dylib'] = process.argv.slice(2);
+const work = mkdtempSync(join(tmpdir(), 'typed-formulas-'));
+const driver = spawn(driverPath, [engine], {stdio: ['pipe', 'pipe', 'inherit']});
+const waiting = [];
+let buffered = '', files = 0;
+driver.stdout.setEncoding('utf8');
+driver.stdout.on('data', chunk => {
+  buffered += chunk;
+  for (let at; (at = buffered.indexOf('\n')) >= 0;) { waiting.shift()?.(buffered.slice(0, at)); buffered = buffered.slice(at + 1); }
+});
+const line = text => new Promise(resolve => { waiting.push(resolve); driver.stdin.write(text + '\n'); });
+export const host = async request => {
+  const reply = JSON.parse(await line(JSON.stringify(request)));
+  if (reply.error) throw Error(reply.error);
+  return reply;
+};
+after(() => { driver.stdin.end(); rmSync(work, {recursive: true, force: true}); });
+
+const none = {length: 0, toArray: () => []};
+export const block = (x, y, width = 1, height = 1) => ({current: {cell: [x, y], range: {x, y, width, height}, rangeStack: []}, columns: none, rows: none});
+export const at = row => block(0, row);
+
+// The page as main.tsx sets it up, and the app's side of its channel (FormulaHost.swift) and of a save (ExcelHost.swift).
+// The settings go with a workbook as Sources/WorksheetRegion.swift gives them: text in a cell is read by them.
+const months = 'january february march april may june july august september october november december jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+export const UK = {order: 'dmy', monthFirst: false, separator: '/', decimalSeparator: '.', groupingSeparator: ',', currency: '£', currencyBehind: false, months};
+export const US = {...UK, order: 'mdy', monthFirst: true, currency: '$'}, Germany = {...UK, separator: '.', decimalSeparator: ',', groupingSeparator: '.', currency: '€', currencyBehind: true};
+export function page(data, region = UK, steps) {
+  const self = {};
+  const w = new WorkbookStore(), log = [];
+  let session = null;
+  const link = w.session = new FormulaSession(w, async text => {
+    if (self.broken || !(session ?? data?.id)) throw Error('The formula session is not available.');
+    return {reply: await line('formula ' + (session ?? data.id) + ' ' + text), hostMs: 0};
+  }, entry => log.push(entry));
+  link.open = async values => {
+    const snapshot = join(work, ++files + '.scol'), id = 'session-' + files;
+    writeFileSync(snapshot, encodeSnapshot(values));
+    if (session) await line(JSON.stringify({action: 'close', id: session}));
+    session = id;
+    return (await host({action: 'session', id, snapshot, region})).formulaSession;
+  };
+  w.enableFormulaAuthoring();
+  const calc = w.calculator = new EngineCalculation(w, () => {}, link);
+  calc.load({});
+  if (data) w.load(data);
+  // What the app keeps for the recovery of the worksheet: the steps so far, or null once a step could not be recorded.
+  const journal = new WorksheetJournal();
+  self.steps = steps?.slice() ?? [];
+  journal.begin(w, 'token', steps);
+  const settled = async () => { for (let i = 0; i < 6; i++) { await link.queue; await new Promise(r => setImmediate(r)); } };
+  const changed = () => { w.changed(); const {recoveryStep} = journal.record(w); self.steps = self.steps && recoveryStep ? [...self.steps, recoveryStep] : null; };
+  const act = async change => { const made = change(); changed(); await settled(); return made; };
+  const cell = (address, sheet = 0) => {
+    const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address);
+    return [w.sheets[sheet].store, [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0) - 1, row - 1];
+  };
+  return Object.assign(self, {
+    w, link, calc, log, settled, act, changed,
+    type: (address, text, sheet) => act(() => { const [store, c, r] = cell(address, sheet); return store.type([[c, r, text]]); }),
+    get: (address, sheet) => { const [store, c, r] = cell(address, sheet); return store.formulasStale && store.readOnly(c, r) ? '(waiting)' : store.get(c, r); },
+    formula: (address, sheet) => { const [store, c, r] = cell(address, sheet); return store.formulaNow(c, r); },
+    command: (command, x, y, width, height, options = {}, sheet = 0) => worksheetAction(w, sheet, block(x, y, width, height), command, options),
+    run: (command, x, y, width, height, options = {}, sheet = 0) => act(() => worksheetAction(w, sheet, block(x, y, width, height), command, options)),
+    undo: () => act(() => assert.notEqual(w.undo(), -1, 'nothing to undo')),
+    redo: () => act(() => assert.notEqual(w.redo(), -1, 'nothing to redo')),
+    values: (column, first, last, sheet = 0) => columnValues(w, sheet, {columns: [column], first, last}),
+    // Saved as excelSnapshot sends it (main.tsx), and opened again.
+    async save(name = ++files + '.xlsx') {
+      await w.formulasSettled();
+      const path = join(work, name), snapshot = join(work, ++files + '.scol'), {sheets} = w.exportColumns(), worksheetEdits = w.worksheetEdits(), holds = calc.holdsForSave();
+      writeFileSync(snapshot, encodeSnapshot(sheets));
+      const saved = await host({action: 'save', path, snapshot, ...(data?.id && !data.dataCopy ? {id: data.id} : {}), ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}),
+        inserts: sheets.filter(s => s.inserts?.length).map(({name, inserts}) => ({name, inserts}))});
+      return {...saved, path, opened: await host({action: 'open', path, region})};
+    },
+    // Every cell that holds something, by its address: what it shows, the formula as it reads, and whether an analysis can take it.
+    state: () => Object.fromEntries(w.sheets.flatMap(({name, store}) => {
+      const cells = [];
+      for (let c = 0; c < store.columns.length; c++) for (let r = 0, rows = store.columnUsedRows(c); r < Math.max(rows, ...store.cols[c]?.formula.keys() ?? []) + 1; r++) {
+        const id = c + ',' + r, reads = store.formulaNow(c, r), filled = !reads && store.formulaResult(c, r);
+        if (reads === '' && !filled && store.kind(c, r) === 'blank') continue;
+        const shown = store.calcPreview?.has(id) ? store.calcPreview.get(id) : store.get(c, r);
+        cells.push([name + '!' + columnName(c) + (r + 1), [reads === '' ? filled ? '(array)' : store.kind(c, r) : '=' + reads?.replaceAll('_xlfn.', '') + (store.dynamicAnchor(c, r) ? '#' : ''),
+          String(shown), reads === '' && !filled ? '' : store.formulasStale ? 'stale' : store.calcWarnings?.get(id) ?? (store.formulaUnavailable(c, r) ? 'error' : 'ok')].join(' ')]);
+      }
+      return cells;
+    })),
+  });
+}
+// A workbook of these worksheets, {name, cells: {A1: value}}, as a text file or an R file gives it; `=` begins a formula.
+export const cellsOf = cells => Object.entries(cells).map(([address, value]) => {
+  const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address), formula = typeof value === 'string' && value.startsWith('=') ? value : undefined;
+  return {col: [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0) - 1, row: row - 1, text: formula ? '' : String(value), kind: formula ? 'blank' : typeof value === 'number' ? 'number' : 'text', ...(formula ? {formula} : {})};
+});
+export const loose = (name, sheets, more = {}) => ({name, formulaCount: 0, sheets: sheets.map(s => ({name: s.name, rows: 20, columns: 8, headerRow: false, ...s.more, cells: cellsOf(s.cells)})), ...more});
+// An Excel workbook with these worksheets, opened.
+export async function excel(sheets) {
+  const path = join(work, ++files + '.xlsx');
+  await host({action: 'save', path, sheets: sheets.map(({name, cells}) => ({name, cells: cellsOf(cells)}))});
+  return page(await host({action: 'open', path, region: UK}));
+}
+// What a file holds, as the reader gives it: the formulas by their cells.
+export const fileFormulas = opened => Object.fromEntries(opened.sheets.flatMap((s, i) => s.cells.filter(x => x.formula).map(x => [(i ? s.name + '!' : '') + String.fromCharCode(65 + x.col) + (x.row + 1), x.formula])));
+
+// An Excel workbook with what Excel saved for its formulas, right or wrong, as Excel itself writes it: {A1: 2, B1: ['A1*3', 901],
+// C1: ['SEQUENCE(A1)', 901, 'C1:C4'], C2: 2}. The third part is the range of a dynamic array formula.
+export async function excelWithResults(sheets) {
+  const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+    types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const value = v => typeof v === 'number' ? ['', `<v>${v}</v>`] : v === undefined ? ['', ''] : /^#/.test(v) ? [' t="e"', `<v>${escape(v)}</v>`] : [' t="str"', `<v>${escape(v)}</v>`];
+  const part = ({cells}) => {
+    const rows = new Map();
+    for (const [address, content] of Object.entries(cells)) {
+      const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address), [formula, saved, range] = Array.isArray(content) ? content : [undefined, content];
+      const [kind, result] = value(saved), f = formula === undefined ? '' : `<f${range ? ` t="array" ref="${range}"` : ''}>${escape(formula)}</f>`;
+      if (!rows.has(+row)) rows.set(+row, []);
+      rows.get(+row).push([letters.padStart(3), `<c r="${address}"${kind}${range ? ' cm="1"' : ''}>${f}${result}</c>`]);
+    }
+    return head + `<worksheet xmlns="${main}"><sheetData>` + [...rows].sort((a, b) => a[0] - b[0]).map(([row, list]) =>
+      `<row r="${row}">${list.sort((a, b) => a[0] < b[0] ? -1 : 1).map(x => x[1]).join('')}</row>`).join('') + '</sheetData></worksheet>';
+  };
+  const parts = {
+    '[Content_Types].xml': head + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${types}sheet.main+xml"/>` +
+      sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${types}worksheet+xml"/>`).join('') + `<Override PartName="/xl/metadata.xml" ContentType="${types}sheetMetadata+xml"/></Types>`,
+    '_rels/.rels': head + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${office}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml': head + `<workbook xmlns="${main}" xmlns:r="${office}"><sheets>` + sheets.map(({name}, i) => `<sheet name="${escape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${office}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
+      `<Relationship Id="rId${sheets.length + 1}" Type="${office}/sheetMetadata" Target="metadata.xml"/></Relationships>`,
+    'xl/metadata.xml': head + `<metadata xmlns="${main}" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>`,
+    ...Object.fromEntries(sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, part(sheet)])),
+  };
+  const path = join(work, ++files + '.xlsx');
+  writeFileSync(path, zip(parts));
+  return host({action: 'open', path, region: UK});
+}
+// A ZIP file of these texts, not compressed.
+function zip(parts) {
+  const crc = bytes => { let c = -1; for (const b of bytes) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? c >>> 1 ^ 0xEDB88320 : c >>> 1; } return (c ^ -1) >>> 0; };
+  const local = [], central = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(parts)) {
+    const file = Buffer.from(name), bytes = Buffer.from(text), common = Buffer.alloc(26);
+    common.writeUInt16LE(20, 0); common.writeUInt16LE(0x21, 8); common.writeUInt32LE(crc(bytes), 10);
+    common.writeUInt32LE(bytes.length, 14); common.writeUInt32LE(bytes.length, 18); common.writeUInt16LE(file.length, 22);
+    const entry = Buffer.alloc(16); entry.writeUInt32LE(offset, 12);
+    local.push(Buffer.from('PK\x03\x04', 'latin1'), common, file, bytes);
+    central.push(Buffer.from('PK\x01\x02\x14\x00', 'latin1'), common, entry.subarray(2), file);
+    offset += 30 + file.length + bytes.length;
+  }
+  const list = Buffer.concat(central), end = Buffer.alloc(18), count = Object.keys(parts).length;
+  end.writeUInt16LE(count, 4); end.writeUInt16LE(count, 6); end.writeUInt32LE(list.length, 8); end.writeUInt32LE(offset, 12);
+  return Buffer.concat([...local, list, Buffer.from('PK\x05\x06', 'latin1'), end]);
+}

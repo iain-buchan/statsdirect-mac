@@ -108,7 +108,7 @@ test('retiring saved arrays preserves unrelated blanks, flags, data and pending 
   for(const c of [2,5,6])assert.equal(s.col(c).chunks.size,0);
   s.calculationSlots=[[2,CHUNK],[2,CHUNK-1],[2,CHUNK+1]];
   for(const [c,r] of s.calculationSlots)s.col(c).write(r,1,12,'');
-  s.calculationRegions=[{...area(2),firstRow:CHUNK-1,lastRow:CHUNK+1}];
+  s.calculationAreas=[{...area(2),firstRow:CHUNK-1,lastRow:CHUNK+1}];
   // An edit leaves the last results, and their protection, until the session has answered.
   s.clearSpills(true);
   assert.equal(s.get(2,CHUNK),'12');

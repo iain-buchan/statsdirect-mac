@@ -513,6 +513,27 @@ test('saved at once after a change, and an engine that stops while the formulas 
   assert.deepEqual(fileFormulas((await p.save()).opened), {C1: 'SUM(A1:A3)'});
 });
 
+test('an @ stays in the file where the formula would mean something else without it, and what follows from it stays the same', async () => {
+  const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 3, A2: 8}}]));
+  // Beside the range and below it: the formula, and what it gives.
+  const typed = {B2: ['IFERROR(@IFS(TRUE,A1:A2),991)', '8'], B4: ['SUM(IFERROR(@IFS(TRUE,A1:A2),900))', '900'], D2: ['IFNA(@IFS(FALSE,1,TRUE,A1:A2),7)', '8'], D4: ['IFERROR(@IFS(TRUE,A1:A2),991)', '991'],
+    E2: ['IFERROR(@IF(TRUE,IFS(TRUE,A1:A2)),991)', '8'], E4: ['@IF({TRUE,FALSE},A1:A2,5)', '3'], F2: ['IFERROR(@IF(TRUE,A1:A2),991)', '8'], F4: ['IFERROR(@IF(TRUE,A1:A2),991)', '991'],
+    G2: ['IFERROR(IFS(TRUE,A1:A2),991)', '3'], C3: ['B2*2', '16'], C5: ['B4+1', '901']};
+  for (const [address, [formula]] of Object.entries(typed)) await p.type(address, '=' + formula);
+  const gives = (q, when) => assert.deepEqual(Object.fromEntries(Object.keys(typed).map(x => [x, q.get(x)])), Object.fromEntries(Object.entries(typed).map(([x, [, value]]) => [x, value])), when);
+  gives(p, 'typed');
+  const first = await p.save(), once = page(first.opened);
+  await once.settled(); gives(once, 'opened');
+  assert.deepEqual([once.formula('B2'), once.formula('F2')], ['IFERROR(_xlfn.SINGLE(_xlfn.IFS(TRUE,A1:A2)),991)', 'IFERROR(IF(TRUE,A1:A2),991)']);
+  assert.deepEqual([once, p].map(x => x.values(2, 3, 5).columns[0].values), [['16', '', '901'], ['16', '', '901']]);
+  const twice = page((await once.save()).opened);
+  await twice.settled(); gives(twice, 'opened after a second save');
+  // An ordinary formula of a file that works through the whole range is not shown as one that reads a cell of it.
+  const file = page(await excelWithResults([{name: 'Data', cells: {A1: 3, A2: 8, B2: ['IFERROR(_xlfn.IFS(TRUE,A1:A2),991)', 3], C2: ['IFERROR(IF(TRUE,A1:A2),991)', 8]}}]));
+  await file.settled();
+  assert.deepEqual([file.get('B2'), file.get('C2'), file.w.sheets[0].store.editableExpression(1, 1), file.w.sheets[0].store.editableExpression(2, 1)], ['3', '8', null, 'IFERROR(@IF(TRUE,A1:A2),991)']);
+});
+
 test('a file has quotation marks round the name of a worksheet that could be read as something else, however it was typed', async () => {
   for (const [name, round] of [['TRUE', true], ['false', true], ['Q1', true], ['R1C1', true], ['Data.1', true], ['Data', false]]) {
     const p = await excel([{name: 'Src', cells: {A1: 1, C5: 1}}, {name, cells: {A1: 66, A2: 4}}]), held = round ? `'${name}'!` : name + '!';

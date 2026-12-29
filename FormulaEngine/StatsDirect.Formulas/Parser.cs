@@ -209,23 +209,32 @@ internal ref struct Parser
 
     /// <summary>
     /// @ where an ordinary formula reads one cell in any case goes into the file as nothing, as Excel writes it: versions
-    /// before 2021 do not know SINGLE. (Only before what is certain to be cells, or one value: of an array SINGLE is the first
-    /// value, and an ordinary formula may work through them all. At its top it shows the first one too.)
+    /// before 2021 do not know SINGLE. Only before what is certain to be read alike without it: one value, and cells. Of an array
+    /// SINGLE is the first value, and an ordinary formula may work through them all; and a range that IFS or SWITCH gives is such
+    /// an array to it: =IFERROR(IFS(TRUE,A1:A2),0) is A1 in every row, =IFERROR(@IFS(TRUE,A1:A2),0) the cell of the formula's own.
+    /// (At its top an ordinary formula shows the first value of an array. IF and CHOOSE take the first of a list of tests there, and
+    /// then the cell of the range that this one chooses.)
     /// </summary>
     readonly void LeaveOut(Node node, bool top = false)
     {
-        if (node is not SingleNode single || !(top || OfCells(single.Inner) || Shape.OneValue(single.Inner)) || signs?.TryGetValue(node, out int at) != true) return;
+        if (node is not SingleNode single || !(ReadsOne(single.Inner) || top && !Chooses(single.Inner)) || signs?.TryGetValue(node, out int at) != true) return;
         Marks![at] = Marks[at] with { Put = "" };
         Marks[at + 1] = Marks[at + 1] with { Put = "" };
 
-        static bool OfCells(Node inner) => inner switch
+        static bool ReadsOne(Node inner) => Shape.OneValue(inner) || inner switch
         {
             CellRefNode or AreaRefNode => true,
             NameNode name => name.Inner is CellRefNode or AreaRefNode,
-            ValueOnlyNode only => OfCells(only.Inner),
-            FuncNode { Def.Name: "OFFSET" or "INDIRECT" } => true,
-            FuncNode { Def.Name: "INDEX" } index => OfCells(index.Args[0]),
-            FuncNode { Def.Name: "IF" or "CHOOSE" or "IFS" } choice => choice.Args.All(arg => OfCells(arg) || Shape.OneValue(arg)),
+            ValueOnlyNode only => ReadsOne(only.Inner),
+            FuncNode { Def.Name: "OFFSET" or "INDIRECT" or "INDEX" or "IF" or "CHOOSE" } call => Array.TrueForAll(call.Args, arg => arg is MissingNode || Shape.OneValue(arg) ||
+                (call.Def.Name is "IF" or "CHOOSE" ? !ReferenceEquals(arg, call.Args[0]) : ReferenceEquals(arg, call.Args[0])) && ReadsOne(arg)),
+            _ => false,
+        };
+        static bool Chooses(Node inner) => !ReadsOne(inner) && inner switch
+        {
+            ValueOnlyNode only => Chooses(only.Inner),
+            FuncNode { Def.Name: "IF" or "CHOOSE" } => true,
+            FuncNode { Def.Name: "IFS" or "SWITCH" } call => Array.Exists(call.Args, Chooses),
             _ => false,
         };
     }

@@ -20,6 +20,7 @@ internal static class EntryTests
         T.Run("typed formulas as a file holds them", Cases);
         T.Run("how long a typed formula and its parts may be", Limits);
         T.Run("every formula that Excel took may be typed, and none that it refuses", Recorded);
+        T.Run("a formula with @ gives from the file what it gave where it was typed", Meaning);
     }
 
     /// <summary>FORMULA_TEST_TYPED: what becomes of each line of a file. Names stand first: name, a tab, the name, a tab, what it refers to.</summary>
@@ -136,6 +137,81 @@ internal static class EntryTests
         // (Excel took a sum of 2,040 cells and not one of 2,100: it holds 16,384 bytes of a formula.)
         Taken(string.Join('+', Enumerable.Repeat("A1", 1990)), true, "a sum of 1,990 cells");
         Taken(string.Join('+', Enumerable.Repeat("A1", 2100)), false, "a sum of 2,100 cells");
+    }
+
+    // Ranges by themselves, by names and from functions, what is an array, and what is one value: each stands after an @.
+    static readonly string[] single = ["A1:A6", "$A:$A", "2:2", "A1", "Rng", "Twice", "One", "Lst", "A1:B1", "(A1:A6)", "(A1:A6*2)", "OFFSET(A1,0,0,6)", "OFFSET(A1,1,0)", "INDIRECT(\"A1:A6\")", "INDEX(A1:B6,0,1)",
+        "INDEX(A1:B6,2,0)", "INDEX(A1:A6,3)", "INDEX(Rng,0)", "INDEX(IFS(TRUE,A1:B6),0,1)", "INDEX(IF(TRUE,A1:B6),0,1)", "INDEX(A1:A6,{1;3})", "IF(TRUE,A1:A6)", "IF(TRUE,A1:A6,B1:B6)", "IF(A1:A6>2,1,0)", "IF(A2:A3>0,A1:A6)",
+        "IF({TRUE,FALSE},A1:A6,B1:B6)", "IF(A1:A6,A1:A6,B1:B6)", "(IF({FALSE,TRUE},A1:A6,B1:B6))", "IF(TRUE,IF({TRUE,FALSE},A1:A6,B1:B6),7)", "IFS(TRUE,IF({TRUE,FALSE},A1:A6,B1:B6))", "SWITCH(1,1,CHOOSE({2,1},A1:A6,B1:B6))", "IFERROR(IF({TRUE,FALSE},A1:A6,B1:B6),9)", "LET(x,1,IF({TRUE,FALSE},A1:A6,B1:B6))", "IF(TRUE,,A1:A6)",
+        "IF(TRUE,IFS(TRUE,A1:A6))", "IF(TRUE,IF(TRUE,A1:A6),7)", "IF(TRUE,Rng)", "IF(TRUE,Twice)", "IF(FALSE,1,OFFSET(A1,0,0,6))", "CHOOSE(2,B1:B6,A1:A6)", "CHOOSE({1,2},A1:A6,B1:B6)", "CHOOSE(A2:A3,1,A1:A6,B1:B6)", "OFFSET(A1,{0;1},0)", "OFFSET(A1:A6,0,A1:A2)", "INDIRECT({\"A1:A6\";\"B1:B6\"})", "INDEX(A1:B6,0,{1,2})", "INDEX(A1:B6,A1:A2,1)", "VLOOKUP(3,A1:B6,{1,2},FALSE)", "VLOOKUP(A1:A6,A1:B6,2,FALSE)", "CHOOSE(1,IFS(TRUE,A1:A6))",
+        "CHOOSE(2,7,A1:A6)", "IFS(TRUE,A1:A6)", "IFS(FALSE,1,TRUE,A1:A6)", "IFS(A1>2,1,TRUE,2)", "IFS(TRUE,IF(TRUE,A1:A6))", "IFS(TRUE,OFFSET(A1,0,0,6))", "IFS(A1:A6>2,1,TRUE,2)", "IFS(TRUE,Rng)", "SWITCH(1,1,A1:A6)", "SWITCH(A1:A6,1,2,3)",
+        "SWITCH(1,2,5,A1:A6)", "IFERROR(A1:A6,9)", "IFERROR(1/0,A1:A6)", "IFNA(A1:A6,9)", "IFERROR(IFS(TRUE,A1:A6),9)", "XLOOKUP(3,A1:A6,A1:B6)", "XLOOKUP(3,A1:A6,B1:B6)", "TAKE(A1:A6,6)", "DROP(A1:A7,1)", "TRIMRANGE(A1:A9)", "LET(x,A1:A6,x)",
+        "LET(x,A1:A6,IF(TRUE,x))", "LET(x,2,x)", "SEQUENCE(6)", "TRANSPOSE(A1:F1)", "SUM(A1:A6)", "ABS(A1:A6)", "ABS(A1)", "ROW(A1:A6)", "ROW()", "TREND(B1:B6,A1:A6)", "CELL(\"row\",A3)", "LAMBDA(x,x)(A1:A6)", "Same(A1:A6)", "REDUCE(0,A1:A6,LAMBDA(a,b,b))",
+        "{3;4;5}", "@A1:A6", "SUM(@A1:A6,IFS(TRUE,A1:A6))"];
+
+    // Where it stands: # is its place.
+    static readonly string[] places = ["#", "(#)", "#+1", "1+#", "-#", "#%", "#&\"x\"", "#=3", "2^#", "#*A1:A6", "ABS(#)", "ROUND(#,1)", "LEN(#)", "MOD(#,2)", "TEXT(#,\"0.0\")", "IF(#>2,1,2)", "IF(TRUE,#,5)", "IF(#,1,2)", "IF(A1,#)", "IFERROR(#,991)",
+        "IFERROR(1/0,#)", "IFERROR(#+1,991)", "IFNA(#,991)", "IFNA(NA(),#)", "IFS(TRUE,#)", "IFS(#>2,1,TRUE,2)", "SWITCH(1,1,#)", "SWITCH(#,3,4,5)", "CHOOSE(1,#)", "CHOOSE(#,1,2,3,4,5,6)", "SUM(#)", "SUM(#,1)", "SUM(#*2)", "SUM(IF(TRUE,#))", "SUMPRODUCT(#*2)",
+        "SUMPRODUCT(IFERROR(#,1))", "MAX(#)", "AVERAGE(#,1)", "STDEV(#,1)", "COUNT(#)", "AND(#,TRUE)", "NOT(#)", "N(#)", "T(#)", "ISNUMBER(#)", "ISERROR(#)", "TYPE(#)", "INDEX(A1:A6,#)", "INDEX(#,1)", "MATCH(#,A1:A6,0)", "VLOOKUP(#,A1:B6,2,FALSE)",
+        "XLOOKUP(#,A1:A6,B1:B6)", "COUNTIF(A1:A6,#)", "SUMIF(A1:A6,#)", "SUMIFS(B1:B6,A1:A6,#)", "LARGE(A1:A6,#)", "SMALL(#,1)", "PERCENTILE(A1:A6,#/10)", "OFFSET(A1,#,0)", "INDIRECT(\"A\"&#)", "ROWS(#)", "ROW(#)", "SUBTOTAL(9,#)", "SEQUENCE(#)", "TEXTJOIN(\",\",TRUE,#)",
+        "CONCATENATE(#,1)", "DATE(2026,#,1)", "NPV(0.1,#)", "FORECAST(#,B1:B6,A1:A6)", "T.DIST(#,5,TRUE)", "REPT(\"a\",#)", "LET(x,#,x+1)", "LET(x,1,#)", "LET(x,1,IFERROR(#,x))", "LAMBDA(x,x+1)(#)", "MAP(A1:A3,LAMBDA(x,x+#))", "Same(#)", "MMULT(#,1)", "SORT(#)",
+        "FILTER(A1:A6,A1:A6=#)", "TRANSPOSE(#)", "FREQUENCY(#,1)", "AGGREGATE(9,6,#)", "CELL(\"row\",#)", "IF({1,0},#,2)"];
+
+    /// <summary>
+    /// @ before what an ordinary formula reads one cell of goes into the file as nothing. So it may only where the formula means the
+    /// same without it, whatever stands round it, and in whatever row.
+    /// </summary>
+    static void Meaning()
+    {
+        (string, string, string?)[] names = [("Rng", "S1!$A$1:$A$6", null), ("Twice", "S1!$A$1:$A$6*2", null), ("One", "S1!$A$3", null), ("Lst", "{4,5,6}", null), ("Same", "LAMBDA(x,x)", null)];
+        var entry = new FormulaEntry(["S1"], names);
+        var random = new Random(29122026);
+        var typed = new List<string>();
+        foreach (string place in places)
+            foreach (string one in single) typed.Add(place.Replace("#", "@" + one));
+        int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
+        string Any(string[] list) => list[random.Next(list.Length)];
+        for (int i = 0; i < 6000 * more; i++) typed.Add(Any(places).Replace("#", Any(places).Replace("#", (random.Next(4) == 0 ? "" : "@") + Any(single))));
+
+        var wrong = new Dictionary<string, string>();
+        int compared = 0, without = 0;
+        foreach (bool dynamic in new[] { false, true })
+            for (int from = 0; from < typed.Count; from += 500)
+            {
+                var pairs = typed.Skip(from).Take(500).Select(text => (Typed: text, File: entry.ToFile(text, "S1", dynamic))).Where(pair => pair.File != null).ToList();
+                Workbook[] books = [new(), new()];
+                foreach (var book in books)
+                {
+                    var sheet = book.AddSheet("S1");
+                    sheet.SetHiddenRows([], false);
+                    foreach (var (name, refersTo, _) in names) book.DefineName(name, refersTo);
+                    double[] a = [3, 8, 1, 6, 2, 5, 4], b = [2, 7, 1, 8, 3, 9, 6];
+                    for (int r = 0; r < a.Length; r++) { sheet.SetNumber(r, 0, a[r]); sheet.SetNumber(r, 1, b[r]); }
+                }
+                // In a row of the ranges and in one below them, each with room for an array.
+                for (int i = 0; i < pairs.Count; i++)
+                    foreach (int row in new[] { 1, 19 })
+                    {
+                        books[0].Sheets[0].SetFormula(row, 9 + 9 * i, pairs[i].Typed, dynamic ? FormulaKind.Dynamic : FormulaKind.Ordinary);
+                        books[1].Sheets[0].SetFormula(row, 9 + 9 * i, pairs[i].File!, dynamic ? FormulaKind.Dynamic : FormulaKind.Ordinary);
+                    }
+                foreach (var book in books) book.Recalculate();
+                for (int i = 0; i < pairs.Count; i++)
+                {
+                    if (!dynamic && pairs[i].File!.Split("SINGLE(").Length < pairs[i].Typed.Split('@').Length) without++;
+                    for (int cell = 0; cell < 2 * 6 * 8; cell++)
+                    {
+                        int row = (cell < 48 ? 1 : 19) + cell % 48 / 8, col = 9 + 9 * i + cell % 8;
+                        compared++;
+                        Value one = books[0].Sheets[0].GetValue(row, col), other = books[1].Sheets[0].GetValue(row, col);
+                        if (one.ToString() != other.ToString() || books[0].Sheets[0].IsUsable(row, col) != books[1].Sheets[0].IsUsable(row, col))
+                            wrong.TryAdd((dynamic ? "dynamic, =" : "ordinary, =") + pairs[i].Typed, $"{one}, and from the file ={pairs[i].File}: {other}");
+                    }
+                }
+            }
+        if (Environment.GetEnvironmentVariable("MEANING_DIFFERENCES") is { Length: > 0 } to) File.WriteAllLines(to, wrong.Select(w => w.Key + "\t" + w.Value));
+        T.Same(wrong.Count, 0, "formulas that mean something else in the file, the first: " + string.Join("; ", wrong.Take(3).Select(w => w.Key + " " + w.Value)));
+        T.True(without > 2000 && compared > 100000, $"{without} of the formulas went into the file without an @, {compared} cells were compared");
     }
 
     /// <summary>

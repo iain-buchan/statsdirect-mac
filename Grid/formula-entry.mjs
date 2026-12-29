@@ -23,8 +23,9 @@ const said=(places,i)=>i<27 && (places & 1<<i)!==0 || (places & FROM_FIFTH)!==0 
 // The functions that may give back a range, and the arguments that may be the one they give (Shape.OneRange).
 const givesRange={OFFSET:1, INDIRECT:0, INDEX:1, TAKE:1, DROP:1, TRIMRANGE:1, XLOOKUP:2|4|8, IF:2|4, IFS:ODD, CHOOSE:REST,
   IFERROR:3, IFNA:3, SWITCH:0, REDUCE:0};
-// These give back one of their arguments as it stands, a range too.
-const choices=/^(?:IF|CHOOSE|IFS)$/;
+// These give back one of their arguments as it stands, a range too. Of a range from the first two an ordinary formula reads the
+// one cell that @ takes; one from IFS it works through.
+const choices=/^(?:IF|CHOOSE|IFS)$/, handsCells=/^(?:IF|CHOOSE)$/;
 // Where one value stands and Excel still expects several: what these give, and these once more when it does of one of their arguments.
 const expectsMore=/^(?:IFS|SWITCH|CELL)$/, handsMoreOn=/^(?:IF|CHOOSE|IFS|SWITCH|IFERROR|IFNA)$/;
 // The places of a function that may be handed on (FunctionPlaces.Takes).
@@ -201,10 +202,11 @@ function read(text,sheets,names,older) {
       part=madeOf([wantsOne(signed())]);
     } else {
       if(take(/@/y)) {
-        // (@ before an array takes its first value, which an ordinary formula is certain to do only at its top.)
+        // (@ before an array takes its first value, which an ordinary formula is certain to do only at its top, and there
+        // not of IF and CHOOSE with a list of tests: see LeaveOut in the engine's Parser.cs.)
         const first=pos===1;
         part=called();
-        if(!part.one && !part.cells && !(first && pos===body.length)) dynamic=true;
+        if(!part.one && !part.cells && (!(first && pos===body.length) || part.chooses)) dynamic=true;
         mark('_xlfn.SINGLE()');
         part=cell;
       } else part=called();
@@ -443,10 +445,11 @@ function read(text,sheets,names,older) {
         }
       }
     }
-    const cells=!one && (key==='OFFSET' || key==='INDIRECT' || key==='INDEX' && args[0].cells ||
-      choices.test(key) && args.every(part=>part.one || part.cells));
+    const cells=!one && (handsCells.test(key) ? args[0].one && args.every(part=>part.one || part.cells) :
+      /^(?:OFFSET|INDIRECT|INDEX)$/.test(key) && (args[0].one || args[0].cells) && args.slice(1).every(part=>part.one));
     const more=!!one && (expectsMore.test(key) || handsMoreOn.test(key) && args.some(part=>part.more));
-    return {one:!!one, ranges, cells, more, ...passes, place:one && key==='MATCH'};
+    return {one:!!one, ranges, cells, more, ...passes, place:one && key==='MATCH',
+      chooses:!one && !cells && (handsCells.test(key) || /^(?:IFS|SWITCH)$/.test(key) && args.some(part=>part.chooses))};
   }
 
   // The name that LET or LAMBDA declares here: a word with a comma after it, that reads neither as a cell nor as a logical value.

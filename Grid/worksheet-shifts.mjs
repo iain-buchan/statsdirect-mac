@@ -360,6 +360,9 @@ export function shiftStep(store,op,filled=[]) {
     if(!forward)for(const [key,value] of removedOriginals)store.originals.set(key,value);
     Object.assign(store,forward?next:prior);
     store.formulaIndex=null;
+    // The file's arrays may have given their cells up to the formula session since this step was made (engine-calculation.mjs).
+    if(store.engineRetired && store.formulaRegions.some(a=>a.arrayKind==='dynamic' && (a.lastColumn>a.firstColumn || a.lastRow>a.firstRow)))
+      store.retireSavedArrays();
     if(forward)store.shifts.push(op);else store.shifts.pop();
     store.rows=forward && d.vertical && d.add?Math.min(MAX_ROWS,oldRows+d.n):oldRows;
     store.csvRows=oldCSV;

@@ -622,13 +622,25 @@ internal sealed partial class Calculator
         AddWanting(new Wanting { Sheet = sheet, Row = row, Col = col, Rows = Sheet.MaxRows - row, Cols = Sheet.MaxColumns - col });
     }
 
+    /// <summary>
+    /// Something is entered into a cell that an array formula fills: the formula is worked out again, with that in its way.
+    /// A dynamic one on hold is not, for it shows the file's results; without this cell it no longer can, and keeps its own
+    /// alone. (The page lets nobody type there, but the value may be older than the hold: it was typed after a release, and
+    /// the workbook, recovered since, has its holds back.)
+    /// </summary>
     public void SpillMemberOverwritten(Sheet sheet, int row, int col)
     {
         var area = sheet.SpillAt(row, col);
         if (area == null) return;
         var column = sheet.Columns[area.Col]!;
         if (!column.HasFormula(area.Row)) return;
-        var p = book.Formulas.Definition(column.Formulas![area.Row] - 1).FindPlacement(sheet, area.Col);
+        var definition = book.Formulas.Definition(column.Formulas![area.Row] - 1);
+        if (!book.Loading && definition.Kind == FormulaKind.Dynamic && (column.Flags![area.Row] & FileValueOnHold) == FileValueOnHold)
+        {
+            ClearSpill(sheet, area);
+            return;
+        }
+        var p = definition.FindPlacement(sheet, area.Col);
         if (p != null) MarkCell(p, area.Row);
     }
 

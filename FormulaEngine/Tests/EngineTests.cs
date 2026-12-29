@@ -684,6 +684,29 @@ static class EngineTests
         b.Set("E1", 2);
         b.Calc();
         b.Number("F2", 2); b.Empty("F3"); b.Empty("F4"); b.Number("H1", 9);
+
+        // Something entered into a range whose results are on hold, as when a workbook is recovered in which it was typed after a release:
+        // the formula keeps the file's result of its own cell, and gives up the others.
+        var e = new Book();
+        e.W.BeginLoad();
+        e.Set("E1", 3);
+        e.Saved("F1", "=SEQUENCE(E1)", Value.Num(901));
+        e.Set("F2", 902).Set("F3", 903);
+        e.S.LoadSpill(0, 5, 3, 1);
+        e.W.EndLoad();
+        e.W.VerifySaved();
+        e.F("H1", "=SUM(F2:F3)");
+        e.Set("F2", 77);
+        e.Calc();
+        T.True(e.State("F1").Held && e.V("F1").Number == 901 && e.S.GetSpillSize(0, 5) == null, "on hold still, with the file's result of its own cell");
+        e.Number("F2", 77); e.Empty("F3"); e.Number("H1", 77);
+        T.True(e.Usable("F2") && e.Usable("H1"), "what was entered is for use, and what reads it");
+        e.W.ReleaseHolds();
+        e.Error("F1", ErrorCode.Spill, "released, it has no room");
+        e.Clear("F2");
+        e.Calc();
+        e.Number("F1", 1); e.Number("F3", 3); e.Number("H1", 5);
+        T.True(e.Usable("H1"), "and has when the value is gone");
     }
 
     static void ViewingOnly()

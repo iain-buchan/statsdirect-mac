@@ -119,7 +119,8 @@ export class WorksheetJournal {
     let last;
     if (steps != null) {
       check(Array.isArray(steps) && steps.length > 0 && steps.length <= 512);
-      for(const {store} of w.sheets)store.retireSavedArrays();
+      // Once and for all: later, a cell that an array no longer fills may hold what was typed there.
+      for(const {store} of w.sheets){store.retireSavedArrays();store.engineRetired=true;}
       for (const payload of steps) {
         check(typeof payload === 'string' && payload.length <= limit);
         this.bytes += utf8Length(payload);

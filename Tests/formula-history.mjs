@@ -186,6 +186,46 @@ test('a result that the user has to settle is on hold again in the file, also wh
   }
 });
 
+test('the array of a file can be edited once it is released, also when an earlier change of rows or columns is taken back', async () => {
+  const cells = {A1: 2, A2: 3, B1: ['A1*3', 906], C4: ['_xlfn.SEQUENCE(A2)', 901, 'C4:C6'], C5: 902, C6: 903, A8: ['_xlfn.SEQUENCE(1,A2)', 901, 'A8:C8'], B8: 902, C8: 903};
+  for (const [[command, x, y], ...steps] of [[['insertRow', 0, 0], 'release', 'undo'], [['insertRow', 0, 0], 'undo', 'release', 'redo'], [['insertColumn', 0, 0], 'release', 'undo'],
+    [['deleteRow', 0, 7], 'release', 'undo'], [['deleteRow', 0, 7], 'undo', 'release', 'redo', 'undo']]) {
+    const p = page(await excelWithResults([{name: 'Data', cells}])), {store} = p.w.sheets[0];
+    await p.settled();
+    await p.act(() => p.command(command, x, y));
+    for (const step of steps) if (step === 'release') { assert.ok(p.calc.accept(p.calc.state.generation)); await p.settled(); } else await p[step]();
+    for (const [c, r] of store.formulaRegions.map(a => [a.firstColumn, a.firstRow])) {
+      const below = store.formulaNow(c, r).includes('(1,') ? [c + 1, r] : [c, r + 1], what = [command, x, y, ...steps, columnName(c) + (r + 1)].join(' ');
+      assert.equal(store.get(...below), '2', what);
+      await p.act(() => store.type([[c, r, '=SEQUENCE(1)']]));
+      await p.act(() => store.type([[...below, '77']]));
+      assert.deepEqual([store.get(c, r), store.get(...below)], ['1', '77'], what);
+    }
+    const again = await reopened(p);
+    assert.deepEqual(again.w.sheets[0].store.formulaRegions.map(a => again.w.sheets[0].store.get(a.firstColumn, a.firstRow)), store.formulaRegions.map(() => '1'));
+  }
+});
+
+test('a value typed where an array of the file no longer reaches is there after recovery, whether or not the array was on hold', async () => {
+  for (const wrong of [0, 900]) {
+    const book = () => excelWithResults([{name: 'Data', cells: {A2: 3, C4: ['_xlfn.SEQUENCE(A2)', 1 + wrong, 'C4:C6'], C5: 2 + wrong, C6: 3 + wrong}}]);
+    const p = page(await book()), release = async p => { if (wrong) { assert.ok(p.calc.accept(p.calc.state.generation)); await p.settled(); } };
+    await p.settled(); await release(p);
+    await p.type('A2', '1'); await p.type('C5', '77');
+    const recovered = page(await book(), undefined, p.steps);
+    await recovered.settled();
+    assert.equal(recovered.calc.problem, null);
+    // (A release is for as long as the workbook is open.)
+    for (const book of [recovered, await reopened(recovered)]) {
+      assert.deepEqual([holds(book, 'held'), ...shown(book, 'C5', 'C6')], [wrong ? {C4: 'on hold'} : {}, '77', '']);
+      await release(book);
+      assert.deepEqual(shown(book, 'C4', 'C5', 'C6'), ['1', '77', '']);
+    }
+    await recovered.type('A2', '2'); await recovered.type('C5', '');
+    assert.deepEqual(shown(recovered, 'C4', 'C5', 'C6'), ['1', '2', '']);
+  }
+});
+
 // Random edits of a small worksheet, each followed by Undo, Redo or more edits, with and without waiting for the engine between them.
 // Whatever is done, three things hold: the worksheet shows what a new one with the same values and formulas shows, Undo and Redo bring
 // back exactly what it showed at that step, and so do the recovery of the worksheet and the saved file when it is opened again.
@@ -244,7 +284,7 @@ function same(what, actual, expected) {
 // compared is what was entered, and which results are on hold.
 const holds = (p, ...which) => Object.fromEntries(which.flatMap(x => p.calc.holds[x]).map(([s, c, r]) => [columnName(c) + (r + 1), 'on hold']));
 async function walked({kind, steps}) {
-  const p = page(kind === 'new' ? NEW() : await excelWithResults(FILE(kind === 'held' ? 900 : 0)));
+  const opened = () => kind === 'new' ? NEW() : excelWithResults(FILE(kind === 'held' ? 900 : 0)), p = page(await opened());
   await p.settled();
   const state = () => kind === 'held' ? {...entered(p.state()), ...Object.fromEntries(Object.keys(holds(p, 'held')).map(cell => ['on hold: ' + cell, '']))} : p.state(), states = [state()];
   let position = 0, settled = 0, released = false;
@@ -280,11 +320,14 @@ async function walked({kind, steps}) {
       same('saved and opened again', plain(kind === 'held' ? entered(saved.state()) : saved.state()), plain(kind === 'held' ? entered(p.state()) : now));
       if (kind === 'held') same('on hold in the file', holds(saved, 'held'), holds(p, 'held', 'released'));
     }
-    if (kind === 'new' && p.steps?.length && settled % 6 === 2) {
-      const recovered = page(NEW(), undefined, p.steps);
+    // Recovery starts from the file, so what was on hold in it is on hold again.
+    if (p.steps?.length && settled % 6 === 2) {
+      const recovered = page(await opened(), undefined, p.steps);
       await recovered.settled();
-      same('recovered', recovered.state(), now);
+      if (recovered.calc.problem) throw Error('recovered: ' + recovered.calc.problem);
+      same('recovered', kind === 'held' ? entered(recovered.state()) : recovered.state(), kind === 'held' ? entered(p.state()) : now);
     }
+    if (p.w.sheets.some(({store}) => store.engineRetired && store.formulaRegions.some(a => a.lastColumn > a.firstColumn || a.lastRow > a.firstRow))) throw Error('an array has the range of the file again');
     settled++;
   }
 }

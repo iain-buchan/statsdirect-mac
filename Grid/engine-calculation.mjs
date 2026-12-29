@@ -234,6 +234,8 @@ export function applyAll(sheets, reply, moved = false) {
     store.calculationSlots = list.length ? filledCells(list) : null;
     store.calculationAreas = list.length ? list : null;
     store.arraysContested = contested;
+    store.contestedRanges = contested ? list.filter(a => a.rival && a.arrayKind === 'dynamic').map(({firstColumn, firstRow, lastColumn, lastRow}) =>
+      ({firstColumn, firstRow, lastColumn, lastRow, formula: store.formula(firstColumn, firstRow)})) : null;
     store.fileArraysAwaited = null;
     store.showAreas();
     store.formulaIndex = null;
@@ -582,12 +584,13 @@ export class EngineCalculation {
   // when that is not the workbook as it is now and there were any, every formula is marked: a save never loses a hold.
   // Beside them go the ranges that the dynamic arrays fill, once the results are in. The file names each array's range, and of two that
   // want the same cells the one whose range holds them has them when the file is opened again, here and in Excel (measured in Excel for
-  // Windows 16.0.20625, 29 December 2026). A range that is not known to stand is not named: the array has its own cell there alone.
+  // Windows 16.0.20625, 29 December 2026). A range that is not known to stand is not named: the array has its own cell there alone. But of
+  // two that want the same cells the one that had them last is named also without results, so that a save never hands them to the other.
   holdsForSave() {
     if (this.off !== null) return undefined;
     const {w, session} = this, stand = !this.problem && !this.behind && !w.sheets.some(({store}) => store.formulasStale);
     const lists = w.sheets.map(({name, store}) => {
-      const arrays = (stand && store.calculationAreas || []).filter(a => a.arrayKind === 'dynamic')
+      const arrays = (stand ? (store.calculationAreas ?? []).filter(a => a.arrayKind === 'dynamic') : store.contestedStill())
         .map(a => [a.firstColumn, a.firstRow, a.lastColumn - a.firstColumn + 1, a.lastRow - a.firstRow + 1]);
       return {name, errors: [], results: [], ...arrays.length && {arrays}};
     });

@@ -303,8 +303,8 @@ async function anew(p) {
 }
 // Every cell, its result and whether it is for use. Where two arrays want the same cells, which of them has room turns on what was there first, as in
 // Excel, and so may a ring through the cells that an array fills: there, and there alone, the two may differ as `differences` says.
-function same(what, actual, expected, open, kept, compared = text => text) {
-  const differ = differences(actual, expected, text => compared(text).replace(/^=\S+/, spelling), open, kept);
+function same(what, actual, expected, open, kept, compared = text => text, doubtful = []) {
+  const differ = differences(actual, expected, text => compared(text).replace(/^=\S+/, spelling), open, kept, doubtful);
   if (differ.length) throw Error(`${what}\n${differ.join('\n')}\nwith\n  ${Object.entries(expected).filter(([id, text]) => actual[id] === text).map(x => x.join(' ')).join('\n  ')}`);
 }
 // A workbook that came with results on hold: at opening they show the file's results, and after an Undo those worked out here. What is compared
@@ -315,8 +315,8 @@ const holds = (p, ...which) => Object.fromEntries(which.flatMap(x => p.calc.hold
 async function walked({kind, steps}) {
   const opened = () => kind === 'new' ? NEW() : excelWithResults(FILE(kind === 'held' ? 900 : 0)), p = page(await opened());
   await p.settled();
-  const look = p => ({cells: p.state(), open: p.orderly(), kept: kind === 'held' ? p.orderly({held: true}) : () => false, held: kind === 'held' ? holds(p, 'held') : {}}), states = [look(p)];
-  const alike = (what, a, b) => { same(what, a.cells, b.cells, id => a.open(id) || b.open(id), id => a.kept(id) || b.kept(id), kind === 'held' ? withheld : undefined); same(what + ', on hold', a.held, b.held); };
+  const look = p => ({cells: p.state(), open: p.orderly(), doubtful: p.doubtful(), kept: kind === 'held' ? p.orderly({held: true}) : () => false, held: kind === 'held' ? holds(p, 'held') : {}}), states = [look(p)];
+  const alike = (what, a, b) => { same(what, a.cells, b.cells, id => a.open(id) || b.open(id), id => a.kept(id) || b.kept(id), kind === 'held' ? withheld : undefined, [a.doubtful, b.doubtful]); same(what + ', on hold', a.held, b.held); };
   let position = 0, settled = 0, released = false;
   for (const {what, at, text, wait} of steps) {
     const store = p.w.sheets[0].store, [c, r] = [letters.indexOf(at[0]), at.slice(1) - 1];
@@ -349,6 +349,7 @@ async function walked({kind, steps}) {
       // Results that were released are on hold again when the file is opened, and only what was entered is the same.
       if (released) same('saved and opened again', entered(plain(saved).cells), entered(plain(p).cells)); else alike('saved and opened again', plain(saved), plain(p));
       if (kind === 'held') same('on hold in the file', holds(saved, 'held'), holds(p, 'held', 'released'));
+      else assert.deepEqual(saved.winners(), p.winners(), 'saved and opened again: the arrays that have the cells');
     }
     // Recovery starts from the file, so what was on hold in it is on hold again.
     if (p.steps?.length && settled % 6 === 2) {

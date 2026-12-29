@@ -238,9 +238,19 @@ export class WorkbookStore {
     for(const [store,{formulas,stale}] of texts?.typed??[]){store.retype(new Map(formulas));store.staleTexts=new Set(stale);}
   }
   get textsAwaited(){return this.sheets.some(({store})=>store.staleTexts.size>0);}
-  // Once every formula typed here reads as the worksheets stand, as a save needs it, or once it is clear that it will not.
-  async formulasSettled(){
-    for(let queue;this.textsAwaited && this.session?.active && queue!==this.session.queue;){queue=this.session.queue;await queue;}
+  // Once every formula typed here reads as the worksheets stand, as a save needs it, or once it is clear that it will not. The save also
+  // names the ranges that the arrays fill and the formulas on hold, so it waits for the results of the last change, but for them alone no
+  // longer than `patience` (ms): without them it says of a formula what holds in any case (EngineCalculation.holdsForSave).
+  async formulasSettled(patience=10000){
+    const until=Date.now()+patience, awaited=()=>this.textsAwaited || this.calculator?.state?.status==='pending';
+    for(let queue;awaited() && this.session?.active && queue!==this.session.queue;){
+      queue=this.session.queue;
+      if(this.textsAwaited){await queue;continue;}
+      let timer;
+      const late=await Promise.race([queue.then(()=>false),new Promise(done=>{timer=setTimeout(done,Math.max(0,until-Date.now()),true);})]);
+      clearTimeout(timer);
+      if(late)return;
+    }
   }
   // The workbook has been saved to Excel under this name. The metadata that the forms and the Tutor read has the name of its file, and a
   // notice that asks for the save has had its day.

@@ -758,6 +758,48 @@ test('two arrays that want the same cells: the file says which one has them, and
   }
 });
 
+test('of two arrays that want the same cells the one that has them keeps them through a save made at once, or once the calculation has stopped', async () => {
+  const formulas = {B1: '=SEQUENCE(4,1,31)', A2: '=SEQUENCE(1,4,51)'}, stop = q => q.run('insertCells', 7, 5, 1, 1, {direction: 'down'}), rows = async q => { await stop(q); await q.run('insertRow', 0, 0, 1, 2); };
+  for (const [first, second] of [['B1', 'A2'], ['A2', 'B1']]) {
+    const p = await excel([{name: 'Data', cells: {F1: 5, H9: 1}}]), down = first === 'B1', here = down ? ['A2:A2', 'B1:B4'] : ['A2:D2', 'B1:B1'], lower = down ? ['A4:A4', 'B3:B6'] : ['A4:D4', 'B3:B3'];
+    for (const address of [first, second]) await p.type(address, formulas[address]);
+    assert.deepEqual(p.winners(), ['Data!' + first]);
+    for (const [what, change, ranges, winner = first, more = () => {}] of [
+      ['saved at once', q => { q.w.sheets[0].store.type([[5, 0, '7']]); q.changed(); assert.equal(q.calc.state.status, 'pending'); }, here],
+      ['saved at once after two rows were put above', q => { worksheetAction(q.w, 0, block(0, 0, 1, 2), 'insertRow', {}); q.changed(); assert.equal(q.calc.state.status, 'pending'); }, lower, down ? 'B3' : 'A4'],
+      ['stopped', stop, here],
+      ['stopped, and a cell changed', async q => { await stop(q); await q.type('F1', '7'); }, here],
+      ['stopped, and two rows put above', rows, lower, down ? 'B3' : 'A4'],
+      ['stopped, two rows put above and taken back', async q => { await rows(q); await q.undo(); }, here],
+      ['stopped, and a column put before the first', async q => { await stop(q); await q.run('insertColumn', 0, 0, 1, 1); }, down ? ['B2:B2', 'C1:C4'] : ['B2:E2', 'C1:C1'], down ? 'C1' : 'B2'],
+      // A value in the cells that the first one had: it stays, and which of the two has the others is open again.
+      ['stopped, and a value in the way', async q => { await rows(q); await q.type(down ? 'B5' : 'C4', '9'); }, ['A4:A4', 'B3:B3'], down ? 'A4' : 'B3', r => assert.equal(r.get(down ? 'B5' : 'C4'), '9')],
+    ]) {
+      const q = page((await p.save()).opened); await q.settled();
+      await change(q);
+      const saved = await q.save(), told = `${first} before ${second}, ${what}`;
+      assert.deepEqual(arrayRanges(saved.opened), ranges, told);
+      const r = page(saved.opened); await r.settled();
+      if (more.length) more(r); else assert.deepEqual(r.winners(), ['Data!' + winner], told);
+    }
+  }
+});
+
+test('a save waits for the results on their way, but not for ever', async () => {
+  const p = await excel([{name: 'Data', cells: {F1: 5, H9: 1}}]);
+  await p.type('B1', '=SEQUENCE(4,1,31)'); await p.type('A2', '=SEQUENCE(1,4,51)'); await p.type('G1', '=F1*2');
+  const {send} = p.link; let answer; const held = new Promise(done => { answer = done; });
+  p.link.send = async text => { await held; return send(text); };
+  p.w.sheets[0].store.type([[5, 0, '7']]); p.changed();
+  await p.w.formulasSettled(30);
+  assert.deepEqual([p.calc.state.status, p.calc.holdsForSave()], ['pending', [{name: 'Data', errors: [], results: [], arrays: [[1, 0, 1, 4]]}]], 'without its results it still names the array that has the cells');
+  const settled = p.w.formulasSettled(); answer(); await settled;
+  assert.deepEqual([p.calc.state.status, p.get('G1')], ['issues', '14']);
+  // With nothing on its way there is nothing to wait for.
+  p.link.send = () => new Promise(() => {});
+  await p.w.formulasSettled();
+});
+
 test('an array keeps its cells against another one through a file of Excel, and one that is blocked anyway takes nothing from it', async () => {
   // As Excel saves the two: the ranges say who has the cells.
   const p = page(await excelWithResults([{name: 'Data', cells: {A2: ['SEQUENCE(1,4,51)', '#SPILL!', 'A2'], B1: ['SEQUENCE(4,1,31)', 31, 'B1:B4'], B2: 32, B3: 33, B4: 34, G1: ['B2+1', 33], G2: ['IFERROR(B2,999)', 32], H8: 1}}]));

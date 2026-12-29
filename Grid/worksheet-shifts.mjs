@@ -214,6 +214,13 @@ function layout(store,d,legacy,below=new Set()) {
   // Formulas typed here go with their cells. So do the ranges that the file gives its dynamic arrays (WorkbookStore.exportCells, released).
   if(store.authoredFormulas.size)attrs.authoredFormulas=moveMap(store.authoredFormulas,d);
   if(store.savedSpills?.length)attrs.savedSpills=shiftedRegions(store.savedSpills,d);
+  // And the ranges of the arrays that had cells that another one wants: each keeps its size (GridStore.contestedStill).
+  if(store.contestedRanges?.length)attrs.contestedRanges=store.contestedRanges.flatMap(a=>{
+    const to=address(a.firstColumn,a.firstRow,d);
+    if(!to)return [];
+    const lastColumn=to[0]+a.lastColumn-a.firstColumn, lastRow=to[1]+a.lastRow-a.firstRow;
+    return lastColumn<MAX_COLS && lastRow<MAX_ROWS ? [{...a,firstColumn:to[0],firstRow:to[1],lastColumn,lastRow}] : [];
+  });
   if (!d.add && (attrs.hyperlinks.size!==store.hyperlinks.size || attrs.initialHyperlinks.size!==store.initialHyperlinks.size)) {
     // The writer applies shifts before sort moves. If deletion removes a hyperlink at only one
     // of those two positions, applying it now would discard a different record's target.

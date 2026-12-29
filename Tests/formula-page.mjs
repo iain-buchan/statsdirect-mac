@@ -105,6 +105,16 @@ export function page(data, region = UK, steps) {
       }
       return cells;
     })),
+    // The formulas that have cells which another array wants too. A save keeps this.
+    winners: () => w.sheets.flatMap(({name, store}) => (store.calculationAreas ?? []).filter(a => a.rival)
+      .map(a => `${name}!${columnName(a.firstColumn)}${a.firstRow + 1}`)).sort(),
+    // The empty cells that an array may still fill, by their addresses in `state`: no analysis takes one for a missing value.
+    doubtful: () => new Set(w.sheets.flatMap(({name, store}) => {
+      const cells = [];
+      for (let c = 0; c < Math.max(12, store.columns.length + 2); c++) for (let r = 0; r < Math.max(24, store.columnUsedRows(c) + 2); r++)
+        if (store.kind(c, r) === 'blank' && !store.formula(c, r) && !store.formulaResult(c, r) && store.blankInDoubt(c, r)) cells.push(name + '!' + columnName(c) + (r + 1));
+      return cells;
+    })),
     // Whether a cell, by its address in `state`, may turn on the order in which things were entered: cells that two arrays want, blanks that an
     // array without room may fill, a formula that reads itself, and whatever reads one of those. Followed from the formulas as they read here,
     // apart from the engine. {held: true}: only the cells that an array on hold and another one both want, those that an array without room
@@ -155,7 +165,8 @@ export function page(data, region = UK, steps) {
 // Only for a cell that may turn on the order of the entries (`open`) one of the two may hold the result back, and those held back in both may differ:
 // a result that is for use in one of them is the result in the other, or a ring or an array without room stands there. An array on hold keeps the range
 // that the file gave it until the workbook is saved: in the cells that it and another array want (`kept`), either of the two may hold back what is for use in the other.
-export function differences(actual, expected, spelled = text => text, open = () => false, kept = () => false) {
+// A cell that an array fills in one of them may be empty in the other only where it is refused there (`doubtful`, of each of the two).
+export function differences(actual, expected, spelled = text => text, open = () => false, kept = () => false, doubtful = []) {
   const parts = text => /^(=.*|\(array\)) (.*?) (\S+)$/.exec(text ?? '') ?? [], entered = text => parts(text)[1]?.replace('(array)', '') ?? text ?? '', lines = [];
   const alike = (a, b, kept) => {
     const [, x, shown, standing] = parts(a), [, y, other, stands] = parts(b);
@@ -165,6 +176,7 @@ export function differences(actual, expected, spelled = text => text, open = () 
   for (const id of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
     const a = actual[id], b = expected[id];
     if (a !== undefined && b !== undefined && spelled(a) === spelled(b) || (open(id) || kept(id)) && alike(a, b, kept(id))) continue;
+    if (open(id) && (a === undefined ? b : b === undefined ? a : '').startsWith('(array)') && doubtful[a === undefined ? 0 : 1]?.has(id)) continue;
     if (a !== undefined) lines.push(`+ ${id} ${a}`);
     if (b !== undefined) lines.push(`- ${id} ${b}`);
   }

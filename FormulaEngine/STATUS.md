@@ -15,7 +15,8 @@ results that may be used. Everything else is shown for viewing only (≈), and s
 - a formula that is not calculated (`#UNSUPPORTED!`), reads itself (`#CIRCULAR!`) or has no room (`#SPILL!`);
 - a result that rests on an empty cell which an array formula without a result, or without room, could still fill;
 - an array that fills cells which another array formula wants as well, and what reads it: which of the two has them turns on
-  the order in which they were entered.
+  the order in which they were entered. The file names the range of the one that has them, so that it has them again when
+  the file is opened, also where the calculation had stopped before the save.
 
 An error value is never used either.
 

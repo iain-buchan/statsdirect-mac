@@ -485,6 +485,16 @@ export class GridStore {
     return a ? `The array formulas in ${columnName(a.firstColumn)}${a.firstRow + 1} and ${columnName(a.rival.column)}${a.rival.row + 1} want some of the same cells, ` +
       'and which of the two fills them depends on the order in which they were entered. Move or clear one of them.' : '';
   }
+  // Of two arrays that want the same cells, those that had them when the results were last in (contestedRanges, engine-calculation.mjs), where
+  // they stand now: with the same formula, and with nothing entered in their way since.
+  contestedStill() {
+    return (this.contestedRanges ?? []).filter(({firstColumn, firstRow, lastColumn, lastRow, formula}) => {
+      if (!this.dynamicAnchor(firstColumn, firstRow) || this.formula(firstColumn, firstRow) !== formula) return false;
+      for (let c = firstColumn; c <= lastColumn; c++) for (let r = firstRow; r <= lastRow; r++)
+        if ((c !== firstColumn || r !== firstRow) && (this.kind(c, r) !== 'blank' || this.formula(c, r)) && !this.formulaResult(c, r)) return false;
+      return true;
+    });
+  }
   whyInDoubt(c, r) {
     const cell = 'Cell ' + columnName(c) + (r + 1);
     if (this.formulasStale) return this.formulaHold?.() || CALCULATING(cell);

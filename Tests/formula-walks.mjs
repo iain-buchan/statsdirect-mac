@@ -83,9 +83,9 @@ function spelled(text) {
 }
 // Every cell, its result and whether it is for use. Which of two arrays has the cells that both want depends on the order of the edits, as in
 // Excel, and so does a ring that runs through such cells: there, and there alone, the two may differ as `differences` says.
-const now = p => ({state: p.state(), open: p.orderly()});
+const now = p => ({state: p.state(), open: p.orderly(), doubtful: p.doubtful()});
 function same(what, actual, expected) {
-  const differ = differences(actual.state, expected.state, spelled, id => actual.open(id) || expected.open(id));
+  const differ = differences(actual.state, expected.state, spelled, id => actual.open(id) || expected.open(id), undefined, [actual.doubtful, expected.doubtful]);
   if (differ.length) throw Error(what + '\n' + differ.slice(0, 40).join('\n'));
 }
 
@@ -135,6 +135,7 @@ async function walked({kind, steps}, made) {
       const saved = page((await p.save()).opened);
       await saved.settled();
       same('saved and opened again', now(saved), here);
+      assert.deepEqual(saved.winners(), p.winners(), 'saved and opened again: the arrays that have the cells');
     }
     if (p.steps?.length && settled % 6 === 2) {
       const recovered = page(await opened(), undefined, p.steps);

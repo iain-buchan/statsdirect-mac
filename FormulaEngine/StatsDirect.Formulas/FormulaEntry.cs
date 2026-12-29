@@ -91,8 +91,8 @@ public sealed class FormulaEntry
 
     /// <summary>
     /// What the page has to know of the names of a workbook, to check a formula that uses one: "call" for one that may be a
-    /// function, "one" for a single value, "cells" for a "column", a "row" or an "area" of cells, and nothing for any other
-    /// formula. Excel's own names (Print_Area) are left out: they are not typed here.
+    /// function, "one" for a single value ("worked": of a calculation), "cells" for a "column", a "row" or an "area" of cells, and
+    /// nothing for any other formula. Excel's own names (Print_Area) are left out: they are not typed here.
     /// </summary>
     internal static void WriteNames(System.Text.Json.Utf8JsonWriter writer, Workbook book)
     {
@@ -114,7 +114,11 @@ public sealed class FormulaEntry
             writer.WriteString("name", name);
             if (scope != null) writer.WriteString("sheet", scope.Name);
             if (FunctionPlaces.MayYield(node)) writer.WriteBoolean("call", true);
-            else if (Shape.OneValue(node)) writer.WriteBoolean("one", true);
+            else if (Shape.OneValue(node))
+            {
+                writer.WriteBoolean("one", true);
+                if (node is not (ConstNode or CellRefNode or UnaryNode { Op: '-', Operand: ConstNode })) writer.WriteBoolean("worked", true);
+            }
             else if (node is AreaRefNode area)
                 writer.WriteString("cells", Shape.OneColumn(area.Ref) ? "column" : Shape.OneRow(area.Ref) ? "row" : "area");
             writer.WriteEndObject();

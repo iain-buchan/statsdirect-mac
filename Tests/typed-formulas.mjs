@@ -201,6 +201,31 @@ test('beside an array on hold: empty cells among the data are not taken for miss
 const reading = p => p.w.sheets.flatMap(({name, store}) => store.cols.flatMap((col, c) => [...col?.formula.keys() ?? []].map(r =>
   `${name}!${String.fromCharCode(65 + c)}${r + 1} =${store.formulaNow(c, r)?.replaceAll('_xlfn.', '')} ${store.get(c, r)}`))).sort();
 
+// Excel keeps these as formulas that may fill cells, though they give one value: entered in the older way it would show =@IFS(…).
+test('IFS, SWITCH and INDEX with XMATCH go into the file as Excel keeps them, and otherwise are formulas as any other', async () => {
+  const p = page(await excelWithResults([{name: 'Data', cells: {A1: 1, A2: 2, A3: 3, A4: 4, C1: 5, D2: ['_xlfn.IFS(A1>0,1,TRUE,2)', 1], D4: ['LEN(_xlfn.IFS(A1>0,"a",TRUE,"bc"))', 1]}}])), {store} = p.w.sheets[0];
+  await p.type('C3', '=IFS(A3>1,"high",TRUE,"low")');
+  await p.type('B2', '=SWITCH(A2,2,20,0)'); await p.type('B4', '=INDEX(A1:A4,XMATCH(4,A1:A4))*10'); await p.type('D1', '=SUM(IFS(A1>0,1,TRUE,2),B2)');
+  assert.deepEqual(['C3', 'B2', 'B4', 'D1'].map(cell => p.get(cell)), ['high', '20', '40', '21']);
+  assert.equal(store.calculationRooms ?? null, null, 'none of them can fill another cell');
+  assert.deepEqual(p.values(1, 1, 4).columns[0].values, ['', '20', '', '40'], 'an analysis takes the results, and the empty cells for missing values');
+  // One that was entered in the older way is shown with @, as Excel shows it. It stays as it was, also when it is changed.
+  assert.deepEqual([store.editableExpression(3, 1), store.editableExpression(3, 3)], ['@IFS(A1>0,1,TRUE,2)', 'LEN(@IFS(A1>0,"a",TRUE,"bc"))']);
+  assert.equal(await p.type('D4', '=LEN(@IFS(A1>0,"a",TRUE,"bc"))'), false, 'entered as it is shown, nothing has changed');
+  await p.type('D2', '=@IFS(A1>0,3,TRUE,2)');
+  const file = (await p.save()).opened;
+  assert.deepEqual(fileFormulas(file), {C3: '_xlfn.IFS(A3>1,"high",TRUE,"low")', B2: '_xlfn.SWITCH(A2,2,20,0)', B4: 'INDEX(A1:A4,_xlfn.XMATCH(4,A1:A4))*10', D1: 'SUM(_xlfn.IFS(A1>0,1,TRUE,2),B2)',
+    D2: '_xlfn.IFS(A1>0,3,TRUE,2)', D4: 'LEN(_xlfn.IFS(A1>0,"a",TRUE,"bc"))'});
+  assert.deepEqual(file.sheets[0].formulaRegions.map(a => [a.arrayKind, a.firstColumn, a.firstRow, a.lastColumn, a.lastRow]).sort(), [['dynamic', 1, 1, 1, 1], ['dynamic', 1, 3, 1, 3], ['dynamic', 2, 2, 2, 2]]);
+  // A value is filled over one as over any other formula, and Undo brings it back.
+  worksheetAction(p.w, 0, block(2, 0, 1, 4), 'fillDown');
+  await p.settled();
+  assert.deepEqual([p.get('C3'), p.formula('C3')], ['5', '']);
+  await p.undo();
+  assert.equal(p.get('C3'), 'high');
+  assert.throws(() => worksheetAction(p.w, 0, block(2, 2, 1, 2), 'fillDown'), /Fill copies values, not formulas/);
+});
+
 test('rows, columns and worksheets change after a formula was typed: it follows, and Undo and Redo bring back each reading', async () => {
   const cells = {A1: 1, A2: 2, A3: 3};
   for (const [kind, p, more] of [['a new workbook', page(loose('Untitled', [{name: 'Sheet 1', cells}, {name: 'Other', cells: {A1: 10}}])), {}],

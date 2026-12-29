@@ -47,6 +47,10 @@ it is not one it would take. 8,142 formulas, many of them altered by lot, were
 typed, saved by the app's own writer and worked out by Excel. It refused one, `{- 6}`, and further questions found two more
 kinds (SORTBY and AGGREGATE); none of them can be entered now.
 
+- A formula that is certain to give one value goes into the file as an ordinary one, and any other as one that may fill cells. Excel
+  keeps a few of the first kind as the second, and so does this app: formulas with IFS, SWITCH or CELL, with a name that stands for a
+  calculation, and INDEX with a place that XMATCH or a calculation gives. Entered as ordinary ones Excel would show them with an `@` that nobody typed.
+  (Excel for Mac was asked one formula each of 458 functions, and 114 more, on 29 December 2026.)
 - `@` means what it means in Excel. An ordinary formula from a file is shown with `@` where it takes one cell of a range,
   as Excel shows it. Where `@` could not say what the formula does (`=SUM(FREQUENCY(A1:A9,B1:B3)*{1;10;100;1000})` as an
   ordinary formula) it stays as it is and cannot be edited.

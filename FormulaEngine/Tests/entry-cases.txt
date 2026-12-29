@@ -13,13 +13,15 @@ name	Lst	{1,2,3}
 name	Total	SUM(Weights)
 name	Total	T2!$A$1	T2
 name	Twice	LAMBDA(x,x*2)
+name	Low	-1.96
+name	Pct	5%
 name	_xlnm.Print_Area	S1!$A$1:$B$5	S1
 sheet	S1
 sheet	T2
 sheet	O'Neil's 2
 sheet	My sheet
 sheet	Étude
-known	[{"name":"Rate","one":true},{"name":"Weights","cells":"column"},{"name":"Block","cells":"area"},{"name":"Lst"},{"name":"Total","one":true},{"name":"Twice","call":true},{"name":"Total","sheet":"T2","one":true}]
+known	[{"name":"Rate","one":true},{"name":"Weights","cells":"column"},{"name":"Block","cells":"area"},{"name":"Lst"},{"name":"Total","one":true,"worked":true},{"name":"Twice","call":true},{"name":"Low","one":true},{"name":"Pct","one":true,"worked":true},{"name":"Total","sheet":"T2","one":true}]
 o	A1+B$2*$C3	A1+B$2*$C3
 o	SUM( A1:A3 )	SUM( A1:A3 )
 o	sum(a1:a3)	sum(a1:a3)
@@ -39,8 +41,6 @@ o	SUM(A:A)	SUM(A:A)
 o	COUNTIF($A:$A,">2")	COUNTIF($A:$A,">2")
 o	SUM(2:3)	SUM(2:3)
 o	MAXIFS(B1:B5,A1:A5,">1")	_xlfn.MAXIFS(B1:B5,A1:A5,">1")
-o	IFS(A1>2,"high",TRUE,"low")	_xlfn.IFS(A1>2,"high",TRUE,"low")
-o	SWITCH(A1,1,"one",2,"two","many")	_xlfn.SWITCH(A1,1,"one",2,"two","many")
 o	TEXTJOIN(", ",TRUE,A1:A5)	_xlfn.TEXTJOIN(", ",TRUE,A1:A5)
 o	XLOOKUP(A1,A1:A5,B1:B5,"none")	_xlfn.XLOOKUP(A1,A1:A5,B1:B5,"none")
 o	SUM(A1#)	SUM(_xlfn.ANCHORARRAY(A1))
@@ -48,7 +48,6 @@ o	SUM({1,2;3,-4})	SUM({1,2;3,-4})
 o	AGGREGATE(9,6,A1:A5)	_xlfn.AGGREGATE(9,6,A1:A5)
 o	SUBTOTAL(109,A1:A5)	SUBTOTAL(109,A1:A5)
 o	HYPERLINK("#A1","top")	HYPERLINK("#A1","top")
-o	CELL("row",A1)	CELL("row",A1)
 o	IF(A1="",NA(),A1)	IF(A1="",NA(),A1)
 o	-2^2+50%	-2^2+50%
 o	"a"" 'b' (c)"&A1	"a"" 'b' (c)"&A1
@@ -63,12 +62,19 @@ o	@INDEX(A1:B5,B1,1)	INDEX(A1:B5,B1,1)
 o	@SEQUENCE(3)	_xlfn.SEQUENCE(3)
 o	SUM(@A1:A5,1)	SUM(_xlfn.SINGLE(A1:A5),1)
 o	COUNTIF(A1:A5,@A1:A5)	COUNTIF(A1:A5,A1:A5)
+o	SUM(IFS(A1>2,1,TRUE,2),Total,1)	SUM(_xlfn.IFS(A1>2,1,TRUE,2),Total,1)
+o	MAX(SWITCH(A1,1,2,3),3)	MAX(_xlfn.SWITCH(A1,1,2,3),3)
+o	Low*2	Low*2
+o	INDEX(A1:A5,2)	INDEX(A1:A5,2)
+o	@IFS(A1>2,1,TRUE,2)	_xlfn.IFS(A1>2,1,TRUE,2)
+o	LEN(@IFS(A1>2,"a",TRUE,"b"))	LEN(_xlfn.IFS(A1>2,"a",TRUE,"b"))
+o	@Total*2	Total*2
+o	ROUND(@Total,1)	ROUND(Total,1)
 d	A1:A5	A1:A5
 d	A1:A5*2	A1:A5*2
 d	Weights	Weights
 d	Block	Block
 d	Lst	Lst
-o	Total	Total
 d	{1,2,3}	{1,2,3}
 d	SEQUENCE(3)	_xlfn.SEQUENCE(3)
 d	SEQUENCE(2,,,5)	_xlfn.SEQUENCE(2,,,5)
@@ -101,6 +107,26 @@ d	SUM(LAMBDA(v,SUM(v)+ROW(A1))(2))	SUM(_xlfn.LAMBDA(_xlpm.v,SUM(_xlpm.v)+ROW(A1)
 d	MAX(BYROW(A1:C3,SUM))	MAX(_xlfn.BYROW(A1:C3,_xleta.SUM))
 d	SORTBY(A1:A5,B1:B5,1,C1:C5,-1)	_xlfn.SORTBY(A1:A5,B1:B5,1,C1:C5,-1)
 d	AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)	_xlfn.AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)
+d	IFS(A1>2,"high",TRUE,"low")	_xlfn.IFS(A1>2,"high",TRUE,"low")
+d	SWITCH(A1,1,"one",2,"two","many")	_xlfn.SWITCH(A1,1,"one",2,"two","many")
+d	CELL("row",A1)	CELL("row",A1)
+d	Total	Total
+d	LEN(IFS(A1>2,"a",TRUE,"b"))	LEN(_xlfn.IFS(A1>2,"a",TRUE,"b"))
+d	IF(A1>2,IFS(A1>2,1,TRUE,2),3)	IF(A1>2,_xlfn.IFS(A1>2,1,TRUE,2),3)
+d	IF(IFS(A1>2,1,TRUE,2),1,2)	IF(_xlfn.IFS(A1>2,1,TRUE,2),1,2)
+d	CHOOSE(IFS(A1>2,1,TRUE,2),A1,A2)	CHOOSE(_xlfn.IFS(A1>2,1,TRUE,2),A1,A2)
+d	IFERROR(SWITCH(A1,1,2),0)	IFERROR(_xlfn.SWITCH(A1,1,2),0)
+d	-IFS(A1>2,1,TRUE,2)	-_xlfn.IFS(A1>2,1,TRUE,2)
+d	(IFS(A1>2,1,TRUE,2))	(_xlfn.IFS(A1>2,1,TRUE,2))
+d	COUNTIF(A1:A5,IFS(A1>2,1,TRUE,2))	COUNTIF(A1:A5,_xlfn.IFS(A1>2,1,TRUE,2))
+d	LET(x,1,IFS(x>0,1,TRUE,2))	_xlfn.LET(_xlpm.x,1,_xlfn.IFS(_xlpm.x>0,1,TRUE,2))
+d	LET(x,IFS(A1>2,1,TRUE,2),x+1)	_xlfn.LET(_xlpm.x,_xlfn.IFS(A1>2,1,TRUE,2),_xlpm.x+1)
+d	Total*2	Total*2
+d	ROUND(Total,1)	ROUND(Total,1)
+d	IF(A1>2,Total,0)	IF(A1>2,Total,0)
+d	Pct	Pct
+d	INDEX(A1:A5,2.5)	INDEX(A1:A5,2.5)
+d	INDEX(A1:A5,XMATCH(A2,A1:A5))	INDEX(A1:A5,_xlfn.XMATCH(A2,A1:A5))
 no	=
 no	1+
 no	+*2
@@ -204,10 +230,23 @@ shown	_xlfn.STDEV.S(A1:A5)	STDEV.S(A1:A5)
 shown	_xlfn.XLOOKUP(A1,A1:A5,B1:B5)	XLOOKUP(A1,A1:A5,B1:B5)
 shown	_xlfn.LET(_xlpm.x,A1,_xlpm.x+1)	LET(x,A1,x+1)
 shown	TREND(B1:B5,A1:A5,A7)	@TREND(B1:B5,A1:A5,A7)
-shown	Total	Total
+shown	Total	@Total
 shown	SUM(FREQUENCY(A1:A5,B1:B3)*{1;10;100;1000})	
 shown	IFERROR(A1:A5,0)	IFERROR(@A1:A5,0)
 shown	A1:INDEX(A1:A5,3)	
 shown	[1]S1!A1	
 shown	SUM((A1,B1))	
 shown	Table1[Data]	
+shown	_xlfn.IFS(A1>2,1,TRUE,2)	@IFS(A1>2,1,TRUE,2)
+shown	LEN(_xlfn.IFS(A1>2,"a",TRUE,"b"))	LEN(@IFS(A1>2,"a",TRUE,"b"))
+shown	IF(_xlfn.IFS(A1>2,1,TRUE,2),1,2)	@IF(IFS(A1>2,1,TRUE,2),1,2)
+shown	IFERROR(_xlfn.IFS(A1>2,1,TRUE,2),0)	@IFERROR(IFS(A1>2,1,TRUE,2),0)
+shown	(_xlfn.SWITCH(A1,1,2,3))	(@SWITCH(A1,1,2,3))
+shown	CELL("row",A1)+1	@CELL("row",A1)+1
+shown	INDEX(A1:A5,_xlfn.IFS(A1>2,1,TRUE,2))	@INDEX(A1:A5,@IFS(A1>2,1,TRUE,2))
+shown	VLOOKUP(_xlfn.IFS(A1>2,1,TRUE,2),A1:B5,2,FALSE)	VLOOKUP(@IFS(A1>2,1,TRUE,2),A1:B5,2,FALSE)
+shown	Total*2	@Total*2
+shown	SUM(_xlfn.IFS(A1>2,1,TRUE,2),Total)	SUM(IFS(A1>2,1,TRUE,2),Total)
+shown	_xlfn.LET(_xlpm.x,1,_xlfn.IFS(_xlpm.x>0,1,TRUE,2))	@LET(x,1,IFS(x>0,1,TRUE,2))
+shown	INDEX(A1:A5,2.5)	@INDEX(A1:A5,2.5)
+shown	Low*2	Low*2

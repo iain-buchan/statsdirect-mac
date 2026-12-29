@@ -22,6 +22,8 @@ const givesRange={OFFSET:1, INDIRECT:0, INDEX:1, TAKE:1, DROP:1, TRIMRANGE:1, XL
   IFERROR:3, IFNA:3, SWITCH:0, REDUCE:0};
 // These give back one of their arguments as it stands, a range too.
 const choices=/^(?:IF|CHOOSE|IFS)$/;
+// Where one value stands and Excel still expects several: what these give, and these once more when it does of one of their arguments.
+const expectsMore=/^(?:IFS|SWITCH|CELL)$/, handsMoreOn=/^(?:IF|CHOOSE|IFS|SWITCH|IFERROR|IFNA)$/;
 // The places of a function that may be handed on (FunctionPlaces.Takes).
 const handsOn={IF:i=>i>0, CHOOSE:i=>i>0, IFS:i=>i%2===1, SWITCH:(i,count)=>i>1 && (i%2===0 || i===count-1)};
 // How many arguments go together, after the first ones: a range and what is looked for in it.
@@ -49,7 +51,8 @@ const insideOne=(reads,outer)=>reads.includes('r') ? VALUE : reads[0]==='U' && o
 
 // What is known of a part of a formula. one: it is certain to be one value; made: an array that was written out or
 // made of one, which every kind of formula works through; ranges: it is certain to be no list of ranges; refers: Excel
-// takes it for a reference; cells: it is one value or a range of cells, never an array; call: it may be a function.
+// takes it for a reference; cells: it is one value or a range of cells, never an array; call: it may be a function;
+// more: it is one value, but Excel expects that it could be several.
 const value={one:true, ranges:true}, missing={...value, missing:true};
 const array={made:true, ranges:true};
 const cell={one:true, ranges:true, refers:true, cell:true};
@@ -74,7 +77,7 @@ function columnNumber(letters) {
 // A name of the workbook as the engine describes it (FormulaEntry.WriteNames).
 const area={ranges:true, refers:true, area:true, cells:true};
 const nameKinds={column:{...area, column:true}, row:{...area, row:true}, area, formula:{refers:true, formula:true}};
-const describe=name=>name.call ? {refers:true, call:true} : name.one ? {one:true, ranges:true, refers:true} : nameKinds[name.cells ?? 'formula'];
+const describe=name=>name.call ? {refers:true, call:true} : name.one ? {one:true, ranges:true, refers:true, more:name.worked} : nameKinds[name.cells ?? 'formula'];
 
 function numberAllowed(written) {
   const [digits,power='0']=written.split(/[Ee]/), figures=digits.replace('.','').replace(/^0+|0+$/g,''), number=Number(written);
@@ -144,12 +147,14 @@ function read(text,sheets,names,older) {
   // formula that would lose something that way is entered as one that may fill cells.
   // (A list goes through a function of single values, and through a criterion, the same way in both. IF, the searches in
   // a table and what gives a range or an array take the first of its values in an ordinary formula, wherever they stand.)
+  // What is one value though Excel expects more is the same in both ways, and is entered and shown as Excel does it.
   function wantsOne(part,def) {
-    return !part.one && (def && (def[GIVES]===null || def[READS][0]==='R') || zone>SHALLOW && !part.made) ? oneOf(part) : part;
+    if(part.one) return part.more && zone===VALUE ? oneOf(part) : part;
+    return (def && (def[GIVES]===null || def[READS][0]==='R') || zone>SHALLOW && !part.made) ? oneOf(part) : part;
   }
   // One of a range of cells, by the formula's own row or column: what @ says.
   function oneOf(part) {
-    if(older && part.cells && zone===VALUE) signs.push(part.at);
+    if(older && (part.cells || part.more) && zone===VALUE) signs.push(part.at);
     else dynamic=true;
     return {...cell, call:part.call};
   }
@@ -208,7 +213,7 @@ function read(text,sheets,names,older) {
   function called() {
     const brackets=next('('), at=pos;
     let part=primary();
-    if(older && (part.at===undefined || brackets && !part.cells)) part={...part, at};
+    if(older && (part.at===undefined || brackets && !part.cells && !part.more)) part={...part, at};
     while(next('(') && (brackets || part.closed)) {
       if(!part.call) fail('Only LAMBDA, or a name that stands for one, can be called.');
       pos++;
@@ -230,7 +235,7 @@ function read(text,sheets,names,older) {
     return {refers:true, call:true, closed:true};
   }
   // What stands between a call's brackets, after the opening one: an empty place is an argument left out.
-  function givenArguments(def,outer,choice) {
+  function givenArguments(def,outer,key) {
     const args=[];
     if(take(/\)/y)) return args;
     do {
@@ -239,10 +244,10 @@ function read(text,sheets,names,older) {
       const one=def && (def[ONES]===-1 || i<31 && (def[ONES]>>i & 1)!==0);
       if(def) zone=one ? insideOne(def[READS],outer) : inside(def[READS],outer);
       const part=next(',') || next(')') ? missing : comparison();
-      if(one) args.push(wantsOne(part,def));
+      if(one) args.push(part.one && handsMoreOn.test(key) ? part : wantsOne(part,def));
       else {
         // IF and its kin hand a range on as it is. Of any other place where a list is not expected little is known.
-        if(typeof def?.[GIVES]==='number' && !said(def[GIVES],i) && !part.one && !(choice && part.cells)) {
+        if(typeof def?.[GIVES]==='number' && !said(def[GIVES],i) && !part.one && !(choices.test(key) && part.cells)) {
           if(older) dynamic=true;
           else wantsOne(part,def);
         }
@@ -269,7 +274,7 @@ function read(text,sheets,names,older) {
     const number=take(/(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?/y);
     if(number) {
       const n=numberAllowed(number[0]);
-      return {...value, place:n>=1, number:n};
+      return {...value, place:n>=1 && Number.isInteger(n), number:n};
     }
     const sheet=take(/(?:'((?:[^']|'')+)'|([\p{L}_\\][\p{L}\p{Nd}_.\\?]*))!/uy);
     if(sheet) {
@@ -365,7 +370,7 @@ function read(text,sheets,names,older) {
     const own=local(name);
     if(own) {
       mark('_xlpm.');
-      return {refers:true, call:own.call!==false, one:own.one, ranges:own.one};
+      return {refers:true, call:own.call!==false, one:own.one, ranges:own.one, more:own.more};
     }
     const known=names?.(name);
     if(known) return known.call ? withFunction(nameOf(known)) : nameOf(known);
@@ -389,7 +394,7 @@ function read(text,sheets,names,older) {
       return withFunction(callOf());
     }
     mark(marks[def[MARK]]);
-    const outer=zone, args=givenArguments(def,outer,choices.test(key));
+    const outer=zone, args=givenArguments(def,outer,key);
     zone=outer;
     const least=def[LEAST], most=def[MOST];
     if(args.length<least || args.length>most)
@@ -438,7 +443,8 @@ function read(text,sheets,names,older) {
     }
     const cells=!one && (key==='OFFSET' || key==='INDIRECT' || key==='INDEX' && args[0].cells ||
       choices.test(key) && args.every(part=>part.one || part.cells));
-    return {one:!!one, ranges, cells, ...passes, place:one && (key==='MATCH' || key==='XMATCH')};
+    const more=!!one && (expectsMore.test(key) || handsMoreOn.test(key) && args.some(part=>part.more));
+    return {one:!!one, ranges, cells, more, ...passes, place:one && key==='MATCH'};
   }
 
   // The name that LET or LAMBDA declares here: a word with a comma after it, that reads neither as a cell nor as a logical value.
@@ -470,13 +476,14 @@ function read(text,sheets,names,older) {
         zone=outer;
         locals.length=seen;
         if(!take(/\)/y)) fail('Separate arguments with commas and close LET with ).');
-        return {refers:true, call:result.call, one:result.one, ranges:result.one, closed:true};
+        return {refers:true, call:result.call, one:result.one, ranges:result.one, more:result.more, closed:true};
       }
       if(locals.slice(seen).some(other=>other.key===entry.key)) fail('LET gives the name '+entry.name.slice(0,40)+' twice.');
       const part=next(',') || next(')') ? missing : comparison();
       zone=outer;
       entry.call=!!part.call;
       entry.one=part.one;
+      entry.more=part.more;
       locals.push(entry);
       if(!take(/,/y)) fail('End LET with its calculation.');
     }
@@ -501,7 +508,7 @@ function read(text,sheets,names,older) {
 
   const result=comparison();
   // (At its top an ordinary formula shows the first value of an array, or the cell of a range that @ would take.)
-  if(!result.one) {
+  if(!result.one || result.more) {
     if(older && result.at!==undefined) signs.push(result.at);
     else dynamic=true;
   }
@@ -515,7 +522,8 @@ function read(text,sheets,names,older) {
 /**
  * A formula as it is typed: its text without =, and whether it goes into the file as a formula that may fill cells. One
  * that is certain to give one value, and is worked out alike in both ways, is written in the older way, as Excel writes
- * it. @ before a range takes the cell in the formula's own row or column, as in Excel.
+ * it; but for those of which Excel expects several (IFS, SWITCH, CELL and a name that stands for a calculation), which it
+ * would show with an @ that nobody typed. @ before a range takes the cell in the formula's own row or column, as in Excel.
  */
 export function parseNewEntry(text,sheets,names) {
   const {body,dynamic}=read(text,sheets,names);

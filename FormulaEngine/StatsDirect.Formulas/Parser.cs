@@ -209,12 +209,12 @@ internal ref struct Parser
 
     /// <summary>
     /// @ where an ordinary formula reads one cell in any case goes into the file as nothing, as Excel writes it: versions
-    /// before 2021 do not know SINGLE. (Only before what is certain to be cells: of an array SINGLE is the first value, and
-    /// an ordinary formula may work through them all. At its top it shows the first one too.)
+    /// before 2021 do not know SINGLE. (Only before what is certain to be cells, or one value: of an array SINGLE is the first
+    /// value, and an ordinary formula may work through them all. At its top it shows the first one too.)
     /// </summary>
     readonly void LeaveOut(Node node, bool top = false)
     {
-        if (node is not SingleNode single || !(top || OfCells(single.Inner)) || signs?.TryGetValue(node, out int at) != true) return;
+        if (node is not SingleNode single || !(top || OfCells(single.Inner) || Shape.OneValue(single.Inner)) || signs?.TryGetValue(node, out int at) != true) return;
         Marks![at] = Marks[at] with { Put = "" };
         Marks[at + 1] = Marks[at + 1] with { Put = "" };
 

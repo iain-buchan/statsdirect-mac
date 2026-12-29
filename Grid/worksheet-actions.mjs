@@ -209,8 +209,10 @@ function fill(store,selection,down,options) {
   }
   if (down?axes.rows.hidden(y):axes.columns.hidden(x))
     throw new Error('The fill source is hidden. Select a visible starting cell.');
+  // (A formula that may fill cells and gives one value is a formula as any other.)
+  const one=m=>m.arrayKind==='dynamic' && m.firstRow===m.lastRow && m.firstColumn===m.lastColumn;
   for (const regions of [store.mergedRegions,store.calculationRegions ?? store.formulaRegions])
-    if(regions.some(m=>m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x))
+    if(regions.some(m=>m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x && !one(m)))
       throw new Error('This would change merged cells or formula results. Make the change in Excel.');
   if ((right-x)*(bottom-y)>4_000_000)throw new Error('Fill a smaller range at a time.');
   const batches=[], formats=[];

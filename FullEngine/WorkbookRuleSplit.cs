@@ -26,6 +26,13 @@ public static partial class WorkbookIO {
         public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
         public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, string table, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
         public override TransformedSymbol ExternalStructureReference(ModContext ctx, SymbolRange range, int book, string table, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
+        // LOG10( is the function, though LOG10 is the address of a cell too. No other function of Excel has such a name. A cell that
+        // is called, as in A5(3), holds a LAMBDA.
+        public sealed override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
+            => string.Compare(ctx.Formula,range.Start,"LOG10(",0,6,StringComparison.OrdinalIgnoreCase) == 0
+                ? Function(ctx,range,ctx.Formula.AsSpan(range.Start,5),args) : CellCall(ctx,range,cell,args);
+        protected virtual TransformedSymbol CellCall(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
+            => base.CellFunction(ctx,range,cell,args);
     }
 
     // The formula of a rule, or one that cells share, as another cell reads it. A relative reference that passes the last row or
@@ -51,8 +58,8 @@ public static partial class WorkbookIO {
             => Keep(ctx,range,area,a => base.ExternalSheetReference(ctx,range,book,sheet,a));
         public override TransformedSymbol ExternalReference3D(ModContext ctx, SymbolRange range, int book, string first, string last, ReferenceArea area)
             => Keep(ctx,range,area,a => base.ExternalReference3D(ctx,range,book,first,last,a));
-        public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
-            => base.CellFunction(ctx,range,At(cell),args);
+        protected override TransformedSymbol CellCall(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
+            => base.CellCall(ctx,range,At(cell),args);
     }
     static string Relocate(string formula, int row, int col, int toRow, int toCol) =>
         row == toRow && col == toCol ? formula : FormulaConverter.ModifyA1(formula,"",row,col,new Relocation(toRow-row,toCol-col));

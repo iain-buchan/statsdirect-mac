@@ -344,6 +344,41 @@ class WorksheetTests(unittest.TestCase):
             self.assertTrue(pre.get('ok'), pre)
         return self.save(opened, settings, fail=fail, **(more or {}))
 
+    def test_log10_is_a_function(self):
+        # LOG10 is also the address of a cell, whose row and column move. The function's name does not.
+        from openpyxl.formatting.rule import FormulaRule
+        ws = self.study
+        for row, value in enumerate((100, 10, 1000), 1): ws.cell(row, 1, value)
+        ws['A20'], ws['A21'], ws['A22'], ws['A23'] = '=LOG10(A1)', '=IF(A1>1,log10(A1),LOG10(100))', '=SUM(LOG10(A1:A3))+LOG(A1,10)', '=B30(5)'
+        ws['B20'], ws['B21'] = '=LOG10($A$1)', '=0'
+        self.book.create_sheet('Other')['A1'] = '=LOG10(Study!A1)'
+        self.book.defined_names.add(DefinedName('Logged', attr_text='LOG10(Study!$A$1)'))
+        rule = DataValidation(type='custom', formula1='LOG10(A1)>0'); rule.add('A1'); ws.add_data_validation(rule)
+        ws.conditional_formatting.add('A1', FormulaRule(formula=['LOG10(A1)>1'], fill=PatternFill(bgColor='FFFF00', fill_type='solid')))
+        self.book.save(self.source)
+        page = parts(self.source)['xl/worksheets/sheet1.xml'].decode()
+        repack(self.source, {'xl/worksheets/sheet1.xml': page.replace('<f>LOG10($A$1)</f>', '<f t="shared" ref="B20:B21" si="0">LOG10($A$1)</f>').replace('<f>0</f>', '<f t="shared" si="0"/>').encode()})
+        for kind, at, inside, called in (('insertRows', dict(row=1), 'A1:A4', 'B31'), ('deleteRows', dict(row=9), 'A1:A3', 'B29'),
+                                         ('insertColumns', dict(col=1), 'A1:A3', 'C30'), ('deleteColumns', dict(col=3), 'A1:A3', 'B30')):
+            with self.subTest(kind=kind):
+                self.shifted(self.open(self.source), [shift(kind, **at)])
+                result = openpyxl.load_workbook(self.out); ws = result['Study']
+                row, beside = 20 + {'insertRows': 1, 'deleteRows': -1}.get(kind, 0), 3 if kind == 'insertColumns' else 2
+                self.assertEqual([ws.cell(row + i, 1).value for i in range(4)], ['=LOG10(A1)', '=IF(A1>1,log10(A1),LOG10(100))', f'=SUM(LOG10({inside}))+LOG(A1,10)', f'={called}(5)'])
+                self.assertEqual([ws.cell(row + i, beside).value for i in range(2)], ['=LOG10($A$1)'] * 2)
+                self.assertEqual(result['Other']['A1'].value, '=LOG10(Study!A1)')
+                self.assertEqual(result.defined_names['Logged'].attr_text, 'LOG10(Study!$A$1)')
+                self.assertEqual([r.formula1 for r in ws.data_validations.dataValidation], ['LOG10(A1)>0'])
+                self.assertEqual([f for area in ws.conditional_formatting for r in area.rules for f in r.formula], ['LOG10(A1)>1'])
+
+    def test_log10_in_a_table(self):
+        self.trial('LOG10(C3)', lambda r: f'LOG10(C{r})')
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('insertRows', row=4)])
+        ws = openpyxl.load_workbook(self.out)['Study']
+        self.assertEqual([ws.cell(r, 4).value for r in range(3, 8)], [f'=LOG10(C{r})' for r in range(3, 8)])
+        self.assertEqual(self.column_formula(), 'LOG10(C3)')
+
     def test_insert_rows(self):
         self.rich()
         self.study.row_dimensions[2].height = 22

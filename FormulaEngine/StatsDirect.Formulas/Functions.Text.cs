@@ -132,14 +132,16 @@ public static class DateSerial
             days = (new DateTime(year, month, day) - Origin).Days;
         }
         double clock = ((hour * 60 + minute) * 60 + second) * 1000 + milliseconds;
+        // Whole days are taken off before the division: 4.52 less 1 would not be the number nearest to 3.52.
+        if (date1904) days -= 1462;
+        else if (days < 61 || leapDay) days--;
         serial = (days * MillisecondsInDay + clock) / MillisecondsInDay;
-        serial -= date1904 ? 1462 : leapDay || serial < 61 ? 1 : 0;
         return serial >= (date1904 ? 0 : 1);
     }
 
     /// <summary>
     /// The days of a time of day or a duration as the worksheet holds it, in text: "10:30:00", "25:30:00.5",
-    /// "1.01:30:00" for a day and a half hour more, "-00:00:01". The page's own reading (Grid/serial.mjs, durationDays).
+    /// "1.01:30:00" for a day and an hour and a half, "-00:00:01". The page's own reading (Grid/serial.mjs, durationDays).
     /// </summary>
     public static bool TryDurationDays(ReadOnlySpan<char> text, out double days)
     {
@@ -150,7 +152,8 @@ public static class DateSerial
         while (at < text.Length && text[at] >= '0' && text[at] <= '9') at++;
         if (at == 0 || at == text.Length) return false;
         double wholeDays = 0;
-        if (text[at] == '.')
+        bool counted = text[at] == '.';      // after a number of days there are no more than 23 hours
+        if (counted)
         {
             wholeDays = double.Parse(text[..at], NumberStyles.None, CultureInfo.InvariantCulture);
             text = text[(at + 1)..];
@@ -163,7 +166,7 @@ public static class DateSerial
         text = text[(at + 1)..];
         // mm:ss, each from 00 to 59, then perhaps a decimal point and one to seven digits
         if (text.Length < 5 || text[2] != ':' || !Digits(text[..2], out int minutes) || !Digits(text.Slice(3, 2), out int seconds)) return false;
-        if (minutes > 59 || seconds > 59) return false;
+        if (minutes > 59 || seconds > 59 || (counted && hours > 23)) return false;
         double fraction = 0;
         if (text.Length > 5)
         {

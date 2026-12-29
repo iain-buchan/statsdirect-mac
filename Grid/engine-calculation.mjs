@@ -17,8 +17,8 @@
 // until the workbook is saved and opened again. Where a workbook has no session (the engine declines workbooks that
 // count their dates from 1904, and those whose references need Excel), its formulas are not calculated at all: the
 // file's results stand until something changes.
-import {kindIndex, columnName} from './store.mjs';
-import {durationText} from './serial.mjs';
+import {KINDS, kindIndex, columnName} from './store.mjs';
+import {timeKind, timeText} from './number-format.mjs';
 import {blockNumbers, spelling, pageResult, compareValues} from './formula-session.mjs';
 
 const ROWS = 1048576, COLS = 16384;
@@ -36,22 +36,6 @@ const HOLDS_LISTED = 200;
 const cellName = (sheet, c, r) => sheet.name + '!' + columnName(c) + (r + 1);
 const formulaCount = sheets => sheets.reduce((total, {store}) => store.cols.reduce((n, col) => n + col.formula.size, total), 0);
 
-// A number in a cell that holds a date or a time is kept as the text the worksheet shows for it, as the workbook
-// reader gives such cells; null where no date or time stands for the number,
-// which then stays a number.
-function timeText(value, kind, date1904) {
-  if (kind === DATETIME) {
-    const ms = Math.round(value * 86400000), day = Math.floor(ms / 86400000);
-    if (!Number.isSafeInteger(ms) || (date1904 ? value < 0 || day > 2957003 : value < 1 || (value >= 60 && value < 61) || day === 60 || day > 2958465)) return null;
-    const epoch = Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : day > 60 ? 30 : 31);
-    const iso = new Date(epoch + ms).toISOString();
-    return iso.slice(0, 10) + ' ' + iso.slice(11, 23).replace(/\.000$/, '');
-  }
-  const ms = Math.round(Math.abs(value) * 86400000);
-  if (!Number.isSafeInteger(ms) || (ms === 0 && value !== 0)) return null;
-  return (value < 0 ? '-' : '') + durationText(ms);
-}
-
 // One result into its cell. `value`: a number, a text, true or false, {e: an error's text}, or null for none.
 function put(store, col, c, r, value, preview, saved, held, tally) {
   const was = col.kindAt(r);
@@ -62,8 +46,9 @@ function put(store, col, c, r, value, preview, saved, held, tally) {
   if (error === undefined && !preview && !held) {
     if (store.calcErrors.size) { const id = c + ',' + r; store.calcErrors.delete(id); store.calcPreview.delete(id); store.calcWarnings.delete(id); }
     if (typeof value === 'number') {
-      const kind = col.calculationKinds?.get(r), text = kind === undefined ? null : timeText(value, kind, store.date1904);
-      if (text === null) col.write(r, NUMBER, value, ''); else col.write(r, kind, NaN, text);
+      const known = KINDS[col.calculationKinds?.get(r)], kind = store.formats.size ? timeKind(value, store.formats.get(c + ',' + r)?.numberFormat, known) : known;
+      const text = timeText(value, kind, store.date1904);
+      if (text === null) col.write(r, NUMBER, value, ''); else col.write(r, kindIndex(kind), NaN, text);
     }
     else if (typeof value === 'string') col.write(r, value ? TEXT : BLANK, NaN, value);
     else if (typeof value === 'boolean') col.write(r, BOOLEAN, NaN, value ? 'TRUE' : 'FALSE');

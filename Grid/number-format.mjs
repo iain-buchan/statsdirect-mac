@@ -1,7 +1,7 @@
 // Excel's number formats, as far as the worksheet needs them: the class of a format, by which a typed entry is read and keeps
 // or replaces it (typed-entry.mjs), and the text of a number in it. A code that is not understood in full, such as one with a
 // condition, shows the number as it is stored.
-import {shownDuration} from './serial.mjs';
+import {durationText, shownDuration} from './serial.mjs';
 
 const GENERAL = Object.freeze({kind: 'general'});
 const parsed = new Map();
@@ -16,7 +16,8 @@ export function numberFormat(code) {
 }
 function parse(code) {
   const kind = classify(code);
-  if (kind === 'text' || kind === 'time') return {kind};
+  if (kind === 'text') return {kind};
+  if (kind === 'time') return /\[[hms]+\]/i.test(tokens(code)) ? {kind, elapsed: true} : {kind};     // elapsed: hours that go on after 24
   if (kind === 'date') return {kind, day: !/[hs]/i.test(tokens(code))};       // day: a date without a time
   // The fourth section of a code is for text.
   const parts = kind !== 'fraction' ? sections(code).slice(0, 3).map(section) :
@@ -120,6 +121,27 @@ function calendarDate(serial, date1904) {
   const date = new Date(epoch + 86400000 * day);
   return date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0,10) : undefined;
 }
+// Whether a number in a cell of this format is a date ('datetime') or a time ('timespan'), by the rules of the workbook reader (WorkbookIO.cs,
+// TryDateTimeText), so that a formula's result reads the same when the workbook is opened again. `otherwise`: for any other format.
+export function timeKind(value, format, otherwise) {
+  const {kind, elapsed} = numberFormat(format);
+  if (kind === 'date') return 'datetime';
+  if (kind !== 'time') return otherwise;
+  return elapsed || (value >= 0 && value < 1) ? 'timespan' : value < 0 ? undefined : 'datetime';
+}
+// The worksheet's text for a number that is a date or a time, as the workbook reader gives it; null where none stands for the number,
+// which then stays a number.
+export function timeText(value, kind, date1904 = false) {
+  if (kind === 'datetime') {
+    const ms = Math.round(value * 86400000), day = Math.floor(ms / 86400000);
+    if (!Number.isSafeInteger(ms) || (date1904 ? ms < 0 || day > 2957003 : day < 1 || day > 2958465)) return null;
+    const iso = new Date(Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : day > 60 ? 30 : 31) + ms).toISOString();
+    return (day === 60 && !date1904 ? '1900-02-29' : iso.slice(0, 10)) + ' ' + iso.slice(11, 23).replace(/\.000$/, '');
+  }
+  const ms = Math.round(Math.abs(value) * 86400000);
+  if (kind !== 'timespan' || !Number.isSafeInteger(ms) || (ms === 0 && value !== 0) || Math.abs(value) > (date1904 ? 2957003 : 2958465)) return null;
+  return (value < 0 ? '-' : '') + durationText(ms);
+}
 // Formatting is a presentation choice. Never round the data, formula bar, R or AI reads. Dates keep the ISO form, whatever their
 // format, so that the day cannot be taken for the month.
 export function displayText(text, kind, format, date1904 = false) {
@@ -129,4 +151,10 @@ export function displayText(text, kind, format, date1904 = false) {
   if (kind !== 'number') return text;
   const n = Number(text);
   return (format === 'yyyy-mm-dd' ? calendarDate(n,date1904) : numberText(n,format)) ?? text;
+}
+// A result for viewing only, which is kept beside its cell, as the cell would show it: =TODAY() in a cell of dates is a date.
+export function resultText(value, format, date1904 = false) {
+  if (typeof value !== 'number') return typeof value === 'boolean' ? String(value).toUpperCase() : value;
+  const kind = timeKind(value,format), text = timeText(value,kind,date1904);
+  return text === null ? displayText(String(value),'number',format,date1904) : displayText(text,kind,format);
 }

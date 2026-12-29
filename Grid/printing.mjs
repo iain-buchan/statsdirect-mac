@@ -1,4 +1,4 @@
-import {displayText} from './number-format.mjs';
+import {displayText, resultText} from './number-format.mjs';
 import {columnName} from './store.mjs';
 import {worksheetView} from './worksheet-view.mjs';
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -30,8 +30,7 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
   const value=(c,r)=>{
     // A result for viewing only is printed as the worksheet shows it, with its mark.
     const preview=store.localCalculation && !store.formulasStale ? store.calcPreview?.get(c+','+r) : undefined;
-    if (preview!==undefined) return '≈ '+(typeof preview==='number' ? displayText(String(preview),'number',store.formats?.get(c+','+r)?.numberFormat,date1904) :
-      typeof preview==='boolean' ? String(preview).toUpperCase() : preview);
+    if (preview!==undefined) return '≈ '+resultText(preview,store.formats?.get(c+','+r)?.numberFormat,date1904);
     if (store.formulaUnavailable(c,r) && !(store.localCalculation && !store.formulasStale))
       throw new Error(store.whyUnusable(c,r) || `Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
     return displayText(store.get(c,r),store.kind(c,r),store.formats?.get(c+','+r)?.numberFormat,date1904);

@@ -4,7 +4,7 @@ import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs'
 import {arrayRooms, roomSpans} from './array-rooms.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
 import {numberFormat, percentage} from './number-format.mjs';
-import {shownDuration} from './serial.mjs';
+import {dateSerial, durationDays, shownDuration} from './serial.mjs';
 // Typed columnar worksheet store.
 //
 // Each column keeps its populated rows in 4,096-row chunks: a Float64Array of numeric values
@@ -162,8 +162,9 @@ export function deriveKind(text, original) {
   if (original && original.text === text) return KIND_INDEX.get(original.kind) ?? TEXT;
   if (text === '') return BLANK;
   if (original?.kind === 'text') return TEXT;
-  if (original?.kind === 'datetime' && DATETIME.test(text)) return KIND_INDEX.get('datetime');
-  if (original?.kind === 'timespan' && TIMESPAN.test(text)) return KIND_INDEX.get('timespan');
+  // Replace can make 1026-01-05 or 2026-13-05 of a date. That is a text, as it is when it is typed.
+  if (original?.kind === 'datetime' && DATETIME.test(text) && dateSerial(text) !== null) return KIND_INDEX.get('datetime');
+  if (original?.kind === 'timespan' && TIMESPAN.test(text) && durationDays(text) !== null) return KIND_INDEX.get('timespan');
   if (original?.kind === 'boolean' && BOOLEAN.test(text)) return KIND_INDEX.get('boolean');
   const trimmed = text.trim();
   return NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !keepsDigits(trimmed) ? NUMBER : TEXT;

@@ -20,7 +20,7 @@ import {answered, propensityColumns, propensitySheet, selectedColumns} from './p
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
 import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
-import { displayText, numberFormat } from './number-format.mjs';
+import { displayText, numberFormat, resultText } from './number-format.mjs';
 import { percentTyped, readingNote } from './typed-entry.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
@@ -457,8 +457,7 @@ function App() {
     const displayData = compact
       ? '≈ '+preview.toExponential(columnPixels(store.widths.get(c))>=148?8:3)
       : preview!==undefined
-      ? '≈ '+(typeof preview==='number' ? displayText(String(preview),'number',format?.numberFormat,workbook.sheets[sheetIndex].date1904)
-        : typeof preview==='boolean' ? String(preview).toUpperCase() : preview)
+      ? '≈ '+resultText(preview,format?.numberFormat,workbook.sheets[sheetIndex].date1904)
       : store.localCalculation && store.formulasStale && !showLast && store.readOnly(c,r)
       ? ((workbook as any).calculator?.state.status==='pending' ? '…' : 'Unavailable')
       : displayText(raw,kind,format?.numberFormat,workbook.sheets[sheetIndex].date1904);

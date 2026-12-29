@@ -381,6 +381,64 @@ test('a cell that an array fills names the cell to edit, whatever is typed there
   assert.deepEqual([reading(p), p.w.revision], before);
 });
 
+test('Replace can make a text of a date or a time, and the formulas go on', async () => {
+  const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {C1: 1}}])), {store} = p.w.sheets[0];
+  for (const [cell, text] of [['A1', '5 Jan 2026'], ['A2', '14:30'], ['B1', '=A1+1'], ['B2', '=A2*24'], ['B3', '=C1+1']]) await p.type(cell, text);
+  const shown = () => [store.kind(0, 0), store.kind(0, 1), ...['B1', 'B2', 'B3'].map(cell => p.get(cell))];
+  const steps = [['2026', '2025', ['datetime', 'timespan', '45663', '14.5', '2']], ['2025', '1025', ['text', 'timespan', '#VALUE!', '14.5', '2']],
+    [':30', ':99', ['text', 'text', '#VALUE!', '15.65', '2']], ['1025', '2024', ['text', 'text', '45297', '15.65', '2']]];     // Excel reads 14:99:00 as 15:39
+  for (const [query, replacement, after] of steps) {
+    await p.run('replace', 0, 0, 1, 1, {query, replacement, all: true});
+    assert.deepEqual([shown(), p.calc.problem ?? ''], [after, ''], replacement);
+  }
+  for (const [, , before] of steps.slice(0, -1).reverse()) { await p.undo(); assert.deepEqual(shown(), before); }
+});
+
+test('a new worksheet can take the name of one that is gone, also when none of the file is left', async () => {
+  const p = page(await excelWithResults([{name: 'Data', cells: {A1: 1, B1: ['A1+1', 2]}}, {name: '~1', cells: {A1: 5, B1: ['Data!A1+1', 2]}}]));
+  await p.settled();
+  const change = (kind, sheet, options) => p.run(kind, 0, 0, 1, 1, options, sheet);
+  await change('renameSheet', 0, {name: '~2'}); await change('renameSheet', 1, {name: 'Data'}); await change('insertSheet', 1, {});
+  await p.type('A4', '=1+1'); await p.save();
+  await change('deleteSheet', 0, {confirmed: true}); await change('deleteSheet', p.w.sheets.findIndex(s => s.name === 'Data'), {confirmed: true});
+  await change('renameSheet', 0, {name: 'data'});
+  await p.type('A1', '4'); await p.type('B1', '=data!A1*2');
+  const again = page((await p.save()).opened); await again.settled();
+  assert.deepEqual(again.w.sheets.map(s => s.name), ['data']);
+  assert.deepEqual([again.formula('B1'), again.get('B1')], ['data!A1*2', '8']);
+});
+
+test('a result reads as the format of its cell says, the same when the workbook is opened again', async () => {
+  const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 0.5}}])), {store} = p.w.sheets[0];
+  const formats = ['dd/mm/yyyy', 'd mmm yyyy hh:mm', 'h:mm', '[h]:mm:ss', '0.00', ''], values = ['0.5', '0', '1', '1.25', '30', '61.75', '46385', '-0.25', '-3', '2958466', '0.25'];
+  await p.settled();
+  formats.forEach((numberFormat, i) => numberFormat && store.formats.set('1,' + i, {numberFormat}));
+  for (let i = 0; i < formats.length; i++) await p.type('B' + (i + 1), '=A1*2');
+  const shown = s => formats.map((_, i) => s.kind(1, i) + ' ' + s.get(1, i));
+  for (const value of values) {
+    await p.type('A1', value);
+    const again = page((await p.save()).opened); await again.settled();
+    assert.deepEqual(shown(store), shown(again.w.sheets[0].store), value);
+    if (value === '30') assert.deepEqual(shown(store), ['datetime 1900-02-29 00:00:00', 'datetime 1900-02-29 00:00:00', 'datetime 1900-02-29 00:00:00', 'timespan 60.00:00:00', 'number 60', 'number 60']);
+    if (value === '0.25') assert.deepEqual(shown(store), ['number 0.5', 'number 0.5', 'timespan 12:00:00', 'timespan 12:00:00', 'number 0.5', 'number 0.5']);
+  }
+  // A format that the cell is given later counts from the next result on.
+  await p.run('formatCells', 1, 4, 1, 1, {format: {numberFormat: 'yyyy-mm-dd'}}); await p.type('A1', '23013.5');
+  assert.deepEqual([store.kind(1, 4), store.get(1, 4)], ['datetime', '2026-01-05 00:00:00']);
+});
+
+test('more than a day in a cell of hours and minutes keeps its value to the last digit', async () => {
+  let p = page(loose('Untitled', [{name: 'Sheet 1', cells: {C1: 1}}]));
+  await p.type('A1', '14:30'); await p.type('B1', '=A1*1');
+  const change = (query, replacement) => p.run('replace', 0, 0, 1, 1, {query, replacement, all: true}), again = async () => { p = page((await p.save()).opened); await p.settled(); };
+  await change('14:30', '84:30');
+  assert.equal(p.get('B1'), String(84.5 / 24));
+  await again();
+  assert.deepEqual([p.get('A1'), p.get('B1')], ['1900-01-03 12:30:00', String(84.5 / 24)]);
+  await change('12:30', '12:31'); await again();
+  assert.deepEqual([p.get('A1'), p.get('B1')], ['1900-01-03 12:31:00', String((84 * 60 + 31) / 1440)]);
+});
+
 test('saved at once after a change, and an engine that stops while the formulas are being read again', async () => {
   const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 1, A2: 2}}]));
   await p.type('C1', '=SUM(A1:A2)');

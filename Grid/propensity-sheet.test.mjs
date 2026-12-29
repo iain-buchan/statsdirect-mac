@@ -54,6 +54,9 @@ test('dates and durations are the serial numbers of the file, in its own date sy
   assert.equal(dateSerial('1900-02-28'), 59);
   assert.equal(dateSerial('1900-01-01'), 1);
   assert.equal(dateSerial('1904-01-01', true), 0);
+  assert.equal(dateSerial('1900-01-03 12:30:00'), 84.5 / 24);
+  assert.equal(durationDays('3.12:30:00'), 84.5 / 24);
+  assert.equal(durationDays('3.42:30:00'), null);
   assert.equal(dateSerial('2024-02-29', true), 45351 - 1462);
   for (const text of ['1899-12-31', '1850-06-01', '2023-02-29', '2024-13-01', '2024-01-01 24:00', 'soon']) assert.equal(dateSerial(text), null, text);
   assert.equal(durationDays('14:30:00'), 14.5 / 24);

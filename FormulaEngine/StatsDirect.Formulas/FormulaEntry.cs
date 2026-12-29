@@ -45,14 +45,23 @@ public sealed class FormulaEntry
             if (before == null) continue;
             else if (!were.Remove(before, out var sheet)) return false;
             else kept.Add((sheet, name));
-        // Two worksheets can have changed names with each other: each first takes a name that no other has.
-        foreach (var (sheet, name) in kept)
-            if (sheet.Name != name && book.RenameSheet(sheet, "~" + sheet.Id) != null) return false;
-        if (kept.Count > 0) foreach (var gone in were.Values) if (book.DeleteSheet(gone) != null) return false;
+        // Two worksheets can have changed names with each other, and a new one can have the name of one that is gone: each
+        // first takes a name that no other has. Those that are gone go last, as a workbook keeps at least one worksheet.
+        var taken = now.Select(n => n.Now).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string Free(Sheet sheet)
+        {
+            string name = "~" + sheet.Id;
+            while (taken.Contains(name) || book.FindSheet(name) != null) name = "~" + name;
+            return name;
+        }
+        foreach (var sheet in kept.Where(k => k.Sheet.Name != k.Name).Select(k => k.Sheet).Concat(were.Values))
+            if (book.RenameSheet(sheet, Free(sheet)) != null) return false;
         foreach (var (sheet, name) in kept)
             if (sheet.Name != name && book.RenameSheet(sheet, name) != null) return false;
         foreach (var (before, name) in now)
             if (before == null && book.InsertSheet(book.Sheets.Count, name, out _) != null) return false;
+        foreach (var gone in were.Values)
+            if (book.DeleteSheet(gone) != null) return false;
         return true;
     }
 

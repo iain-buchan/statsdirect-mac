@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dateEntry, readEntry, percentTyped, readingNote} from './typed-entry.mjs';
-import {displayText, numberFormat} from './number-format.mjs';
+import {displayText, numberFormat, resultText} from './number-format.mjs';
 import {dateSerial, durationDays} from './serial.mjs';
 import {WorkbookStore} from './workbook.mjs';
 import {canSaveTabularDocument} from './graphical-book.mjs';
@@ -106,6 +106,10 @@ test('A cell that has a number format keeps it where Excel does',()=>{
   assert.equal(readEntry("'5",'@',{region:uk}).text,'5');
   assert.deepEqual(['6','£5','6%','x','5/6/2020'].map(text=>percentTyped(text,'0%',uk)),[true,false,false,false,false]);
   assert.equal(percentTyped('6','0.00',uk),false);
+});
+test('A result for viewing only is shown as its cell would show it',()=>{
+  for (const [value,format,shown] of [[46385,'dd/mm/yyyy','2026-12-29'],[46385,'yyyy-mm-dd','2026-12-29'],[46385.75,'dd/mm/yyyy hh:mm','2026-12-29 18:00:00'],[46385,undefined,'46385'],[0.75,'h:mm','18:00:00'],
+    [1.25,'[h]:mm','30:00:00'],[-1,'dd/mm/yyyy','-1'],[0.256,'0.0%','25.6%'],[true,'dd/mm/yyyy','TRUE'],['text','h:mm','text']]) assert.equal(resultText(value,format),shown,format+' '+value);
 });
 test('A number is shown in its format as Excel shows it, and as it is stored where the format is not understood',()=>{
   for (const [number,format,shown,kind] of [

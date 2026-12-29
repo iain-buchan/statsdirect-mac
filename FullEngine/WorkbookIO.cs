@@ -1690,9 +1690,10 @@ public static partial class WorkbookIO {
         serial = 0;
         if (!DateTime.TryParse(leapDay ? "1900-03-01" + text.Substring(LeapDay1900.Length) : text, CultureInfo.InvariantCulture,
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var date)) return false;
-        serial = date.ToOADate();
-        serial -= date1904 ? 1462 : leapDay || serial < 61 ? 1 : 0;
-        return Milliseconds(serial) >= (date1904 ? 0 : MillisecondsPerDay);
+        // Whole days are taken off before the division: 4.52 less 1 would not be the number nearest to 3.52.
+        double ms = Milliseconds(date.ToOADate()) - (date1904 ? 1462 : leapDay || date.ToOADate() < 61 ? 1 : 0) * MillisecondsPerDay;
+        serial = ms / MillisecondsPerDay;
+        return ms >= (date1904 ? 0 : MillisecondsPerDay);
     }
     // Duration text as the grid holds it: .NET's "c" form, [-][d.]hh:mm:ss[.fffffff], or hours past 23 with no day count
     // (26:00:00), which TimeSpan.Parse reads as 26 days. False for any other text, which is then saved as text.
@@ -2148,9 +2149,9 @@ public static partial class WorkbookIO {
                     case XLDataType.Boolean: xmlCell.SetAttributeValue("t", "b"); text = value.GetBoolean() ? "1" : "0"; break;
                     case XLDataType.Error: xmlCell.SetAttributeValue("t", "e"); text = value.ToString(CultureInfo.InvariantCulture); break;
                     case XLDataType.DateTime:
-                        double serial = value.GetDateTime().ToOADate();
-                        serial -= workbook.Use1904DateSystem ? 1462 : serial < 61 ? 1 : 0;
-                        text = serial.ToString("R", CultureInfo.InvariantCulture); break;
+                        double ms = Milliseconds(value.GetDateTime().ToOADate());
+                        ms -= (workbook.Use1904DateSystem ? 1462 : ms < 61 * MillisecondsPerDay ? 1 : 0) * MillisecondsPerDay;     // before the division, as in TryDateSerial
+                        text = (ms / MillisecondsPerDay).ToString("R", CultureInfo.InvariantCulture); break;
                     case XLDataType.TimeSpan: text = value.GetTimeSpan().TotalDays.ToString("R", CultureInfo.InvariantCulture); break;
                     default: text = value.GetNumber().ToString("R", CultureInfo.InvariantCulture); break;
                 }

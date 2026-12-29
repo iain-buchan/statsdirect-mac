@@ -68,8 +68,8 @@ internal readonly struct Criterion
     }
     public bool IsPlainTextEquality => test == Test.Text && op == '=';
     /// <summary>The test compares texts, and may count in Value.Unsure that Excel elsewhere might have it otherwise (TextOrder).</summary>
-    public bool ComparesTexts => test == Test.Text;
-    /// <summary>For a cell that passes a test for one text: whether the two are the same but for a character that is passed over.</summary>
+    public bool ComparesTexts => test is Test.Text or Test.Pattern;
+    /// <summary>For a cell that passes a test for one text: whether Excel elsewhere might have the two for different texts (TextOrder.SameInDoubt).</summary>
     public bool SameInDoubt(string? cellText) => test == Test.Text && cellText != null && TextOrder.SameInDoubt(cellText, text);
     /// <summary>A test for one number or one text: the rows that pass it are in the index of a column (KeyRows).</summary>
     public bool IsForOneValue => op == '=' && (test == Test.Number || test == Test.Text);
@@ -164,8 +164,20 @@ internal readonly struct Criterion
     /// <summary>Whether a pattern ends in a ~ that stands before nothing.</summary>
     public static bool EndsInMark(ReadOnlySpan<char> pattern) => (pattern.Length - pattern.TrimEnd('~').Length) % 2 != 0;
 
-    /// <summary>Excel's wildcards: * for any run of characters, ? for one, ~ before a character that is meant literally.</summary>
+    /// <summary>
+    /// Excel's wildcards: * for any run of characters, ? for one, ~ before a character that is meant literally. A text
+    /// that fits here and not in Excel for Windows, for µ or a space that does not break, is counted in Value.Unsure;
+    /// one that does not fit here fits nowhere.
+    /// </summary>
     public static bool Like(ReadOnlySpan<char> pattern, ReadOnlySpan<char> s)
+    {
+        if (!Fits(pattern, s, onWindows: false)) return false;
+        if ((TextOrder.HoldsApart(pattern) || TextOrder.HoldsApart(s)) && !Fits(pattern, s, onWindows: true)) Value.Unsure++;
+        return true;
+    }
+
+    /// <summary>Whether a text fits a pattern, here or as Excel for Windows has it (TextOrder.SameLetter).</summary>
+    public static bool Fits(ReadOnlySpan<char> pattern, ReadOnlySpan<char> s, bool onWindows)
     {
         int p = 0, i = 0, star = -1, mark = 0;
         while (i < s.Length)
@@ -181,7 +193,7 @@ internal readonly struct Criterion
                 }
                 bool literal = false;
                 if (c == '~' && p + 1 < pattern.Length) { c = pattern[p + 1]; literal = true; }
-                if ((!literal && c == '?') || TextOrder.SameLetter(c, s[i]))
+                if ((!literal && c == '?') || TextOrder.SameLetter(c, s[i], onWindows))
                 {
                     p += literal ? 2 : 1;
                     i++;
@@ -416,13 +428,13 @@ internal static partial class FunctionTable
         // The rows that pass, where the column's index knows them. Only for a range written with one column: the tests may
         // have been cut to one because the others were never used, and the values beside those do not stand in the same rows.
         ReadOnlySpan<int> only = default;
-        bool unsureRows = false;
+        int unsureFrom = 0;
         var keys = clean && full.Cols == 1 ? tests.Sheet.ColOrNull(tests.Col0) : null;
-        bool known = keys != null && RowsThatPass(ctx, criterion, sure, keys, tests.Row0, tests.Row0 + values.Rows - 1, out only, out unsureRows);
+        bool known = keys != null && RowsThatPass(ctx, criterion, sure, keys, tests.Row0, tests.Row0 + values.Rows - 1, out only, out unsureFrom);
         if (known && what == 0)
         {
             int looked = 0;
-            for (int i = 0; unsureRows && i < only.Length; i++)
+            for (int i = unsureFrom; i < only.Length; i++)
             {
                 EvalContext.Steps(ref looked);
                 if (criterion.SameInDoubt(keys!.Texts![only[i]])) { Value.Unsure++; break; }
@@ -442,14 +454,15 @@ internal static partial class FunctionTable
 
     /// <summary>
     /// The rows from <paramref name="row0"/> to <paramref name="row1"/> of a column that pass a test for one value, by the
-    /// column's index. False where the cells have to be looked at one by one. <paramref name="unsure"/>: some of the texts
-    /// may be the same as the test's only but for a character that is passed over (Criterion.SameInDoubt says of which row).
+    /// column's index. False where the cells have to be looked at one by one. <paramref name="unsureFrom"/>: from this one
+    /// of the rows on, some of the texts may not be the same as the test's to Excel elsewhere (Criterion.SameInDoubt says of
+    /// which row).
     /// </summary>
-    static bool RowsThatPass(EvalContext ctx, scoped in Criterion criterion, bool sure, Column column, int row0, int row1, out ReadOnlySpan<int> rows, out bool unsure)
+    static bool RowsThatPass(EvalContext ctx, scoped in Criterion criterion, bool sure, Column column, int row0, int row1, out ReadOnlySpan<int> rows, out int unsureFrom)
     {
         rows = default;
-        unsure = false;
-        return criterion.IsForOneValue && ctx.Cache.RowsOf(column, row1 - row0 + 1) is { } index && index.Find(criterion, sure, row0, row1, out rows, out unsure);
+        unsureFrom = 0;
+        return criterion.IsForOneValue && ctx.Cache.RowsOf(column, row1 - row0 + 1) is { } index && index.Find(column, criterion, sure, row0, row1, out rows, out unsureFrom);
     }
 
     /// <summary>Whether none of the range's columns holds a result for viewing only.</summary>
@@ -585,8 +598,8 @@ internal static partial class FunctionTable
         if (clean && cols == 1)
             for (int t = 0; t < tests; t++)
                 if (areas[t].Sheet.ColOrNull(areas[t].Col0) is { } column &&
-                    RowsThatPass(ctx, criteria[t], false, column, areas[t].Row0, areas[t].Row0 + rows - 1, out var found, out bool unsure1) &&
-                    (by < 0 || found.Length < only.Length)) { only = found; by = t; unsureRows = unsure1; }
+                    RowsThatPass(ctx, criteria[t], false, column, areas[t].Row0, areas[t].Row0 + rows - 1, out var found, out int unsureFrom) &&
+                    (by < 0 || found.Length < only.Length)) { only = found; by = t; unsureRows = unsureFrom < found.Length; }
         if (by >= 0) looks = only.Length;
         if (!clean || looks < RangeCache.KeepTestedFrom) return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
         var question = new Tested(3 + what, shape, areas, given);
@@ -601,7 +614,7 @@ internal static partial class FunctionTable
     /// Goes through the rows of several tests: all, or where <paramref name="by"/> is one of the tests, only those that are known
     /// to pass that one. <paramref name="areas"/> are the ranges of the tests and last that of the values.
     ///
-    /// A doubt about two texts (their order, or whether a character that is passed over matters) counts only in a row
+    /// A doubt about two texts (their order, or whether Excel elsewhere has them for the same) counts only in a row
     /// that every other test lets through, and where the value beside it counts: whichever test is written first, and
     /// by the index as cell by cell.
     /// </summary>

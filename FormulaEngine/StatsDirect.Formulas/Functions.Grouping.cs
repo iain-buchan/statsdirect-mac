@@ -291,6 +291,7 @@ internal static partial class FunctionTable
                     byKey[key] = g = new Group { Keys = keys };
                     list.Add(g);
                 }
+                else SameKeyInDoubt(v, g.Keys[^1]);
                 g.Rows.Add(r);
             }
             foreach (var g in list)

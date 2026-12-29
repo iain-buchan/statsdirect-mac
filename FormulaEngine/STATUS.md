@@ -158,7 +158,8 @@ All three were put to Excel, and these are the rules that the engine follows:
 - LCM is `#NUM!` from 2^53, where whole numbers are no longer exact.
 - For viewing only: securities with a date before March 1901, DATEDIF "YD" from before March 1900, the order of text that
   turns on a hyphen, an apostrophe or an accent written as a character of its own, two texts that are the same but for
-  a soft hyphen or a character of no width, and the capitals of small Greek letters with an accent and of rare alphabets.
+  a soft hyphen or a character of no width, what µ or a no-break space changes in Excel for Windows, and the capitals of
+  small Greek letters with an accent and of rare alphabets.
 - Rows of height nothing in a file that does not mark them as hidden: StatsDirect's reader takes them as hidden, Excel
   shows them. Excel itself marks every row it hides, so its own files read alike.
 
@@ -211,9 +212,11 @@ Windows (build 20625, United Kingdom):
   (functions of complex numbers, `SIN(PI())`, `COS(PI()/2)`); about a dozen are texts; the others are `IRR({-1,1})`, one RATE, AMORDEGRC
   with next to nothing left at the end, MID from character 2^31 and `EDATE(@range,1)`.
 - **Texts that are compared or put in order.** For some characters the two Excels have rules of their own, and this engine has those of
-  Excel for Mac. The micro sign (µ, U+00B5) matters most, because it stands in units such as µmol/L: Excel for Windows puts it before the
-  letters and does not take it for the Greek letter μ (U+03BC), as Excel for Mac does. Others are the no-break space, wide letters and
-  digits, ² beside 2, and æ, œ and þ beside ae, oe and th.
+  Excel for Mac, on both platforms. The micro sign (µ, U+00B5) matters most, because it stands in units such as µmol/L: Excel for Windows
+  puts it before the digits and letters and does not take it for the Greek letter μ (U+03BC), as Excel for Mac does. The no-break space is a
+  character of its own there too, and not a space. Asked 121 formulas about the two, Excel for Windows had 50 otherwise; those are for
+  viewing only here, and 36 that both have alike are for use. Others are wide letters and digits, ² beside 2, and æ, œ and þ beside ae, oe
+  and th.
 - In the Example workbook, with some 200,000 formulas, rows or columns were put in or taken out 70 times. The text of every formula was
   Excel's each time.
 

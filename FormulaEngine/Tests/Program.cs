@@ -75,6 +75,7 @@ LambdaTests.All();
 NameTests.All();
 GroupingTests.All();
 TextOrderTests.All();
+WindowsTextTests.All();
 RegexTests.All();
 RegionTextTests.All();
 XmlTests.All();

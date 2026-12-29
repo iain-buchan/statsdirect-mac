@@ -211,7 +211,8 @@ static class TextOrderTests
             }
         T.Note($"{asked} formulas: {used} for use, all but {wrong.Count} as Excel has them; {notCalculated} not calculated, {viewing} for viewing only and not Excel's.");
         T.True(wrong.Count == 0, $"{wrong.Count} answers for use are not Excel's: " + string.Join("; ", wrong.Take(12)));
-        T.True(used >= 39_196 && notCalculated <= 227 && viewing <= 2198, $"no more is left undecided than there was ({used} for use, {notCalculated} not calculated, {viewing} otherwise than Excel)");
+        // Twenty more would be for use, but for µ and a space that does not break (WindowsTextTests).
+        T.True(used >= 39_177 && notCalculated <= 226 && viewing <= 2198, $"no more is left undecided than there was ({used} for use, {notCalculated} not calculated, {viewing} otherwise than Excel)");
     }
 
     static void InFormulas()

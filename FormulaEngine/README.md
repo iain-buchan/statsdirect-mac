@@ -140,6 +140,11 @@ hyphen or an apostrophe is for viewing only. Two texts are the same to `=`, COUN
 has them equal: x² and x2, µ and μ, a wide Ａ and A, a space that does not break and a space. MATCH and VLOOKUP ask for
 as many characters as well.
 
+This order is one for the Mac and for Windows. Excel for Windows has the micro sign (µ, U+00B5) and the space that does not
+break (U+00A0) elsewhere: each is the same as no other character there, and µ comes before the digits and letters. Where that changes
+an answer, the result is for viewing only. A column of units with one spelling of µg stays for use in COUNTIF, UNIQUE and lookups;
+sorting it with mg does not (`Tests/WindowsTextTests.cs`).
+
 ## What may be typed
 
 A typed formula is checked twice: by the page as it is typed (`Grid/formula-entry.mjs`), which also decides whether it is an

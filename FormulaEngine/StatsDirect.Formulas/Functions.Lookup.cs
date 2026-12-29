@@ -874,7 +874,9 @@ internal static partial class FunctionTable
                     key.Append((char)('0' + (int)v.Kind)).Append(v.IsText ? KeyOfText(v.Text) : v.IsEmpty ? "" : Value.RoundTrip(v.Number)).Append('\u0001');
                 }
                 string k = keys[i] = key.ToString();
-                seen[k] = seen.TryGetValue(k, out var had) ? (had.First, had.Count + 1) : (i, 1);
+                if (!seen.TryGetValue(k, out var had)) { seen[k] = (i, 1); continue; }
+                seen[k] = (had.First, had.Count + 1);
+                for (int j = 0; j < cols; j++) SameKeyInDoubt(work.Get(i * cols + j), work.Get(had.First * cols + j));
             }
             var keep = new List<int>();
             for (int i = 0; i < work.Rows; i++)

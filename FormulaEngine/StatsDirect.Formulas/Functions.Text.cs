@@ -291,6 +291,12 @@ internal static partial class FunctionTable
         return TextOrder.SameKey(s);
     }
 
+    /// <summary>Two values that have one key here (KeyOfText): where Excel for Windows tells the two texts apart, the formula's result is for viewing only.</summary>
+    static void SameKeyInDoubt(in Value a, in Value b)
+    {
+        if (a.IsText && b.IsText && TextOrder.ApartOnWindows(a.Text, b.Text)) Value.Unsure++;
+    }
+
     static string Proper(string s)
     {
         var text = new StringBuilder(s.Length);
@@ -434,7 +440,19 @@ internal static partial class FunctionTable
         return tooLong ? Value.Err(ErrorCode.Calc) : Value.Str(text.ToString());
     }
 
+    /// <summary>
+    /// The place of a text in another for SEARCH, from <paramref name="start"/> on; -1 when it is not there. Where Excel for
+    /// Windows finds another place or none, for µ or a space that does not break, that is counted in Value.Unsure; what is
+    /// not found here is found nowhere.
+    /// </summary>
     static int SearchFrom(string find, string within, int start)
+    {
+        int at = SearchFrom(find, within, start, onWindows: false);
+        if (at >= 0 && (TextOrder.HoldsApart(find) || TextOrder.HoldsApart(within)) && SearchFrom(find, within, start, onWindows: true) != at) Value.Unsure++;
+        return at;
+    }
+
+    static int SearchFrom(string find, string within, int start, bool onWindows)
     {
         // A ~ at the end, which stands before nothing, is dropped.
         if (Criterion.EndsInMark(find)) find = find[..^1];
@@ -444,7 +462,7 @@ internal static partial class FunctionTable
             for (int i = start; i + find.Length <= within.Length; i++)
             {
                 int k = 0;
-                while (k < find.Length && TextOrder.SameLetter(find[k], within[i + k])) k++;
+                while (k < find.Length && TextOrder.SameLetter(find[k], within[i + k], onWindows)) k++;
                 if (k == find.Length) return i;
             }
             return -1;
@@ -458,8 +476,8 @@ internal static partial class FunctionTable
         string? first = star < find.Length ? find[..star] + "*" : null;
         for (int i = start; i <= within.Length; i++)
         {
-            if (first != null && !Criterion.Like(first, within.AsSpan(i))) continue;
-            if (Criterion.Like(pattern, within.AsSpan(i))) return i;
+            if (first != null && !Criterion.Fits(first, within.AsSpan(i), onWindows)) continue;
+            if (Criterion.Fits(pattern, within.AsSpan(i), onWindows)) return i;
             if (first != null) return -1;
         }
         return -1;

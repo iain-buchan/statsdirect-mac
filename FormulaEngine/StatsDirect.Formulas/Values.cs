@@ -328,7 +328,7 @@ public readonly struct Value
 
     /// <summary>
     /// Whether = holds: <see cref="CompareOp"/> without its order. Two texts are the same or they are not, whatever
-    /// their order, so nothing here is unsure but a soft hyphen.
+    /// their order, so nothing here is unsure but what TextOrder.SameInDoubt names: a soft hyphen, µ beside the Greek μ.
     /// </summary>
     public static bool EqualOp(in Value a, in Value b)
     {

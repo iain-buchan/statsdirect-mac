@@ -31,6 +31,9 @@ internal sealed class KeyRows
     readonly Dictionary<string, int> texts = new(TextOrder.Criteria);
     // The texts that hold a character which is passed over: a test for one of them, or for its like, may be unsure (TextOrder).
     HashSet<string>? passedOver;
+    // Where the column holds µ or a space that does not break: which of a group's rows is the first with a text that Excel
+    // for Windows tells from that of the group's first row (TextOrder.ApartOnWindows); 0 where none is.
+    int[]? apartFrom;
     readonly List<(int Group, RegionText Might)> doubtful = [];
     bool tooManyDoubtful;
 
@@ -43,6 +46,7 @@ internal sealed class KeyRows
         numbers.Clear();
         texts.Clear();
         passedOver = null;
+        apartFrom = null;
         doubtful.Clear();
         tooManyDoubtful = false;
         Held = Asked = 0;
@@ -57,6 +61,7 @@ internal sealed class KeyRows
         var sizes = new int[64];
         var group = new int[n];                                 // of each row, counted from 1
         List<(int Row, int Group)>? also = null;
+        bool apart = false;
         for (int r = 0; r < n; r++)
         {
             EvalContext.Steps(ref taken);
@@ -71,6 +76,7 @@ internal sealed class KeyRows
                     ref int known = ref CollectionsMarshal.GetValueRefOrAddDefault(texts, text, out bool seen);
                     group[r] = Join(ref known);
                     if (TextOrder.HoldsPassedOver(text)) (passedOver ??= new(TextOrder.Criteria)).Add(text);
+                    apart = apart || TextOrder.HoldsApart(text);
                     if (Value.TryReadNumber(text, out double read))
                         (also ??= []).Add((r, Join(ref CollectionsMarshal.GetValueRefOrAddDefault(numbers, Value.To15(read), out _))));
                     else if ((!seen || !Ascii.IsValid(text)) && !tooManyDoubtful && RegionText.Read(text) is { } might)
@@ -86,13 +92,20 @@ internal sealed class KeyRows
         var next = begins.AsSpan(0, groups).ToArray();
         var made = new int[begins[groups]];
         int second = 0;
+        if (apart) apartFrom = new int[groups];
         for (int r = 0; r < n; r++)
         {
+            if (apart && (ValueKind)column.Kinds[r] == ValueKind.Text)
+            {
+                EvalContext.Steps(ref taken);
+                int g = group[r] - 1, at = next[g] - begins[g];
+                if (at > 0 && apartFrom![g] == 0 && TextOrder.ApartOnWindows(column.Texts![made[begins[g]]]!, column.Texts[r]!)) apartFrom[g] = at;
+            }
             if (group[r] != 0) made[next[group[r] - 1]++] = r;
             if (also != null && second < also.Count && also[second].Row == r) made[next[also[second++].Group - 1]++] = r;
         }
         rows = made;
-        Held = (made.Length + begins.Length) / 2 + 4L * (numbers.Count + texts.Count);
+        Held = (made.Length + begins.Length + (apartFrom?.Length ?? 0)) / 2 + 4L * (numbers.Count + texts.Count);
 
         int Join(ref int number)
         {
@@ -109,13 +122,13 @@ internal sealed class KeyRows
     /// <summary>
     /// The rows from <paramref name="row0"/> to <paramref name="row1"/> that pass a test for one value. False where a region's rules
     /// might matter to the test, and the cells have to be looked at one by one; <paramref name="sure"/> says that the caller
-    /// knows they do not. <paramref name="unsure"/>: in some of the rows the text may be the same only but for a character
-    /// that is passed over (Criterion.SameInDoubt).
+    /// knows they do not. <paramref name="unsureFrom"/>: from this one of the rows found on, the text may not be the same to
+    /// Excel elsewhere (Criterion.SameInDoubt says of which row); past the last where it is the same in all.
     /// </summary>
-    public bool Find(scoped in Criterion test, bool sure, int row0, int row1, out ReadOnlySpan<int> found, out bool unsure)
+    public bool Find(Column column, scoped in Criterion test, bool sure, int row0, int row1, out ReadOnlySpan<int> found, out int unsureFrom)
     {
         found = default;
-        unsure = false;
+        unsureFrom = 0;
         int group;
         if (test.IsNumberTest)
         {
@@ -123,14 +136,21 @@ internal sealed class KeyRows
             foreach (var (other, might) in doubtful)
                 if (might.MightBe(test.Number) && !Within(other, row0, row1).IsEmpty) return false;
             if (!numbers.TryGetValue(Value.To15(test.Number), out group)) return true;
+            found = Within(group - 1, row0, row1);
+            unsureFrom = found.Length;
         }
         else
         {
             if (test.Region != null && !sure) return false;
             if (!texts.TryGetValue(test.Text, out group)) return true;
-            unsure = (passedOver != null && passedOver.Contains(test.Text)) || TextOrder.HoldsPassedOver(test.Text);
+            found = Within(group - 1, row0, row1);
+            if ((passedOver != null && passedOver.Contains(test.Text)) || TextOrder.HoldsPassedOver(test.Text)) return true;
+            int first = begins[group - 1];
+            // A test that Excel for Windows tells from the group's first text: any of its rows may be another text there.
+            if (TextOrder.ApartOnWindows(column.Texts![rows![first]]!, test.Text)) return true;
+            int from = apartFrom?[group - 1] ?? 0;
+            unsureFrom = from == 0 ? found.Length : Math.Clamp(from - Before(rows.AsSpan(first, begins[group] - first), row0), 0, found.Length);
         }
-        found = Within(group - 1, row0, row1);
         return true;
     }
 

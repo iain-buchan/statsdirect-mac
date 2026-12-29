@@ -22,6 +22,13 @@ namespace StatsDirect.Formulas;
 /// - in a pattern (* and ?) and in SEARCH two characters are the same when the order has them equal (SameLetter);
 /// - MATCH, VLOOKUP and HLOOKUP ask for as many characters as well (SameForLookup).
 ///
+/// Two characters stand elsewhere in Excel for Windows: the micro sign (µ, U+00B5, the one in units) and the space that
+/// does not break (U+00A0). Here, as in Excel for Mac, µ is the Greek μ, which comes after z, and such a space is a
+/// space. Excel for Windows takes each for a character of its own, the same as no other: µ comes after the signs and
+/// before the digits, such a space after the space (its answers to 121 formulas, 29 December 2026, are in
+/// Tests/WindowsTextTests.cs). The order here is one for both platforms. What either character changes in Excel for
+/// Windows is for viewing only (HoldsApart).
+///
 /// Text of printable ASCII characters, nearly all there is, is ordered by a table of 69 places and never leaves
 /// this file. Other text is ordered by the system's language data through .NET (ICU on macOS and
 /// Windows). Without that data (.NET's invariant mode) such
@@ -92,8 +99,45 @@ internal static class TextOrder
         return c;
     }
 
-    /// <summary>Whether it is in doubt that two texts are the same, whatever their order: where one holds a character that is passed over.</summary>
-    public static bool SameInDoubt(string a, string b) => HoldsPassedOver(a) || HoldsPassedOver(b);
+    /// <summary>
+    /// Whether it is in doubt that two texts are the same, whatever their order: where one holds a character that is
+    /// passed over, and where they are the same here and not in Excel for Windows.
+    /// </summary>
+    public static bool SameInDoubt(string a, string b) =>
+        !(IsPlain(a) && IsPlain(b)) && (HoldsPassedOver(a) || HoldsPassedOver(b) || ApartOnWindows(a, b));
+
+    const char Micro = '\u00b5', FirmSpace = '\u00a0';
+
+    /// <summary>Whether a text holds one of the two characters that stand elsewhere in Excel for Windows: µ, or a space that does not break.</summary>
+    public static bool HoldsApart(ReadOnlySpan<char> s) => s.IndexOfAny(Micro, FirmSpace) >= 0;
+
+    /// <summary>Whether two texts are the same here and not in Excel for Windows, for µ or a space that does not break in one of them.</summary>
+    public static bool ApartOnWindows(string a, string b)
+    {
+        if (!(HoldsApart(a) || HoldsApart(b)) || string.Equals(a, b)) return false;
+        string x = Spelt(a), y = Spelt(b);
+        return ByLanguage(x, y) == 0 && ByLanguage(Apart(x), Apart(y)) != 0;
+    }
+
+    /// <summary>
+    /// A text with a sign in the place of each of the two characters that comes where Excel for Windows has it: $, the last
+    /// before the digits, for µ, and _, the first after the space, for a space that does not break. No text that holds $ or
+    /// _ itself is mistaken for it: the order has the two texts equal, or both hold letters, digits and spaces only.
+    /// </summary>
+    static string Apart(string s) => s.Replace(Micro, '$').Replace(FirmSpace, '_');
+
+    /// <summary>Whether two texts differ first in two characters of printable ASCII: those decide, whatever follows.</summary>
+    static bool DecidedInPlain(string a, string b)
+    {
+        for (int i = 0; i < a.Length && i < b.Length; i++)
+        {
+            if (a[i] == b[i]) continue;
+            int x = PlaceOf(a[i]), y = PlaceOf(b[i]);
+            if (x == 0 || y == 0) return false;
+            if (x != y) return true;
+        }
+        return false;
+    }
 
     /// <summary>Whether a text holds a character that the order passes over: a soft hyphen, one of no width, a control character.</summary>
     public static bool HoldsPassedOver(string s)
@@ -138,12 +182,15 @@ internal static class TextOrder
     {
         sure = true;
         if (string.Equals(a, b)) return 0;
-        int c = ByLanguage(Spelt(a), Spelt(b));
+        string x = Spelt(a), y = Spelt(b);
+        int c = ByLanguage(x, y);
+        // µ and a space that does not break: sure where the two texts stand alike in Excel for Windows.
+        bool alike = !(HoldsApart(a) || HoldsApart(b)) || DecidedInPlain(a, b) || ByLanguage(Apart(x), Apart(y)) == c;
         // Excel goes through the two letter by letter first: a text that is the start of another comes before it, also
         // where the rest is passed over.
         if (c == 0 && a.Length != b.Length && (a.Length < b.Length ? b.StartsWith(a, StringComparison.OrdinalIgnoreCase) : a.StartsWith(b, StringComparison.OrdinalIgnoreCase)))
             c = a.Length < b.Length ? -1 : 1;
-        sure = !SameInDoubt(a, b) && (c == 0 || (english != null && Words(a, b)));
+        sure = alike && !HoldsPassedOver(a) && !HoldsPassedOver(b) && (c == 0 || (english != null && Words(a, b)));
         return c;
     }
 
@@ -167,7 +214,7 @@ internal static class TextOrder
     {
         foreach (char ch in s)
         {
-            if (ch == ' ') space = true;
+            if (ch is ' ' or FirmSpace) space = true;
             else if (char.IsAsciiDigit(ch)) digit = true;
             else if (ch < 128) { if (!char.IsAsciiLetter(ch)) return false; }
             else if (ch is >= '\u0300' and <= '\u036f') { }
@@ -193,9 +240,9 @@ internal static class TextOrder
     {
         if (Order(a, b, out _) != 0) return false;
         if (string.Equals(a, b)) return true;
-        if (SameInDoubt(a, b)) Value.Unsure++;
-        if (wildcards) return a.Length == b.Length && (a.Length == 1 || Spelling(a) == Spelling(b));
-        if (Spelling(a) != Spelling(b)) Value.Unsure++;
+        if (HoldsPassedOver(a) || HoldsPassedOver(b)) Value.Unsure++;
+        if (wildcards && !(a.Length == b.Length && (a.Length == 1 || Spelling(a) == Spelling(b)))) return false;
+        if (ApartOnWindows(a, b) || (!wildcards && Spelling(a) != Spelling(b))) Value.Unsure++;
         return true;
     }
 
@@ -260,12 +307,14 @@ internal static class TextOrder
 
     /// <summary>
     /// Whether two characters are the same in a pattern (* and ?) and to SEARCH: where the order has them equal as texts of
-    /// one character, so a wide Ａ is A and ² is 2. Half of a pair is the same as itself alone.
+    /// one character, so a wide Ａ is A and ² is 2. Half of a pair is the same as itself alone. <paramref name="onWindows"/>:
+    /// as Excel for Windows has it, where µ and a space that does not break are the same as no other character.
     /// </summary>
-    public static bool SameLetter(char a, char b)
+    public static bool SameLetter(char a, char b, bool onWindows)
     {
         if (a == b) return true;
         if (a < 128 && b < 128) return char.ToUpperInvariant(a) == char.ToUpperInvariant(b);
+        if (onWindows && (a is Micro or FirmSpace || b is Micro or FirmSpace)) return false;
         return !char.IsSurrogate(a) && !char.IsSurrogate(b) && ClassOf(a) == ClassOf(b);
     }
 

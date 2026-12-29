@@ -121,14 +121,53 @@ function calendarDate(serial, date1904) {
   const date = new Date(epoch + 86400000 * day);
   return date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0,10) : undefined;
 }
-// Whether a number in a cell of this format is a date ('datetime') or a time ('timespan'), by the rules of the workbook reader (WorkbookIO.cs,
-// TryDateTimeText), so that a formula's result reads the same when the workbook is opened again. `otherwise`: for any other format.
-export function timeKind(value, format, otherwise) {
-  const {kind, elapsed} = numberFormat(format);
-  if (kind === 'date') return 'datetime';
-  if (kind !== 'time') return otherwise;
-  return elapsed || (value >= 0 && value < 1) ? 'timespan' : value < 0 ? undefined : 'datetime';
+// How the workbook reader reads a number in a cell (WorkbookIO.cs: ParseFormat, KindFor, SectionKind and TryDateTimeText), so that a formula's
+// result is read as it will be when the workbook is opened again. A format can have one section for numbers above zero, one for those below
+// and one for zero, or sections with a condition, as in [>=40000]yyyy-mm-dd;0.00: only the one that shows the number says what it is.
+const readings = new Map(), PLAIN = Object.freeze({kind: 'number'});
+const CONDITION = /^\s*(<=|>=|<>|<|>|=)\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*$/i;
+const COMPARE = {'<': (v, n) => v < n, '>': (v, n) => v > n, '=': (v, n) => v === n, '<=': (v, n) => v <= n, '>=': (v, n) => v >= n, '<>': (v, n) => v !== n};
+function sectionReading(code) {
+  let when, elapsed = false, text = '';
+  for (const [part] of code.matchAll(/"[^"]*"?|\\.|[_*].|\[[^\]]*\]?|./gs)) {
+    if (part.length === 1) { text += part; continue; }
+    text += '\0';                                                                // what is only shown stands between two runs of letters
+    if (part[0] !== '[') continue;
+    const inside = part.replace(/^\[|\]$/g, ''), condition = CONDITION.exec(inside);
+    if (/^(?:h+|m+|s+)$/i.test(inside)) elapsed = true;
+    else if (condition && !when) { const compare = COMPARE[condition[1]], bound = Number(condition[2]); when = value => compare(value, bound); }
+  }
+  if (elapsed) return {kind: 'elapsed', when};
+  const units = [...text.matchAll(/am\/pm|a\/p|y+|m+|d+|h+|s+/gi)].map(([unit]) => /^a/i.test(unit) ? 'a' : /^mmm/i.test(unit) ? 'M' : unit[0].toLowerCase());
+  // m or mm is the minute after an h and before an s, and the month elsewhere.
+  const minute = i => units[i] === 'm' && (units[i - 1] === 'h' || units[i + 1] === 's');
+  if (units.some((unit, i) => 'ydM'.includes(unit) || unit === 'm' && !minute(i))) return {kind: 'date', when};
+  return units.length ? {kind: 'time', when} : {kind: 'number', when, percent: text.includes('%')};
 }
+function reading(value, code) {
+  if (!code || code === 'General') return PLAIN;
+  let list = readings.get(code);
+  if (!list) {
+    if (readings.size === 1000) readings.clear();
+    readings.set(code, list = sections(code).map(sectionReading));
+  }
+  const [first, second, third] = list;
+  if (first.when || second?.when) {
+    if (first.when ? first.when(value) : value > 0) return first;
+    return !second ? PLAIN : !third || (second.when ? second.when(value) : value < 0) ? second : third;
+  }
+  return list[value < 0 ? 1 : value === 0 ? 2 : 0] ?? first;
+}
+// Whether a number in a cell of this format is a date ('datetime') or a time ('timespan'). `otherwise`: for a format that shows neither, whatever the number.
+export function timeKind(value, format, otherwise) {
+  const {kind} = reading(value, format);
+  if (kind === 'number') return format && readings.get(format)?.some(section => section.kind !== 'number') ? undefined : otherwise;
+  return kind === 'elapsed' ? 'timespan' : value < 0 ? undefined : kind === 'time' && value < 1 ? 'timespan' : 'datetime';
+}
+// Whether a cell of this format would show this number as a date or a time, one that Excel cannot show, such as -5, included.
+export const shownAsTime = (value, format) => reading(value, format).kind !== 'number';
+// Whether a cell of this format shows this number as a percentage.
+export const shownAsPercentage = (value, format) => !!reading(value, format).percent;
 // The worksheet's text for a number that is a date or a time, as the workbook reader gives it; null where none stands for the number,
 // which then stays a number.
 export function timeText(value, kind, date1904 = false) {
@@ -136,7 +175,7 @@ export function timeText(value, kind, date1904 = false) {
     const ms = Math.round(value * 86400000), day = Math.floor(ms / 86400000);
     if (!Number.isSafeInteger(ms) || (date1904 ? ms < 0 || day > 2957003 : day < 1 || day > 2958465)) return null;
     const iso = new Date(Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : day > 60 ? 30 : 31) + ms).toISOString();
-    return (day === 60 && !date1904 ? '1900-02-29' : iso.slice(0, 10)) + ' ' + iso.slice(11, 23).replace(/\.000$/, '');
+    return (day === 60 && !date1904 ? '1900-02-29' : iso.slice(0, 10)) + ' ' + iso.slice(11, 23).replace(/\.?0+$/, '');
   }
   const ms = Math.round(Math.abs(value) * 86400000);
   if (kind !== 'timespan' || !Number.isSafeInteger(ms) || (ms === 0 && value !== 0) || Math.abs(value) > (date1904 ? 2957003 : 2958465)) return null;

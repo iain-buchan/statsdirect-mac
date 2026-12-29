@@ -97,6 +97,9 @@ test('A cell that has a number format keeps it where Excel does',()=>{
   check(uk,[['5/6/2020',43987,undefined,'43,987'],['1,234.5',1234.5,undefined,'1,235']],'#,##0');
   check(uk,[['43',43,'General','43'],['(5)',-5,'General','-5'],['5/6/21',44352,undefined,'2021-06-05'],['6%',0.06,'0%'],['£5',5,pounds],['10:30',0.4375,time],['1e3',1000,scientific],['1,234',1234,'#,##0'],['TRUE',true],['NA','NA']],date);
   check(uk,[['43',43,'General','43'],['11:15',0.46875,undefined],['5/6/2020',43987,date]],time);
+  // Of a format with several sections, the one that shows the number counts.
+  check(uk,[['43',43,undefined],['45000',45000,'General','45000'],['5/6/2020',43987,undefined,'2020-06-05']],'[>=40000]yyyy-mm-dd;0.000000000');
+  check(uk,[['43',43,undefined],['-43',-43,'General','-43']],'0.00;[h]:mm;0');
   check(uk,[['43',43,undefined,'1900-02-12'],['5/6/2020',43987,undefined,'2020-06-05']],'yyyy-mm-dd');
   check(uk,[['7',7],['£7',7,undefined,'£7.00'],['1,234',1234,undefined,'£1,234.00'],['6%',0.06,'0%'],['5/6/2020',43987,date]],currency);
   check(uk,[['5',5],['5/6/2020',43987,date],['6%',0.06,'0%']],scientific);

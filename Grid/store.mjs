@@ -803,7 +803,7 @@ export class GridStore {
     const kind=col.kindAt(r), num=col.numAt(r), value=col.get(r);
     // The first answer may come only after a recovery. The date or time that the cell showed is kept until then.
     const previousKind=col.calculationKinds?.get(r);
-    const format=numberFormat(this.formats.get(key)?.numberFormat).kind;
+    const format=numberFormat(this.numberFormatAt(c,r)).kind;
     const resultKind=previousKind ?? ([3,4].includes(kind) ? kind :
       format==='date'?kindIndex('datetime'):format==='time'?kindIndex('timespan'):undefined);
     const replay=(source,authored,project,back)=>{
@@ -953,6 +953,17 @@ export class GridStore {
     const text = this.get(c, r), kind = this.kind(c, r);
     return kind === 'timespan' ? shownDuration(text) :
       kind === 'datetime' && numberFormat(this.formats.get(c + ',' + r)?.numberFormat).day ? text.replace(MIDNIGHT, '') : text;
+  }
+  // The number format of a cell as far as it says what a number in it is. The look of a cell comes without one past the reader's limit for
+  // formatted cells and in Excel's own East Asian formats: the reader then gives a code for the cells of dates, times and percentages, by
+  // where they stand in the file (WorkbookAppearance.cs, FormatRuns).
+  numberFormatAt(c,r) {
+    const own=this.formats.get(c+','+r);
+    if (own?.numberFormat || own?.reset || !this.fileFormats?.size) return own?.numberFormat;
+    const origin=this.shifts.length ? cellOrigin({store:this},c,r) : {c,r}, runs=origin.insertion ? undefined : this.fileFormats.get(origin.c);
+    let low=0, high=runs?.length ?? 0;
+    while (low<high) { const middle=(low+high)>>1; if (runs[middle].last<origin.r) low=middle+1; else high=middle; }
+    return runs?.[low]?.first<=origin.r ? runs[low].code : undefined;
   }
   // The number format by which an entry is read. A column's name, such as a year, is not a value of the column.
   entryFormat(c, r) { return this.headerRow && r === 0 ? undefined : this.formats.get(c + ',' + r)?.numberFormat; }

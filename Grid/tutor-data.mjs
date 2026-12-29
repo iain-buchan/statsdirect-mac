@@ -7,7 +7,7 @@ import {hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
 import {hiddenRowNames,hiddenSubject} from './hidden-names.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
-import {percentage as percentFormat} from './number-format.mjs';
+import {shownAsPercentage} from './number-format.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
 // a cell or leave out its column. The extent reaches it, so that a whole column and the overview's last data row include the
@@ -150,13 +150,12 @@ function localBlock(sheet, index, selection) {
   } else if (cols.length || rows.length) return null;
   return checkedBlock(sheet, index, r);
 }
-// Only a real percentage format gives a fraction percentage units. A format
-// change or full style paste supersedes the import flag. Keep Excel's own
-// per-value decision for untouched custom formats with conditional sections.
+// Only a real percentage format gives a fraction percentage units, and of one with several sections the one that shows
+// this number, also after a calculation has changed it. The reader's own mark counts where the format is not known.
 function percentage(store, column, row) {
-  const key = column + ',' + row, style = store.formats?.get(key);
-  if (percentFormat(style?.numberFormat)) return true;
-  if (style?.reset || (style?.numberFormat && style.numberFormat !== store.initialFormats?.get(key)?.numberFormat)) return false;
+  const format = store.numberFormatAt(column,row);
+  if (format) return shownAsPercentage(Number(store.get(column,row)), format);
+  if (store.formats?.get(column + ',' + row)?.reset) return false;
   return store.cols[column]?.extra.get(row)?.percent === true;
 }
 

@@ -122,22 +122,29 @@ export async function excel(sheets) {
 export const fileFormulas = opened => Object.fromEntries(opened.sheets.flatMap((s, i) => s.cells.filter(x => x.formula).map(x => [(i ? s.name + '!' : '') + String.fromCharCode(65 + x.col) + (x.row + 1), x.formula])));
 
 // An Excel workbook with what Excel saved for its formulas, right or wrong, as Excel itself writes it: {A1: 2, B1: ['A1*3', 901],
-// C1: ['SEQUENCE(A1)', 901, 'C1:C4'], C2: 2}. The third part is the range of a dynamic array formula.
+// C1: ['SEQUENCE(A1)', 901, 'C1:C4'], C2: 2}. The third part is the range of a dynamic array formula. A fourth one is the cell's number
+// format: a code, or the number of one of Excel's own. Beside `cells`, `columns` and `rows` give whole columns and rows a format:
+// {columns: {B: 'yyyy-mm-dd'}, rows: {4: '0%'}}.
 export async function excelWithResults(sheets) {
   const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
     types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
   const value = v => typeof v === 'number' ? ['', `<v>${v}</v>`] : v === undefined ? ['', ''] : /^#/.test(v) ? [' t="e"', `<v>${escape(v)}</v>`] : [' t="str"', `<v>${escape(v)}</v>`];
-  const part = ({cells}) => {
-    const rows = new Map();
+  const formats = new Map([[0, 0]]), styled = format => { if (!formats.has(format)) formats.set(format, formats.size); return ` s="${formats.get(format)}"`; };
+  const part = ({cells, columns = {}, rows: whole = {}}) => {
+    const rows = new Map(Object.keys(whole).map(row => [+row, []]));
     for (const [address, content] of Object.entries(cells)) {
-      const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address), [formula, saved, range] = Array.isArray(content) ? content : [undefined, content];
+      const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address), [formula, saved, range, format] = Array.isArray(content) ? content : [undefined, content];
       const [kind, result] = value(saved), f = formula === undefined ? '' : `<f${range ? ` t="array" ref="${range}"` : ''}>${escape(formula)}</f>`;
       if (!rows.has(+row)) rows.set(+row, []);
-      rows.get(+row).push([letters.padStart(3), `<c r="${address}"${kind}${range ? ' cm="1"' : ''}>${f}${result}</c>`]);
+      rows.get(+row).push([letters.padStart(3), `<c r="${address}"${format ? styled(format) : ''}${kind}${range ? ' cm="1"' : ''}>${f}${result}</c>`]);
     }
-    return head + `<worksheet xmlns="${main}"><sheetData>` + [...rows].sort((a, b) => a[0] - b[0]).map(([row, list]) =>
-      `<row r="${row}">${list.sort((a, b) => a[0] < b[0] ? -1 : 1).map(x => x[1]).join('')}</row>`).join('') + '</sheetData></worksheet>';
+    const cols = Object.entries(columns).map(([letters, format]) => {
+      const at = [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
+      return `<col min="${at}" max="${at}" width="10" style="${/\d+/.exec(styled(format))[0]}"/>`;
+    }).join('');
+    return head + `<worksheet xmlns="${main}">${cols && `<cols>${cols}</cols>`}<sheetData>` + [...rows].sort((a, b) => a[0] - b[0]).map(([row, list]) =>
+      `<row r="${row}"${whole[row] ? styled(whole[row]) + ' customFormat="1"' : ''}>${list.sort((a, b) => a[0] < b[0] ? -1 : 1).map(x => x[1]).join('')}</row>`).join('') + '</sheetData></worksheet>';
   };
   const parts = {
     '[Content_Types].xml': head + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${types}sheet.main+xml"/>` +
@@ -149,6 +156,14 @@ export async function excelWithResults(sheets) {
     'xl/metadata.xml': head + `<metadata xmlns="${main}" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>`,
     ...Object.fromEntries(sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, part(sheet)])),
   };
+  if (formats.size > 1) {
+    const id = (format, i) => typeof format === 'number' ? format : 164 + i, codes = [...formats.keys()];
+    parts['xl/styles.xml'] = head + `<styleSheet xmlns="${main}"><numFmts>` + codes.map((code, i) => typeof code === 'number' ? '' : `<numFmt numFmtId="${id(code, i)}" formatCode="${escape(code)}"/>`).join('') +
+      '</numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0"/></cellStyleXfs><cellXfs>' + codes.map((code, i) => `<xf numFmtId="${id(code, i)}" xfId="0" applyNumberFormat="1"/>`).join('') + '</cellXfs></styleSheet>';
+    parts['[Content_Types].xml'] = parts['[Content_Types].xml'].replace('</Types>', `<Override PartName="/xl/styles.xml" ContentType="${types}styles+xml"/></Types>`);
+    parts['xl/_rels/workbook.xml.rels'] = parts['xl/_rels/workbook.xml.rels'].replace('</Relationships>', `<Relationship Id="rId${sheets.length + 2}" Type="${office}/styles" Target="styles.xml"/></Relationships>`);
+  }
   const path = join(work, ++files + '.xlsx');
   writeFileSync(path, zip(parts));
   return host({action: 'open', path, region: UK});

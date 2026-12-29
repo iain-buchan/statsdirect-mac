@@ -46,7 +46,7 @@ function put(store, col, c, r, value, preview, saved, held, tally) {
   if (error === undefined && !preview && !held) {
     if (store.calcErrors.size) { const id = c + ',' + r; store.calcErrors.delete(id); store.calcPreview.delete(id); store.calcWarnings.delete(id); }
     if (typeof value === 'number') {
-      const known = KINDS[col.calculationKinds?.get(r)], kind = store.formats.size ? timeKind(value, store.formats.get(c + ',' + r)?.numberFormat, known) : known;
+      const known = KINDS[col.calculationKinds?.get(r)], kind = store.formats.size || store.fileFormats?.size ? timeKind(value, store.numberFormatAt(c, r), known) : known;
       const text = timeText(value, kind, store.date1904);
       if (text === null) col.write(r, NUMBER, value, ''); else col.write(r, kindIndex(kind), NaN, text);
     }

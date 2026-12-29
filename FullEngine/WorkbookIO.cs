@@ -74,7 +74,8 @@ public static partial class WorkbookIO {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int[]> PriorArrayErrors = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int[]> PriorFormulaErrors = null,
         // Formula cells whose results disagreed with the file's values when a save in StatsDirect dropped those values.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int[]> PriorDifferences = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int[]> PriorDifferences = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FormatRuns NumberFormats = null);
     // Zero-based inclusive row/column intervals, in final sheet coordinates when saving.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
@@ -183,6 +184,7 @@ public static partial class WorkbookIO {
         public bool HyperlinkSortBlocked;
         public readonly List<HiddenSpan> HiddenSpans = new();
         public bool Locked, LockProtected, StylesOmitted;
+        internal FormatRuns NumberFormats;
         public bool FilterBlocked, FilterRowsBlocked, FilterMode, TableParts;
         internal readonly List<string> TableIds = new();
         // For the formula engine only: cells whose error Excel recorded as a rich value, with its error type.
@@ -491,7 +493,8 @@ public static partial class WorkbookIO {
                     ArrayMetadata: dataCopy ? null : true, ProtectedFormulaCells: dataCopy ? null : data.ProtectedFormulaCells,
                     PriorArrayErrors: dataCopy || data.PriorArrayErrors.Count == 0 ? null : data.PriorArrayErrors,
                     PriorFormulaErrors: dataCopy || data.PriorFormulaErrors.Count == 0 ? null : data.PriorFormulaErrors,
-                    PriorDifferences: dataCopy || data.PriorDifferences.Count == 0 ? null : data.PriorDifferences));
+                    PriorDifferences: dataCopy || data.PriorDifferences.Count == 0 ? null : data.PriorDifferences,
+                    NumberFormats: dataCopy ? null : data.NumberFormats));
                 index++;
             }
         }
@@ -1090,6 +1093,8 @@ public static partial class WorkbookIO {
         public readonly List<NumberFormat> StyleFormats = new();   // per cellXfs index, its number format's sections and their classes
         public bool Date1904, StructureProtected;
         public readonly List<CellStyle> DisplayStyles = new();
+        // Per cellXfs index, the code of a format in which some number is a date, a time or a percentage; null for the others.
+        public readonly List<string> ReadingCodes = new();
         public ViewSettings Defaults = new(GridLines:true, Headings:true);
         public readonly bool HasGraphAnchors;
         public readonly bool SingleNameError;
@@ -1161,8 +1166,12 @@ public static partial class WorkbookIO {
                 custom[(int)f.Attribute("numFmtId")] = (string)f.Attribute("formatCode") ?? "";
             foreach (var xf in styles.Root.Element(S + "cellXfs")?.Elements(S + "xf") ?? Enumerable.Empty<XElement>()) {
                 int id = (int?)xf.Attribute("numFmtId") ?? 0;
-                StyleFormats.Add(ParseFormat(id, custom.TryGetValue(id, out var code) ? code : null));
-                if (display) DisplayStyles.Add(DisplayStyle(xf, fonts, fills, code));
+                var format = ParseFormat(id, custom.TryGetValue(id, out var code) ? code : null);
+                StyleFormats.Add(format);
+                if (!display) continue;
+                DisplayStyles.Add(DisplayStyle(xf, fonts, fills, code));
+                ReadingCodes.Add(format.Plain ? null : code ?? BuiltInCodes.GetValueOrDefault(id) ??
+                    format.KindFor(1) switch { FormatElapsed => "[h]:mm:ss", FormatTime => "h:mm:ss", _ => "yyyy-mm-dd" });
             }
         }
     }
@@ -1211,6 +1220,8 @@ public static partial class WorkbookIO {
         }
         // Whether any section is a date, time or duration format.
         public bool DateLike => sections.Any(s => s.kind != FormatNumber);
+        // Whether every number in this format is a plain number: no date, no time, no percentage.
+        public bool Plain => sections.All(s => s.kind == FormatNumber && !s.percent);
     }
     static readonly Regex Condition = new(@"^\s*(<=|>=|<>|<|>|=)\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     public static NumberFormat ParseFormat(int id, string code) {
@@ -1361,10 +1372,14 @@ public static partial class WorkbookIO {
             string type = reader.GetAttribute("t"), style = reader.GetAttribute("s"), cm = reader.GetAttribute("cm");
             if (formulaEngine && type == "e" && package.RichErrorType(reader) is int richErrorType and >= 0)
                 (data.RichErrors ??= new()).Add((rowNumber - 1, colNumber - 1, richErrorType));
-            if (!valuesOnly && style != null && int.TryParse(style, out int id) && id > 0 && id < package.DisplayStyles.Count &&
-                package.DisplayStyles[id] is CellStyle display && rowNumber > 0 && colNumber > 0 && rowNumber <= MaxRows && colNumber <= MaxCols) {
-                if (data.Styles.Count < DisplayStyleLimit) data.Styles.Add(display with { Row = rowNumber - 1, Col = colNumber - 1 });
-                else data.StylesOmitted = true;
+            if (!valuesOnly && style != null && int.TryParse(style, out int id) && id >= 0 && id < package.DisplayStyles.Count &&
+                rowNumber > 0 && colNumber > 0 && rowNumber <= MaxRows && colNumber <= MaxCols) {
+                bool known = false;
+                if (id > 0 && package.DisplayStyles[id] is CellStyle display) {
+                    if (data.Styles.Count < DisplayStyleLimit) { data.Styles.Add(display with { Row = rowNumber - 1, Col = colNumber - 1 }); known = display.NumberFormat != null; }
+                    else data.StylesOmitted = true;
+                }
+                if (!known && package.ReadingCodes[id] is string code) (data.NumberFormats ??= new()).Add(colNumber - 1, rowNumber - 1, code);
             }
             string value = null, formula = "", inline = null; bool hasFormula = false;
             string vm = reader.GetAttribute("vm");

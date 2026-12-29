@@ -457,7 +457,7 @@ function App() {
     const displayData = compact
       ? '≈ '+preview.toExponential(columnPixels(store.widths.get(c))>=148?8:3)
       : preview!==undefined
-      ? '≈ '+resultText(preview,format?.numberFormat,workbook.sheets[sheetIndex].date1904)
+      ? '≈ '+resultText(preview,store.numberFormatAt(c,r),workbook.sheets[sheetIndex].date1904)
       : store.localCalculation && store.formulasStale && !showLast && store.readOnly(c,r)
       ? ((workbook as any).calculator?.state.status==='pending' ? '…' : 'Unavailable')
       : displayText(raw,kind,format?.numberFormat,workbook.sheets[sheetIndex].date1904);

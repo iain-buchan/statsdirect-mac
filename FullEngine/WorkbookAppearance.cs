@@ -27,6 +27,22 @@ public static partial class WorkbookIO {
     // Formatting stays on disk regardless of the display budget. Never allocate
     // a per-cell JSON object for millions of repeated number formats.
     const int DisplayStyleLimit = 32768;
+    // The number formats of the cells whose look the page is not given with one: those past this limit, and those in Excel's own East
+    // Asian formats, which have no code (a code of the same class stands for them). Only formats of dates, times and percentages are
+    // here, so that a formula's new result is read as it will be when the workbook is opened again. Cells: column, first row, last
+    // row and code of each run down a column.
+    public sealed class FormatRuns {
+        readonly Dictionary<string, int> known = new(StringComparer.Ordinal);
+        readonly Dictionary<int, int> latest = new();
+        public List<string> Codes { get; } = new();
+        public List<int> Cells { get; } = new();
+        internal void Add(int col, int row, string code) {
+            if (!known.TryGetValue(code, out int index)) { known.Add(code, index = Codes.Count); Codes.Add(code); }
+            if (latest.TryGetValue(col, out int at) && Cells[at + 2] == row - 1 && Cells[at + 3] == index) { Cells[at + 2] = row; return; }
+            latest[col] = Cells.Count;
+            Cells.Add(col); Cells.Add(row); Cells.Add(row); Cells.Add(index);
+        }
+    }
     static bool On(XElement font, string key) => font?.Element(S + key) is XElement flag &&
         (string)flag.Attribute("val") is not ("0" or "false" or "off" or "none");
     static string ColorText(XElement color) {

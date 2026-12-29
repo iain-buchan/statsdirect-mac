@@ -12,6 +12,8 @@ import {tutorData} from '../Grid/tutor-data.mjs';
 import {appearanceAction} from '../Grid/worksheet-appearance.mjs';
 import {worksheetPrintHTML} from '../Grid/printing.mjs';
 import {csvWorkbook} from '../Grid/csv.mjs';
+import {shownAsPercentage} from '../Grid/number-format.mjs';
+import {columnName} from '../Grid/store.mjs';
 import {canSaveTabularDocument} from '../Grid/graphical-book.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
@@ -511,6 +513,52 @@ test('saved at once after a change, and an engine that stops while the formulas 
   await p.undo();
   assert.deepEqual(reading(p), ['Sheet 1!C1 =SUM(A1:A3) 3'], 'a new session after the Undo');
   assert.deepEqual(fileFormulas((await p.save()).opened), {C1: 'SUM(A1:A3)'});
+});
+
+// A number as the R import writes it: 62, or 0x1.f000p+5 where a decimal would not be exact.
+const rValue = text => { const m = /^0x([\da-f])\.?([\da-f]*)p([+-]\d+)$/i.exec(text); return m ? parseInt(m[1] + m[2], 16) * 2 ** (Number(m[3]) - 4 * m[2].length) : Number(text); };
+test('a number that a formula gives is read as the same number of the file, whatever the sections of its format', async () => {
+  for (const format of ['[>=40000]yyyy-mm-dd;0.000000000', '0.000000000;[Red]yyyy-mm-dd']) {
+    const numbers = [60, 61, 62, 62.000000001], cells = Object.fromEntries(numbers.flatMap((v, i) => [['A' + (i + 1), [undefined, v, undefined, format]], ['B' + (i + 1), ['A' + (i + 1), v, undefined, format]]]));
+    const p = page(await excelWithResults([{name: 'Data', cells}]));
+    await p.settled();
+    for (const q of [p, page((await p.save()).opened)]) {
+      await q.settled();
+      assert.deepEqual([0, 1].map(c => q.values(c, 1, 4).columns[0]).map(x => [x.values, x.serials]), Array(2).fill([numbers.map(String), undefined]), format);
+      const read = worksheetRImport(q.w, 0, {range: {x: 0, y: 0, width: 2, height: 4}}, 'selected');
+      assert.deepEqual([read.dates, read.columns[1].values, read.columns[0].values.map(rValue)], [false, read.columns[0].values, numbers], format);
+    }
+  }
+  // Every one of Excel's own formats, and codes of one to four sections with and without conditions, more cells than those whose look the
+  // reader hands on. Beside a number of the file stands a formula that gives it, and then another number of the file.
+  let seed = 1;
+  const pick = list => list[(seed = seed * 48271 % 2147483647) % list.length];
+  const parts = ['0.00', '0%', 'yyyy-mm-dd', 'dd/mm/yyyy', 'h:mm', '[h]:mm:ss', 'mm:ss', '[ss].000', 'm/d/yy h:mm', 'General', '@', '"days" 0', '[Red]0.00', '[Red]yyyy-mm-dd', '"y"0', '\\d0', '_d0', '*s0', 'mmm', 'mm', 'h:mm AM/PM',
+    'AM/PM', 'A/P', 'hh mm m', 'mm mm ss', '0.00E+00', '# ?/?', '[$-409]d mmm yyyy', '[$£-809]0.00', '', '[Magenta]0', '[Blue][mm]', '0.0"%"', '0\\%', '[hm]0', 'mAM/PM', 'h"x"mm', 'mm[Red]ss', 'mm*-ss'];
+  const conditions = ['', '', '', '[<0]', '[>=100]', '[=0]', '[<>5]', '[>=40000]', '[<1]', '[ > 1.5 ]', '[<=1E3]', '[<-1]', '[>.5]', '[<1.][>2]', '[>=]', '[=>3]', '[>1e999]'];
+  const formats = ['yyyy-mm-dd;@', '0.00_);[Red](0.00)', '0%;0.00;yyyy', '0.00[', '"open', '0\\', '[h', '[h;0', '0.00;', ';', ';;;', ...Array.from({length: 81}, (_, i) => i + 1)];
+  const numbers = [60, 62, 62.5, 0, -1, 0.5, 0.25, 1, 1.5, 5, 99.5, 100, 1000, 40000, 39999.999, 45000.25, 2958465.5, 2958466, -0.5, -45000, 1e10, 1e300, 12345678901234567], n = numbers.length, cells = {A1: 1};
+  while (formats.length * n * 3 < 42000) formats.push(Array.from({length: pick([1, 2, 3, 4])}, () => pick(conditions) + pick(parts)).join(';'));
+  formats.forEach((format, i) => numbers.forEach((v, j) => {
+    const [own, formula, other] = [1, 2, 3].map(k => columnName(3 * j + k) + (i + 2));
+    cells[own] = [undefined, v, undefined, format]; cells[formula] = [`IF($A$1=1,${own},${other})`, v, undefined, format]; cells[other] = [undefined, numbers[(j + 1 + i % (n - 1)) % n], undefined, format];
+  }));
+  const p = page(await excelWithResults([{name: 'Data', cells}])), {store} = p.w.sheets[0];
+  assert.equal(store.stylesOmitted, true);
+  const alike = (s, beside, when, down = 0) => formats.forEach((format, i) => {
+    const row = i + 1 + down, read = c => [s.kind(c, row), s.get(c, row)];
+    for (let c = 2; c < 3 * n; c += 3) {
+      const file = c + beside;
+      assert.deepEqual(read(c), read(file), when + ' ' + format + ' ' + columnName(c) + (row + 1));
+      if (s.kind(c, row) === 'number') assert.equal(shownAsPercentage(Number(s.get(c, row)), s.numberFormatAt(c, row)), s.cols[file].extra.get(row)?.percent === true, when + ' % ' + format);
+    }
+  });
+  await p.settled(); alike(store, -1, 'opened');
+  await p.type('A1', '2'); await p.settled(); alike(store, 1, 'changed');
+  await p.run('insertRow', 0, 0, 1, 1); await p.settled(); alike(store, 1, 'moved', 1);
+  await p.type('A2', '1'); await p.settled(); alike(store, -1, 'moved and changed', 1);
+  await p.undo(); await p.undo(); await p.settled();
+  const again = page((await p.save()).opened); await again.settled(); alike(again.w.sheets[0].store, 1, 'opened again');
 });
 
 test('an @ stays in the file where the formula would mean something else without it, and what follows from it stays the same', async () => {

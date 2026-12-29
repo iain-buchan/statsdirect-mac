@@ -69,10 +69,6 @@ static class NumberTests
         [
             .. At("TREND(L1:L5,I1:I5,~,1)", "1000000 2147483646 2147483647 2147483647.5 2147483648 -2147483648 -2147483649 4294967296 1E10 1E15 9007199254740992 1E16 1E100 1E300 -1E10 -1E300"),
         ]),
-        ("terms of about 30 that leave a millionth: the same to fifteen decimal places",
-        [
-            .. At("FORECAST(~,O1:O5,I1:I5)", "-0.0000001 0.0000001"),
-        ]),
         ("the amount itself, by exact arithmetic: Excel loses figures to a rate close to nothing or to -1, and over very many periods",
         [
             .. At("FV(~,10,-200,-500,1)", "-0.0000001 0.0000001"),

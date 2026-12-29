@@ -37,21 +37,6 @@ internal static partial class FunctionTable
         return sample;
     }
 
-    /// <summary>The mean of a list and the sum of squared distances from it: the mean first, put right by what is left over, then the distances.</summary>
-    static void MeanAndSquares(DoubleList list, out double mean, out double squares)
-    {
-        int n = list.Count;
-        var sum = new Adder();
-        for (int i = 0; i < n; i++) sum.Add(list.Items[i]);
-        mean = sum.Value / n;
-        var rest = new Adder();
-        for (int i = 0; i < n; i++) rest.Add(list.Items[i] - mean);
-        mean += rest.Value / n;
-        var total = new Adder();
-        for (int i = 0; i < n; i++) { double d = list.Items[i] - mean; total.Add(d * d); }
-        squares = total.Value;
-    }
-
     static Value TTest(EvalContext ctx, FuncNode call)
     {
         if (!Num(ctx, call.Args[2], out double tailsGiven, out var e) || !Num(ctx, call.Args[3], out double typeGiven, out e)) return e;
@@ -62,19 +47,25 @@ internal static partial class FunctionTable
         {
             if (!TwoLists(ctx, call.Args[0], call.Args[1], out var a, out var b, out _, out var early)) return early;
             if (refused) return NUM;
-            var differences = new DoubleList();
+            DoubleList first = new(), second = new();
             for (int i = 0; i < a.Count; i++)
             {
                 if (a.Kinds[i] == (byte)ValueKind.Error) return a.Get(i);
                 if (b.Kinds[i] == (byte)ValueKind.Error) return b.Get(i);
                 // A number whose partner is none is passed over with it.
-                if (a.Kinds[i] == (byte)ValueKind.Number && b.Kinds[i] == (byte)ValueKind.Number) differences.Add(a.Numbers[i] - b.Numbers[i]);
+                if (a.Kinds[i] == (byte)ValueKind.Number && b.Kinds[i] == (byte)ValueKind.Number) { first.Add(a.Numbers[i]); second.Add(b.Numbers[i]); }
             }
-            int n = differences.Count;
+            int n = first.Count;
             if (n < 2) return DIV0;
-            MeanAndSquares(differences, out double mean, out double squares);
-            if (squares == 0) return DIV0;
-            t = mean / Math.Sqrt(squares / (n - 1) / n);
+            // The differences in full: of large numbers a double would lose the figures that tell them apart.
+            double by = new Middle([.. first.Items.AsSpan(0, n), .. second.Items.AsSpan(0, n)]).Factor;
+            var differences = new Wide[n];
+            Wide sum = default, squares = default;
+            for (int i = 0; i < n; i++) sum += differences[i] = (Wide)(first.Items[i] * by) - second.Items[i] * by;
+            if (Array.TrueForAll(differences, d => (d - differences[0]).Hi == 0)) return DIV0;
+            Wide mean = sum / n;
+            foreach (Wide d in differences) squares += (d - mean) * (d - mean);
+            t = mean.Value / Math.Sqrt((squares / (n - 1) / n).Value);
             df = n - 1;
         }
         else
@@ -88,10 +79,14 @@ internal static partial class FunctionTable
             // With one number in a sample the test of unequal variances has no answer. The test of equal variances has
             // one in mathematics, which R gives; Excel gives none for it either.
             if (n1 < 2 || n2 < 2) return DIV0;
-            double difference = x.Centre - y.Centre;
+            // Both lists in the units of the one that holds the larger numbers.
+            Middle one = x.Middle, two = y.Middle;
+            int power = Math.Max(one.Power, two.Power);
+            double difference = (one.Mean.Times(one.Power - power) - two.Mean.Times(two.Power - power)).Value;
+            double squares1 = one.Squares.Times(2 * (one.Power - power)).Value, squares2 = two.Squares.Times(2 * (two.Power - power)).Value;
             if (type == 2)
             {
-                double pooled = (x.SumSquares + y.SumSquares) / (n1 + n2 - 2);
+                double pooled = (squares1 + squares2) / (n1 + n2 - 2);
                 if (pooled == 0) return DIV0;
                 t = difference / Math.Sqrt(pooled * (1 / n1 + 1 / n2));
                 df = n1 + n2 - 2;
@@ -99,7 +94,7 @@ internal static partial class FunctionTable
             else
             {
                 // Welch's test, with Satterthwaite's degrees of freedom as they come: not rounded to a whole number.
-                double v1 = x.SumSquares / (n1 - 1) / n1, v2 = y.SumSquares / (n2 - 1) / n2, both = v1 + v2;
+                double v1 = squares1 / (n1 - 1) / n1, v2 = squares2 / (n2 - 1) / n2, both = v1 + v2;
                 if (both == 0) return DIV0;
                 t = difference / Math.Sqrt(both);
                 df = both * both / (v1 * v1 / (n1 - 1) + v2 * v2 / (n2 - 1));
@@ -115,9 +110,9 @@ internal static partial class FunctionTable
         var y = Sample(ctx, call, 1, out early);
         if (y == null) return early;
         if (x.Count < 2 || y.Count < 2) return DIV0;
-        double v1 = x.SumSquares / (x.Count - 1), v2 = y.SumSquares / (y.Count - 1);
-        if (v1 == 0 || v2 == 0) return DIV0;
-        double f = v1 / v2, above = PDF.FProbability(f, x.Count - 1, y.Count - 1), below = PDF.FProbability(f, x.Count - 1, y.Count - 1, lowerTail: true);
+        Middle one = x.Middle, two = y.Middle;
+        if (one.Squares.Hi == 0 || two.Squares.Hi == 0) return DIV0;
+        double f = Math.ScaleB((one.Squares / (x.Count - 1) / (two.Squares / (y.Count - 1))).Value, 2 * (one.Power - two.Power)), above = PDF.FProbability(f, x.Count - 1, y.Count - 1), below = PDF.FProbability(f, x.Count - 1, y.Count - 1, lowerTail: true);
         return Worked(2 * Math.Min(above, below));
     }
 
@@ -159,14 +154,16 @@ internal static partial class FunctionTable
         long n = sample.Count;
         if (n == 0) return NA;
         if (n == 1) return DIV0;
+        Middle m = sample.Middle;
         if (!given)
         {
-            double squares = sample.SumSquares;
-            if (squares == 0) return DIV0;
-            sigma = Math.Sqrt(squares / (n - 1));
+            if (m.Squares.Hi == 0) return DIV0;
+            sigma = Math.Sqrt((m.Squares / (n - 1)).Value);
         }
         else if (sigma <= 0) return NUM;
-        return Worked(PDF.alnorm(-(sample.Centre - x) / (sigma / Math.Sqrt(n))));
+        else sigma *= m.Factor;
+        double from = m.From(x).Value;
+        return Worked(PDF.alnorm(from == 0 ? 0 : from / (sigma / Math.Sqrt(n))));
     }
 
     static void RegisterHypothesisTests()

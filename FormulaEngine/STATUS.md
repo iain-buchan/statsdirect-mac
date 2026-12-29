@@ -85,7 +85,8 @@ reference value.
 | GAMMALN, and the logarithm of the gamma function inside others | StatsDirect's `MathSupport.LogGamma`, as its t, F and beta distributions use it. The older `PDF.alogam` and R's `lgamma` lose figures next to 1 and 2 | 1.1E-15 against exact values |
 | Tests of significance | The statistic here, its tail StatsDirect's | 9.5E-14 against R for a z test twenty standard errors out; the rest 4E-15 |
 | Densities, and the chance of one count | Here (`PointProbability.cs`), by Loader's method, which R uses | 5.3E-15 against R |
-| Mean, variance, median, percentiles, ranks, skewness, correlation, slope | Here: one pass over a column, without loss | 1.0E-14 against R |
+| Mean, median, percentiles, ranks | Here: one pass over a column, without loss | 1.0E-14 against R |
+| Spread, skewness, correlation, slope, and the statistics of the t, F and z tests | Here (`Middle.cs`), with 32 figures: distances from the mean; very large and very small numbers are divided by a power of two first | The last figure against exact fractions, also for numbers of 16 figures and from 1E-300 to 1E+300 (kurtosis 1.8E-14) |
 | LINEST, LOGEST, TREND, GROWTH, MINVERSE, MDETERM | Here (`Wide.cs`), with 32 figures | 1.3E-14 against R |
 
 ## Limits

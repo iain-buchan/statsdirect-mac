@@ -255,17 +255,6 @@ internal static class Scanner
     }
 }
 
-/// <summary>Sums over two ranges read side by side, as CORREL and SLOPE need them. Rows where either cell is not a number are left out.</summary>
-internal sealed class PairStats
-{
-    public long Stamp;
-    public RangeArea X, Y;
-    public long N;
-    public double MeanX, MeanY, Sxx, Syy, Sxy;
-    public ErrorCode Error;
-    public bool Tainted;
-}
-
 /// <summary>
 /// The numbers a test selected: how many, their sum as Excel adds them one after another (SUMIF), and what the mean
 /// needs to be the mean of the true total (AVERAGEIF, AVERAGEIFS, DAVERAGE), as Agg.TrueMean is for AVERAGE.
@@ -376,8 +365,8 @@ internal sealed class RangeStats
     Agg a;
     bool scanned;
     double[]? values, sorted;
-    bool hasMoments;
-    double sumSquares;
+    bool hasMiddle;
+    Middle middle;
     Dictionary<int, double>? memo;
     public FirstIndex? First;
     public Dictionary<string, int>? TextCounts;
@@ -432,27 +421,6 @@ internal sealed class RangeStats
     /// <summary>The mean as AVERAGE gives it.</summary>
     public double Mean => A.Mean;
 
-    bool hasCentre;
-    double centre;
-
-    /// <summary>
-    /// The mean that distances are taken from: the mean, put right by the mean of what is left over when it is taken
-    /// from every number (as R does). Numbers that are all the same then lie at no distance from it at all, and their
-    /// spread is exactly nothing.
-    /// </summary>
-    public double Centre
-    {
-        get
-        {
-            if (hasCentre) return centre;
-            double mean = Mean;
-            var rest = new Adder();
-            foreach (double x in Values) rest.Add(x - mean);
-            hasCentre = true;
-            return centre = mean + rest.Value / Values.Length;
-        }
-    }
-
     /// <summary>The numbers in the order they stand.</summary>
     public double[] Values
     {
@@ -480,17 +448,13 @@ internal sealed class RangeStats
         }
     }
 
-    /// <summary>The sum of squared distances from the mean: the mean first, then the distances, as Excel and R do it.</summary>
-    public double SumSquares
+    /// <summary>The mean in full and the squares about it.</summary>
+    public ref readonly Middle Middle
     {
         get
         {
-            if (hasMoments) return sumSquares;
-            double mean = Centre;
-            var total = new Adder();
-            foreach (double x in Values) { double d = x - mean; total.Add(d * d); }
-            hasMoments = true;
-            return sumSquares = total.Value;
+            if (!hasMiddle) (middle, hasMiddle) = (new(Values), true);
+            return ref middle;
         }
     }
 
@@ -660,46 +624,34 @@ internal sealed partial class RangeCache(Workbook book)
         var key = (new AreaKey(x), new AreaKey(y));
         bool keep = x.Rows * (long)x.Cols >= KeepFrom;
         if (keep && pairs.TryGetValue(key, out var p) && Unchanged(x, p.Stamp) && Unchanged(y, p.Stamp)) return p;
-        p = new PairStats { X = x, Y = y, Stamp = book.Clock };
+        p = new PairStats { Stamp = book.Clock };
         int rows = x.Rows, cols = x.Cols;
-        // Three passes: the means, what is left over when they are taken away (which puts them right), then the sums about them.
-        for (int pass = 0; pass < 3; pass++)
+        DoubleList xs = new(), ys = new();
+        for (int j = 0; j < cols; j++)
         {
-            Adder sx = default, sy = default, sxx = default, syy = default, sxy = default;
-            long n = 0;
-            for (int j = 0; j < cols; j++)
+            var cx = x.Sheet.ColOrNull(x.Col0 + j);
+            var cy = y.Sheet.ColOrNull(y.Col0 + j);
+            // Each range is looked at for itself, whether or not the column beside it holds anything. The error
+            // that stands highest is the answer, whichever range it is in.
+            bool found = p.Error != ErrorCode.None;     // in a column before this one
+            int highest = rows;
+            foreach (var (column, from) in (ReadOnlySpan<(Column?, int)>)[(cx, x.Row0), (cy, y.Row0)])
             {
-                var cx = x.Sheet.ColOrNull(x.Col0 + j);
-                var cy = y.Sheet.ColOrNull(y.Col0 + j);
-                if (pass == 0)
-                {
-                    // Each range is looked at for itself, whether or not the column beside it holds anything. The error
-                    // that stands highest is the answer, whichever range it is in.
-                    bool found = p.Error != ErrorCode.None;     // in a column before this one
-                    int highest = rows;
-                    foreach (var (column, from) in (ReadOnlySpan<(Column?, int)>)[(cx, x.Row0), (cy, y.Row0)])
-                    {
-                        if (column == null) continue;
-                        if (EvalContext.AnyTaint(column, from, from + rows - 1)) p.Tainted = true;
-                        for (int i = 0; !found && i < Math.Min(highest, column.Capacity - from); i++)
-                            if (column.Kinds[from + i] == (byte)ValueKind.Error) { p.Error = (ErrorCode)(int)column.Numbers[from + i]; highest = i; }
-                    }
-                }
-                if (cx == null || cy == null) continue;
-                int have = Math.Min(rows, Math.Min(cx.Capacity - x.Row0, cy.Capacity - y.Row0));
-                for (int i = 0; i < have; i++)
-                {
-                    if (cx.Kinds[x.Row0 + i] != (byte)ValueKind.Number || cy.Kinds[y.Row0 + i] != (byte)ValueKind.Number) continue;
-                    double a = cx.Numbers[x.Row0 + i], b = cy.Numbers[y.Row0 + i];
-                    if (pass == 0) { sx.Add(a); sy.Add(b); n++; }
-                    else if (pass == 1) { sx.Add(a - p.MeanX); sy.Add(b - p.MeanY); }
-                    else { double da = a - p.MeanX, db = b - p.MeanY; sxx.Add(da * da); syy.Add(db * db); sxy.Add(da * db); }
-                }
+                if (column == null) continue;
+                if (EvalContext.AnyTaint(column, from, from + rows - 1)) p.Tainted = true;
+                for (int i = 0; !found && i < Math.Min(highest, column.Capacity - from); i++)
+                    if (column.Kinds[from + i] == (byte)ValueKind.Error) { p.Error = (ErrorCode)(int)column.Numbers[from + i]; highest = i; }
             }
-            if (pass == 0) { p.N = n; if (n > 0) { p.MeanX = sx.Value / n; p.MeanY = sy.Value / n; } }
-            else if (pass == 1) { if (p.N > 0) { p.MeanX += sx.Value / p.N; p.MeanY += sy.Value / p.N; } }
-            else { p.Sxx = sxx.Value; p.Syy = syy.Value; p.Sxy = sxy.Value; }
+            if (cx == null || cy == null) continue;
+            int have = Math.Min(rows, Math.Min(cx.Capacity - x.Row0, cy.Capacity - y.Row0));
+            for (int i = 0; i < have; i++)
+            {
+                if (cx.Kinds[x.Row0 + i] != (byte)ValueKind.Number || cy.Kinds[y.Row0 + i] != (byte)ValueKind.Number) continue;
+                xs.Add(cx.Numbers[x.Row0 + i]);
+                ys.Add(cy.Numbers[y.Row0 + i]);
+            }
         }
+        if (p.Error == ErrorCode.None) p.Work(xs.Items.AsSpan(0, xs.Count), ys.Items.AsSpan(0, ys.Count));
         if (keep)
         {
             Room(pairs.Count);

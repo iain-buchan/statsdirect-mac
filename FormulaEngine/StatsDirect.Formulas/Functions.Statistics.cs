@@ -203,8 +203,9 @@ internal static partial class FunctionTable
     {
         long n = s.Count;
         if (n < (sample ? 2 : 1)) return DIV0;
-        double v = s.SumSquares / (sample ? n - 1 : n);
-        return Real(root ? Math.Sqrt(v) : v);
+        ref readonly Middle m = ref s.Middle;
+        double v = (m.Squares / (sample ? n - 1 : n)).Value;
+        return Real(root ? Math.ScaleB(Math.Sqrt(v), m.Power) : Math.ScaleB(v, 2 * m.Power));
     }
 
     /// <summary>The value met most often and, among those met as often, the one that stands first; not a number when none is met twice.</summary>
@@ -348,14 +349,19 @@ internal static partial class FunctionTable
             (yFirst ? ys : xs).Add(first.Numbers[i]);
             (yFirst ? xs : ys).Add(second.Numbers[i]);
         }
-        p.N = xs.Count;
-        if (p.N == 0) return p;
-        MeanAndSquares(xs, out p.MeanX, out p.Sxx);
-        MeanAndSquares(ys, out p.MeanY, out p.Syy);
-        Adder products = default;
-        for (int i = 0; i < xs.Count; i++) products.Add((xs.Items[i] - p.MeanX) * (ys.Items[i] - p.MeanY));
-        p.Sxy = products.Value;
+        p.Work(xs.Items.AsSpan(0, xs.Count), ys.Items.AsSpan(0, ys.Count));
         return p;
+    }
+
+    /// <summary>
+    /// STEYX. Of numbers that lie on a line it is 0. Where they do but for their own rounding, it is what that rounding left: Excel shows
+    /// what its arithmetic leaves, which is another number, so this one is for viewing only (LINEST does not give it at all).
+    /// </summary>
+    static Value AboutLine(PairStats p)
+    {
+        double error = p.AboutLine;
+        if (error != 0 && p.OnLine) Value.Unsure++;
+        return Real(error);
     }
 
     static Fn OfPair(bool yFirst, Func<PairStats, Value> f) => (ctx, call) =>
@@ -838,13 +844,13 @@ internal static partial class FunctionTable
         Reg("STDEV.P|STDEVP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: true)));
         Reg("VAR.S|VAR", 1, Any, OfNumbers(s => Spread(s, sample: true, root: false)));
         Reg("VAR.P|VARP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: false)));
-        Reg("DEVSQ", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(s.SumSquares)));
+        Reg("DEVSQ", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(Math.ScaleB(s.Middle.Squares.Value, 2 * s.Middle.Power))));
         Reg("AVEDEV", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(s.Kept(1, t =>
         {
-            double mean = t.Centre;
+            Middle m = t.Middle;
             Adder total = default;
-            foreach (double x in t.Values) total.Add(Math.Abs(x - mean));
-            return total.Value / t.Count;
+            foreach (double x in t.Values) total.Add(Math.Abs(m.From(x).Value));
+            return Math.ScaleB(total.Value / t.Count, m.Power);
         }))));
         Reg("GEOMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(2, t =>
         {
@@ -882,13 +888,13 @@ internal static partial class FunctionTable
         {
             long n = s.Count;
             if (n < 3) return DIV0;
-            double sd = Math.Sqrt(s.SumSquares / (n - 1));
-            if (sd == 0) return DIV0;
+            Middle m = s.Middle;
+            if (m.Squares.Hi == 0) return DIV0;
+            double sd = Math.Sqrt((m.Squares / (n - 1)).Value);
             return Real(s.Kept(5, t =>
             {
-                double mean = t.Centre;
                 Adder total = default;
-                foreach (double x in t.Values) { double z = (x - mean) / sd; total.Add(z * z * z); }
+                foreach (double x in t.Values) { double z = m.From(x).Value / sd; total.Add(z * z * z); }
                 return total.Value * n / ((n - 1.0) * (n - 2.0));
             }));
         }));
@@ -896,13 +902,13 @@ internal static partial class FunctionTable
         {
             long n = s.Count;
             if (n < 3) return DIV0;
-            double sd = Math.Sqrt(s.SumSquares / n);
-            if (sd == 0) return DIV0;
+            Middle m = s.Middle;
+            if (m.Squares.Hi == 0) return DIV0;
+            double sd = Math.Sqrt((m.Squares / n).Value);
             return Real(s.Kept(6, t =>
             {
-                double mean = t.Centre;
                 Adder total = default;
-                foreach (double x in t.Values) { double z = (x - mean) / sd; total.Add(z * z * z); }
+                foreach (double x in t.Values) { double z = m.From(x).Value / sd; total.Add(z * z * z); }
                 return total.Value / n;
             }));
         }));
@@ -910,13 +916,13 @@ internal static partial class FunctionTable
         {
             long n = s.Count;
             if (n < 4) return DIV0;
-            double sd = Math.Sqrt(s.SumSquares / (n - 1));
-            if (sd == 0) return DIV0;
+            Middle m = s.Middle;
+            if (m.Squares.Hi == 0) return DIV0;
+            double sd = Math.Sqrt((m.Squares / (n - 1)).Value);
             return Real(s.Kept(7, t =>
             {
-                double mean = t.Centre;
                 Adder total = default;
-                foreach (double x in t.Values) { double z = (x - mean) / sd; total.Add(z * z * z * z); }
+                foreach (double x in t.Values) { double z = m.From(x).Value / sd; total.Add(z * z * z * z); }
                 return total.Value * n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0)) - 3.0 * (n - 1.0) * (n - 1.0) / ((n - 2.0) * (n - 3.0));
             }));
         }));
@@ -949,19 +955,19 @@ internal static partial class FunctionTable
         Reg("FISHER", 1, 1, F1(x => Math.Abs(x) >= 1 ? NUM : Value.Num(Math.Atanh(x))));
         Reg("FISHERINV", 1, 1, F1(x => Value.Num(Math.Tanh(x))));
 
-        Reg("CORREL|PEARSON", 2, 2, OfPair(false, p => p.N == 0 || p.Sxx == 0 || p.Syy == 0 ? DIV0 : Real(p.Sxy / Math.Sqrt(p.Sxx * p.Syy))));
-        Reg("RSQ", 2, 2, OfPair(true, p => p.N == 0 || p.Sxx == 0 || p.Syy == 0 ? DIV0 : Real(p.Sxy * p.Sxy / (p.Sxx * p.Syy))));
-        Reg("SLOPE", 2, 2, OfPair(true, p => p.N == 0 || p.Sxx == 0 ? DIV0 : Real(p.Sxy / p.Sxx)));
-        Reg("INTERCEPT", 2, 2, OfPair(true, p => p.N == 0 || p.Sxx == 0 ? DIV0 : Real(p.MeanY - p.Sxy / p.Sxx * p.MeanX)));
-        Reg("COVARIANCE.P|COVAR", 2, 2, OfPair(false, p => p.N == 0 ? DIV0 : Real(p.Sxy / p.N)));
-        Reg("COVARIANCE.S", 2, 2, OfPair(false, p => p.N < 2 ? DIV0 : Real(p.Sxy / (p.N - 1))));
-        Reg("STEYX", 2, 2, OfPair(true, p => p.N < 3 || p.Sxx == 0 ? DIV0 : Real(Math.Sqrt(Math.Max(0, p.Syy - p.Sxy * p.Sxy / p.Sxx) / (p.N - 2)))));
+        Reg("CORREL|PEARSON", 2, 2, OfPair(false, p => p.NoCorrelation ? DIV0 : Real(p.Correlation)));
+        Reg("RSQ", 2, 2, OfPair(true, p => p.NoCorrelation ? DIV0 : Real(p.Explained)));
+        Reg("SLOPE", 2, 2, OfPair(true, p => p.NoSlope ? DIV0 : Real(p.Slope)));
+        Reg("INTERCEPT", 2, 2, OfPair(true, p => p.NoSlope ? DIV0 : Real(p.At(0))));
+        Reg("COVARIANCE.P|COVAR", 2, 2, OfPair(false, p => p.N == 0 ? DIV0 : Real(p.Covariance(p.N))));
+        Reg("COVARIANCE.S", 2, 2, OfPair(false, p => p.N < 2 ? DIV0 : Real(p.Covariance(p.N - 1))));
+        Reg("STEYX", 2, 2, OfPair(true, p => p.N < 3 || p.NoSlope ? DIV0 : AboutLine(p)));
         Reg("FORECAST.LINEAR|FORECAST", 3, 3, (ctx, call) =>
         {
             if (!Num(ctx, call.Args[0], out double x, out var error)) return error;
             var p = Pair(ctx, call.Args[1], call.Args[2], yFirst: true, out var early);
             if (p == null) return early;
-            return p.N == 0 || p.Sxx == 0 ? DIV0 : Real(p.MeanY + p.Sxy / p.Sxx * (x - p.MeanX));
+            return p.NoSlope ? DIV0 : Real(p.At(x));
         });
         Reg("SUMPRODUCT", 1, Any, SumProduct);
         Reg("SUMXMY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, (x, y) => (x - y) * (x - y)));

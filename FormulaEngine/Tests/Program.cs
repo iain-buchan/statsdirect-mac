@@ -67,6 +67,7 @@ WholeColumnTests.All();
 EdgeTests.All();
 ListTests.All();
 NumberTests.All();
+MiddleTests.All();
 SubtotalTests.All();
 EntryTests.All();
 SoundTests.All();

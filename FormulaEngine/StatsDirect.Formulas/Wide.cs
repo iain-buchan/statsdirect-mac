@@ -20,6 +20,9 @@ internal readonly struct Wide
     /// <summary>The nearest double.</summary>
     public double Value => double.IsFinite(Hi) ? Hi + Lo : Hi;
 
+    /// <summary>This number times a power of two.</summary>
+    public Wide Times(int power) => power == 0 ? this : new(Math.ScaleB(Hi, power), Math.ScaleB(Lo, power));
+
     /// <summary>a + b exactly, as a double and what it rounded away. The first must not be the smaller in size.</summary>
     static Wide Fast(double a, double b) { double s = a + b; return new(s, b - (s - a)); }
 

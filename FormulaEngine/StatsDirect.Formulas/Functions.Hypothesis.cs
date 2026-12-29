@@ -37,6 +37,12 @@ internal static partial class FunctionTable
         return sample;
     }
 
+    /// <summary>
+    /// A standard error of less than this share of the mean says no more than how the data were rounded: R's t.test then refuses, because the
+    /// data are essentially constant, and Excel shows what its own arithmetic leaves. Such a result is for viewing only.
+    /// </summary>
+    const double RoundingOfData = 10.0 / (1L << 52);
+
     static Value TTest(EvalContext ctx, FuncNode call)
     {
         if (!Num(ctx, call.Args[2], out double tailsGiven, out var e) || !Num(ctx, call.Args[3], out double typeGiven, out e)) return e;
@@ -58,15 +64,23 @@ internal static partial class FunctionTable
             int n = first.Count;
             if (n < 2) return DIV0;
             // The differences in full: of large numbers a double would lose the figures that tell them apart.
-            double by = new Middle([.. first.Items.AsSpan(0, n), .. second.Items.AsSpan(0, n)]).Factor;
+            ReadOnlySpan<double> one = first.Items.AsSpan(0, n), two = second.Items.AsSpan(0, n);
             var differences = new Wide[n];
             Wide sum = default, squares = default;
-            for (int i = 0; i < n; i++) sum += differences[i] = (Wide)(first.Items[i] * by) - second.Items[i] * by;
-            if (Array.TrueForAll(differences, d => (d - differences[0]).Hi == 0)) return DIV0;
+            double largest = 0;
+            for (int i = 0; i < n; i++)
+            {
+                sum += differences[i] = (Wide)one[i] - two[i];
+                largest = Math.Max(largest, Math.Abs(differences[i].Hi));
+            }
             Wide mean = sum / n;
             foreach (Wide d in differences) squares += (d - mean) * (d - mean);
-            t = mean.Value / Math.Sqrt((squares / (n - 1) / n).Value);
+            // In whole numbers where a double cannot hold the squares, and where the differences are all but the same: whether they are is a
+            // matter of every figure (second review of 1.4.0, finding 8).
+            if (largest is > 1e-100 and < 1e100 && !Exact.Doubtful(squares.Hi, largest * largest, n)) t = mean.Value / Math.Sqrt((squares / (n - 1) / n).Value);
+            else if (double.IsNaN(t = Exact.PairedT(one, two))) return DIV0;
             df = n - 1;
+            if (Math.Abs(t) > 1 / RoundingOfData) Value.Unsure++;
         }
         else
         {
@@ -84,21 +98,25 @@ internal static partial class FunctionTable
             int power = Math.Max(one.Power, two.Power);
             double difference = (one.Mean.Times(one.Power - power) - two.Mean.Times(two.Power - power)).Value;
             double squares1 = one.Squares.Times(2 * (one.Power - power)).Value, squares2 = two.Squares.Times(2 * (two.Power - power)).Value;
+            double variance;        // of the difference
             if (type == 2)
             {
-                double pooled = (squares1 + squares2) / (n1 + n2 - 2);
-                if (pooled == 0) return DIV0;
-                t = difference / Math.Sqrt(pooled * (1 / n1 + 1 / n2));
                 df = n1 + n2 - 2;
+                variance = (squares1 + squares2) / df * (1 / n1 + 1 / n2);
             }
             else
             {
                 // Welch's test, with Satterthwaite's degrees of freedom as they come: not rounded to a whole number.
-                double v1 = squares1 / (n1 - 1) / n1, v2 = squares2 / (n2 - 1) / n2, both = v1 + v2;
-                if (both == 0) return DIV0;
-                t = difference / Math.Sqrt(both);
-                df = both * both / (v1 * v1 / (n1 - 1) + v2 * v2 / (n2 - 1));
+                double v1 = squares1 / (n1 - 1) / n1, v2 = squares2 / (n2 - 1) / n2;
+                variance = v1 + v2;
+                df = variance * variance / (v1 * v1 / (n1 - 1) + v2 * v2 / (n2 - 1));
             }
+            if (one.Squares.Hi == 0 && two.Squares.Hi == 0) return DIV0;
+            // A spread that all but vanishes beside the numbers of the other list is none that this arithmetic holds.
+            if (variance < 1e-290) return NotCalculatedHere;
+            double error = Math.Sqrt(variance);
+            t = difference / error;
+            if (error < RoundingOfData * Math.Max(Math.Abs(one.Mean.Times(one.Power - power).Hi), Math.Abs(two.Mean.Times(two.Power - power).Hi))) Value.Unsure++;
         }
         return Worked(tails * PDF.TProbability(Math.Abs(t), df));
     }
@@ -112,8 +130,27 @@ internal static partial class FunctionTable
         if (x.Count < 2 || y.Count < 2) return DIV0;
         Middle one = x.Middle, two = y.Middle;
         if (one.Squares.Hi == 0 || two.Squares.Hi == 0) return DIV0;
-        double f = Math.ScaleB((one.Squares / (x.Count - 1) / (two.Squares / (y.Count - 1))).Value, 2 * (one.Power - two.Power)), above = PDF.FProbability(f, x.Count - 1, y.Count - 1), below = PDF.FProbability(f, x.Count - 1, y.Count - 1, lowerTail: true);
+        // The ratio of the variances may lie outside the range of a double where its probability does not (second review of 1.4.0, finding 12).
+        double ratio = (one.Squares / (x.Count - 1) / (two.Squares / (y.Count - 1))).Value;
+        int power = 2 * (one.Power - two.Power);
+        double f = Math.ScaleB(ratio, power);
+        if (f <= 1e-250) return Worked(2 * FarBelow(ratio, power, x.Count - 1, y.Count - 1));
+        if (f >= 1e250) return Worked(2 * FarBelow(1 / ratio, -power, y.Count - 1, x.Count - 1));
+        double above = PDF.FProbability(f, x.Count - 1, y.Count - 1), below = PDF.FProbability(f, x.Count - 1, y.Count - 1, lowerTail: true);
         return Worked(2 * Math.Min(above, below));
+    }
+
+    /// <summary>
+    /// The area of the F distribution below ratio × 2^power, which is 10^-250 at the most: the first term of the series for the incomplete
+    /// beta function, beside which all others are nothing. From three degrees of freedom above the line on, a double cannot hold it.
+    /// </summary>
+    static double FarBelow(double ratio, int power, double above, double below)
+    {
+        double a = above / 2, x = ratio * (above / below);
+        if (a > 1) return 0;
+        // The power of two is even, and a is a half or 1.
+        int even = Math.ILogB(x) & ~1;
+        return Math.ScaleB(Math.Pow(Math.ScaleB(x, -even), a), (int)((even + power) * a)) / (a * Math.Exp(PDF.LogBeta(a, below / 2)));
     }
 
     static Value ChiSquareTest(EvalContext ctx, FuncNode call)
@@ -129,10 +166,10 @@ internal static partial class FunctionTable
         {
             // A count beside something that is no number is passed over, though it stays in the degrees of freedom.
             if (counts.Kinds[i] != (byte)ValueKind.Number || expected.Kinds[i] != (byte)ValueKind.Number) continue;
-            double e = expected.Numbers[i], d = counts.Numbers[i] - e;
+            double e = expected.Numbers[i], d = counts.Numbers[i] - e, square = d * d;
             any = true;
             if (e == 0) nothing = true;
-            else sum.Add(d * d / e);
+            else sum.Add(square is > 1e-290 and < 1e290 ? square / e : d / e * d);
         }
         if (nothing || !any) return DIV0;
         if (sum.Value < 0) return NUM;
@@ -161,8 +198,10 @@ internal static partial class FunctionTable
             sigma = Math.Sqrt((m.Squares / (n - 1)).Value);
         }
         else if (sigma <= 0) return NUM;
-        else sigma *= m.Factor;
         double from = m.From(x).Value;
+        // A spread that is given may be next to nothing beside the numbers, and so may what is left of them (second review of 1.4.0, finding 11).
+        if (given && (m.Power != 0 || Exact.Doubtful(from, Math.Max(Math.Abs(x), Math.Max(Math.Abs(sample.A.Min), Math.Abs(sample.A.Max))), (int)n)))
+            return Worked(PDF.alnorm(-Exact.FromMean(sample.Values, x, sigma)));
         return Worked(PDF.alnorm(from == 0 ? 0 : from / (sigma / Math.Sqrt(n))));
     }
 

@@ -68,6 +68,7 @@ EdgeTests.All();
 ListTests.All();
 NumberTests.All();
 MiddleTests.All();
+ExactListTests.All();
 SubtotalTests.All();
 EntryTests.All();
 SoundTests.All();

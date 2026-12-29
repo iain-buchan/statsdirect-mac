@@ -245,9 +245,9 @@ internal static partial class FunctionTable
         int below = (int)Math.Floor(place);
         double part = place - below;
         if (below + 1 >= sorted.Length || part == 0) return Value.Num(sorted[below]);
-        double step = sorted[below + 1] - sorted[below];
+        Wide step = (Wide)sorted[below + 1] - sorted[below];
         // Two numbers of opposite sign near the largest a cell holds: their distance is too large to hold, the value between them is not.
-        return Value.Num(double.IsFinite(step) ? sorted[below] + part * step : sorted[below] * (1 - part) + sorted[below + 1] * part);
+        return Value.Num(double.IsFinite(step.Hi) ? (sorted[below] + step * part).Value : sorted[below] * (1 - part) + sorted[below + 1] * part);
     }
 
     static Value Percentile(EvalContext ctx, FuncNode call, bool exclusive, bool quartile)
@@ -361,7 +361,7 @@ internal static partial class FunctionTable
             (yFirst ? ys : xs).Add(first.Numbers[i]);
             (yFirst ? xs : ys).Add(second.Numbers[i]);
         }
-        p.Work(xs.Items.AsSpan(0, xs.Count), ys.Items.AsSpan(0, ys.Count));
+        p.Work(() => (xs, ys));
         return p;
     }
 
@@ -867,9 +867,17 @@ internal static partial class FunctionTable
         }))));
         Reg("GEOMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(2, t =>
         {
+            // Each number as one between 1 and 2 times a power of two: the logarithms of large and small numbers would leave fewer figures.
             double total = 0;
-            foreach (double x in t.Values) total += Math.Log(x);
-            return Math.Exp(total / t.Count);
+            long powers = 0;
+            foreach (double x in t.Values)
+            {
+                int power = Math.ILogB(x);
+                powers += power;
+                total += Math.Log(Math.ScaleB(x, -power));
+            }
+            long whole = Math.DivRem(powers, t.Count, out long over);
+            return Math.ScaleB(Math.Exp((total + over * Math.Log(2)) / t.Count), (int)whole);
         }))));
         Reg("HARMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(3, t =>
         {
@@ -903,13 +911,7 @@ internal static partial class FunctionTable
             if (n < 3) return DIV0;
             Middle m = s.Middle;
             if (m.Squares.Hi == 0) return DIV0;
-            double sd = Math.Sqrt((m.Squares / (n - 1)).Value);
-            return Real(s.Kept(5, t =>
-            {
-                Adder total = default;
-                foreach (double x in t.Values) { double z = m.From(x).Value / sd; total.Add(z * z * z); }
-                return total.Value * n / ((n - 1.0) * (n - 2.0));
-            }));
+            return Real(s.Kept(5, t => m.Cubes(t.Values, n - 1) * n / ((n - 1.0) * (n - 2.0))));
         }));
         Reg("SKEW.P", 1, Any, OfNumbers(s =>
         {
@@ -917,13 +919,7 @@ internal static partial class FunctionTable
             if (n < 3) return DIV0;
             Middle m = s.Middle;
             if (m.Squares.Hi == 0) return DIV0;
-            double sd = Math.Sqrt((m.Squares / n).Value);
-            return Real(s.Kept(6, t =>
-            {
-                Adder total = default;
-                foreach (double x in t.Values) { double z = m.From(x).Value / sd; total.Add(z * z * z); }
-                return total.Value / n;
-            }));
+            return Real(s.Kept(6, t => m.Cubes(t.Values, n) / n));
         }));
         Reg("KURT", 1, Any, OfNumbers(s =>
         {
@@ -931,13 +927,7 @@ internal static partial class FunctionTable
             if (n < 4) return DIV0;
             Middle m = s.Middle;
             if (m.Squares.Hi == 0) return DIV0;
-            double sd = Math.Sqrt((m.Squares / (n - 1)).Value);
-            return Real(s.Kept(7, t =>
-            {
-                Adder total = default;
-                foreach (double x in t.Values) { double z = m.From(x).Value / sd; total.Add(z * z * z * z); }
-                return total.Value * n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0)) - 3.0 * (n - 1.0) * (n - 1.0) / ((n - 2.0) * (n - 3.0));
-            }));
+            return Real(s.Kept(7, t => m.Kurtosis(t.Values)));
         }));
         Reg("LARGE", 2, 2, (ctx, call) => NthLargest(ctx, call, largest: true));
         Reg("SMALL", 2, 2, (ctx, call) => NthLargest(ctx, call, largest: false));

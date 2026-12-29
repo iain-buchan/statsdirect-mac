@@ -59,12 +59,55 @@ internal readonly struct Middle
     /// <summary>How far a number lies from the mean.</summary>
     public Wide From(double x) => (Wide)(x * Factor) - near - rest;
 
-    /// <summary>The products of the distances of two lists from their means, pair after pair.</summary>
-    public static Wide Products(in Middle x, ReadOnlySpan<double> xs, in Middle y, ReadOnlySpan<double> ys)
+    /// <summary>The products of the distances of two lists from their means, pair after pair. Sizes: what all that went into them adds up to without signs.</summary>
+    public static Wide Products(in Middle x, ReadOnlySpan<double> xs, in Middle y, ReadOnlySpan<double> ys, out double sizes)
     {
         Wide sum = default;
-        for (int i = 0; i < xs.Length; i++) sum += ((Wide)(xs[i] * x.Factor) - x.near) * ((Wide)(ys[i] * y.Factor) - y.near);
+        double sizesX = 0, sizesY = 0;
+        sizes = 0;
+        for (int i = 0; i < xs.Length; i++)
+        {
+            Wide dx = (Wide)(xs[i] * x.Factor) - x.near, dy = (Wide)(ys[i] * y.Factor) - y.near, product = dx * dy;
+            sum += product;
+            sizes += Math.Abs(product.Hi);
+            sizesX += Math.Abs(dx.Hi);
+            sizesY += Math.Abs(dy.Hi);
+        }
+        sizes += sizesX * Math.Abs(y.rest.Hi) + sizesY * Math.Abs(x.rest.Hi);
         return sum - x.rest * y.rest * xs.Length;
+    }
+
+    /// <summary>
+    /// The cubes of the distances from the mean over the cube of the root of (the squares / by). Of numbers that lie evenly round their mean
+    /// next to nothing is left, which is worked out in whole numbers.
+    /// </summary>
+    public double Cubes(ReadOnlySpan<double> list, long by)
+    {
+        Wide sum = default;
+        double sizes = 0;
+        foreach (double x in list)
+        {
+            Wide d = From(x), cube = d * d * d;
+            sum += cube;
+            sizes += Math.Abs(cube.Hi);
+        }
+        if (Exact.Doubtful(sum.Hi, sizes, list.Length)) return Exact.Cubes(list, by);
+        Wide sd = Wide.Sqrt(Squares / by);
+        return (sum / (sd * sd * sd)).Value;
+    }
+
+    /// <summary>The answer of KURT, of four numbers or more that are not all the same: a difference, which may be next to nothing or 0.</summary>
+    public double Kurtosis(ReadOnlySpan<double> list)
+    {
+        double n = list.Length;
+        Wide fourths = default;
+        foreach (double x in list)
+        {
+            Wide d = From(x), square = d * d;
+            fourths += square * square;
+        }
+        Wide first = fourths / (Squares * Squares) * n * (n + 1) * (n - 1), second = (Wide)(n - 1) * (n - 1) * 3, left = first - second;
+        return Exact.Doubtful(left.Hi, second.Hi, list.Length) ? Exact.Kurtosis(list) : (left / ((Wide)(n - 2) * (n - 3))).Value;
     }
 }
 
@@ -75,19 +118,30 @@ internal sealed class PairStats
     public ErrorCode Error;
     public bool Tainted;
     public Middle X, Y;
+    /// <summary>The two lists, for what is worked out in whole numbers after all. Asked for before anything changes.</summary>
+    Func<(DoubleList X, DoubleList Y)> lists = null!;
     Wide products, slope, left;
+    /// <summary>How much larger than what is left of them the products were that went into the slope.</summary>
+    double doubt;
+    ExactLine? exact;
 
-    /// <summary>What the squares of y about the line are to those about its mean, where that is less than 10^-24: the numbers lie on a line, but for their own rounding.</summary>
-    public bool OnLine => !(left.Hi > 1e-24 * Y.Squares.Hi);
+    /// <summary>Whether the squares of y about the line are less than 10^-24 of those about its mean: the numbers lie on a line, but for their own rounding.</summary>
+    public bool OnLine => exact != null ? exact.Unexplained <= 1e-24 : !(left.Hi > 1e-24 * Y.Squares.Hi);
 
-    public void Work(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys)
+    public void Work(Func<(DoubleList X, DoubleList Y)> given)
     {
+        lists = given;
+        var (listX, listY) = given();
+        ReadOnlySpan<double> xs = listX.Items.AsSpan(0, listX.Count), ys = listY.Items.AsSpan(0, listY.Count);
         N = xs.Length;
         if (N == 0) return;
         X = new(xs);
         Y = new(ys);
-        products = Middle.Products(X, xs, Y, ys);
+        products = Middle.Products(X, xs, Y, ys, out double sizes);
+        // Products that all but cancel out, such as those of numbers with nothing to do with one another, are taken without any rounding.
+        if (Exact.Doubtful(products.Hi, sizes, xs.Length)) { exact = new(xs, ys); return; }
         if (NoSlope) return;
+        doubt = products.Hi == 0 ? 0 : sizes / Math.Abs(products.Hi);
         slope = products / X.Squares;
         left = Y.Squares - products * slope;
         if (left.Hi > 1e-12 * Y.Squares.Hi) return;
@@ -98,23 +152,34 @@ internal sealed class PairStats
             Wide d = Y.From(ys[i]) - slope * X.From(xs[i]);
             left += d * d;
         }
-        // The last figures of this arithmetic: the numbers lie on the line.
-        if (left.Hi <= 1e-56 * Y.Squares.Hi) left = default;
+        // Whether the numbers lie on the line, and how far off it they lie where that is next to nothing, is a matter of every figure.
+        if (OnLine) exact = new(xs, ys);
     }
+
+    /// <summary>The last binary figure of Wide, with some to spare.</summary>
+    const double Last = 1.0 / (1L << 50) / (1L << 50);
 
     public bool NoSlope => N == 0 || X.Squares.Hi == 0;
     public bool NoCorrelation => NoSlope || Y.Squares.Hi == 0;
-    public double Correlation => Math.Clamp((products / Wide.Sqrt(X.Squares * Y.Squares)).Value, -1, 1);
-    public double Explained => Math.Min((products * products / (X.Squares * Y.Squares)).Value, 1);
-    public double Covariance(long by) => Math.ScaleB((products / by).Value, X.Power + Y.Power);
-    public double Slope => Math.ScaleB(slope.Value, Y.Power - X.Power);
+    public double Correlation => exact?.Correlation ?? Math.Clamp((products / Wide.Sqrt(X.Squares * Y.Squares)).Value, -1, 1);
+    public double Explained => exact?.Explained ?? Math.Min((products / X.Squares * (products / Y.Squares)).Value, 1);
+    public double Covariance(long by) => exact?.Covariance(by) ?? Math.ScaleB((products / by).Value, X.Power + Y.Power);
+    public double Slope => exact?.Slope ?? Math.ScaleB(slope.Value, Y.Power - X.Power);
     /// <summary>The standard error of y about the line.</summary>
-    public double AboutLine => Math.ScaleB(Math.Sqrt((left / (N - 2)).Value), Y.Power);
+    public double AboutLine => exact?.AboutLine ?? Math.ScaleB(Math.Sqrt((left / (N - 2)).Value), Y.Power);
 
-    /// <summary>The line's y at an x. Next to nothing beside the two parts it is made of, it is 0, as LINEST's constant is.</summary>
+    /// <summary>The line's y at an x. Where little is left of the two parts it is made of, down to nothing at all, it is worked out in whole numbers.</summary>
     public double At(double x)
     {
-        Wide part = slope * X.From(x), value = Y.Mean + part;
-        return Math.Abs(value.Hi) <= 1e-28 * Math.Max(Math.Abs(Y.Mean.Hi), Math.Abs(part.Hi)) ? 0 : Math.ScaleB(value.Value, Y.Power);
+        if (exact == null)
+        {
+            Wide part = slope * X.From(x), value = Y.Mean + part;
+            // What the mean of y, the distance from the mean of x and the slope may be off by, all taken together.
+            double off = (Math.Abs(Y.Mean.Hi) + Math.Sqrt(Y.Squares.Hi) + Math.Abs(part.Hi) * (1 + doubt)) * N * Last;
+            if (Math.Abs(value.Hi) > off * (1L << 53)) return Math.ScaleB(value.Value, Y.Power);
+            var (xs, ys) = lists();
+            exact = new(xs.Items.AsSpan(0, xs.Count), ys.Items.AsSpan(0, ys.Count));
+        }
+        return exact.At(x);
     }
 }

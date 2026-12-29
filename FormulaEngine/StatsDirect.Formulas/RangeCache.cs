@@ -626,7 +626,6 @@ internal sealed partial class RangeCache(Workbook book)
         if (keep && pairs.TryGetValue(key, out var p) && Unchanged(x, p.Stamp) && Unchanged(y, p.Stamp)) return p;
         p = new PairStats { Stamp = book.Clock };
         int rows = x.Rows, cols = x.Cols;
-        DoubleList xs = new(), ys = new();
         for (int j = 0; j < cols; j++)
         {
             var cx = x.Sheet.ColOrNull(x.Col0 + j);
@@ -642,8 +641,30 @@ internal sealed partial class RangeCache(Workbook book)
                 for (int i = 0; !found && i < Math.Min(highest, column.Capacity - from); i++)
                     if (column.Kinds[from + i] == (byte)ValueKind.Error) { p.Error = (ErrorCode)(int)column.Numbers[from + i]; highest = i; }
             }
+        }
+        if (p.Error == ErrorCode.None)
+        {
+            RangeArea one = x, two = y;
+            p.Work(() => Pairs(one, two));
+        }
+        if (keep)
+        {
+            Room(pairs.Count);
+            pairs[key] = p;
+        }
+        return p;
+    }
+
+    /// <summary>The numbers of two ranges, value beside value, where both hold one.</summary>
+    static (DoubleList X, DoubleList Y) Pairs(in RangeArea x, in RangeArea y)
+    {
+        DoubleList xs = new(), ys = new();
+        for (int j = 0; j < x.Cols; j++)
+        {
+            var cx = x.Sheet.ColOrNull(x.Col0 + j);
+            var cy = y.Sheet.ColOrNull(y.Col0 + j);
             if (cx == null || cy == null) continue;
-            int have = Math.Min(rows, Math.Min(cx.Capacity - x.Row0, cy.Capacity - y.Row0));
+            int have = Math.Min(x.Rows, Math.Min(cx.Capacity - x.Row0, cy.Capacity - y.Row0));
             for (int i = 0; i < have; i++)
             {
                 if (cx.Kinds[x.Row0 + i] != (byte)ValueKind.Number || cy.Kinds[y.Row0 + i] != (byte)ValueKind.Number) continue;
@@ -651,13 +672,7 @@ internal sealed partial class RangeCache(Workbook book)
                 ys.Add(cy.Numbers[y.Row0 + i]);
             }
         }
-        if (p.Error == ErrorCode.None) p.Work(xs.Items.AsSpan(0, xs.Count), ys.Items.AsSpan(0, ys.Count));
-        if (keep)
-        {
-            Room(pairs.Count);
-            pairs[key] = p;
-        }
-        return p;
+        return (xs, ys);
     }
 
     /// <summary>Where each value first stands in a single row or column.</summary>

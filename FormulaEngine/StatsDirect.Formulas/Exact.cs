@@ -1,0 +1,306 @@
+#nullable enable
+using System;
+using System.Numerics;
+
+namespace StatsDirect.Formulas;
+
+/// <summary>
+/// Sums and products of doubles in whole numbers, where nothing is rounded before the answer is. A double is a whole number times a
+/// power of two, so the numbers of a list are all whole in units of the smallest such power. This is slow beside Wide and is used where
+/// the 32 figures of Wide may not do: where next to nothing is left of a sum beside what went into it, or where numbers lie so far
+/// apart in size that squares of the small ones vanish (second review of 1.4.0, findings 8 to 12).
+/// </summary>
+internal static class Exact
+{
+    /// <summary>
+    /// Whether what is left of a sum of n products is to be worked out again here. Each step of Wide keeps more than 100 binary figures
+    /// of the sizes that went into it, so above this limit at least 55 of them are left in the sum.
+    /// </summary>
+    public static bool Doubtful(double left, double sizes, int n) => sizes > 0 && !(Math.Abs(left) > sizes * n * Limit);
+    const double Limit = 1.0 / (1L << 44);
+
+    /// <summary>A number taken apart: whole × 2^power, the whole one odd. 0 has no last figure.</summary>
+    static (long Whole, int Power) Parts(double x)
+    {
+        long bits = BitConverter.DoubleToInt64Bits(x), whole = bits & ((1L << 52) - 1);
+        int power = (int)(bits >> 52) & 0x7FF;
+        if (power == 0) power = 1;
+        else whole |= 1L << 52;
+        int zeros = BitOperations.TrailingZeroCount(whole);
+        whole >>= zeros;
+        return (bits < 0 ? -whole : whole, power - 1075 + zeros);
+    }
+
+    /// <summary>The largest power of two in whose units every number of the lists is whole.</summary>
+    public static int Unit(ReadOnlySpan<double> list, double beside = 0)
+    {
+        int unit = beside == 0 ? int.MaxValue : Parts(beside).Power;
+        foreach (double x in list) if (x != 0) unit = Math.Min(unit, Parts(x).Power);
+        return unit == int.MaxValue ? 0 : unit;
+    }
+
+    /// <summary>The number in units of 2^unit.</summary>
+    public static BigInteger Whole(double x, int unit)
+    {
+        if (x == 0) return BigInteger.Zero;
+        var (whole, power) = Parts(x);
+        return (BigInteger)whole << (power - unit);
+    }
+
+    /// <summary>a / b, b above 0: its first 32 figures, times 2^power. The power is even, so that a root can be taken.</summary>
+    public static (Wide First, int Power) Quotient(BigInteger a, BigInteger b)
+    {
+        if (a.IsZero) return default;
+        BigInteger size = BigInteger.Abs(a);
+        int shift = 108 - (int)(size.GetBitLength() - b.GetBitLength());
+        shift += shift & 1;
+        BigInteger q = BigInteger.DivRem(shift > 0 ? size << shift : size, shift < 0 ? b << -shift : b, out var over);
+        // What is left over still says on which side of a middle the number lies.
+        if (!over.IsZero) q |= BigInteger.One;
+        int low = (int)q.GetBitLength() - 53;
+        BigInteger first = q >> low;
+        Wide value = (Wide)Math.ScaleB((double)(long)first, low) + (double)(long)(q - (first << low));
+        return (a.Sign < 0 ? -value : value, -shift);
+    }
+
+    /// <summary>a / b × 2^power, b above 0, rounded once.</summary>
+    public static double Ratio(BigInteger a, BigInteger b, int power)
+    {
+        var (first, by) = Quotient(a, b);
+        return Math.ScaleB(first.Value, by + power);
+    }
+
+    /// <summary>The root of a / b, times 2^power.</summary>
+    public static double Root(BigInteger a, BigInteger b, int power)
+    {
+        var (first, by) = Quotient(a, b);
+        return Math.ScaleB(Wide.Sqrt(first).Value, by / 2 + power);
+    }
+
+    /// <summary>
+    /// Student's t of paired numbers: the sum of the differences over the root of (n × their squares less the square of their sum) / (n − 1).
+    /// Not a number when the differences are all the same.
+    /// </summary>
+    public static double PairedT(ReadOnlySpan<double> a, ReadOnlySpan<double> b)
+    {
+        int unit = Math.Min(Unit(a), Unit(b)), n = a.Length;
+        BigInteger sum = 0, squares = 0;
+        for (int i = 0; i < n; i++)
+        {
+            BigInteger d = Whole(a[i], unit) - Whole(b[i], unit);
+            sum += d;
+            squares += d * d;
+        }
+        BigInteger spread = n * squares - sum * sum;
+        return spread.IsZero ? double.NaN : sum.Sign * Root(sum * sum * (n - 1), spread, 0);
+    }
+
+    /// <summary>How far the mean of the numbers lies above x, in units of sigma / √n.</summary>
+    public static double FromMean(ReadOnlySpan<double> list, double x, double sigma)
+    {
+        int unit = Unit(list, x), n = list.Length, unitOfSigma = Unit([sigma]);
+        BigInteger sum = 0;
+        foreach (double v in list) sum += Whole(v, unit);
+        var (first, by) = Quotient(sum - n * Whole(x, unit), Whole(sigma, unitOfSigma));
+        return Math.ScaleB(first.Value / Math.Sqrt(n), by + unit - unitOfSigma);
+    }
+
+    /// <summary>The sum of the cubes about the mean over the cube of the root of (the squares about the mean / by): the heart of SKEW.</summary>
+    public static double Cubes(ReadOnlySpan<double> list, long by)
+    {
+        int unit = Unit(list), n = list.Length;
+        var whole = new BigInteger[n];
+        BigInteger sum = 0, squares = 0, cubes = 0;
+        for (int i = 0; i < n; i++) sum += whole[i] = Whole(list[i], unit);
+        foreach (BigInteger x in whole)
+        {
+            BigInteger d = n * x - sum;
+            squares += d * d;
+            cubes += d * d * d;
+        }
+        // Each distance was taken n times over, which goes out of the ratio.
+        var (top, power) = Quotient(cubes, BigInteger.One);
+        var (below, half) = Quotient(squares, by);
+        Wide sd = Wide.Sqrt(below);
+        return Math.ScaleB((top / (sd * sd * sd)).Value, power - half / 2 * 3);
+    }
+
+    /// <summary>The answer of KURT.</summary>
+    public static double Kurtosis(ReadOnlySpan<double> list)
+    {
+        int unit = Unit(list);
+        BigInteger n = list.Length, sum = 0, squares = 0, fourths = 0;
+        foreach (double x in list) sum += Whole(x, unit);
+        foreach (double x in list)
+        {
+            BigInteger d = n * Whole(x, unit) - sum, square = d * d;
+            squares += square;
+            fourths += square * square;
+        }
+        BigInteger by = squares * squares;
+        return Ratio((n - 1) * (n * (n + 1) * fourths - 3 * (n - 1) * by), by * (n - 2) * (n - 3), 0);
+    }
+
+    /// <summary>The mean.</summary>
+    public static double Mean(ReadOnlySpan<double> list)
+    {
+        int unit = Unit(list);
+        BigInteger sum = 0;
+        foreach (double x in list) sum += Whole(x, unit);
+        return Ratio(sum, list.Length, unit);
+    }
+
+    /// <summary>How many binary figures the largest number of the list has in units of 2^unit.</summary>
+    public static int Figures(ReadOnlySpan<double> list, int unit)
+    {
+        double largest = 0;
+        foreach (double x in list) largest = Math.Max(largest, Math.Abs(x));
+        return largest == 0 ? 0 : Math.ILogB(largest) - unit + 1;
+    }
+}
+
+/// <summary>The line through pairs of numbers, y on x, and what stands behind it, in whole numbers.</summary>
+internal sealed class ExactLine
+{
+    readonly int n, unitX, unitY;
+    /// <summary>The sums, and n times the squares and the products about the means.</summary>
+    readonly BigInteger sumX, sumY, squaresX, squaresY, products;
+    /// <summary>The squares of y about the line, times squaresX: 0 where the numbers lie on a line and nowhere else.</summary>
+    readonly BigInteger left;
+
+    public ExactLine(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys)
+    {
+        n = xs.Length;
+        unitX = Exact.Unit(xs);
+        unitY = Exact.Unit(ys);
+        BigInteger xx = 0, yy = 0, xy = 0;
+        int figuresX = Exact.Figures(xs, unitX), figuresY = Exact.Figures(ys, unitY);
+        if (Math.Max(Math.Abs(unitX), Math.Abs(unitY)) <= 1000 && Math.Max(figuresX, figuresY) <= 62 && 2 * Math.Max(figuresX, figuresY) + BitOperations.Log2((uint)n) + 1 <= 126)
+        {
+            // Numbers of a few figures, such as those of a planned design: some twenty times as fast.
+            double byX = Math.ScaleB(1, -unitX), byY = Math.ScaleB(1, -unitY);
+            Int128 sX = 0, sY = 0, sXX = 0, sYY = 0, sXY = 0;
+            for (int i = 0; i < n; i++)
+            {
+                long x = (long)(xs[i] * byX), y = (long)(ys[i] * byY);
+                sX += x; sY += y;
+                sXX += (Int128)x * x; sYY += (Int128)y * y; sXY += (Int128)x * y;
+            }
+            sumX = (BigInteger)sX; sumY = (BigInteger)sY; xx = (BigInteger)sXX; yy = (BigInteger)sYY; xy = (BigInteger)sXY;
+        }
+        else
+            for (int i = 0; i < n; i++)
+            {
+                BigInteger x = Exact.Whole(xs[i], unitX), y = Exact.Whole(ys[i], unitY);
+                sumX += x; sumY += y;
+                xx += x * x; yy += y * y; xy += x * y;
+            }
+        squaresX = n * xx - sumX * sumX;
+        squaresY = n * yy - sumY * sumY;
+        products = n * xy - sumX * sumY;
+        left = squaresX * squaresY - products * products;
+    }
+
+    public double Covariance(long by) => Exact.Ratio(products, n * (BigInteger)by, unitX + unitY);
+    public double Slope => Exact.Ratio(products, squaresX, unitY - unitX);
+    public double Correlation => products.Sign * Exact.Root(products * products, squaresX * squaresY, 0);
+    public double Explained => Exact.Ratio(products * products, squaresX * squaresY, 0);
+    /// <summary>What the squares of y about the line are to those about its mean.</summary>
+    public double Unexplained => Exact.Ratio(left, squaresX * squaresY, 0);
+    /// <summary>The standard error of y about the line.</summary>
+    public double AboutLine => Exact.Root(left, squaresX * n * (n - 2), unitY);
+
+    public double At(double x)
+    {
+        int unit = Exact.Unit([x], 0), finer = x != 0 && unit < unitX ? unitX - unit : 0;
+        BigInteger from = n * Exact.Whole(x, unitX - finer) - (sumX << finer);
+        return Exact.Ratio(((sumY * squaresX) << finer) + products * from, (n * squaresX) << finer, unitY);
+    }
+}
+
+/// <summary>
+/// The least-squares line of LINEST in whole numbers: the normal equations, taken apart without fractions (Bareiss 1968).
+/// </summary>
+internal sealed class ExactFit
+{
+    readonly int k, unitY;
+    readonly int[] units;
+    /// <summary>Coefficient j is top[j] / below × 2^(unitY − units[j]), and the constant, where there is one, comes last.</summary>
+    readonly BigInteger[] top;
+    /// <summary>For each variable the products with y, about the means where there is a constant, and then n times.</summary>
+    readonly BigInteger[] products;
+    readonly BigInteger below, times;
+
+    ExactFit(int k, int unitY, int[] units, BigInteger[] top, BigInteger[] products, BigInteger below, BigInteger times)
+    {
+        this.k = k; this.unitY = unitY; this.units = units;
+        this.top = top; this.products = products; this.below = below; this.times = times;
+    }
+
+    /// <summary>Null when the equations have no one answer.</summary>
+    public static ExactFit? Of(double[][] xs, double[] ys, bool constant)
+    {
+        int k = xs.Length, size = k + (constant ? 1 : 0), unitY = Exact.Unit(ys);
+        var units = new int[k];
+        for (int j = 0; j < k; j++) units[j] = Exact.Unit(xs[j]);
+        var m = new BigInteger[size, size + 1];
+        var row = new BigInteger[size + 1];
+        for (int i = 0; i < ys.Length; i++)
+        {
+            for (int j = 0; j < k; j++) row[j] = Exact.Whole(xs[j][i], units[j]);
+            if (constant) row[k] = BigInteger.One;
+            row[size] = Exact.Whole(ys[i], unitY);
+            for (int a = 0; a < size; a++)
+                for (int b = a; b <= size; b++) m[a, b] += row[a] * row[b];
+        }
+        for (int a = 0; a < size; a++) for (int b = 0; b < a; b++) m[a, b] = m[b, a];
+        var products = new BigInteger[k];
+        for (int j = 0; j < k; j++) products[j] = constant ? ys.Length * m[j, size] - m[j, k] * m[k, size] : m[j, size];
+        BigInteger before = BigInteger.One;
+        for (int p = 0; p < size; p++)
+        {
+            BigInteger pivot = m[p, p];
+            if (pivot.IsZero) return null;
+            for (int a = 0; a < size; a++)
+            {
+                if (a == p) continue;
+                BigInteger by = m[a, p];
+                for (int b = 0; b <= size; b++) m[a, b] = (pivot * m[a, b] - by * m[p, b]) / before;
+            }
+            before = pivot;
+        }
+        var top = new BigInteger[size];
+        for (int j = 0; j < size; j++) top[j] = m[j, size];
+        return new ExactFit(k, unitY, units, top, products, before, constant ? ys.Length : 1);
+    }
+
+    public Wide Coefficient(int j)
+    {
+        var (first, power) = Exact.Quotient(top[j], below);
+        return first.Times(power + unitY - units[j]);
+    }
+
+    public double Constant => top.Length > k ? Exact.Ratio(top[k], below, unitY) : 0;
+
+    /// <summary>The squares that the line explains.</summary>
+    public double Explained
+    {
+        get
+        {
+            BigInteger sum = 0;
+            for (int j = 0; j < k; j++) sum += top[j] * products[j];
+            return Exact.Ratio(sum, below * times, 2 * unitY);
+        }
+    }
+
+    /// <summary>The line's y at the point whose numbers are given, one for each variable.</summary>
+    public double At(ReadOnlySpan<double> point)
+    {
+        // Each number in units of its own variable, or in finer ones, all by the same power.
+        int finer = 0;
+        for (int j = 0; j < k; j++) if (point[j] != 0) finer = Math.Max(finer, units[j] - Exact.Unit([point[j]]));
+        BigInteger sum = top.Length > k ? top[k] << finer : BigInteger.Zero;
+        for (int j = 0; j < k; j++) sum += top[j] * Exact.Whole(point[j], units[j] - finer);
+        return Exact.Ratio(sum, below << finer, unitY);
+    }
+}

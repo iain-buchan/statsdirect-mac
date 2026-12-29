@@ -224,6 +224,36 @@ internal static partial class FunctionTable
         /// <summary>The coefficients and the means the line was fitted about, in full, for working out values on the line.</summary>
         public Wide[] WideM = [], MeanX = [];
         public Wide MeanY;
+        /// <summary>The roots of the squares of y, and of each variable about its mean.</summary>
+        public double SizeY;
+        public double[] Size = [];
+        /// <summary>What a coefficient times the size of its variable may be off by. 0 when they were worked out in whole numbers.</summary>
+        public double Off;
+        /// <summary>The share that the last figures of Wide make of a sum of as many numbers as there are.</summary>
+        public double Rounding;
+
+        ExactFit? whole;
+        /// <summary>The same line in whole numbers. Null where that would be too much work.</summary>
+        public ExactFit? WholeLine(KnownData d) => (long)N * (K + 2) * (K + 2) > MostProducts || K > MostVariables ? null : whole ??= ExactFit.Of(d.X, d.Y, Constant);
+
+        /// <summary>
+        /// The line's y at a point, or at 0: about the means, where the line was fitted, the mean of y and each coefficient times the
+        /// distance from its variable's mean. Doubtful when what it may be off by is seen in the figures of a double.
+        /// </summary>
+        public Wide At(double[][]? at, int point, out bool doubtful)
+        {
+            Wide value = MeanY;
+            double sizes = SizeY, off = 0;
+            for (int j = 0; j < K; j++)
+            {
+                Wide from = (at == null ? 0 : at[j][point]) - MeanX[j], part = WideM[j] * from;
+                if (Off != 0) off += Off / Size[j] * Math.Abs(from.Hi);
+                sizes += Math.Abs(part.Hi);
+                value += part;
+            }
+            doubtful = sizes != 0 && !(Math.Abs(value.Hi) > (off + sizes * Rounding) * AllFigures);
+            return value;
+        }
     }
 
     /// <summary>Every cell of the data must hold a number. Anything else is #VALUE!, an error too.</summary>
@@ -317,6 +347,13 @@ internal static partial class FunctionTable
         for (int i = from; i < v.Length; i++) column[i] -= factor * v[i];
     }
 
+    /// <summary>The figures of a double: what is off by less than one part in as many is right to the last of them.</summary>
+    const double AllFigures = 1L << 53;
+
+    /// <summary>The most products, and variables, from which a line is worked out in whole numbers.</summary>
+    const long MostProducts = 10_000_000;
+    const int MostVariables = 40;
+
     /// <summary>
     /// The least-squares line, by Householder's reflections. With a constant, y and every variable are taken about
     /// their means and the constant comes back from the means afterwards. Null when there are more numbers to find
@@ -331,15 +368,20 @@ internal static partial class FunctionTable
         {
             var flat = new LineFit { N = n, K = 1, Constant = constant, Flat = true, Exact = n == 1, M = [0], SeM = [0], WideM = new Wide[1], MeanX = new Wide[1] };
             AboutMean(d.Y, constant, out flat.MeanY);
-            flat.B = flat.MeanY.Value;
+            if (constant) flat.B = Exact.Mean(d.Y);
             return flat;
         }
         if (n < found) return null;
-        var fit = new LineFit { N = n, K = k, Constant = constant, Df = n - found, M = new double[k], SeM = new double[k], WideM = new Wide[k], MeanX = new Wide[k] };
+        var fit = new LineFit
+        {
+            N = n, K = k, Constant = constant, Df = n - found, M = new double[k], SeM = new double[k], WideM = new Wide[k], MeanX = new Wide[k], Size = new double[k],
+            Rounding = Math.ScaleB((double)n * k, -104),
+        };
         Wide[] y = AboutMean(d.Y, constant, out fit.MeanY);
         var a = new Wide[k][];
         var diagonal = new Wide[k];
         for (int j = 0; j < k; j++) a[j] = AboutMean(d.X[j], constant, out fit.MeanX[j]);
+        double closest = 1;         // the least that the variables before it leave of one, as a share of it
         for (int j = 0; j < k; j++)
         {
             // The rows of this column above j already hold its part along the earlier variables; left is the size of
@@ -348,6 +390,8 @@ internal static partial class FunctionTable
             double given = 0;
             foreach (double x in d.X[j]) given += x * x;
             if (!(left.Hi > LeftOfVariable * Math.Sqrt(given))) return null;
+            fit.Size[j] = Math.Sqrt(SumOfSquares(a[j], 0, n).Hi);
+            closest = Math.Min(closest, left.Hi / fit.Size[j]);
             Wide alpha = a[j][j].Hi > 0 ? -left : left;
             a[j][j] -= alpha;
             Wide vv = SumOfSquares(a[j], j, n);
@@ -356,35 +400,45 @@ internal static partial class FunctionTable
             diagonal[j] = alpha;
         }
         // What the reflections leave is a triangle: its diagonal is kept apart, and row i of column c stands in a[c][i].
-        // A coefficient, or a constant, of less than a part in 10^28 of what it was taken from is nothing: the data have
-        // sixteen figures, and the rest is what the arithmetic of twice as many leaves.
         var m = fit.WideM;
-        double size = 0;
+        double size = 0, sizes = 0;
         foreach (double given in d.Y) size += given * given;
-        double nothing = Math.Sqrt(size) * 1e-28;
+        fit.SizeY = Math.Sqrt(size);
         for (int j = k - 1; j >= 0; j--)
         {
             Wide s = y[j];
             for (int c = j + 1; c < k; c++) s -= a[c][j] * m[c];
-            m[j] = Math.Abs(s.Hi) <= nothing ? default : s / diagonal[j];
+            m[j] = s / diagonal[j];
             fit.M[j] = m[j].Value;
+            sizes += Math.Abs(m[j].Hi) * fit.Size[j];
         }
         // The first k rows of y now hold what the line explains, the rest what it leaves.
         Wide explained = SumOfSquares(y, 0, k), rest = SumOfSquares(y, k, n);
         fit.SsReg = explained.Value;
         fit.SsResid = rest.Value;
         fit.Exact = fit.Df == 0 || !(fit.SsResid > 1e-56 * size);
+        // What the last figures of this arithmetic may make of a coefficient: the more, the closer the variables lie together. Where that
+        // shows, as where next to nothing is left of a coefficient or of the constant, they are worked out in whole numbers (second
+        // review of 1.4.0, finding 10).
+        double over = Math.Sqrt(rest.Hi);
+        fit.Off = (Math.Sqrt((explained + rest).Hi) + sizes + over / closest) / closest * fit.Rounding;
+        bool doubtful = false;
+        for (int j = 0; j < k; j++) doubtful |= fit.Off != 0 && !(Math.Abs(m[j].Hi) * fit.Size[j] > fit.Off * AllFigures);
         if (constant)
         {
-            Wide b = fit.MeanY;
-            double largest = Math.Abs(b.Hi);
-            for (int j = 0; j < k; j++)
+            fit.B = fit.At(null, 0, out bool constantDoubtful).Value;
+            doubtful |= constantDoubtful;
+        }
+        if (doubtful)
+        {
+            if (fit.WholeLine(d) is { } whole)
             {
-                Wide part = m[j] * fit.MeanX[j];
-                largest = Math.Max(largest, Math.Abs(part.Hi));
-                b -= part;
+                for (int j = 0; j < k; j++) fit.M[j] = (m[j] = whole.Coefficient(j)).Value;
+                if (constant) fit.B = whole.Constant;
+                fit.SsReg = whole.Explained;
+                fit.Off = 0;
             }
-            fit.B = Math.Abs(b.Hi) <= largest * 1e-28 ? 0 : b.Value;
+            else Value.Unsure++;
         }
         if (fit.Df > 0)
         {
@@ -518,17 +572,13 @@ internal static partial class FunctionTable
         var result = new ArrayValue(rows, cols);
         for (int i = 0; i < points; i++)
         {
-            // About the means, where the line was fitted: the mean of y, and each coefficient times the distance from its variable's mean.
-            // Less than a part in 10^28 of what it is added from is nothing, as LINEST's constant is.
-            Wide value = fit.MeanY;
-            double largest = Math.Abs(value.Hi);
-            for (int j = 0; j < k; j++)
+            // Where little is left of what it is added from, it is worked out in whole numbers, as LINEST's constant is.
+            double there = fit.At(at, i, out bool doubtful).Value;
+            if (doubtful)
             {
-                Wide part = fit.WideM[j] * (at[j][i] - fit.MeanX[j]);
-                largest = Math.Max(largest, Math.Abs(part.Hi));
-                value += part;
+                if (fit.WholeLine(data) is { } whole) there = whole.At(Array.ConvertAll(at, variable => variable[i]));
+                else Value.Unsure++;
             }
-            double there = Math.Abs(value.Hi) <= largest * 1e-28 ? 0 : value.Value;
             result.Set(i, Real(log ? Math.Exp(there) : there));
         }
         result.DetectNumbers();

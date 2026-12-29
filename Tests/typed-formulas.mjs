@@ -14,6 +14,7 @@ import {worksheetPrintHTML} from '../Grid/printing.mjs';
 import {csvWorkbook} from '../Grid/csv.mjs';
 import {canSaveTabularDocument} from '../Grid/graphical-book.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
+import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
 import {planWriteBack} from '../Grid/write-back.mjs';
 import {page, excel, excelWithResults, loose, fileFormulas, at, block, UK, US, Germany} from './formula-page.mjs';
 
@@ -371,6 +372,64 @@ test('refused, and nothing is lost: part of a row, results on hold, a formula th
   await again.run('insertCells', 1, 0, 1, 1, {direction: 'down'});
   assert.match(again.calc.state.message, /^Formula results are on hold\. /);
   assert.equal((await again.save()).opened.sheets[0].cells.find(x => x.formula).formula, 'SUM(B2:B10)', 'the file still follows the move');
+});
+
+test('cells are copied with their results or not at all, while these are worked out and once the calculation has stopped', async () => {
+  const copied = (p, cols, rows = [0]) => { try { return new WorksheetClipboard().capture(p.w.sheets[0].store, rows, cols, 'token'); } catch (e) { return e.message; } };
+  const waits = cell => `Cell ${cell} is still being calculated. Try again in a moment.`;
+  const opened = page(await excelWithResults([{name: 'Data', cells: {A1: 2, A2: 3, B1: ['A1*3', 6], C1: ['A2*3', 9]}}]));
+  assert.deepEqual([copied(opened, [0, 1, 2]), copied(opened, [0], [0, 1])], [waits('B1'), '2\n3'], 'just opened');
+  const typed = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 2, A2: 3}}]));
+  await typed.type('B1', '=A1*3'); await typed.type('C1', '=A2*3');
+  for (const p of [opened, typed]) {
+    await p.settled();
+    assert.equal(copied(p, [0, 1, 2]), '2\t6\t9');
+    p.w.sheets[0].store.type([[0, 0, '5']]); p.changed();
+    assert.deepEqual([copied(p, [0, 1, 2]), copied(p, [2]), copied(p, [0], [0, 1])], [waits('B1'), waits('C1'), '5\n3']);
+    await p.settled();
+    assert.equal(copied(p, [0, 1, 2]), '5\t15\t9');
+  }
+  await opened.run('insertCells', 0, 1, 1, 1, {direction: 'down'});
+  assert.match(opened.calc.state.message, /^Formula results are on hold\. /);
+  assert.deepEqual([copied(opened, [0, 1, 2]), copied(opened, [0])], [opened.calc.state.message, '5']);
+  // An empty cell that an array may still fill.
+  await typed.type('D1', '=SEQUENCE(A1-3)');
+  typed.w.sheets[0].store.type([[0, 0, '7']]); typed.changed();
+  assert.deepEqual([copied(typed, [3], [2, 3]), copied(typed, [0], [2, 3])], [waits('D3'), '\n\n']);
+  await typed.settled();
+  assert.equal(copied(typed, [3], [2, 3]), '3\n4');
+  // A result for viewing only is never copied. After an insertion its mark stands in the old place until results are in: the cell there can be copied.
+  await typed.type('C1', '=TODAY()');
+  assert.equal(copied(typed, [2]), typed.w.sheets[0].store.whyUnusable(2, 0) + ' Copy other cells.');
+  worksheetAction(typed.w, 0, block(1, 0), 'insertColumn'); typed.changed();
+  typed.w.sheets[0].store.type([[1, 0, '1'], [2, 1, '8']]); typed.changed();
+  worksheetAction(typed.w, 0, block(1, 0), 'insertColumn'); typed.changed();
+  assert.deepEqual([copied(typed, [2]), copied(typed, [4])], ['1', waits('E1')]);
+});
+
+test('a worksheet is printed with the results of its last formulas or not at all', async () => {
+  const waits = what => what + ' is still being calculated. Try again in a moment.';
+  const print = (p, selection) => { try { return [...worksheetPrintHTML(p.w.sheets[0].store, selection).matchAll(/<td>(.*?)<\/td>/g)].map(m => m[1]).join(' '); } catch (e) { return e.message; } };
+  const now = (p, ...cells) => { p.w.sheets[0].store.type(cells); p.changed(); };
+  for (const hidden of [false, true]) {
+    const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 2, A2: 3, A3: 4}}]));
+    if (hidden) await p.run('hideRows', 0, 1, 1, 1);
+    // Below the data, and then to the right of them.
+    now(p, [0, 3, '=SUM(A1:A3)']);
+    assert.deepEqual([print(p), print(p, {columns: [0]}), print(p, {range: {x: 0, y: 0, width: 1, height: 1}})], [waits('Cell A4'), waits('Cell A4'), '2']);
+    await p.settled();
+    assert.equal(print(p), hidden ? '2 4 9' : '2 3 4 9');
+    now(p, [1, 0, '=A1*3']);
+    assert.equal(print(p), waits('Cell B1'));
+    await p.settled();
+    assert.equal(print(p), hidden ? '2 6 4  9 ' : '2 6 3  4  9 ');
+    // An array that may reach further than the data do now.
+    await p.type('B1', '=SEQUENCE(A1)');
+    now(p, [0, 0, '6']);
+    assert.equal(print(p), waits('The worksheet'));
+    await p.settled();
+    assert.equal(print(p, {columns: [1]}), hidden ? '1 3 4 5 6' : '1 2 3 4 5 6');
+  }
 });
 
 test('a cell that an array fills names the cell to edit, whatever is typed there', async () => {

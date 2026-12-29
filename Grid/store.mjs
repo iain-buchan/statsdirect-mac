@@ -112,8 +112,11 @@ export function scanDelimited(text, delimiter, emit) {
 // The text Copy puts on the clipboard: tab-separated fields, quoted where a field holds a tab, line break or quote, one line per
 // row. A last row with nothing in it is ended explicitly, so a paste of the text covers every copied row and clears the cells
 // under the empty one rather than leaving their old values (reliability audit A8).
+// A result that is still on its way, or withheld because the calculation has stopped, is refused: it would be copied as an empty cell.
 export function delimitedText(store, rows, cols) {
   const quote = v => /[\t\n\r"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
+  if (store.localCalculation && store.formulasStale)
+    for (const r of rows) for (const c of cols) if (store.formulaUnavailable(c, r)) throw new Error(store.whyUnusable(c, r));
   const lines = rows.map(r => cols.map(c => quote(store.plainText(c, r))).join('\t'));
   const text = lines.join('\n');
   return lines.length && lines[lines.length - 1] === '' ? text + '\n' : text;
@@ -943,8 +946,9 @@ export class GridStore {
     return this.kind(c, r) === 'number' && percentage(this.entryFormat(c, r)) && Number.isFinite(hundredfold) ? Number(hundredfold.toPrecision(15)) + '%' : this.label(c, r);
   }
   // The text of a cell in another program or a text file: a date without a time where the worksheet shows none, and a duration in hours.
+  // (Until results are in, the marks ≈ stand where the cells were before the last change.)
   plainText(c, r) {
-    if (this.localCalculation && this.calcPreview?.has(c+','+r))
+    if (this.localCalculation && !this.formulasStale && this.calcPreview?.has(c+','+r))
       throw new Error(this.whyUnusable(c,r)+' Copy other cells.');
     const text = this.get(c, r), kind = this.kind(c, r);
     return kind === 'timespan' ? shownDuration(text) :

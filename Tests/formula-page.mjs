@@ -108,6 +108,13 @@ export function page(data, region = UK, steps) {
     // The formulas that have cells which another array wants too. A save keeps this.
     winners: () => w.sheets.flatMap(({name, store}) => (store.calculationAreas ?? []).filter(a => a.rival)
       .map(a => `${name}!${columnName(a.firstColumn)}${a.firstRow + 1}`)).sort(),
+    // The formulas, and results of formulas, that an edit may not change, each with what is said of it.
+    refusals: () => w.sheets.flatMap(({name, store}) => {
+      const cells = [];
+      for (let c = 0; c < store.columns.length; c++) for (let r = 0, rows = Math.max(store.columnUsedRows(c), ...store.cols[c]?.formula.keys() ?? []) + 1; r < rows; r++)
+        if (!store.locked && store.readOnly(c, r) && !store.replaceable(c, r)) cells.push(`${name}!${columnName(c)}${r + 1}: ${store.protectedFormula(c, r)}`);
+      return cells;
+    }),
     // The empty cells that an array may still fill, by their addresses in `state`: no analysis takes one for a missing value.
     doubtful: () => new Set(w.sheets.flatMap(({name, store}) => {
       const cells = [];

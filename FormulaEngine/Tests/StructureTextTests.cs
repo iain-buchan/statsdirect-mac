@@ -650,7 +650,7 @@ static class StructureTextTests
         string spill = Kept("SUM(A5#)", true, RowsOut(4, 2, id: 7));
         T.Same(Parse(spill), (false, 0), "a lost reference to a spilled range");
         // As other programs write lost references.
-        foreach (string text in new[] { "#REF!A5+1", "SUM(#REF!A1:A6)", "SUM(#REF!5:6)+#REF!$A:$B", "#REF!#REF!+1", "#REF!#", "Data!#REF!+1", "SUM(Data!#REF!#)", "Gone!A5+1", "IF(TRUE,#REF!,A5:A6)" })
+        foreach (string text in new[] { "#REF!A5+1", "SUM(#REF!A1:A6)", "SUM(#REF!5:6)+#REF!$A:$B", "#REF!#REF!+1", "#REF!#", "Data!#REF!+1", "SUM(Data!#REF!#)", "SUM(_xlfn.ANCHORARRAY(#REF!A5))", "_xlfn.ANCHORARRAY(#REF!)+1", "SUM(_xlfn.ANCHORARRAY(Data!#REF!))", "Gone!A5+1", "IF(TRUE,#REF!,A5:A6)" })
             T.True(!Parse(text).Failed, text + " is read");
         T.Same(Parse("IF(TRUE,#REF!,A5:A6)").Refs, 1, "a reference after #REF! and a comma is a reference");
         T.Same(Parse("#REF!A5+1").Refs, 0, "the cells of a deleted worksheet are no reference");

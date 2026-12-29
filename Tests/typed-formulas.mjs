@@ -961,3 +961,123 @@ test('a formula stays with its worksheet when another one takes the old name, wh
     assert.deepEqual(['B2', 'B3', 'B4'].map(x => again.get(x, 1)), ['40', '38', '40'], what + ', another number after opening');
   }
 });
+
+test('an array formula that is emptied or replaced gives up its cells at once, whatever becomes of its results', async () => {
+  for (const [text, shows] of [['', ''], ['=A1+1', '2'], ['7', '7']]) for (const state of ['its results are awaited', 'the calculation has stopped', 'settled']) for (const rival of [false, true]) {
+    const p = page(loose('Untitled', [{name: 'Data', cells: {A1: 1, H9: 1}}])), {store} = p.w.sheets[0], what = `${text || 'emptied'}, ${state}${rival ? ', another array wants the cells' : ''}`;
+    await p.type('C1', '=SEQUENCE(4)');
+    if (rival) await p.type('B2', '=SEQUENCE(1,3,51)');
+    if (state === 'the calculation has stopped') { p.link.send = () => Promise.reject(new Error('gone')); store.type([[0, 0, '1.5']]); p.changed(); await p.settled(); }
+    // The editor at the cell with the formula, then one of the cells that the array had filled, without waiting.
+    const enter = async (c, r, value) => { store.type([[c, r, value]]); p.changed(); if (state === 'settled') await p.settled(); };
+    await enter(2, 0, text);
+    assert.equal(store.kind(2, 3), 'blank', what);
+    await enter(2, 3, '=1+1'); await enter(2, 2, '9');
+    if (!rival) { await enter(2, 1, 'text'); await enter(2, 1, ''); }
+    await p.settled();
+    const q = page((await p.save()).opened); await q.settled();
+    const expected = [state === 'the calculation has stopped' && text.startsWith('=') ? '2.5' : shows, rival ? '52' : '', '9', '2'];
+    assert.deepEqual(['C1', 'C2', 'C3', 'C4'].map(x => q.get(x)), expected, what);
+    if (state === 'the calculation has stopped') continue;
+    assert.deepEqual(['C1', 'C2', 'C3', 'C4'].map(x => p.get(x)), expected, what);
+    if (rival) continue;
+    // Back to the array, step by step, and forth.
+    for (let i = 0; i < 5; i++) await p.undo();
+    assert.deepEqual(['C1', 'C4'].map(x => p.get(x)), ['1', '4'], what + ', Undo');
+    for (let i = 0; i < 5; i++) await p.redo();
+    assert.deepEqual(['C1', 'C2', 'C3', 'C4'].map(x => p.get(x)), expected, what + ', Redo');
+  }
+});
+
+test('Undo of an array formula gives up its cells at once too', async () => {
+  for (const before of ['', '=A1+1', '7']) for (const stopped of [false, true]) {
+    const p = page(loose('Untitled', [{name: 'Data', cells: {A1: 1, H9: 1}}])), {store} = p.w.sheets[0], what = `${before || 'empty'} before${stopped ? ', the calculation has stopped' : ''}`;
+    await p.type('E1', '=SEQUENCE(2)');
+    if (before) await p.type('C1', before);
+    await p.type('C1', '=SEQUENCE(4)');
+    if (stopped) p.link.send = () => Promise.reject(new Error('gone'));
+    p.w.undo(); p.changed();
+    if (stopped) await p.settled();
+    store.type([[2, 3, '9']]); p.changed(); store.type([[2, 1, '=1+1']]); p.changed();
+    await p.settled();
+    const q = await reopenedOnce(p);
+    for (const [x, when] of stopped ? [[q, 'saved']] : [[p, 'live'], [q, 'saved']])
+      assert.deepEqual(['C1', 'C2', 'C3', 'C4', 'E1', 'E2'].map(cell => x.get(cell)), [before.startsWith('=') ? '2' : before, '2', '', '9', '1', '2'], `${what}, ${when}`);
+    assert.deepEqual(q.refusals(), ['Data!E2: Spill result. Edit E1 to change this array.'], what);
+    if (stopped) continue;
+    for (let i = 0; i < 2; i++) await p.undo();
+    await p.redo(); await p.undo(); await p.redo(); await p.redo();
+    assert.deepEqual(['C2', 'C4', 'E2'].map(cell => p.get(cell)), ['2', '9', '2'], what + ', Undo and Redo');
+  }
+});
+
+test('a formula that has lost its worksheet or its cells can be edited, replaced and cleared, and the file holds it as Excel does', async () => {
+  // Typed here, or in the file already; the worksheet that they read is deleted, or the row and the column of what they read.
+  const reads = {B1: 'Data!B2*2', B2: 'SUM(Data!B2:B3,C1)', B3: 'SUM(Data!D2#)', B4: 'COUNT(Data!$B:$B)+COUNT(Data!2:2)', B5: 'IFERROR(Data!$B$2,7)', B6: 'Data!B2:B3*2'};
+  const kept = {sheet: ['#REF!B2*2', 'SUM(#REF!B2:B3,C1)', 'SUM(#REF!D2#)', 'COUNT(#REF!$B:$B)+COUNT(#REF!2:2)', 'IFERROR(#REF!$B$2,7)', '#REF!B2:B3*2'],
+    cells: ['Data!#REF!*2', 'SUM(Data!#REF!,C1)', 'SUM(Data!#REF!#)', 'COUNT(Data!#REF!)+COUNT(Data!#REF!)', 'IFERROR(Data!#REF!,7)', 'Data!#REF!*2']};
+  const data = {name: 'Data', cells: {B2: 5, B3: 6, D2: ['_xlfn.SEQUENCE(2)', 1, 'D2:D3'], D3: 2, F9: 1}};
+  for (const typed of [true, false]) for (const lost of ['sheet', 'cells']) {
+    const other = {name: 'Other', cells: {C1: 4, H9: 1, ...typed ? {} : {B1: [reads.B1, 10], B2: [reads.B2, 15], B3: ['SUM(_xlfn.ANCHORARRAY(Data!D2))', 3], B4: [reads.B4, 4], B5: [reads.B5, 5], B6: [reads.B6, 10, 'B6:B7'], B7: 12}}};
+    const p = page(await excelWithResults([data, other])), what = `${typed ? 'typed' : 'of the file'}, the ${lost} deleted`;
+    await p.settled();
+    if (typed) for (const [cell, formula] of Object.entries(reads)) await p.type(cell, '=' + formula, 1);
+    assert.deepEqual(Object.keys(reads).map(x => p.get(x, 1)), ['10', '15', '3', '4', '5', '10'], what);
+    if (lost === 'sheet') await p.run('deleteSheet', 0, 0, 1, 1, {confirmed: true}, 0);
+    else { await p.run('deleteRow', 0, 1, 1, 2, {}, 0); await p.run('deleteColumn', 1, 0, 1, 1, {}, 0); }
+    await p.settled();
+    const at = lost === 'sheet' ? 0 : 1, shows = ['#REF!', '#REF!', '#REF!', '0', '7', '#REF!'], cells = Object.keys(reads);
+    const {opened} = await p.save(), written = fileFormulas(opened);
+    // In a file the sign # is a function.
+    for (const formula of Object.values(written)) assert.ok(!/#(?!REF!|N\/A|NAME\?)/.test(formula), `${what}: ${formula}`);
+    assert.match(written[(at ? 'Other!' : '') + 'B3'], /^SUM\(_xlfn\.ANCHORARRAY\((?:Data!)?#REF!(?:D2)?\)\)$/, what);
+    for (const [when, make] of [['live', () => p], ['opened again', () => page(opened)]]) {
+      const q = make(), {store} = q.w.sheets[at], told = `${what}, ${when}`; await q.settled();
+      assert.deepEqual(cells.map(x => q.get(x, at)), shows, told);
+      if (typed && when === 'live') assert.deepEqual(cells.map(x => q.formula(x, at)), kept[lost], told);
+      assert.deepEqual(q.refusals(), [], told);
+      for (const [r, x] of cells.entries()) {
+        // Entered as it is shown it is the same formula, and another one, a value or nothing can take its place.
+        const shown = store.editableExpression(1, r); assert.ok(shown?.includes('#REF!'), `${told}: ${x} ${shown}`);
+        await q.type(x, '=' + shown, at); assert.equal(q.get(x, at), shows[r], `${told}: ${x} entered again`);
+        await q.type(x, `=IFERROR(${shown},"gone")`, at); assert.equal(q.get(x, at), shows[r].replace('#REF!', 'gone'), `${told}: ${x} edited`);
+        await q.undo();
+        await q.type(x, '', at); assert.equal(q.get(x, at), '', `${told}: ${x} cleared`);
+        await q.undo(); assert.equal(q.get(x, at), shows[r], `${told}: ${x} is back`);
+        await q.type(x, '5', at); assert.equal(q.get(x, at), '5', `${told}: ${x} replaced`);
+      }
+    }
+  }
+});
+
+test('an array of the file that cannot be changed yet, or not here, says why', async () => {
+  const sheet = extra => [{name: 'Data', cells: {A1: 1, A2: 2, C4: ['A1:A2*2', 2, 'C4:C5'], C5: 4, H9: 1, ...extra}}];
+  const stays = 'The array formulas of this worksheet cannot be changed ', stopped = /^Formula results are on hold\. .* Save the workbook and open it again to calculate\.$/, wait = 'Wait until the worksheet has been calculated, then change this formula.';
+  const saved = 'Cell E4 shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).';
+  for (const [kind, extra, why] of [
+    ['on hold', {E4: ['A1:A2+1', 9, 'E4:E5'], E5: 9}, stays + 'yet. Cell E4 is on hold, because its result here differs from the one saved in the file. Choose Review results to compare them.'],
+    ['not calculated', {E4: ['CUBESET("a",{"b";"c"})', 1, 'E4:E5'], E5: 2}, stays + `here. ${saved} Change them in Excel.`],
+    ['for viewing only', {E4: ['CODE({"A";"µ"})', 65, 'E4:E5'], E5: 9}, stays + `here. ${saved} Change them in Excel.`]]) {
+    for (const state of ['settled', 'awaited', 'stopped']) {
+      const p = page(await excelWithResults(sheet(extra))), {store} = p.w.sheets[0]; await p.settled();
+      if (state === 'stopped') p.link.send = () => Promise.reject(new Error('gone'));
+      if (state !== 'settled') { store.type([[7, 8, '2']]); p.changed(); }
+      if (state === 'stopped') await p.settled();
+      const message = state === 'settled' ? why : state === 'awaited' ? wait : stopped, told = `${kind}, ${state}`;
+      for (const x of [2, 4]) {
+        for (const text of ['', '7', '=1+1']) assert.throws(() => store.type([[x, 3, text]]), {message}, `${told}: ${x}, ${text}`);
+        assert.throws(() => store.clear([[x, 3, '']]), {message}, told);
+        assert.throws(() => store.paste(x, 3, '7'), {message}, told);
+        // A cell that it fills names the cell to edit.
+        assert.throws(() => store.type([[x, 4, '7']]), {message: x === 4 && kind === 'not calculated' ? 'Cell E5 belongs to a formula that StatsDirect cannot change. Change it in Excel.' : `Spill result. Edit ${'ABCDE'[x]}4 to change this array.`}, told);
+      }
+      await p.settled();
+      if (kind !== 'on hold' || state !== 'settled') continue;
+      // With StatsDirect's results in use both can be changed.
+      p.calc.accept(p.calc.state.generation); await p.settled();
+      assert.deepEqual(p.refusals(), ['Data!C5: Spill result. Edit C4 to change this array.', 'Data!E5: Spill result. Edit E4 to change this array.']);
+      await p.type('E4', '=A1:A2+5'); await p.type('C4', ''); await p.type('C5', '3');
+      assert.deepEqual(['C4', 'C5', 'E4', 'E5'].map(x => p.get(x)), ['', '3', '6', '7']);
+    }
+  }
+});

@@ -54,6 +54,27 @@ o	MAXIFS(B1:B5,A1:A5,">1")	_xlfn.MAXIFS(B1:B5,A1:A5,">1")
 o	TEXTJOIN(", ",TRUE,A1:A5)	_xlfn.TEXTJOIN(", ",TRUE,A1:A5)
 o	XLOOKUP(A1,A1:A5,B1:B5,"none")	_xlfn.XLOOKUP(A1,A1:A5,B1:B5,"none")
 o	SUM(A1#)	SUM(_xlfn.ANCHORARRAY(A1))
+o	#REF!A1*2	#REF!A1*2
+o	SUM(#REF!$A1:A$4,A1)	SUM(#REF!$A1:A$4,A1)
+o	#REF!A1:A2*2	#REF!A1:A2*2
+o	SUM(#REF!A:B)+SUM(#REF!$5:6)	SUM(#REF!A:B)+SUM(#REF!$5:6)
+o	IFERROR(#REF!#REF!,7)	IFERROR(#REF!#REF!,7)
+o	SUM('My sheet'!#REF!,1)	SUM('My sheet'!#REF!,1)
+o	SUM(#REF!A1#)	SUM(_xlfn.ANCHORARRAY(#REF!A1))
+o	SUM(#REF!#)	SUM(_xlfn.ANCHORARRAY(#REF!))
+o	ROW(#REF!)+COLUMN(#REF!A1:B2)	ROW(#REF!)+COLUMN(#REF!A1:B2)
+o	INDEX(#REF!,A1)	INDEX(#REF!,A1)
+o	OFFSET(#REF!,0,0,3,1)	OFFSET(#REF!,0,0,3,1)
+o	XLOOKUP(1,#REF!,A1:A3)	_xlfn.XLOOKUP(1,#REF!,A1:A3)
+d	XLOOKUP(A1:A3,#REF!,#REF!)	_xlfn.XLOOKUP(A1:A3,#REF!,#REF!)
+o	COUNT(#REF!#REF!#,1)	COUNT(_xlfn.ANCHORARRAY(#REF!#REF!),1)
+o	SUM('My sheet'!#REF!#)*2	SUM(_xlfn.ANCHORARRAY('My sheet'!#REF!))*2
+no	#REF! A1
+no	#REF!A1B
+no	#REF!A1(
+no	#REF!XFE1
+no	#N/AA1
+no	#REF!##
 o	SUM({1,2;3,-4})	SUM({1,2;3,-4})
 o	AGGREGATE(9,6,A1:A5)	_xlfn.AGGREGATE(9,6,A1:A5)
 o	SUBTOTAL(109,A1:A5)	SUBTOTAL(109,A1:A5)
@@ -270,3 +291,9 @@ shown	SUM(_xlfn.IFS(A1>2,1,TRUE,2),Total)	SUM(IFS(A1>2,1,TRUE,2),Total)
 shown	_xlfn.LET(_xlpm.x,1,_xlfn.IFS(_xlpm.x>0,1,TRUE,2))	@LET(x,1,IFS(x>0,1,TRUE,2))
 shown	INDEX(A1:A5,2.5)	@INDEX(A1:A5,2.5)
 shown	Low*2	Low*2
+shown	ROW(#REF!)	ROW(#REF!)
+shown	LEN(INDEX(Data_2!#REF!,2))	LEN(INDEX(Data_2!#REF!,2))
+shown	_xlfn.XLOOKUP(A1,#REF!,#REF!)*2	XLOOKUP(A1,#REF!,#REF!)*2
+shown	SUM(_xlfn.ANCHORARRAY(#REF!D5))	SUM(#REF!D5#)
+shown	OFFSET(#REF!A5,1,0)	OFFSET(#REF!A5,1,0)
+shown	#REF!A1:A5*2	#REF!A1:A5*2

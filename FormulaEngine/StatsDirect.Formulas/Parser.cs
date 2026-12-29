@@ -396,16 +396,19 @@ internal ref struct Parser
         }
         if (t.IsOp('#') && node is CellRefNode)
         {
-            if (Marks != null)
-            {
-                if (brackets) throw new FormulaSyntaxException("# stands right after a cell.");
-                Put(start, "_xlfn.ANCHORARRAY(");
-                Marks.Add(new Mark(t.EndBefore, t.Start + 1 - t.EndBefore, ")"));
-            }
-            t.Next();
+            if (Marks != null && brackets) throw new FormulaSyntaxException("# stands right after a cell.");
+            SpillSign(start);
             node = Spill(node);
         }
         return node;
+    }
+
+    /// <summary>Reads the # after a reference that begins at start. A file has a function in its place, for a lost reference too.</summary>
+    void SpillSign(int start)
+    {
+        Put(start, "_xlfn.ANCHORARRAY(");
+        Marks?.Add(new Mark(t.EndBefore, t.Start + 1 - t.EndBefore, ")"));
+        t.Next();
     }
 
     Node Primary()
@@ -431,9 +434,9 @@ internal ref struct Parser
                 // #UNSUPPORTED! is this engine's own word for "not calculated": written into a formula it says the same.
                 Node node = t.ErrorValue == ErrorCode.Unsupported ? Unsupported() : new ConstNode(Value.Err(t.ErrorValue));
                 bool lost = t.ErrorValue == ErrorCode.Ref;
-                int end = t.Start + t.Length;
+                int start = t.Start, end = start + t.Length;
                 t.Next();
-                if (lost && t.Start == end) AfterLost();
+                if (lost && t.Start == end) AfterLost(start);
                 return node;
             }
             case TokenKind.MemoOpen:
@@ -443,10 +446,11 @@ internal ref struct Parser
             case TokenKind.QuotedName:
             {
                 string name = t.QuotedNameValue();
+                int start = t.Start;
                 t.Next();
                 if (!t.IsOp('!')) throw new FormulaSyntaxException("A quoted name must be a worksheet.");
                 t.Next();
-                return OnSheet(name);
+                return OnSheet(name, start);
             }
             case TokenKind.Name:
                 return Name();
@@ -481,12 +485,12 @@ internal ref struct Parser
     /// it), a second #REF! where the reference was lost before the worksheet was (#REF!#REF!), and the # of a lost
     /// reference to a spilled range (#REF!#). All of it reads #REF!.
     /// </summary>
-    void AfterLost()
+    void AfterLost(int start)
     {
         if (t.Kind == TokenKind.CellRef) CellOrArea(null, true);
         else if (t.Kind == TokenKind.Error && t.ErrorValue == ErrorCode.Ref) t.Next();
         else if (!TryColumnRange(null, true, out _) && !TryRowRange(null, true, out _) && !t.IsOp('#')) return;
-        if (t.IsOp('#')) t.Next();
+        if (t.IsOp('#')) SpillSign(start);
     }
 
     /// <summary>
@@ -531,7 +535,7 @@ internal ref struct Parser
             // and Excel does not read TRUE!A1.
             if (Marks != null && StructureText.BeforeMark(name.ToString()) is { } written && written.Length != name.Length) Marks.Add(new Mark(save.Start, name.Length, written));
             t.Next();
-            return OnSheet(name);
+            return OnSheet(name, save.Start);
         }
         if (t.IsOp(':'))
         {
@@ -913,8 +917,8 @@ internal ref struct Parser
         return new FunctionNameNode(def);
     }
 
-    /// <summary>What follows Sheet1! : a cell, a range, whole columns or whole rows.</summary>
-    Node OnSheet(ReadOnlySpan<char> name)
+    /// <summary>What follows Sheet1! : a cell, a range, whole columns or whole rows. start: where the worksheet's name begins.</summary>
+    Node OnSheet(ReadOnlySpan<char> name, int start)
     {
         var sheet = book.FindSheet(name);
         // No worksheet's name holds [, ] or a colon. A quoted name that does is a reference into another workbook
@@ -928,7 +932,7 @@ internal ref struct Parser
         if (t.Kind == TokenKind.Error && t.ErrorValue == ErrorCode.Ref)
         {
             t.Next();
-            if (t.IsOp('#')) t.Next();
+            if (t.IsOp('#')) SpillSign(start);
             return new ConstNode(Value.Err(ErrorCode.Ref));
         }
         if (TryColumnRange(sheet, missing, out var columns)) return columns;
@@ -1112,6 +1116,7 @@ internal ref struct Parser
         zone = outer;
 
         if (anchorArray && args.Count == 1 && args[0] is CellRefNode) return Spill(args[0]);
+        if (anchorArray && args.Count == 1 && args[0] is ConstNode { Value: { Kind: ValueKind.Error, Error: ErrorCode.Ref } }) return args[0];
         if (single && args.Count == 1) return Single(args[0]);
 
         if (def == null || args.Count < def.MinArgs || args.Count > def.MaxArgs)

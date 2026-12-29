@@ -136,12 +136,15 @@ async function walked({kind, steps}, made) {
       await saved.settled();
       same('saved and opened again', now(saved), here);
       assert.deepEqual(saved.winners(), p.winners(), 'saved and opened again: the arrays that have the cells');
+      // A step that is refused is taken as it comes: what is refused, and why, has to be the same as well.
+      assert.deepEqual(saved.refusals(), p.refusals(), 'saved and opened again: what cannot be edited');
     }
     if (p.steps?.length && settled % 6 === 2) {
       const recovered = page(await opened(), undefined, p.steps);
       await recovered.settled();
       if (recovered.calc.problem) throw Error('recovered: ' + recovered.calc.problem);
       same('recovered', now(recovered), here);
+      if (recovered.winners().join() === p.winners().join()) assert.deepEqual(recovered.refusals(), p.refusals(), 'recovered: what cannot be edited');
     }
     settled++;
   }

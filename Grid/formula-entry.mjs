@@ -56,7 +56,7 @@ const insideOne=(reads,outer)=>reads.includes('r') ? VALUE : reads[0]==='U' && o
 // What is known of a part of a formula. one: it is certain to be one value; made: an array that was written out or
 // made of one, which every kind of formula works through; ranges: it is certain to be no list of ranges; refers: Excel
 // takes it for a reference; cells: it is one value or a range of cells, never an array; call: it may be a function;
-// more: it is one value, but Excel expects that it could be several.
+// more: it is one value, but Excel expects that it could be several; lost: a reference that reads #REF!.
 const value={one:true, ranges:true}, missing={...value, missing:true};
 const array={made:true, ranges:true};
 const cell={one:true, ranges:true, refers:true, cell:true};
@@ -225,11 +225,19 @@ function read(text,sheets,names,older) {
       part=callOf();
     }
     if(part.cell && !brackets && body[pos]==='#') {
-      pos++;
-      mark('_xlfn.ANCHORARRAY()');
+      spillSign();
       part={ranges:true, refers:true};
     }
     return part;
+  }
+  // The # of a reference to a spilled range, for which a file has a function; a lost one can have it too.
+  function spillSign() {
+    pos++;
+    mark('_xlfn.ANCHORARRAY()');
+  }
+  function lostReference() {
+    if(body[pos]==='#') spillSign();
+    return {...value, refers:true, lost:true};
   }
   // What a function that was made in the formula, or a name of one, gives: anything, another function too.
   function callOf() {
@@ -273,7 +281,12 @@ function read(text,sheets,names,older) {
     const literal=take(/"((?:[^"]|"")*)"/y);
     if(literal) return {...value, text:quoted(literal[1])};
     const lost=take(errors);
-    if(lost) return lost[0].toUpperCase()==='#REF!' ? {...value, refers:true} : value;
+    if(lost) {
+      if(lost[0].toUpperCase()!=='#REF!') return value;
+      // Of a reference to a worksheet that was deleted the cells still stand right after it, or a second #REF! (#REF!A5, as Excel writes it).
+      if(body[pos]!==' ') reference() ?? take(/#REF!/iy);
+      return lostReference();
+    }
     const rows=take(/\$?0*([1-9]\d{0,6}):\$?0*([1-9]\d{0,6})(?![\p{L}\p{Nd}_.\\?])/uy);
     if(rows) return wholeRows(rows);
     const number=take(/(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?/y);
@@ -286,7 +299,7 @@ function read(text,sheets,names,older) {
       const name=sheetNamed(sheet[1]?.replaceAll("''","'") ?? sheet[2]);
       if(sheet[2] && !plainSheetName(sheet[2])) mark("''");
       if(body[pos]===' ') fail('Put the cell reference immediately after !.');
-      const part=reference() ?? (take(/#REF!/iy) ? {...value, refers:true} : undefined);
+      const part=reference() ?? (take(/#REF!/iy) && lostReference());
       if(part) return part;
       const word=take(/[\p{L}_\\][\p{L}\p{Nd}_.\\?]*/uy);
       const known=word && !/^[(:!]/.test(body.slice(pos).trimStart()) && names?.(word[0],name);
@@ -414,7 +427,7 @@ function read(text,sheets,names,older) {
     if(key==='SORTBY' && args.length!==2 && args.length%2===0) throw new Error('Give each range in SORTBY an order: 1 or -1.');
     if(key==='AGGREGATE' && args.length!==4 && args[0].number>=14) throw new Error('Give AGGREGATE a range and one number for functions 14 to 19.');
     if(Object.hasOwn(firstOnly,key) && args[firstOnly[key]] && !args[firstOnly[key]].one && !(key==='AGGREGATE' && args[0].number<14)) dynamic=true;
-    if(zone>ARRAYS && (key==='ROW' || key==='COLUMN') && args[0] && !args[0].cell) dynamic=true;
+    if(zone>ARRAYS && (key==='ROW' || key==='COLUMN') && args[0] && !args[0].cell && !args[0].lost) dynamic=true;
     return {...gives(key,def,args), closed:true, refers:def[READS].includes('h')};
   }
   // Whether the function's result is certain to be one value (Shape.OneValue).
@@ -424,14 +437,14 @@ function read(text,sheets,names,older) {
     const passes=key==='REDUCE' || Object.hasOwn(handsOn,key) && args.some((part,i)=>part.call && handsOn[key](i,args.length)) ? {call:true} : undefined;
     let one;
     switch(key) {
-      case 'ROW': case 'COLUMN': one=args.length===0 || args[0].cell; break;
+      case 'ROW': case 'COLUMN': one=args.length===0 || args[0].cell || args[0].lost; break;
       case 'TEXTJOIN': one=args[1].one; break;
-      case 'OFFSET': one=args.length===3 && args[0].cell && args[1].one && args[2].one; break;
-      case 'INDEX': one=args.length>2 ? args.slice(1).every(place) : args.length===2 && args[0].area && (args[0].column || args[0].row) && args[1].place; break;
+      case 'OFFSET': one=(args.length===3 && args[0].cell || args[0].lost) && args.slice(1).every(part=>part.one); break;
+      case 'INDEX': one=args[0].lost ? args.every(part=>part.one) : args.length>2 ? args.slice(1).every(place) : args.length===2 && args[0].area && (args[0].column || args[0].row) && args[1].place; break;
       case 'XLOOKUP': {
         const [,looked,returned]=args;
-        one=looked.area && returned.area && args.every((part,i)=>i===1 || i===2 || part.one) &&
-          (looked.column && looked.row ? returned.column && returned.row : looked.column && returned.column || looked.row && returned.row);
+        one=args.every((part,i)=>i===1 || i===2 || part.one) && (looked.lost || returned.lost || looked.area && returned.area &&
+          (looked.column && looked.row ? returned.column && returned.row : looked.column && returned.column || looked.row && returned.row));
         break;
       }
       default: {

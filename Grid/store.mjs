@@ -823,9 +823,8 @@ export class GridStore {
       throw Error(this.protectedFormula(c,r));
     if (this.mergedRegions.some(m=>c>=m.firstColumn && c<=m.lastColumn && r>=m.firstRow && r<=m.lastRow))
       throw Error('Choose a cell outside a merged range.');
-    const was=this.dynamicAnchor(c,r);
-    if(was && (was.lastColumn!==c || was.lastRow!==r))
-      throw Error('Wait for the saved array to finish calculating before changing its formula.');
+    const was=this.dynamicAnchor(c,r), stays=this.whyArrayStays(c,r);
+    if(stays)throw Error(stays);
     const previous=this.formula(c,r)||null;
     const {body:formula,dynamic}=was && text==='' ? {body:'',dynamic:false} : parseNewEntry(text,this.formulaSheetNames?.(),this.formulaNames);
     if (previous && formula===this.editableExpression(c,r) && !!was===dynamic)return false;
@@ -863,18 +862,32 @@ export class GridStore {
       // A formula of the file's comes back as it read when it was replaced, which is not always how the file has it.
       if(back && source && !authored && reads && (reads!==source || this.formulaTextsUnknown))(this.calcRewrites??=new Map()).set(key,reads);
     };
-    const step={patches:[],authoredFormula:{col:c,row:r,formula:wire,previous}};
+    // The cells that an array fills are nobody's once its formula goes, by this step or by its Undo.
+    const step={patches:[],authoredFormula:{col:c,row:r,formula:wire,previous},frees:!!was!==dynamic && (was?'redo':'undo')};
     return this.commitStep(step,{redo:()=>replay(formula,wire,dynamic),undo:()=>replay(previous,before,!!was,true),
         bytes:384+2*(value.length+formula.length+(previous?.length??0))});
   }
-  // Said of a formula, or a result of one, that can be changed in Excel alone; and of a result of an array whose formula can be changed here.
+  // Why a formula, or a result of one, cannot be changed: it can be in Excel alone, or not yet, or another cell has the formula of its array.
   protectedFormula(c,r) {
+    const stays=this.formulaAuthoring && this.whyArrayStays(c,r);
+    if(stays)return stays;
     const owner=this.formulaAuthoring && this.calculationRegions?.find(a=>a.arrayKind==='dynamic' && c>=a.firstColumn && c<=a.lastColumn &&
       r>=a.firstRow && r<=a.lastRow && (c!==a.firstColumn || r!==a.firstRow));
-    if(owner && this.editableExpression(owner.firstColumn,owner.firstRow)!==null)
+    if(owner && (this.textAwaited(owner.firstColumn,owner.firstRow) || this.editableExpression(owner.firstColumn,owner.firstRow)!==null))
       return 'Spill result. Edit '+columnName(owner.firstColumn)+(owner.firstRow+1)+' to change this array.';
     return this.formulaAuthoring && c>=0 ? 'Cell '+columnName(c)+(r+1)+' belongs to a formula that StatsDirect cannot change. Change it in Excel.' :
       'Formula cells are read-only. Edit their formulas in Excel.';
+  }
+  // The arrays that came with the file keep the file's ranges until all of the worksheet have been worked out here (retireSettledArrays,
+  // engine-calculation.mjs). Why the formula of one of them cannot be changed before that; '' for any other cell.
+  whyArrayStays(c,r) {
+    const was=this.dynamicAnchor(c,r);
+    if(!was || was.lastColumn===c && was.lastRow===r)return '';
+    if(!this.localCalculation || this.formulasStale)
+      return this.formulaHold?.() || 'Wait until the worksheet has been calculated, then change this formula.';
+    const {firstColumn:x,firstRow:y}=this.savedSpills?.find(f=>this.fileArraysAwaited?.has(f.firstColumn+','+f.firstRow)) ?? was;
+    const held=this.calcWarnings?.get(x+','+y)==='held';
+    return 'The array formulas of this worksheet cannot be changed '+(held ? 'yet. ' : 'here. ')+this.whyUnusable(x,y)+(held ? '' : ' Change them in Excel.');
   }
   // Whether an edit may put a value in the place of a formula, or nothing. Of an array it is the cell with the formula that counts.
   replaceable(c,r) {
@@ -1082,12 +1095,9 @@ export class GridStore {
         const oldKind = free ? BLANK : col.kindAt(r);
         if (!goes && !free && (col.formula.has(r) || results && this.formulaResult(before, r)) && (text !== current || kind !== oldKind)) {
           if (this.formulaAuthoring) {
-            const owner=this.calculationRegions?.find(a=>a.arrayKind==='dynamic' &&
-              before>=a.firstColumn && before<=a.lastColumn && r>=a.firstRow && r<=a.lastRow);
-            if (owner) throw new Error('Spill result. Edit '+columnName(owner.firstColumn)+(owner.firstRow+1)+' to change this array.');
             if (this.textAwaited(before,r))
               throw new Error('Wait until the worksheet has been calculated, then change this formula.');
-            if (this.editableExpression(before,r)!==null)
+            if (this.editableExpression(before,r)!==null && !this.whyArrayStays(before,r))
               throw new Error('Cell '+columnName(before)+(r+1)+' holds a formula. Clear the cell first.');
           }
           throw new Error(this.protectedFormula(before, r));
@@ -1234,7 +1244,8 @@ export class GridStore {
     const rewording = rewords(step);
     // How the formulas of the workbook read before the change, for its Undo (WorkbookStore.reworded).
     if (rewording && forward) step.texts = this.formulaTexts?.();
-    this.clearSpills(!step.inserts?.length && !step.metadata?.movesCells && !step.frees && !this.writesIntoArray(step));
+    const frees = step.frees === true || step.frees === (forward ? 'redo' : 'undo');
+    this.clearSpills(!step.inserts?.length && !step.metadata?.movesCells && !frees && !this.writesIntoArray(step));
     this.replayStep(step, forward);
     if (rewording) this.reworded?.(forward ? null : step.texts);
     // The formula session is told which cells the step touched (formula-session.mjs).

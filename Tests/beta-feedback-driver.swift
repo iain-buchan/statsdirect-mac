@@ -19,6 +19,8 @@ import PDFKit
      try await ExcelImportTests.run(viewer)
     } else if CommandLine.arguments.contains("--groups-only") {
      try await GroupIdentifierTests.run(viewer)
+    } else if CommandLine.arguments.contains("--write-back-only") {
+     try await WriteBackTests.run(viewer)
     } else if CommandLine.arguments.contains("--privacy-only") {
      try await LearningWorkspaceTests.run(viewer)
     } else {

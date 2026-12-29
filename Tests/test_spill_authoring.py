@@ -279,6 +279,22 @@ class SpillWorkbook(unittest.TestCase):
         self.assertIsNone(cells(self.saved)['D1'].find(NS+'f'))
         self.assertEqual(cells(self.saved)['M1'].find(NS+'v').text,'3')
 
+    def test_owner_kept_as_the_file_has_it_while_its_range_is_released(self):
+        source=self.fixture()
+        keep=lambda col,row=0,*value: entry(col,row,'=~K~',*value)
+        self.save([keep(1),entry(1,2,'','number','101')],id=source)
+        before,after=cells(self.inputs),cells(self.saved)
+        self.assertEqual(after['B1'].find(NS+'f').text,before['B1'].find(NS+'f').text)
+        self.assertEqual((after['B1'].find(NS+'f').get('ref'),after['B1'].get('cm')),('B1',before['B1'].get('cm')))
+        self.assertIsNone(after['B1'].find(NS+'v'))
+        self.assertIsNone(after['B2'].find(NS+'v'))
+        self.assertEqual(after['B3'].find(NS+'v').text,'101')
+        # Only an array of the file that spills has a range to give up, and it brings no value.
+        for change in [keep(0),keep(4),keep(1,1),keep(12),keep(1,0,'number','1'),keep(1,0,'text','x')]:
+            self.rejected([change,entry(1,2,'','number','101')],id=source)
+        self.rejected([keep(1),keep(1)],id=source)
+        self.rejected([keep(0)])
+
     def test_protected_children_unknown_metadata_and_unsafe(self):
         source=self.fixture()
         for col,row in [(1,1),(1,2),(2,0),(2,1),(4,0),(4,1),(5,0),(5,1),(7,0),(8,0),(8,1),(8,2),(2,4),(3,5),(4,9)]:

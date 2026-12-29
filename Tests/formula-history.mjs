@@ -303,20 +303,20 @@ async function anew(p) {
 }
 // Every cell, its result and whether it is for use. Where two arrays want the same cells, which of them has room turns on what was there first, as in
 // Excel, and so may a ring through the cells that an array fills: there, and there alone, the two may differ as `differences` says.
-function same(what, actual, expected, open) {
-  const differ = differences(actual, expected, text => text.replace(/^=\S+/, spelling), open);
+function same(what, actual, expected, open, kept, compared = text => text) {
+  const differ = differences(actual, expected, text => compared(text).replace(/^=\S+/, spelling), open, kept);
   if (differ.length) throw Error(`${what}\n${differ.join('\n')}\nwith\n  ${Object.entries(expected).filter(([id, text]) => actual[id] === text).map(x => x.join(' ')).join('\n  ')}`);
 }
 // A workbook that came with results on hold: at opening they show the file's results, and after an Undo those worked out here. What is compared
 // is what was entered, every result for use, which cells have none, and which results are on hold.
-const withheld = state => Object.fromEntries(Object.entries(state).map(([id, text]) => [id, text.replace(/^(=.*|\(array\)) .*? (?!ok$)\S+$/, '$1 withheld -')]));
+const withheld = text => text.replace(/^(=.*|\(array\)) .*? (stale|saved|held|unchecked|error)$/, '$1 withheld -');
 const entered = state => Object.fromEntries(Object.entries(state).filter(([, text]) => !text.startsWith('(array)')).map(([id, text]) => [id, text.replace(/^(=.*) .*? \S+$/, '$1')]));
 const holds = (p, ...which) => Object.fromEntries(which.flatMap(x => p.calc.holds[x]).map(([s, c, r]) => [columnName(c) + (r + 1), 'on hold']));
 async function walked({kind, steps}) {
   const opened = () => kind === 'new' ? NEW() : excelWithResults(FILE(kind === 'held' ? 900 : 0)), p = page(await opened());
   await p.settled();
-  const look = p => ({cells: kind === 'held' ? withheld(p.state()) : p.state(), open: p.orderly(), held: kind === 'held' ? holds(p, 'held') : {}}), states = [look(p)];
-  const alike = (what, a, b) => { same(what, a.cells, b.cells, id => a.open(id) || b.open(id)); same(what + ', on hold', a.held, b.held); };
+  const look = p => ({cells: p.state(), open: p.orderly(), kept: kind === 'held' ? p.orderly({held: true}) : () => false, held: kind === 'held' ? holds(p, 'held') : {}}), states = [look(p)];
+  const alike = (what, a, b) => { same(what, a.cells, b.cells, id => a.open(id) || b.open(id), id => a.kept(id) || b.kept(id), kind === 'held' ? withheld : undefined); same(what + ', on hold', a.held, b.held); };
   let position = 0, settled = 0, released = false;
   for (const {what, at, text, wait} of steps) {
     const store = p.w.sheets[0].store, [c, r] = [letters.indexOf(at[0]), at.slice(1) - 1];

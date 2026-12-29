@@ -107,42 +107,64 @@ export function page(data, region = UK, steps) {
     })),
     // Whether a cell, by its address in `state`, may turn on the order in which things were entered: cells that two arrays want, blanks that an
     // array without room may fill, a formula that reads itself, and whatever reads one of those. Followed from the formulas as they read here,
-    // apart from the engine.
-    orderly() {
-      const open = w.sheets.map(({store}) => [...store.calculationRooms ?? [], ...(store.calculationAreas ?? []).filter(a => a.rival)].map(a => [a.firstColumn, a.firstRow, a.lastColumn, a.lastRow]));
+    // apart from the engine. {held: true}: only the cells that an array on hold and another one both want, those that an array without room
+    // wants whose size comes from a result on hold, and what reads them.
+    orderly({held = false} = {}) {
+      const span = a => [a.firstColumn, a.firstRow, a.lastColumn, a.lastRow], onHold = (s, column, row) => calc.holds.held.some(h => h[0] === s && h[1] === column && h[2] === row);
+      const meets = (list, [left, top, right, bottom]) => list?.some(a => a[0] <= right && a[2] >= left && a[1] <= bottom && a[3] >= top);
+      const open = w.sheets.map(({store}, s) => {
+        const contested = (store.calculationAreas ?? []).filter(a => a.rival && (!held || onHold(s, a.firstColumn, a.firstRow) || onHold(s, a.rival.column, a.rival.row))).map(span);
+        return [...contested, ...(store.calculationRooms ?? []).filter(a => !held || a.known && meets(contested, span(a))).map(span)];
+      });
+      // Whatever reads a cell of these areas, directly or through others, is added to them.
+      const follow = areas => {
+        const met = new Set();
+        for (let more = true; more;) {
+          more = false;
+          for (const f of formulas) if (!met.has(f) && f.reads.some(([s, ...area]) => meets(areas[s], area))) { met.add(f); more = true; areas[f.s].push(f.area); }
+        }
+        return areas;
+      };
       const place = name => w.sheets.findIndex(s => s.name.toUpperCase() === name.toUpperCase()), formulas = [];
       w.sheets.forEach(({store}, s) => store.cols.forEach((column, c) => { for (const r of column?.formula.keys() ?? []) {
         const text = store.formulaNow(c, r), a = store.calculationAreas?.find(a => a.firstColumn === c && a.firstRow === r), reads = [];
         if (!text) continue;
-        if (/^#(SPILL|CIRCULAR)!$/.test(store.calcPreview?.get(c + ',' + r) ?? store.get(c, r))) open[s].push([c, r, c, r]);
-        for (const [, name, x1, y1, x2 = x1, y2 = y1] of text.replace(/"[^"]*"/g, '""').matchAll(/(?:('(?:[^']|'')+'|[^\s'"()+\-*/^&=<>,;{}!%:]+)!)?(?<![\w.])\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?(?![\w.(!])/g)) {
-          const [left, right] = [x1, x2].map(columnNumber).sort((a, b) => a - b), [top, bottom] = [y1, y2].map(Number).sort((a, b) => a - b);
-          reads.push([name ? place(name.replace(/^'|'$/g, '').replaceAll("''", "'")) : s, left - 1, top - 1, right - 1, bottom - 1]);
+        if (!held && /^#(SPILL|CIRCULAR)!$/.test(store.calcPreview?.get(c + ',' + r) ?? store.get(c, r))) open[s].push([c, r, c, r]);
+        const plain = text.replace(/"[^"]*"/g, '""'), sheet = name => name ? place(name.replace(/^'|'$/g, '').replaceAll("''", "'")) : s, sorted = list => list.map(Number).sort((a, b) => a - b);
+        for (const [, name, x1, y1, x2 = x1, y2 = y1] of plain.matchAll(/(?:('(?:[^']|'')+'|[^\s'"()+\-*/^&=<>,;{}!%:]+)!)?(?<![\w.])\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?(?![\w.(!])/g)) {
+          const [left, right] = sorted([x1, x2].map(columnNumber)), [top, bottom] = sorted([y1, y2]);
+          reads.push([sheet(name), left - 1, top - 1, right - 1, bottom - 1]);
         }
+        for (const [, name, x1, x2, y1, y2] of plain.matchAll(/(?:('(?:[^']|'')+'|[^\s'"()+\-*/^&=<>,;{}!%:]+)!)?(?<![\w.$])(?:\$?([A-Z]{1,3}):\$?([A-Z]{1,3})|\$?(\d+):\$?(\d+))(?![\w.(!])/g)) {
+          const [left, right] = x1 ? sorted([x1, x2].map(columnNumber)) : [1, 1 / 0], [top, bottom] = x1 ? [1, 1 / 0] : sorted([y1, y2]);
+          reads.push([sheet(name), left - 1, top - 1, right - 1, bottom - 1]);
+        }
+        if (/\b(INDIRECT|OFFSET)\(/.test(plain)) w.sheets.forEach((_, n) => reads.push([n, 0, 0, 1 / 0, 1 / 0]));   // any cell
         formulas.push({s, area: a ? [a.firstColumn, a.firstRow, a.lastColumn, a.lastRow] : [c, r, c, r], reads});
       } }));
-      const meets = (list, [left, top, right, bottom]) => list?.some(a => a[0] <= right && a[2] >= left && a[1] <= bottom && a[3] >= top);
-      for (let more = true; more;) {
-        more = false;
-        for (const f of formulas) if (!f.open && f.reads.some(([s, ...area]) => meets(open[s], area))) { f.open = more = true; open[f.s].push(f.area); }
+      if (held) {
+        const behind = follow(w.sheets.map((_, s) => formulas.filter(f => f.s === s && onHold(s, f.area[0], f.area[1])).map(f => f.area)));
+        w.sheets.forEach(({store}, s) => open[s].push(...(store.calculationRooms ?? []).filter(a => a.known && meets(behind[s], [a.column, a.firstRow, a.column, a.firstRow])).map(span)));
       }
+      follow(open);
       return id => { const [, name, letters, row] = /^(.*)!([A-Z]+)(\d+)$/.exec(id), c = columnNumber(letters) - 1; return !!meets(open[place(name)], [c, row - 1, c, row - 1]); };
     },
   });
 }
 // Where two states of a workbook differ, line by line. What was entered is the same in both, and so is every result and whether it is for use.
 // Only for a cell that may turn on the order of the entries (`open`) one of the two may hold the result back, and those held back in both may differ:
-// a result that is for use in one of them is the result in the other, or a ring or an array without room stands there.
-export function differences(actual, expected, spelled = text => text, open = () => false) {
+// a result that is for use in one of them is the result in the other, or a ring or an array without room stands there. An array on hold keeps the range
+// that the file gave it until the workbook is saved: in the cells that it and another array want (`kept`), either of the two may hold back what is for use in the other.
+export function differences(actual, expected, spelled = text => text, open = () => false, kept = () => false) {
   const parts = text => /^(=.*|\(array\)) (.*?) (\S+)$/.exec(text ?? '') ?? [], entered = text => parts(text)[1]?.replace('(array)', '') ?? text ?? '', lines = [];
-  const alike = (a, b) => {
+  const alike = (a, b, kept) => {
     const [, x, shown, standing] = parts(a), [, y, other, stands] = parts(b);
     if (!x && !y || spelled(entered(a)) !== spelled(entered(b))) return false;
-    return standing !== 'ok' && stands !== 'ok' || shown === other || standing !== stands && /^#(SPILL|CIRCULAR)!$/.test(standing === 'ok' ? other : shown);
+    return standing !== 'ok' && stands !== 'ok' || shown === other || standing !== stands && (kept || /^#(SPILL|CIRCULAR)!$/.test(standing === 'ok' ? other : shown));
   };
   for (const id of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
     const a = actual[id], b = expected[id];
-    if (a !== undefined && b !== undefined && spelled(a) === spelled(b) || open(id) && alike(a, b)) continue;
+    if (a !== undefined && b !== undefined && spelled(a) === spelled(b) || (open(id) || kept(id)) && alike(a, b, kept(id))) continue;
     if (a !== undefined) lines.push(`+ ${id} ${a}`);
     if (b !== undefined) lines.push(`- ${id} ${b}`);
   }

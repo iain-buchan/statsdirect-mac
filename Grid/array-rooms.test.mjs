@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
 import {unavailableRow, hiddenAxes} from './analysis-visibility.mjs';
 
-// While results are awaited, the cells that the dynamic arrays could fill are found from what the worksheet holds. Here they are
-// compared, on random worksheets, with the rule applied cell by cell: from the formula to the right while its row is empty, and in
+// While Excel is to work the results out, the cells that the dynamic arrays could fill are found from what the worksheet holds. Here they
+// are compared, on random worksheets, with the rule applied cell by cell: from the formula to the right while its row is empty, and in
 // each of these columns down to the next cell in use, never further than in the column before.
 const COLUMNS = 9, ROWS = 30;
 function worksheet(random) {
@@ -24,17 +24,17 @@ function worksheet(random) {
   w.load({name: 'Arrays.xlsx', id: 'x', formulaCount: regions.length, sheets: [{name: 'Data', columns: COLUMNS, rows: ROWS, headerRow: false, cells: [...cells.values()], formulaRegions: regions}]});
   const {store} = w.sheets[0], dynamic = regions.filter(a => a.arrayKind === 'dynamic');
   const inUse = (c, r) => dynamic.some(a => c === a.firstColumn && r === a.firstRow) || cells.has(c + ',' + r) && !dynamic.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow);
-  const doubtful = new Set();
+  const blank = (c, r) => !cells.has(c + ',' + r) && !regions.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow), doubtful = new Set();
   for (const {firstColumn, firstRow} of dynamic) {
     let limit = 2 * ROWS;
     for (let c = firstColumn; c < COLUMNS && (c === firstColumn || !inUse(c, firstRow)); c++) {
       let r = firstRow + 1;
       while (r <= limit && !inUse(c, r)) r++;
       limit = Math.min(limit, r - 1);
-      for (let y = firstRow; y <= limit; y++) if (!cells.has(c + ',' + y) && !regions.some(a => c >= a.firstColumn && c <= a.lastColumn && y >= a.firstRow && y <= a.lastRow)) doubtful.add(c + ',' + y);
+      for (let y = firstRow; y <= limit; y++) if (blank(c, y)) doubtful.add(c + ',' + y);
     }
   }
-  return {store, doubtful};
+  return {store, doubtful, dynamic, blank};
 }
 
 test('the cells that arrays could fill while results are awaited are those that the rule gives cell by cell', () => {
@@ -50,6 +50,31 @@ test('the cells that arrays could fill while results are awaited are those that 
     met += rows.length;
   }
   assert.ok(met > 10000);
+});
+
+test('while StatsDirect calculates, and once it has stopped, every blank to the right of a dynamic array formula and below it is in doubt', () => {
+  let seed = 20261230, met = 0;
+  const random = () => (seed = seed * 48271 % 2147483647) / 2147483647, at = n => Math.floor(random() * n);
+  for (let round = 0; round < 1000; round++) {
+    const {store, dynamic, blank} = worksheet(random), doubtful = (c, r) => blank(c, r) && dynamic.some(a => a.firstColumn <= c && a.firstRow <= r);
+    store.localCalculation = store.formulasStale = true;
+    for (let c = 0; c < COLUMNS; c++) for (let r = 0; r < 2 * ROWS; r++) assert.equal(store.blankInDoubt(c, r), doubtful(c, r), `round ${round}, column ${c}, row ${r}`);
+    const c = at(COLUMNS), from = at(ROWS), to = from + at(ROWS), rows = Array.from({length: to - from + 1}, (_, i) => from + i).filter(r => doubtful(c, r));
+    assert.deepEqual([store.doubtfulRow(c, from, to), store.doubtfulRow(c, from, to, true), store.doubtfulRow(c, from, to, false, true)], [rows[0] ?? -1, rows.at(-1) ?? -1, -1], `round ${round}`);
+    met += rows.length;
+  }
+  assert.ok(met > 5000);
+});
+
+test('the reason names the array nearest above the cell, and none where many rooms are told by their columns', () => {
+  const w = new WorkbookStore(), formula = (row, text) => ({col: 0, row, text: '1', kind: 'number', formula: text}), room = (firstColumn, lastColumn, firstRow, lastRow, column, known = true) => ({firstColumn, lastColumn, firstRow, lastRow, column, known});
+  w.load({name: 'Rooms.xlsx', id: 'x', formulaCount: 2, sheets: [{name: 'Data', columns: 5, rows: 20, headerRow: false, cells: [formula(1, 'SEQUENCE(9,2)'), formula(4, 'SEQUENCE(3,3)')]}]});
+  const {store} = w.sheets[0], one = cell => cell + ' is empty, but one of the array formulas that have no room for their results may fill it. Clear the cells in their way.';
+  store.localCalculation = true;
+  store.calculationRooms = [room(1, 1, 1, 9, 0), room(1, 2, 4, 6, 0), room(3, 3, 0, 9, -1), room(4, 4, 0, 9, -1, false)];
+  const only = (cell, array) => `Cell ${cell} is empty, but the array formula in ${array} may fill it.`;
+  assert.deepEqual([[1, 2], [1, 5], [1, 8], [2, 5], [3, 2], [4, 2], [2, 2]].map(([c, r]) => store.blankInDoubt(c, r) ? store.whyInDoubt(c, r) : 'a blank'),
+    [only('B3', 'A2'), only('B6', 'A5'), only('B9', 'A2'), only('C6', 'A5'), one('Cell D3'), 'Cell E3 is empty, but an array formula may fill it.', 'a blank']);
 });
 
 test('rooms named with the results: of a known size beyond the data too, others among the data alone, and hidden rows left out', () => {

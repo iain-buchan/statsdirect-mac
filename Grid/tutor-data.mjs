@@ -2,7 +2,7 @@ import {identifierHeading,identifierWarning} from './tutor-privacy.mjs';
 import {MAX_ROWS,columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
-import {hasData,populatedBounds} from './worksheet-r.mjs';
+import {countsAsData,populatedBounds} from './worksheet-r.mjs';
 import {hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
 import {hiddenRowNames,hiddenSubject} from './hidden-names.mjs';
 import {columnEnd} from './analysis-source.mjs';
@@ -16,6 +16,17 @@ function extent(store) {
   const unavailable=store.unavailableExtent(store.headerRow?1:0),used=store.usedColumns();
   const columns=unavailable.columns.length?[...new Set([...used,...unavailable.columns])].sort((a,b)=>a-b):used;
   return {lastRow:Math.max(store.headerRow?1:0,store.usedRows(),unavailable.rows),columns};
+}
+// The first visible row of column c, from row `from` to row `to`, that an array formula may still fill whose results are on their way or have
+// been stopped (GridStore.arraysAwaited), or -1. Nothing says how far whole columns, whole rows or the worksheet reach then: with this
+// cell among them, a read of all their data is refused, with the reason, and never ends above it as if the data did.
+function awaitedRow(store,c,from,axes,to=store.rows-1) {
+  from=Math.max(from,store.headerRow?1:0);
+  if (from<=to && store.arraysAwaited([c],from,to)) for (const [a,b] of axes.rows.visible(from,to)) {
+    const r=store.doubtfulRow(c,a,b);
+    if (r>=0) return r;
+  }
+  return -1;
 }
 // The title an AI read gives a column. A heading that is a formula result which may be out of date or was never saved is not
 // sent as the column's current title: the column is named by its letter, as a column without a heading is. The identifier
@@ -93,7 +104,17 @@ export function copilotSelection(workbook, index, selection = {}, highlighted = 
     } else if (!cols.length && !rows.length && multiCell(selection.range)) r = selection.range;
   }
   if (!r) return wholeWorksheet(sheet, index, highlighted);
-  return checkedBlock(sheet, index, r);
+  return r !== selection.range && awaitedCell(sheet, index, cols.length ? cols : sheet.store.columns.keys(), r.y, cols.length ? undefined : bottom) || checkedBlock(sheet, index, r);
+}
+// Whole columns, whole rows or the worksheet, whose extent is awaited (awaitedRow): one such cell is the block. Reading it says why
+// nothing can be sent.
+function awaitedCell(sheet, index, columns, first, last) {
+  const axes = hiddenAxes(sheet);
+  for (const c of columns) {
+    const r = axes.columns.hidden(c) ? -1 : awaitedRow(sheet.store, c, first, axes, last);
+    if (r >= 0) return {columns:[c], firstRow:r+1, lastRow:r+1, sheetIndex:index};
+  }
+  return null;
 }
 function checkedBlock(sheet, index, r) {
   const {x,y,width,height} = r;
@@ -144,8 +165,8 @@ function localBlock(sheet, index, selection) {
     if (rows.length > 4000) return {blocked:'cells'};
     // Keep the rectangle between the outermost populated columns in these rows, including any blank columns inside.
     let left = 0, right = store.columns.length-1;
-    while (left <= right && !hasData(store,left,top,bottom)) left++;
-    while (right > left && !hasData(store,right,top,bottom)) right--;
+    while (left <= right && !countsAsData(store,left,top,bottom)) left++;
+    while (right > left && !countsAsData(store,right,top,bottom)) right--;
     r = {x:left,y:top,width:right-left+1,height:rows.length};
   } else if (cols.length || rows.length) return null;
   return checkedBlock(sheet, index, r);
@@ -166,7 +187,9 @@ export function localSummaryData(workbook, index, selection = {}) {
   if (area.blocked) return area;
   const store = sheet.store, headings = store.headerRow && area.firstRow === 1;
   const firstRow = headings ? 2 : area.firstRow, lastRow = area.lastRow, rowCount = lastRow-firstRow+1;
-  let hasErrors = false, hasStaleFormulas = store.arraysAwaited([...store.columns.keys()], firstRow-1);
+  // Whole columns may reach further once the results that are awaited are in, and whole rows into more columns.
+  let hasErrors = false, hasStaleFormulas = store.arraysAwaited(selection.rows?.length ? [...store.columns.keys()] : area.columns,
+    firstRow-1, selection.columns?.length ? undefined : lastRow-1);
   const columns = area.columns.map(c => {
     let unit, text = false;
     const values = Array.from({length:rowCount}, (_,i) => {
@@ -187,8 +210,9 @@ export function localSummaryData(workbook, index, selection = {}) {
 
 // The worksheet in view, whole. `whole` marks the read; `notice` is 'large' or 'hidden' when no cells can go.
 function wholeWorksheet(sheet, index, highlighted) {
-  const store = sheet.store, columns = [];
+  const store = sheet.store, columns = [], awaited = awaitedCell(sheet, index, store.columns.keys(), 0);
   let first = Infinity, last = -1;
+  if (awaited) return awaited;
   for (let c = 0; c < store.columns.length; c++) {
     const bounds = populatedBounds(store, [c]);
     if (!bounds) continue;
@@ -210,13 +234,13 @@ function wholeWorksheet(sheet, index, highlighted) {
 // The identifier screen reads a heading whether or not its row is hidden.
 const possibleIdentifier=(store,c)=>identifierHeading(store.columnTitle(c,hiddenAxes()));
 function visibleExtent(store,axes) {
-  if (!axes.rows.any && !axes.columns.any) return extent(store);
-  let lastRow=store.headerRow ? 1 : 0;
-  const columns=[];
-  for(let c=0;c<store.columns.length;c++){
+  let {columns,lastRow}=axes.rows.any||axes.columns.any?{columns:[],lastRow:store.headerRow?1:0}:extent(store);
+  if (axes.rows.any||axes.columns.any) for(let c=0;c<store.columns.length;c++){
     const end=columnEnd(store,c,axes);
     if(end>0){ columns.push(c); lastRow=Math.max(lastRow,end); }
   }
+  // As far down as a column's first cell that is awaited, so that a read of all its rows meets it.
+  if (store.localCalculation&&store.formulasStale) for (const c of columns) lastRow=Math.max(lastRow,awaitedRow(store,c,columnEnd(store,c,axes),axes)+1);
   return {columns,lastRow};
 }
 // What an assistant is told of the open workbook. Hidden worksheets are not listed, and `hidden` names the rows and columns of a
@@ -275,8 +299,8 @@ export function worksheetAIData(workbook, sheetIndex, selection = {}, options = 
   const store = workbook.sheets[data.sheetIndex].store;
   const columns = data.columns.map(column => column.index);
   const start = store.headerRow ? 1 : 0;
-  const bounds = populatedBounds(store, columns, start, hiddenAxes(store));
-  const first = bounds ? bounds.first + 1 : null, last = bounds ? bounds.last + 1 : null;
+  const axes = hiddenAxes(store), bounds = populatedBounds(store, columns, start, axes), first = bounds ? bounds.first + 1 : null;
+  const last = bounds ? Math.max(bounds.last, ...columns.map(c => awaitedRow(store, c, bounds.last + 1, axes))) + 1 : null;
   const selected = data.sheetIndex === sheetIndex ? current : {};
   // An explicit provider request for five rows is not a five-row user selection. Compare
   // the requested end before omission of trailing blank rows, and normalise a header.

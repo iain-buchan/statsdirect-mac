@@ -355,8 +355,9 @@ export class WorkbookStore {
           const x=a.firstColumn,y=a.firstRow,key=x+','+y;
           if(col<x||row<y||col>a.lastColumn||row>a.lastRow||col===x&&row===y||
               authored.has(key)||repeat.has(key))continue;
-          const body=store.typedExpression(x,y);
-          if(!body || !store.dynamicAnchor(x,y))throw Error('Save and reopen the workbook before using this former array cell.');
+          // While the calculation has stopped nobody knows how the formula reads now. It stays as the file has it (~K~) and gives up its range.
+          const body=store.typedExpression(x,y), kept=!body && !!store.formulaHold?.() && !!store.formula(x,y);
+          if(!body && !kept || !store.dynamicAnchor(x,y))throw Error('Save and reopen the workbook before using this former array cell.');
           repeat.set(key,[x,y,body]);
         }
       };
@@ -392,7 +393,7 @@ export class WorkbookStore {
         if(body==='~C~' && !store.formulaResult(col,row))visit(sheetIndex,col,row,store.get(col,row),store.kind(col,row),'='+body);
         else visit(sheetIndex,col,row,'','blank','='+body);
       }
-      for(const [x,y,body] of repeat.values())visit(sheetIndex,x,y,'','blank','=~D~'+body);
+      for(const [x,y,body] of repeat.values())visit(sheetIndex,x,y,'','blank',body ? '=~D~'+body : '=~K~');
     });
   }
   export() {

@@ -3,7 +3,7 @@
 // A form used to receive every cell of the sheet as JSON. It now receives metadata (column
 // titles, the extent of each column, the selection) and asks for the chosen columns when the
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
-import { MAX_COLS, MAX_ROWS, CALCULATING, columnName } from './store.mjs';
+import { MAX_COLS, MAX_ROWS, columnName } from './store.mjs';
 import { hiddenAxes, physicalRows, unavailableRow } from './analysis-visibility.mjs';
 import { dateSerial, durationDays } from './serial.mjs';
 import { worksheetSelection } from './operation-data.mjs';
@@ -171,7 +171,7 @@ export function pickedGroupRanges(workbook, sheetIndex, selection) {
   const ranges = (areas.length ? worksheetSlices(areas, store.columns.length) :
     selection.columns.map(column=>({column, firstRow:1, lastRow:columnEnd(store,column,axes)})))
     .filter(s=>!axes.columns.hidden(s.column));
-  if (!areas.length && ranges.some(s=>store.arraysAwaited([s.column],s.lastRow))) throw new Error(CALCULATING('The worksheet'));
+  if (!areas.length && ranges.some(s=>store.arraysAwaited([s.column],s.lastRow))) throw new Error(store.whyAwaited);
   if (!ranges.length || ranges.some(r=>r.lastRow < r.firstRow)) throw new Error('Select a range containing data.');
   return ranges.map(r=>({...describeSlice(store,r,axes), sheetIndex, sheetName:sheet.name, revision:selection.revision}));
 }
@@ -324,7 +324,7 @@ export function columnValues(workbook, sheetIndex, request, axes) {
     const awaited = store.arraysAwaited([c], end);
     if (!awaited && columnEnd(store, c, axes) === end) continue;
     uncached ||= 1;
-    refusal ||= awaited ? CALCULATING('The worksheet') : 'The worksheet was still being calculated when its data were looked up. Press Refresh worksheet, then try again.';
+    refusal ||= awaited ? store.whyAwaited : 'The worksheet was still being calculated when its data were looked up. Press Refresh worksheet, then try again.';
   }
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.

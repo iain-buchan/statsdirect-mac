@@ -29,6 +29,9 @@ static class RoomTests
         T.Run("third check 6: an array formula whose range the file does not say, or says in two ways", RangeTheFileDoesNotSay);
         T.Run("third check 7: a data table typed over, when a row is put in", DataTableTypedOver);
         T.Run("a range refused to its formula, when rows, columns and worksheets go and come back", RefusedRangeMoves);
+        T.Run("an array that cannot be relied on stands in no other array's way", ReachedPast);
+        T.Run("the cells such an array fills carry its own marks, and not another array's", FilledCellsOnTheWay);
+        T.Run("two arrays that want the same cells, and INDIRECT and OFFSET", RunTimeReadersOfRivals);
         // FORMULA_TEST_MORE=n: n times as many; FORMULA_TEST_SKIP=n: leaving out that many worksheets at the start.
         int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
         int skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int left) && left > 0 ? left : 0;
@@ -36,6 +39,16 @@ static class RoomTests
         // The last lock on a doubt handed round and round (Calculator.SettleDoubt), which nothing here needs with the
         // sixteen changes it allows: with none allowed the lock is used all the time.
         T.Run("crowded worksheets with the lock on doubts used at once", () => Crowded(500001 + skip, 500000 + skip + 150 * more, 20, 0));
+        // Those of a wider run (29 December 2026) in which a blank or a result was offered that was not one to use, or in
+        // which a doubt went round without settling. In 520095 an array without room kept a size that a second look at
+        // the file's results had not found again; in 1092321 D4 stands in C8's way only while C8 has no result, and C8
+        // has one only while D4 stands in nobody's way.
+        T.Run("crowded worksheets that once showed a fault", () =>
+        {
+            foreach (int seed in new[] { 21082, 22772, 40065, 40618, 41401, 43434, 60837, 61035, 81237, 102064, 102360, 103572, 120196, 121370,
+                                         140210, 140502, 141252, 141451, 161561, 201355, 202724, 220880, 221410, 222429, 241627, 1092321 }) Crowded(seed, seed, 24, 16, tell: false);
+            foreach (int seed in new[] { 520095, 680350 }) Crowded(seed, seed, 20, 0, tell: false);
+        });
     }
 
     static void Shows(Book b, string at, Value expected, bool usable, string what)
@@ -424,6 +437,21 @@ static class RoomTests
             }
             T.True(share[1] < 1.5 * share[0] + 8, $"{kind}: {share[0]:0.0} rooms looked at for every formula of 2,000 rows, {share[1]:0.0} of 16,000");
         }
+
+        // Two hundred arrays for viewing only, side by side, and at their left others that could reach past all of them: an
+        // edit changes the two hundred, and the rooms are measured again for all of them at once.
+        foreach (int rows in new[] { 50, 400 })
+        {
+            var b = new Book();
+            b.Set("A1", 1);
+            for (int c = 0; c < 200; c++) b.S.SetFormula(1, 5 + c, $"=SEQUENCE({rows + 1})+CODE(\"a\")+$A$1");
+            for (int r = 0; r < rows; r++) b.S.SetFormula(2 + r, 2, "=SEQUENCE(1,1)+CODE(\"a\")");
+            b.Calc();
+            long before = b.W.Calc.RoomsMeasured;
+            T.Same(b.Set("A1", 2).Calc(), 200, "formulas worked out");
+            long measured = b.W.Calc.RoomsMeasured - before;
+            T.True(measured <= 4 * (rows + 200), $"two hundred arrays side by side and {rows} rooms beside them: {measured} rooms measured after an edit");
+        }
     }
 
     sealed class PlainSpan : CellSpan
@@ -737,20 +765,112 @@ static class RoomTests
     }
 
     /// <summary>
+    /// How large B6 is nobody knows, so it could reach along row 6. What the array of C4 fills there ends its way only
+    /// while that array is one to rely on (the walks of 29 December 2026: the blank E6 was offered for use until the
+    /// workbook had been saved and opened again). The number in D4 keeps C4 itself out of those columns.
+    /// </summary>
+    static void ReachedPast()
+    {
+        void Behind(Book b, bool usable, string what)
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                T.True(b.Usable("E6") == usable && b.Usable("D8") == usable, $"{what}, round {round}: the blanks behind it are {(usable ? "in doubt" : "offered for use")}");
+                Shows(b, "F3", N(1), usable, $"{what}, round {round}"); Shows(b, "F4", N(6), usable, $"{what}, round {round}");
+                InFull(b.W);
+            }
+        }
+        Book With(Book b) => b.Set("D4", 8).F("B6", "=SEQUENCE(1,1)+BESSELJ(1,1)").F("F3", "=E6+1").F("F4", "=COUNTBLANK(D7:E9)");
+
+        foreach (bool heldInFile in new[] { false, true })
+        {
+            // The file's third number is another than the one worked out here: found so at the opening, or saved so.
+            var held = new Book();
+            held.W.BeginLoad();
+            held.Set("C5", 2).Set("C6", 4);
+            held.S.LoadFormula(3, 2, "=SEQUENCE(3)", N(1), hasSaved: true, held: heldInFile, FormulaKind.Dynamic, 3, 1);
+            held.W.EndLoad();
+            held.W.VerifySaved();
+            T.True(held.State("C4").Held, "the array is on hold");
+            With(held).Calc();
+            Behind(held, false, "an array on hold in the way");
+            held.W.ReleaseHolds();
+            held.Calc();
+            Behind(held, true, "the hold released");
+        }
+
+        var b = With(new Book()).F("C4", "=SEQUENCE(3)+BESSELJ(1,1)");
+        b.Calc();
+        Behind(b, false, "an array for viewing only in the way");
+        b.F("C4", "=SEQUENCE(3)").Calc();
+        Behind(b, true, "an array to rely on in the way");
+        // A5 wants C5 too, and was not the first.
+        b.F("A5", "=SEQUENCE(1,3)").Calc();
+        Shows(b, "A5", NoRoom, usable: false, "an array across it"); Shows(b, "C6", N(3), usable: false, "an array across it");
+        Behind(b, false, "an array in the way whose cells another one wants");
+        b.Clear("A5").Calc();
+        Behind(b, true, "the other array gone");
+    }
+
+    /// <summary>E1 reads itself, and could reach down past what D3 fills. Whatever reads the filled cells alone has nothing to do with that ring.</summary>
+    static void FilledCellsOnTheWay()
+    {
+        var b = new Book();
+        b.F("E1", "=SEQUENCE(E1)").F("D3", "=SEQUENCE(2,2)+BESSELJ(1,1)*0").F("H9", "=SUM(D3:E4)").F("H10", "=SUM(E3:E5)").F("H11", "=E5");
+        b.Calc();
+        for (int round = 0; round < 2; round++)
+        {
+            Shows(b, "E1", Value.Err(ErrorCode.Circular), usable: false, "round " + round);
+            Shows(b, "H9", N(10), usable: false, "round " + round);
+            Shows(b, "H10", Value.Err(ErrorCode.Circular), usable: false, "round " + round);
+            Shows(b, "H11", Value.Err(ErrorCode.Circular), usable: false, "round " + round);
+            InFull(b.W);
+        }
+        b.F("E1", "=1").Calc();
+        Shows(b, "H10", N(6), usable: false, "the ring gone"); Shows(b, "H11", N(0), usable: false, "the ring gone, and the array of D3 could reach further");
+        b.F("D3", "=SEQUENCE(2,2)").Calc();
+        Shows(b, "H9", N(10), usable: true, "an array to rely on"); Shows(b, "H10", N(6), usable: true, "an array to rely on"); Shows(b, "H11", N(0), usable: true, "an array to rely on");
+    }
+
+    /// <summary>That A4 fills a cell which B2 wants too is found when both are written: a formula that reads through INDIRECT or OFFSET has to hear of it then.</summary>
+    static void RunTimeReadersOfRivals()
+    {
+        var b = new Book();
+        b.Set("B5", 1).F("B2", "=SEQUENCE(5)").F("A4", "=SEQUENCE(1,2)").F("F5", "=A5+B4").F("D8", "=F5*3");
+        b.F("D9", "=SUM(INDIRECT(\"F5\"))").F("D10", "=SUM(OFFSET(F4,1,0))").F("D11", "=D9+1").F("D12", "=SUM(INDIRECT(\"A4:B4\"))");
+        void Say(bool usable, string what)
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                foreach (var (at, value) in new[] { ("B4", 2), ("F5", 2), ("D8", 6), ("D9", 2), ("D10", 2), ("D11", 3), ("D12", 3) }) Shows(b, at, N(value), usable, $"{what}, round {round}");
+                if (usable) InFull(b.W);        // the first to be worked out has the cells they both want
+            }
+        }
+        b.Calc();
+        Say(true, "a typed number keeps B2 out");
+        b.Clear("B5").Calc();
+        Say(false, "nothing but A4 keeps B2 out");
+        b.Clear("B2").Calc();
+        Say(true, "B2 gone");
+    }
+
+    /// <summary>
     /// What must be true of a workbook however it came to hold what it holds: every result it offers for use is what
     /// its formula gives on the values shown (<see cref="StandsAlone"/>), and no blank it offers for use is one that
     /// an array formula could still fill (<see cref="BlanksStand"/>). Beside that it is compared with the same cells
     /// typed into an empty workbook: what both offer must be the same. Where two arrays want the same cells, the first
     /// to come has them, as in Excel, and another order of coming can show other results; none of those is for use.
     /// </summary>
-    static void Crowded(int from, int to, int steps, int doubtTurns)
+    static void Crowded(int from, int to, int steps, int doubtTurns, bool tell = true)
     {
-        int calculations = 0, contested = 0, reopened = 0, shown = 0;
+        int calculations = 0, contested = 0, reopened = 0, shown = 0, apart = 0, locks = 0;
         int[] cautious = new int[2], cautiousReopened = new int[2], cautiousRivals = new int[2];     // cells the first workbook, then the other, is more cautious about
         long alone = 0, blanks = 0;
         void Examine(Workbook b, int seed, Model model, string when)
         {
-            alone += StandsAlone(b, seed, model, when, locked: doubtTurns == 0);
+            if (b.Calc.Locked && doubtTurns != 0) locks++;
+            if (b.Calc.GaveUp) throw new Failed($"{Where(seed, model, when)}: the calculation was given up. {Cells(model)}");
+            alone += StandsAlone(b, seed, model, when, locked: b.Calc.Locked);
             blanks += BlanksStand(b, seed, model, when);
         }
         for (int seed = from; seed <= to; seed++)
@@ -795,12 +915,12 @@ static class RoomTests
                     Calculate(bare, seed, model, $"step {step}, opened as a file without results");
                     Examine(bare, seed, model, $"step {step}, opened as a file without results");
                     Compare(bare, fresh, seed, model, $"step {step}, opened as a file without results against the same cells typed afresh", rivals ? cautiousRivals : cautiousReopened);
-                    if (doubtTurns != 0 && !Rings(book) && !Rings(bare)) { SameShown(bare, book, seed, model, $"step {step}, opened as a file without results"); shown++; }
+                    if (doubtTurns != 0 && !Rings(book) && !Rings(bare)) { apart += SameShown(bare, book, seed, model, $"step {step}, opened as a file without results"); shown++; }
                     reopened++;
                 }
             }
         }
-        T.Note($"{calculations} edits of crowded worksheets, {contested} of them with arrays that want the same cells; {reopened} opened as files, {shown} of them without results and then showing the same everywhere; {alone} results worked out alone, {blanks} blanks in doubt. " +
+        if (tell) T.Note($"{calculations} edits of crowded worksheets, {contested} of them with arrays that want the same cells; {reopened} opened as files, {shown} of them without results and then showing the same everywhere, but for {apart} cells beside arrays in doubt; {locks} times a doubt would not settle; {alone} results worked out alone, {blanks} blanks in doubt. " +
                $"Cells one is more cautious about than the other: edited {cautious[0]}, typed afresh {cautious[1]}; opened as a file {cautiousReopened[0]}, typed afresh {cautiousReopened[1]}; with arrays that want the same cells {cautiousRivals[0]} and {cautiousRivals[1]}.");
     }
 
@@ -894,13 +1014,15 @@ static class RoomTests
     /// <summary>
     /// No blank is offered for use that an array formula could still fill: one whose result is not to be relied on
     /// could fill everything to the right of it and below up to what stands in its way; one that is known to have no
-    /// room wants the range its size says. Looked at cell by cell, from the values shown alone.
+    /// room wants the range its size says. What stands in its way is typed, a formula, or filled by an array to be relied
+    /// on: another array may be smaller, or have no room at all. Looked at cell by cell, from the values shown alone.
     /// </summary>
     static int BlanksStand(Workbook book, int seed, Model model, string when)
     {
         var sheet = book.Sheets[0];
         int found = 0;
         bool Held(int i, int j) => sheet.HasFormula(i, j) || !sheet.GetValue(i, j).IsEmpty;
+        bool InTheWay(int i, int j) => Held(i, j) && (sheet.HasFormula(i, j) || sheet.SpillAt(i, j) is not { } area || !Doubtful(sheet, area.Row, area.Col));
         void MustBeInDoubt(int i, int j, int r, int c, string text)
         {
             if (Held(i, j)) return;
@@ -931,7 +1053,7 @@ static class RoomTests
                 for (int i = r; i <= last; i++)
                 {
                     bool own = i < r + down && j < c + across;
-                    if (!own && Held(i, j)) { last = i - 1; break; }
+                    if (!own && InTheWay(i, j)) { last = i - 1; break; }
                     MustBeInDoubt(i, j, r, c, text);
                 }
                 if (last < r) break;
@@ -981,17 +1103,27 @@ static class RoomTests
 
     /// <summary>
     /// The ranges in the file say which of two arrays has the cells that both want, so the workbook opened again shows what it
-    /// showed, for use or for viewing. Only a ring depends on where the calculation starts.
+    /// showed, for use or for viewing. Only a ring depends on where the calculation starts; and array formulas without a
+    /// result that read blanks in one another's rooms can keep each other in doubt until everything is worked out again
+    /// (Calculator.ForgetDoubts). Such a cell is more cautious in one of the two, and is counted.
     /// </summary>
-    static void SameShown(Workbook a, Workbook b, int seed, Model model, string when)
+    static int SameShown(Workbook a, Workbook b, int seed, Model model, string when)
     {
         Sheet x = a.Sheets[0], y = b.Sheets[0];
+        bool rooms = a.Calc.RoomsRead || b.Calc.RoomsRead;
+        int apart = 0;
         for (int c = 0; c < Math.Max(x.ColumnCount, y.ColumnCount); c++)
             for (int r = 0; r < Math.Max(x.RowCount, y.RowCount); r++)
-                if (!Same(x.GetValue(r, c), y.GetValue(r, c)) || x.IsUsable(r, c) != y.IsUsable(r, c))
-                    throw new Failed($"{Where(seed, model, when)}: {At(r, c)} is {Book.Show(x.GetValue(r, c))}, {(x.IsUsable(r, c) ? "to use" : "for viewing")}; before it was " +
-                                     $"{Book.Show(y.GetValue(r, c))}, {(y.IsUsable(r, c) ? "to use" : "for viewing")}. {Cells(model)}");
+            {
+                Value now = x.GetValue(r, c), was = y.GetValue(r, c);
+                bool use = x.IsUsable(r, c), used = y.IsUsable(r, c), same = Same(now, was);
+                if (same && use == used) continue;
+                bool none = !use && (now.IsEmpty || Same(now, NotCalculated)) || !used && (was.IsEmpty || Same(was, NotCalculated));
+                if (rooms && !(use && used) && (same || none)) { apart++; continue; }
+                throw new Failed($"{Where(seed, model, when)}: {At(r, c)} is {Book.Show(now)}, {(use ? "to use" : "for viewing")}; before it was {Book.Show(was)}, {(used ? "to use" : "for viewing")}. {Cells(model)}");
+            }
         T.Checks++;
+        return apart;
     }
 
     /// <summary>

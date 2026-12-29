@@ -155,7 +155,7 @@ public static partial class WorkbookIO {
         public readonly List<KeyValuePair<int, string>> Formulas = new();
         // Only populated by ValidateFormulaEdits, never by the workbook reader.
         internal Dictionary<int, string> Authored;
-        internal HashSet<int> Dynamic;
+        internal HashSet<int> Dynamic, Kept;
         internal int DynamicMetadata;
         internal StatsDirect.Formulas.FormulaEntry FormulaEntry;
         internal string AuthoredAt(int i) => Authored?.GetValueOrDefault(i);
@@ -2476,7 +2476,7 @@ public static partial class WorkbookIO {
         var formulaResult = RegionCoverage(regions);
         var released = new HashSet<(int row,int col)>();
         foreach (var (row, cells) in pending) foreach (var (col, data, i) in cells)
-            if (data.AuthoredAt(i) != null && formulaResult(row,col)) released.Add((row,col));
+            if ((data.AuthoredAt(i) != null || data.Kept?.Contains(i) == true) && formulaResult(row,col)) released.Add((row,col));
         // Reusing a former child is allowed only when the same batch replaces
         // or clears its verified owner. Always invalidate the original extent.
         var readOnly = released.Count == 0 ? formulaResult : RegionCoverage(regions
@@ -2484,7 +2484,8 @@ public static partial class WorkbookIO {
         var spills = regions.Where(r => r.ArrayKind == "dynamic").ToList();
         var dynamicResult = spills.Count == regions.Count ? formulaResult : RegionCoverage(spills);
         var owners = spills.Select(r => (r.FirstRow,r.FirstColumn)).ToHashSet();
-        foreach (var (row, cells) in pending) foreach (var (col, _, _) in cells) {
+        foreach (var (row, cells) in pending) foreach (var (col, data, i) in cells) {
+            if (data.Kept?.Contains(i) == true && !owners.Contains((row, col))) throw InvalidArrayMetadata();
             if (readOnly(row, col))
                 throw new Exception($"{sheetName}!{ColumnName(col + 1)}{row + 1} belongs to a formula that StatsDirect cannot change. Undo the change to this cell, then save.");
         }
@@ -2527,6 +2528,7 @@ public static partial class WorkbookIO {
                         if (address != null) { var (_, c) = ParseAddress(address); colNumber = c; } else colNumber++;
                         if (rowEdits != null) while (editAt < rowEdits.Count && rowEdits[editAt].col + 1 < colNumber) { WriteNewCell(rowNumber - 1, rowEdits[editAt].col, rowEdits[editAt].data, rowEdits[editAt].i); editAt++; }
                         var edit = rowEdits != null && editAt < rowEdits.Count && rowEdits[editAt].col + 1 == colNumber ? rowEdits[editAt++] : default;
+                        if (edit.data?.Kept?.Contains(edit.i) == true) edit = default;
                         bool result = formulaResult(rowNumber - 1, colNumber - 1);
                         bool spill = result && dynamicResult(rowNumber - 1, colNumber - 1);
                         CopyCell(reader, writer, rowNumber, colNumber, sheet, edit.data, edit.i, styleFor, date1904,

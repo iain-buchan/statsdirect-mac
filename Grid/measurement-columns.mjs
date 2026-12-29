@@ -1,7 +1,7 @@
 // AI Assist's distribution card (Windows 5.3.22): the two selected columns' measurements for its local check, read as an
 // analysis of that selection reads them, so that the card counts only what the confirmed analysis accepts. The engine
 // summarises them (statsdirect_measurement_check); none of them is sent to the provider.
-import {MAX_ROWS, CALCULATING, columnName, kindIndex} from './store.mjs';
+import {MAX_ROWS, columnName, kindIndex} from './store.mjs';
 import {trimSpace} from './worksheet-r.mjs';
 import {checkColumnData, columnEnd} from './analysis-source.mjs';
 import {selectionFingerprint} from './ai-selection.mjs';
@@ -253,7 +253,7 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
   // Refused in the analysis's order: Excel errors, then formula results it cannot use (checkColumnData), then the first
   // cell that is not a number, the left column first (ReadFrame reads one column after the other).
   try {
-    if (store.arraysAwaited([left, right], first, pair.bottom)) throw new Error(CALCULATING('The worksheet'));
+    if (store.arraysAwaited([left, right], first, pair.bottom)) throw new Error(store.whyAwaited);
     refuseUnusable(store, [left, right], first, last, axes.rows);
     checkColumnData({errors: Number(holdsError(chunksA, first, last, axes.rows) || holdsError(chunksB, first, last, axes.rows)),
       uncached: Number(unavailableRow(store, left, axes.rows, first, last)>=0 || unavailableRow(store, right, axes.rows, first, last)>=0)});

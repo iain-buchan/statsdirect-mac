@@ -135,12 +135,12 @@ function arrayAreas(sheets, reply) {
 const arraysText = reply => JSON.stringify(reply.arrays ?? []);
 
 // The ranges whose empty cells an array formula may still fill, as a reply names them ([sheet, column, row, columns, rows, column of the
-// formula, size known]), into the stores (array-rooms.mjs).
+// formula or -1, size known]), into the stores (array-rooms.mjs).
 function takeRooms(sheets, reply) {
   const rooms = sheets.map(() => []);
   for (const a of reply.rooms ?? []) {
     const [s, c, r, cols, rows, column, known] = a;
-    if (a.length !== 7 || !a.every(Number.isInteger) || !sheets[s] || c < 0 || r < 0 || cols < 1 || rows < 1 || c + cols > COLS || r + rows > ROWS || column < 0 || column > c)
+    if (a.length !== 7 || !a.every(Number.isInteger) || !sheets[s] || c < 0 || r < 0 || cols < 1 || rows < 1 || c + cols > COLS || r + rows > ROWS || column < -1 || column > c)
       throw new Error('an array formula with a range that is not on a worksheet');
     rooms[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, column, known: known === 1});
   }

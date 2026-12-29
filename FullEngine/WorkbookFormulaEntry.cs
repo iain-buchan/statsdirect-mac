@@ -32,8 +32,16 @@ public static partial class WorkbookIO {
             col.Authored = new();
             var textOrdinals = col.Texts.Select(t => t.Key).ToHashSet();
             foreach (var (i, value) in col.Formulas) {
-                if (i < 0 || i >= col.Rows.Count || col.Authored.ContainsKey(i) || !value.StartsWith('='))
+                if (i < 0 || i >= col.Rows.Count || col.Authored.ContainsKey(i) || col.Kept?.Contains(i) == true || !value.StartsWith('='))
                     throw new InvalidDataException($"{sheet.Name}: a formula could not be saved. Undo the last change, then save.");
+                // An array of the file whose formula stays as the file has it, because the calculation has stopped and the page
+                // no longer knows how it reads, but whose range is given up: another edit takes a cell of it (StreamSheet).
+                if (value == "=~K~") {
+                    if (opened == null || col.Kinds[i] != 0 || !double.IsNaN(col.Nums[i]) || textOrdinals.Contains(i))
+                        throw new InvalidDataException("An array formula of the file must be kept without a value.");
+                    (col.Kept ??= new()).Add(i);
+                    continue;
+                }
                 // These SCOL/JSON markers are never workbook formulas. After
                 // clearing an anchor the user may have typed a literal there.
                 // Only the clear can carry a value. Recheck ownership on save.

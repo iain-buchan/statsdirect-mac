@@ -1,5 +1,5 @@
 import {requireFilterAccess, dataBlock, oneCell} from './worksheet-filter.mjs';
-import {CALCULATING, columnName} from './store.mjs';
+import {columnName} from './store.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {visibleCells, worksheetView} from './worksheet-view.mjs';
@@ -165,7 +165,8 @@ function filterRows(store,selection,options) {
     throw new Error('Choose the filter and enter the value to look for.');
   const first=axes.rows.next(range.y)+(header?1:0), last=range.y+range.height-1;
   if (range.y<0 || last>=store.rows || !axes.rows.count(first,last)) throw new Error('Select at least one visible data row to filter.');
-  if (store.arraysAwaited([column], first)) throw new Error(CALCULATING('The worksheet'));
+  // Of cells that were selected themselves, those alone matter; of whole columns and of a block that was looked for, how far they reach.
+  if (store.arraysAwaited([column], first, selection.columns.length || oneCell(selection) ? undefined : last)) throw new Error(store.whyAwaited);
   const search=query.toLowerCase(), hidden=[];
   let matches=0;
   for (const [a,b] of axes.rows.visible(first,last)) for (let row=a;row<=b;row++) {

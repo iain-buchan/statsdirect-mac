@@ -3,7 +3,7 @@
 // headings, whatever "First row has column names" says, and nothing is compacted, sampled or filtered on the way. A cell comes
 // back as Windows' worksheet gives it: a number for a number, a date or a duration (its serial number), text, TRUE or FALSE as
 // text, or null for a blank cell. The record of a run and its script in R depend on the same values on both platforms.
-import {CALCULATING, columnName} from './store.mjs';
+import {columnName} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {dateSerial, durationDays} from './serial.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
@@ -75,7 +75,7 @@ export function propensitySheet(workbook, {sheet: name, book, known}) {
     if (hidden(c)) continue;
     const title = counted(heading(sheet, c));
     if (!title) continue;
-    if (store.arraysAwaited([c])) throw new Error(CALCULATING('The worksheet'));
+    if (store.arraysAwaited([c])) throw new Error(store.whyAwaited);
     if (rows * (columns.length + 1) > CELLS)
       throw new Error('Choose a smaller worksheet with up to 500,000 data cells under visible headings. No rows were sampled.');
     columns.push({letter: columnName(c), name: title, values: Array.from({length: rows}, (_, r) => counted(cell(sheet, c, r + 1)))});

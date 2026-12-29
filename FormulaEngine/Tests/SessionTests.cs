@@ -1117,6 +1117,22 @@ static class SessionTests
             $"[[0,2,4,1,2,2,0],[0,2,7,{cols - 2},{rows - 7},2,0]]", "three rows further down");
         T.Same(Rooms(Ask(session, """{"action":"sheets","list":[[1,"More"]]}""")), "none", "their worksheet taken out");
         T.Same(Rooms(Ask(session, """{"action":"sheets","list":[[1,"More"],[0,"Data"]]}""")).Contains("[1,2,4,1,2,2,0]"), true, "and put back behind the other");
+
+        // Up to 2,000 of a kind on a worksheet are named one by one. More are told by their columns: each column ends where its last
+        // range does, a column beside them has none, and the other kind is named as before (second review of 1.4.0, finding 7).
+        foreach (int count in new[] { 1999, 2000, 2001, 5000 })
+        {
+            builder = new FormulaSession.Builder();
+            builder.AddSheet("Data");
+            session = builder.Finish();
+            string Blocked(int column, int row) => $"[0,{column},{row},0,null,null,\"=SEQUENCE(2,2)\",\"d\"],[0,{column},{row + 1},1,1]";
+            var pairs = Enumerable.Range(0, count - 2).Select(k => Blocked(0, 3 + 2 * k)).Append(Blocked(5, 6)).Append(Blocked(6, 30)).Append($"[0,9,1,{viewing}],[0,10,1,1,4],[0,9,40,1,4]");
+            string all = Rooms(Ask(session, "{\"action\":\"edit\",\"cells\":[" + string.Join(",", pairs) + "]}"));
+            const string beside = "[0,9,1,1,39,9,0]]";
+            string first = "[[0,0,3,2,2,0,1],[0,0,5,2,2,0,1],", last = $"[0,0,{2 * count - 3},2,2,0,1],[0,5,6,2,2,5,1],[0,6,30,2,2,6,1],{beside}";
+            if (count > 2000) T.Same(all, $"[[0,0,3,2,{2 * count - 4},-1,1],[0,5,6,1,2,-1,1],[0,6,6,1,26,-1,1],[0,7,30,1,2,-1,1],{beside}", $"{count:N0} arrays without room, by columns");
+            else T.True(all.StartsWith(first, StringComparison.Ordinal) && all.EndsWith(last, StringComparison.Ordinal) && all.Count(c => c == '[') == count + 2, $"{count:N0} arrays without room, one by one: {all[..60]} … {all[^90..]}");
+        }
     }
 
     static void FromJson()

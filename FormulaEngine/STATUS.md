@@ -19,6 +19,12 @@ results that may be used. Everything else is shown for viewing only (≈), and s
 
 An error value is never used either.
 
+An empty cell is a missing value only where no array formula may still fill it. The cells that an array without room wants,
+and those that one without a result to rely on could fill, are refused by name, and columns and rows end where these cells
+do. What an array for viewing only or on hold fills is in no other array's way, for its size may be another: the empty
+cells behind it are refused too. While results are awaited, and once the calculation has stopped, that holds for every empty cell to the right of an array
+formula and below it, for its size may have changed.
+
 ## How it agrees with Excel
 
 Excel was given made-up formulas in made-up workbooks and its saved answers are kept as tests. "Alike" is the same to

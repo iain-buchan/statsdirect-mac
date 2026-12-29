@@ -1,4 +1,4 @@
-import {CALCULATING, columnName, firstIndex, kindIndex} from './store.mjs';
+import {MAX_ROWS, columnName, firstIndex, kindIndex} from './store.mjs';
 
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {hiddenSubject} from './hidden-names.mjs';
@@ -193,10 +193,31 @@ function suggestHeadings(store, plan) {
   return any;
 }
 
+// The first and the last row of column c, from row `from` to row `to`, whose cell an array formula wants and cannot fill
+// (GridStore.doubtfulRow), or null. Such a cell counts as data wherever whole columns, whole rows or the worksheet are read:
+// the reading is refused, and never ends above it or beside it as if the data did.
+function wantedBounds(store, c, from, to, axes) {
+  const first = store.doubtfulRow(c, from, to, false, true);
+  if (first < 0) return null;
+  const last = store.doubtfulRow(c, first, to, true, true);
+  if (!axes?.rows.intersects(first, last)) return {first, last};
+  let top = -1, bottom = -1;
+  for (const [a, b] of axes.rows.visible(first, last)) {
+    const r = store.doubtfulRow(c, a, b, false, true);
+    if (r < 0) continue;
+    if (top < 0) top = r;
+    bottom = store.doubtfulRow(c, r, b, true, true);
+  }
+  return top < 0 ? null : {first: top, last: bottom};
+}
 // Plan bounds from the sparse column store. Formatting-only cells may allocate chunks, but only
-// values and formulas (rule 2.1: white-space text too) define the data.
-function columnBounds(store, c, start, axes) {
+// values and formulas (rule 2.1: white-space text too) define the data, with the cells that array formulas want and cannot fill.
+function columnBounds(store, c, start, axes, wants = true) {
   if (axes?.columns.hidden(c)) return null;
+  const held = heldBounds(store, c, start, axes), wanted = wants ? wantedBounds(store, c, start, MAX_ROWS - 1, axes) : null;
+  return held && wanted ? {first: Math.min(held.first, wanted.first), last: Math.max(held.last, wanted.last)} : held ?? wanted;
+}
+function heldBounds(store, c, start, axes) {
   if (axes?.rows.any) {
     const rows=axes.rows, column=store.cols[c];
     let first=Infinity, last=-1;
@@ -234,11 +255,12 @@ function columnBounds(store, c, start, axes) {
   if (next < spans.length) { first = Math.min(first, Math.max(start, spans[next].firstRow)); last = Math.max(last, spans.at(-1).lastRow); }
   return Number.isFinite(first) ? {first, last} : null;
 }
-// AI Assist uses the same sparse bounds as worksheet export, starting below any heading.
-export function populatedBounds(store, columns = null, start = 0, axes) {
+// AI Assist uses the same sparse bounds as worksheet export, starting below any heading. wants: with the cells that array
+// formulas want and cannot fill.
+export function populatedBounds(store, columns = null, start = 0, axes, wants = true) {
   let first = Infinity, last = -1, left = Infinity, right = -1;
   const visit = c => {
-    const bounds = columnBounds(store, c, start, axes);
+    const bounds = columnBounds(store, c, start, axes, wants);
     if (!bounds) return;
     first = Math.min(first, bounds.first); last = Math.max(last, bounds.last);
     left = Math.min(left, c); right = Math.max(right, c);
@@ -369,11 +391,13 @@ function selectsAll(store, {columns, rows, range}) {
   if (range) return range.x === 0 && range.y === 0 && range.width === store.columns.length && range.height === store.rows;
   return rows ? covers(rows, store.rows) : covers(columns, store.columns.length);
 }
+// Whether the cells count as data (columnBounds): they hold some, or an array formula wants one of them and cannot fill it.
+export const countsAsData = (store, c, first, last) => hasData(store, c, first, last) || store.doubtfulRow(c, first, last, false, true) >= 0;
 // Rule 2.2: a rectangle keeps its explicit bounds, if it holds any data.
 function rectanglePlan(store, {x, y, width, height}, axes) {
   const columns = span(x, x + width - 1), last = y + height - 1;
-  if (!columns.some(c => !axes.columns.hidden(c) && (axes.rows.any ? columnBounds(store,c,y,axes)?.first<=last : hasData(store,c,y,last))))
-    return columns.some(c => hasData(store,c,y,last)) ? 'hidden' : 'empty';
+  if (!columns.some(c => !axes.columns.hidden(c) && (axes.rows.any ? columnBounds(store,c,y,axes)?.first<=last : countsAsData(store,c,y,last))))
+    return columns.some(c => countsAsData(store,c,y,last)) ? 'hidden' : 'empty';
   return visiblePlan(axes,columns,y,last);
 }
 // Rules 2.3 and C7: whole columns, in sheet order, from the first to the last non-blank row of those
@@ -408,6 +432,16 @@ function coveredRows(store, c, rows) {
   }
   return top < 0 ? null : [top, bottom];
 }
+// The first and last of the selected rows (in order, at least one) whose cell in column c an array formula wants and cannot
+// fill (wantedBounds), or null.
+function wantedRows(store, c, rows) {
+  const at = r => firstIndex(rows.length, i => rows[i] >= r);
+  let first = rows[0], last = rows.at(-1);
+  while ((first = store.doubtfulRow(c, first, last, false, true)) >= 0 && rows[at(first)] !== first) first = rows[at(first)];
+  if (first < 0) return null;
+  while ((last = store.doubtfulRow(c, first, last, true, true)) > first && rows[at(last)] !== last) last = rows[at(last) - 1];
+  return [first, last];
+}
 // C6: whole rows, from the first to the last selected row holding a non-blank cell (blank selected
 // rows between them stay), across from the first to the last non-blank column of those rows.
 function rowsPlan(store, selected, axes) {
@@ -424,13 +458,12 @@ function rowsPlan(store, selected, axes) {
     };
     if (high < 0) return null;
     store.cols.forEach((cells, c) => column(c) && forEachFilledRow(cells, low, high, r => { if (marked[r]) visit(c, r); }));
-    if ((store.calculationRegions ?? store.formulaRegions).length) {
+    if ((store.calculationRegions ?? store.formulaRegions).length || store.calculationRooms) {
       const chosen = [];   // the selected rows, in order
       for (let r = low; r <= high; r++) if (marked[r]) chosen.push(r);
       for (let c = 0; c < store.columns.length; c++) {
         if (!column(c)) continue;
-        const covered = coveredRows(store, c, chosen);
-        if (covered) { visit(c, covered[0]); visit(c, covered[1]); }
+        for (const ends of [coveredRows(store, c, chosen), wantedRows(store, c, chosen)]) if (ends) { visit(c, ends[0]); visit(c, ends[1]); }
       }
     }
     if (last < 0) return null;
@@ -575,7 +608,7 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
   if (!['entire', 'selected'].includes(scope)) throw new Error('Choose the entire worksheet or selected cells.');
   const plan = scope === 'entire' ? entirePlan(store, axes) : selectedPlan(store, selection, axes);
   // Results that are on their way may fill cells of the selected rows and columns, and make them longer.
-  if (awaited(store, scope === 'entire' ? {} : selection)) throw new Error(CALCULATING('The worksheet'));
+  if (awaited(store, scope === 'entire' ? {} : selection)) throw new Error(store.whyAwaited);
   if (!plan || typeof plan === 'string') throw new Error(scope === 'entire' ? 'The worksheet contains no data.' : 'Select worksheet cells, columns or rows to import.');
   const rows = rowCount(plan), headings = options?.headings === true && rows > 1, list = options?.list === true;
   if (tooLarge(store, plan, headings ? 1 : 0, list, maximumBytes)) throw new Error(TOO_LARGE);

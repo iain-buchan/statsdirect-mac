@@ -1,5 +1,5 @@
 import {displayText, resultText} from './number-format.mjs';
-import {columnName, CALCULATING} from './store.mjs';
+import {columnName} from './store.mjs';
 import {worksheetView} from './worksheet-view.mjs';
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Print the chosen cells, or the used rectangle when nothing is selected. Split
@@ -9,7 +9,7 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
   const view = worksheetView(store);
   const used = range ? undefined : view.visibleBounds();
   // Results that are on their way may reach further than the cells in use do now.
-  if (used && store.arraysAwaited([...store.columns.keys()])) throw new Error(CALCULATING('The worksheet'));
+  if (used && store.arraysAwaited([...store.columns.keys()])) throw new Error(store.whyAwaited);
   // Expand only visible indices after checking the area. A whole-row selection
   // from Glide can span a million rows and still contain just a few intervals.
   const printable = (axis, selected, from, n) => {

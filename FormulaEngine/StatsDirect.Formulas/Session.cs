@@ -921,8 +921,8 @@ public sealed class FormulaSession
     /// <summary>
     /// "rooms": every range whose empty cells are no blanks to rely on, because an array formula may fill them: one that has
     /// no room, or has no result to rely on (Calculator.DoubtfulRanges). Each is [sheet, column, row, columns, rows, column of
-    /// the formula, known], where known is 1 for the very range that an array without room wants and 0 for all that an array of
-    /// unknown size could reach. Left out when there is none. The formulas that read such a cell are marked already; an
+    /// the formula or -1, known], where known is 1 for the very range that an array without room wants and 0 for all that an
+    /// array of unknown size could reach. Left out when there is none. The formulas that read such a cell are marked already; an
     /// analysis reads the cells themselves.
     /// </summary>
     void WriteRooms(Utf8JsonWriter writer)

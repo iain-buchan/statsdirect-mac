@@ -146,7 +146,7 @@ export function graphicalSelected(workbook, index, selection) {
   const rects = worksheetAreas(selection), wholeColumns = selection.columns.toArray(), wholeRows = selection.rows.length;
   if (!rects.length && !wholeColumns.length && !wholeRows) return null;
   if (rects.length === 1 && rects[0].width === 1 && rects[0].height === 1 && !wholeColumns.length && !wholeRows) return null;
-  const used = populatedBounds(store);
+  const used = populatedBounds(store, null, 0, undefined, false);
   if (!used) return null;
   const last = Math.min(used.right, store.columns.length - 1, MAX_COLS - 1), chosen = new Set();
   const take = (from, to) => { for (let c = Math.max(from, used.left); c <= Math.min(to, last); c++) chosen.add(c); };

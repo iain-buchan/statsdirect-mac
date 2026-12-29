@@ -31,6 +31,8 @@ internal sealed class SpillArea : CellSpan
     public bool Contested => Rival != null;
     /// <summary>The result that fills the cells is one to rely on, but for such a contest.</summary>
     public bool Sure;
+    /// <summary>The cells stand in no other array's way, for this array may be of another size or have no room (Calculator.SettlePassable).</summary>
+    public bool Passable;
     internal int Index, LookedAt;
     public override int LastRow => Row + Rows - 1;
     public override int LastCol => Col + Cols - 1;

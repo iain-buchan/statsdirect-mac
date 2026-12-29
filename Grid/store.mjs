@@ -1,7 +1,7 @@
 import {parseNewEntry,editableDynamic,editableFormula} from './formula-entry.mjs';
 import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
-import {arrayRooms, roomSpans} from './array-rooms.mjs';
+import {arrayRooms, roomAt, roomSpans} from './array-rooms.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
 import {numberFormat, percentage} from './number-format.mjs';
 import {dateSerial, durationDays, shownDuration} from './serial.mjs';
@@ -146,7 +146,7 @@ function regionIndex(regions) {
   return {regions, cuts, spans, byColumn: new Map()};
 }
 // Said of a cell or a worksheet whose results are on their way.
-export const CALCULATING = what => what + ' is still being calculated. Try again in a moment.';
+const CALCULATING = what => what + ' is still being calculated. Try again in a moment.';
 export function numeric(raw) {
   if (raw.trim() === '') return null;
   if (!NUMERIC.test(raw.trim())) throw new Error(`“${raw.slice(0, 30)}” is not a number.`);
@@ -439,11 +439,13 @@ export class GridStore {
       for (let a = Math.max(from, span.firstRow), b = Math.min(to, span.lastRow), r = last ? b : a; a <= r && r <= b; r += step) if (blank(r)) return r;
     return -1;
   }
-  // Whether results that are on their way may still fill empty cells of these columns, from one row to another: what an analysis would
-  // read there, and how far down the columns reach, is not known until they are in.
+  // Whether array formulas may fill empty cells of these columns, from one row to another, whose results are on their way or have been
+  // stopped: what an analysis would read there, and how far down the columns reach, is not known.
   arraysAwaited(columns, first = 0, last = MAX_ROWS - 1) {
-    return !!this.localCalculation && this.formulasStale && !this.formulaHold?.() && columns.some(c => this.doubtfulRow(c, first, last) >= 0);
+    return !!this.localCalculation && this.formulasStale && columns.some(c => this.doubtfulRow(c, first, last) >= 0);
   }
+  // What a reader of whole columns, rows or worksheets then says.
+  get whyAwaited() { return this.formulaHold?.() || CALCULATING('The worksheet'); }
   // A formula cell whose value cannot be used: the workbook has been edited since it was opened, so
   // results may be out of date, or the file saved no result. A saved result of empty text (the
   // loader's savedEmpty flag) is a blank cell, not a missing result. An empty cell that an array formula
@@ -486,7 +488,10 @@ export class GridStore {
   whyInDoubt(c, r) {
     const cell = 'Cell ' + columnName(c) + (r + 1);
     if (this.formulasStale) return this.formulaHold?.() || CALCULATING(cell);
-    const room = arrayRooms(this).find(a => a.firstColumn <= c && c <= a.lastColumn && a.firstRow <= r && r <= a.lastRow);
+    const room = roomAt(arrayRooms(this), c, r);
+    // Many rooms told by columns alone: no one formula can be named.
+    if (room.column < 0) return cell + (room.known ? ' is empty, but one of the array formulas that have no room for their results may fill it. Clear the cells in their way.' :
+      ' is empty, but an array formula may fill it.');
     let row = room.known ? room.firstRow : r;
     while (row > room.firstRow && !this.formula(room.column, row)) row--;
     if (!this.formula(room.column, row)) return `${cell} is empty, but an array formula may fill it.`;
@@ -513,9 +518,11 @@ export class GridStore {
     if (from > to) return -1;
     if (this.formulasStale) return last ? to : from;
     if (this.localCalculation) {
-      if (this.calcErrors?.size) for (let r=last?to:from; r>=from && r<=to; r+=last?-1:1)
-        if (this.calcErrors.has(c+','+r)) return r;
-      return -1;
+      // A cell that the array leaves empty here is one of them where the array's size is in doubt (leftEmpty).
+      let found = this.doubtfulRow(c, from, to, last);
+      if (this.calcErrors?.size) for (let r=last?to:from; r>=from && r<=to && r!==found; r+=last?-1:1)
+        if (this.calcErrors.has(c+','+r)) { found = r; break; }
+      return found;
     }
     const column = this.cols[c], unusable = (ch, r) => ch.kind[r & MASK] === BLANK && column.extra.get(r)?.savedEmpty !== true;
     if (last) {
@@ -685,7 +692,7 @@ export class GridStore {
     columns = columns.filter(c => !axes.columns.hidden(c));
     let unavailable = null;
     for (const c of columns) {
-      if (this.arraysAwaited([c])) throw new Error(CALCULATING('The worksheet'));
+      if (this.arraysAwaited([c])) throw new Error(this.whyAwaited);
       const r = unavailableRow(this,c,axes.rows,0,MAX_ROWS-1,false,this.columnUsedRows(c)-1);
       if (r >= 0) { unavailable = [c,r]; break; }
     }
@@ -1351,7 +1358,7 @@ export class GridStore {
   paired(c1, c2, start = this.headerRow ? 1 : 0, end = this.usedRows()) {
     if (this.headerRow) start = Math.max(1, start);
     if (c1 < 0 || c2 < 0 || c1 >= this.columns.length || c2 >= this.columns.length) throw new Error('Choose columns that exist in this worksheet.');
-    if (this.arraysAwaited([c1, c2], start)) throw new Error(CALCULATING('The worksheet'));
+    if (this.arraysAwaited([c1, c2], start)) throw new Error(this.whyAwaited);
     if (c1 === c2) throw new Error('Choose two different columns.');
     const axes = hiddenAxes(this);
     if (axes.columns.hidden(c1) || axes.columns.hidden(c2)) throw new Error('A selected column is hidden.');

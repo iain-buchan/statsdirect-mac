@@ -8,7 +8,7 @@ import {analysisMetadata, checkColumnData, columnValues, pickedGroupRanges} from
 import {worksheetInput} from '../Grid/operation-data.mjs';
 import {pairedDifferencePlot} from '../Grid/measurement-columns.mjs';
 import {worksheetRImport} from '../Grid/worksheet-r.mjs';
-import {tutorData} from '../Grid/tutor-data.mjs';
+import {copilotSelection, localSummaryData, tutorData, worksheetAIData} from '../Grid/tutor-data.mjs';
 import {appearanceAction} from '../Grid/worksheet-appearance.mjs';
 import {worksheetPrintHTML} from '../Grid/printing.mjs';
 import {csvWorkbook} from '../Grid/csv.mjs';
@@ -170,7 +170,7 @@ test('empty cells that an array formula may still fill are no missing values, fo
 test('a form that looked a column up while an array was worked out does not take the column for shorter or longer than it is', async () => {
   const MOVED = 'The worksheet was still being calculated when its data were looked up. Press Refresh worksheet, then try again.';
   for (const [first, then, answer] of [[2, 4, MOVED], [4, 2, MOVED], [3, 3, ['1', '2', '3']]]) {
-    const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: first, C1: 1, C2: 2}}]));
+    const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: first, A2: 5, C1: 1, C2: 2}}]));
     await p.type('B1', '=SEQUENCE(A1)');
     p.w.sheets[0].store.type([[0, 0, String(then)]]); p.changed();
     const source = analysisMetadata(p.w, 0, {columns: [1]}), read = column => {
@@ -178,8 +178,8 @@ test('a form that looked a column up while an array was worked out does not take
       try { checkColumnData(data); return data.columns[0].values; } catch (e) { return e.message; }
     };
     assert.throws(() => pickedGroupRanges(p.w, 0, {columns: [1]}), {message: PENDING});
-    assert.match(read(1), /still being calculated\. Try again in a moment\.$/);
-    assert.deepEqual(read(2), ['1', '2'], 'a column that no array can reach');
+    for (const column of [1, 2]) assert.match(read(column), /still being calculated\. Try again in a moment\.$/, 'an array may want the cells below either of them');
+    assert.deepEqual(read(0), [String(then), '5'], 'a column before the array');
     await p.settled();
     assert.deepEqual([read(1), read(2)], [answer, ['1', '2']]);
     const now = analysisMetadata(p.w, 0, {columns: [1]});
@@ -198,6 +198,157 @@ test('beside an array on hold: empty cells among the data are not taken for miss
   assert.deepEqual([p.values(3, 1, 4).uncached, p.values(5, 1, 6).uncached], [0, 0]);
   p.calc.accept(p.calc.state.generation); await p.settled();
   assert.deepEqual([p.values(1, 1, 7).columns[0].values, p.values(8, 1, 6).columns[0].values], [['1', '2', '3', '4', '', '', '7'], ['1', '2', '', '', '2', '']]);
+});
+
+// What each reader of a selection, {range} or whole {columns} or {rows}, makes of it: its data, column by column, or why it refuses them.
+const values = columns => columns.map(c => c.values.map(x => x ?? '').join(' ')).join(' | ');
+function selected(p, {range, columns = [], rows = []}) {
+  const picked = {range, columns, rows}, answers = {};
+  const ask = (name, work) => { try { answers[name] = work(); } catch (e) { answers[name] = e.message; } };
+  for (const list of [false, true]) ask(list ? 'R list' : 'R data frame', () => { const r = worksheetRImport(p.w, 0, picked, 'selected', {list}); return r.range + ' ' + values(r.columns); });
+  ask('AI', () => {
+    const {columns, firstRow, lastRow} = copilotSelection(p.w, 0, picked), data = worksheetAIData(p.w, 0, picked, {columns, firstRow, lastRow, sheetIndex: 0});
+    if (data.unavailableCell) throw Error(data.unavailableReason);
+    return values(data.columns);
+  });
+  ask('summary', () => { const data = localSummaryData(p.w, 0, picked); return data.hasStaleFormulas ? 'stale' : data.columns ? values(data.columns) : 'none'; });
+  if (!rows.length) ask('analysis', () => {
+    const x = columns.length ? columns : [range.x], source = analysisMetadata(p.w, 0, range ? {range} : {columns}), first = range ? range.y + 1 : 1;
+    const data = columnValues(p.w, 0, worksheetInput(source, x, first, range ? range.y + range.height : Math.max(...x.map(c => source.columnEnds[c]))).request);
+    checkColumnData(data);
+    return values(data.columns);
+  });
+  return answers;
+}
+const cells = (x, y, width, height) => ({range: {x, y, width, height}});
+// All of them refuse, for this reason. (There is no summary for more than 4,000 rows or for columns apart.)
+function refusedBy(answers, reason, what) {
+  const {summary, ...others} = answers;
+  assert.match(summary, /^(stale|none)$/, what + ', the summary');
+  for (const [name, answer] of Object.entries(others)) (typeof reason === 'string' ? assert.equal : assert.match)(answer, reason, `${what}, ${name}`);
+}
+const noRoom = (cell, formula) => `Cell ${cell} is empty only because the array formula in ${formula} ${SPILL}`;
+
+test('blanks beside an array without room stay refused while a change awaits its results, and when the calculation has stopped', async () => {
+  const start = await excel([{name: 'Data', cells: {A5: 1, B7: 30, B8: 50, B9: 60, C5: 9, C6: 8, C7: 7, C8: 6, C9: 5, D1: 1}}]);
+  await start.type('A4', '=SEQUENCE(3,2)');
+  const opened = async () => { const p = page((await start.save()).opened); await p.settled(); return p; };
+  const HOLD = /^Formula results are on hold\. Cells were moved within their rows or columns/, AWAITED = /is still being calculated\. Try again in a moment\.$/;
+  // B5:B9 with C5:C9, and all of B, each of them one row further down after `rows` rows were put above the array.
+  const check = (p, reason, what, rows = 0) => {
+    for (const area of [cells(1, 4 + rows, 1, 5), cells(1, 4 + rows, 2, 5), {columns: [1]}, {rows: [4 + rows]}]) refusedBy(selected(p, area), reason, `${what}, ${JSON.stringify(area)}`);
+    const plot = pairedDifferencePlot(p.w, 0, block(1, 4 + rows, 2, 5));
+    (typeof reason === 'string' ? assert.equal : assert.match)(plot.error, reason, what + ', the plot');
+    // The column beside them has no blanks, and serves every reader; its cells above the formula are blanks like any other.
+    const beside = selected(p, cells(2, 4 + rows, 1, 5));
+    assert.deepEqual([beside.analysis, beside.AI, beside['R data frame']], ['9 8 7 6 5', '9 8 7 6 5', `C${5 + rows}:C${9 + rows} 9 8 7 6 5`], what + ', C5:C9');
+    assert.equal(p.values(1, 1, 3 + rows).refusal ?? '', '', what + ', the blanks above the formula');
+  };
+  const p = await opened();
+  assert.equal(p.get('A4'), '#SPILL!');
+  check(p, /^Cell (B4|B5|A6) is empty only because the array formula in A4 has no room for its results\. Clear the cells in its way\.$/, 'settled');
+  assert.equal(selected(p, cells(1, 4, 1, 5)).analysis, noRoom('B5', 'A4'));
+  p.w.sheets[0].store.type([[3, 0, '2']]); p.changed();
+  check(p, AWAITED, 'an unrelated cell was changed');
+  await p.settled();
+  await p.run('insertCells', 3, 0, 1, 1, {direction: 'down'});
+  assert.deepEqual([p.calc.state.status, p.get('D2')], ['blocked', '2']);
+  check(p, HOLD, 'the calculation has stopped');
+  await p.run('insertRow', 0, 0, 1, 2);
+  check(p, HOLD, 'and two rows were put above', 2);
+  await p.type('D9', '1');
+  check(p, HOLD, 'and a cell was changed', 2);
+  const again = page((await p.save()).opened);
+  await again.settled();
+  assert.equal(again.get('A6'), '#SPILL!');
+  assert.equal(selected(again, cells(1, 6, 1, 5)).analysis, noRoom('B7', 'A6'), 'saved and opened again, it calculates');
+  // The formula itself was moved with its column, and the array wants other cells.
+  const moved = await opened();
+  await moved.run('insertCells', 0, 0, 1, 1, {direction: 'down'});
+  refusedBy(selected(moved, cells(1, 4, 1, 2)), HOLD, 'the formula was moved down');
+  // One that has room may be larger once it is worked out again, and reach what is below and beside it.
+  await start.type('A5', ''); await start.type('E1', '3'); await start.type('A4', '=SEQUENCE(E1,2)');
+  const room = page((await start.save()).opened);
+  await room.settled();
+  assert.deepEqual([room.get('B6'), room.values(0, 7, 8).refusal ?? ''], ['6', ''], 'the array has room, and A7 is a blank like any other');
+  await room.run('insertCells', 3, 0, 1, 1, {direction: 'down'});
+  await room.type('E1', '4');
+  refusedBy(selected(room, cells(0, 6, 1, 2)), HOLD, 'the array may be larger now');
+});
+
+test('whole columns and rows end where the cells that an array wants do, for every reader', async () => {
+  const start = await excel([{name: 'Data', cells: {A5: 1, B1: 20, B2: 40, B3: 60, D6: 120, F9: 1}}]);
+  await start.type('A4', '=SEQUENCE(3,2)');
+  const again = page((await start.save()).opened);
+  await again.settled();
+  for (const p of [start, again]) {
+    refusedBy(selected(p, {columns: [1]}), noRoom('B4', 'A4'), 'all of B');
+    // An assistant is given all of the worksheet in place of columns or rows apart.
+    const apart = /^Cell ((B4|A6) is empty only because the array formula in A4|A4 holds an array formula that) has no room for its results\. Clear the cells in its way\.$/;
+    refusedBy(selected(p, {columns: [1, 3]}), apart, 'all of B and D');
+    refusedBy(selected(p, {rows: [0, 5]}), apart, 'rows 1 and 6');
+    refusedBy(selected(p, cells(1, 0, 1, 6)), noRoom('B4', 'A4'), 'B1:B6');
+    refusedBy(selected(p, {rows: [5]}), noRoom('A6', 'A4'), 'row 6');
+    refusedBy(selected(p, cells(0, 5, 2, 1)), noRoom('A6', 'A4'), 'A6:B6, which hold nothing');
+    assert.deepEqual(analysisMetadata(p.w, 0, {columns: [1]}).columnEnds.slice(0, 6), [6, 6, 0, 6, 0, 9]);
+    // What the array does not want is read as before.
+    assert.deepEqual(selected(p, {columns: [3]}), {'R data frame': 'D6 120', 'R list': 'D6 120', AI: '     120', summary: '     120', analysis: '     120'});
+    assert.deepEqual([selected(p, {columns: [5]})['R list'], selected(p, {rows: [0]})['R list'], selected(p, {rows: [8]})['R list']], ['F9 1', 'B1 20', 'F9 1']);
+    assert.equal(selected(p, {columns: [2]})['R list'], selected(p, {columns: [7]})['R list'], 'an empty column between them is empty');
+    // Hidden rows are not read, whatever wants their cells.
+    await p.run('hideRows', 0, 3, 1, 3);
+    assert.deepEqual([selected(p, {columns: [1]})['R list'], selected(p, {columns: [1]}).analysis], ['B1:B6 20 40 60', '20 40 60']);
+    await p.undo();
+    await p.type('A5', '');
+    assert.deepEqual(selected(p, {columns: [1]}), {'R data frame': 'B1:B6 20 40 60 2 4 6', 'R list': 'B1:B6 20 40 60 2 4 6', AI: '20 40 60 2 4 6', summary: '20 40 60 2 4 6', analysis: '20 40 60 2 4 6'}, 'with room');
+    assert.equal(selected(p, {rows: [5]})['R data frame'], 'A6:D6 5 | 6 |  | 120');
+  }
+});
+
+test('a cell that an array of the file had filled is typed over and saved also when the calculation has stopped', async () => {
+  const FILE = [{name: 'Data', cells: {A1: 3, C4: ['_xlfn.SEQUENCE(A1)', 1, 'C4:C6'], C5: 2, C6: 3, E1: 1, E2: 7}}];
+  for (const [what, before, moved, row] of [
+    // The array keeps its place, and moves with its cells.
+    ['cells moved beside the array', () => {}, [4, 0, 1, 1], 4],
+    ['cells moved above the array', () => {}, [2, 0, 1, 1], 5],
+    // The array had given the cell up already.
+    ['a smaller array', p => p.type('A1', '2'), [4, 0, 1, 1], 4]]) {
+    const p = page(await excelWithResults(FILE)), {store} = p.w.sheets[0], cell = 'C' + (row + 2);
+    await p.settled();
+    await before(p);
+    if (what === 'a smaller array') await p.type(cell, '50');
+    p.run('insertCells', ...moved, {direction: 'down'});
+    p.changed();
+    assert.equal(p.calc.state.status, 'blocked', what);
+    if (what !== 'a smaller array') await p.type(cell, '50');
+    assert.equal(store.get(2, row + 1), '50', what);
+    const saved = page((await p.save()).opened);
+    await saved.settled();
+    assert.equal(saved.formula('C' + row), '_xlfn.SEQUENCE(A1)', what);
+    assert.equal(saved.get(cell), '50', what);
+    assert.equal(saved.get('E' + (moved[0] === 4 ? 3 : 2)), '7', what);
+    if (what === 'a smaller array') { assert.deepEqual([saved.get('C4'), saved.get('C5')], ['1', '2'], what); continue; }
+    assert.equal(saved.get('C' + row), '#SPILL!', what);
+    await saved.type(cell, '');
+    assert.deepEqual([row, row + 1, row + 2].map(r => saved.get('C' + r)), ['1', '2', '3'], what);
+  }
+});
+
+test('any number of arrays without room: each column ends where the last of them does, and those beside them are read', async () => {
+  for (const count of [1999, 2000, 2001]) {
+    const sheet = {B1: 20, B2: 40, B3: 60, C1: 10, C2: 15, C3: 30};
+    for (let k = 0; k < count; k++) { sheet['A' + (4 + 2 * k)] = ['_xlfn.SEQUENCE(2,2)', undefined, 'A' + (4 + 2 * k)]; sheet['A' + (5 + 2 * k)] = 1; }
+    const p = page(await excelWithResults([{name: 'Data', cells: sheet}])), {store} = p.w.sheets[0];
+    await p.settled();
+    assert.equal([...store.calcErrors.keys()].length, count);
+    const reason = count > 2000 ? 'Cell B4 is empty, but one of the array formulas that have no room for their results may fill it. Clear the cells in their way.' : noRoom('B4', 'A4');
+    assert.deepEqual(analysisMetadata(p.w, 0, {columns: [1]}).columnEnds, [2 * count + 3, 2 * count + 3, 3], `${count} arrays`);
+    for (const area of [{columns: [1]}, cells(1, 0, 1, 6), cells(1, 0, 2, 8)]) refusedBy(selected(p, area), reason, `${count} arrays, ${JSON.stringify(area)}`);
+    assert.equal(pairedDifferencePlot(p.w, 0, block(1, 0, 2, 8)).error, reason, `${count} arrays, the plot`);
+    assert.equal(p.values(1, 2 * count + 3, 2 * count + 3).uncached, 1, `${count} arrays, the last cell that is wanted`);
+    assert.deepEqual(selected(p, {columns: [2]}), {'R data frame': 'C1:C3 10 15 30', 'R list': 'C1:C3 10 15 30', AI: '10 15 30', summary: '10 15 30', analysis: '10 15 30'}, `${count} arrays, the column beside them`);
+    assert.deepEqual([p.values(1, 1, 3).uncached, p.values(2, 1, 9).uncached, p.values(1, 2 * count + 4, 2 * count + 9).uncached], [0, 0, 0], `${count} arrays, above, beside and below`);
+  }
 });
 
 // Every formula of a page as it reads now, with its result: 'Sheet 1!C1 =SUM(A1:A3) 6'.
@@ -642,6 +793,24 @@ test('an array on hold leaves no blank to rely on where the file had results of 
     const q = page((await p.save()).opened); await q.settled(); refuses(q, 'saved');
     await q.type('F2', '6'); await q.settled(); refuses(q, 'an edit elsewhere');
     const r = page((await q.save()).opened); await r.settled(); refuses(r, 'saved again');
+  }
+});
+
+test('an array on hold does not end the reach of another one, before the workbook is saved as well as after', async () => {
+  // How many values B6 gives is for viewing only, and C6 is in its way only as long as the array of C4 has three. D4 keeps C4 itself out of column E.
+  const p = page(await excelWithResults([{name: 'Data', cells: {C4: ['_xlfn.SEQUENCE(3)', 1, 'C4:C6'], C5: 2, C6: 4, D4: 8,
+    B6: ['_xlfn.SEQUENCE(1,CODE("A")-64)', 1, 'B6'], E5: 5, E7: 7, H9: 1}}]));
+  const inDoubt = (q, held, when) => {
+    assert.equal(q.calc.holds.held.length, held, when);
+    refusedBy(selected(q, cells(4, 4, 1, 3)), /^Cell E6 is empty, but the array formula in B6 may fill it\. Cell B6 .*for viewing only/, when);
+  };
+  await p.settled(); inDoubt(p, 1, 'opened');
+  await p.type('H9', '2'); await p.settled(); inDoubt(p, 1, 'an edit elsewhere');
+  const q = await reopenedOnce(p); inDoubt(q, 1, 'saved and opened');
+  for (const x of [p, q]) {
+    x.calc.accept(x.calc.state.generation); await x.settled();
+    assert.equal(x.get('C6'), '3');
+    assert.equal(selected(x, cells(4, 4, 1, 3)).analysis, '5  7', 'the hold is released');
   }
 });
 

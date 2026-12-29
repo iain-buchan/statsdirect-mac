@@ -1,29 +1,41 @@
 // The empty cells that an array formula may yet fill. An analysis takes an empty cell for a missing value, and these are none: the
 // formula has no room for its results, or no result to rely on, or has not been worked out since the last change (review of 1.4.0,
 // finding 10). A room is a range of the worksheet, {firstColumn, lastColumn, firstRow, lastRow}, with `column`, that of the formula,
-// which stands in the first row or in the nearest row above a cell that holds one, and `known`: the array wants this very range.
+// which stands in the first row or in the nearest row above a cell that holds one, or -1, and `known`: the array wants this very range.
 import {firstIndex} from './analysis-visibility.mjs';
 
 const ROWS = 1048576, COLS = 16384, NONE = [];
 
-// The rooms of a worksheet as it stands: those that the formula session named with its results (engine-calculation.mjs), and, while
-// results are awaited or Excel is to work them out, all that its dynamic arrays could reach.
+// The rooms of a worksheet as it stands: those that the formula session named with its results (engine-calculation.mjs). Without results
+// that stand they are looked for here: where StatsDirect calculates, beyond(); where Excel is to work them out, reachable().
 export function arrayRooms(store) {
-  if (!store.formulasStale) return store.localCalculation ? store.calculationRooms ?? NONE : NONE;
+  const {localCalculation: local} = store;
+  if (!store.formulasStale) return local ? store.calculationRooms ?? NONE : NONE;
   const {version, formulaRegions: formulas, calculationAreas: areas} = store, count = formulas.length, last = store.reach;
-  if (last?.version === version && last.formulas === formulas && last.count === count && last.areas === areas) return last.rooms;
-  store.reach = {version, formulas, count, areas, rooms: formulas.some(a => a.arrayKind === 'dynamic') ? reachable(store) : NONE};
+  if (last?.version === version && last.formulas === formulas && last.count === count && last.areas === areas && last.local === local) return last.rooms;
+  const dynamic = formulas.filter(a => a.arrayKind === 'dynamic');
+  store.reach = {version, formulas, count, areas, local, rooms: !dynamic.length ? NONE : local ? beyond(dynamic) : reachable(store)};
   return store.reach.rooms;
 }
 
-// The rows of column c in these rooms, as spans sorted by row that neither overlap nor touch. known: those of known size alone.
+// The rooms of column c, by their first rows. Columns between which no room begins or ends share them.
 const indexes = new WeakMap();
-export function roomSpans(rooms, c, known = false) {
+function ofColumn(rooms, c) {
   let index = indexes.get(rooms);
-  if (!index) indexes.set(rooms, index = [new Map(), new Map()]);
-  const columns = index[Number(known)];
-  if (!columns.has(c)) columns.set(c, joined(rooms.filter(a => a.firstColumn <= c && c <= a.lastColumn && (a.known || !known))));
-  return columns.get(c);
+  if (!index) indexes.set(rooms, index = {cuts: [...new Set(rooms.flatMap(a => [a.firstColumn, a.lastColumn + 1]))].sort((a, b) => a - b), pieces: new Map()});
+  const {cuts, pieces} = index, piece = firstIndex(cuts.length, i => cuts[i] > c);
+  if (!pieces.has(piece)) {
+    const here = rooms.filter(a => a.firstColumn <= c && c <= a.lastColumn).sort((a, b) => a.firstRow - b.firstRow);
+    pieces.set(piece, {here, all: joined(here), known: joined(here.filter(a => a.known))});
+  }
+  return pieces.get(piece);
+}
+// The rows of column c in these rooms, as spans sorted by row that neither overlap nor touch. known: those of known size alone.
+export const roomSpans = (rooms, c, known = false) => ofColumn(rooms, c)[known ? 'known' : 'all'];
+// The room of a cell: of several, the one that begins nearest above it.
+export function roomAt(rooms, c, r) {
+  const {here} = ofColumn(rooms, c);
+  for (let i = firstIndex(here.length, k => here[k].firstRow > r); i-- > 0;) if (here[i].lastRow >= r) return here[i];
 }
 function joined(ranges) {
   const spans = [];
@@ -33,6 +45,17 @@ function joined(ranges) {
     else spans.push({firstRow, lastRow});
   }
   return spans;
+}
+
+// Every cell to the right of a dynamic array formula and below it. While its next result is awaited, and once the calculation has
+// stopped, nothing says how large the array will be; and one that finds no room wants cells beyond those that stand in its way. The
+// formulas are where they stand now, moved with their rows, columns and cells.
+function beyond(dynamic) {
+  const rooms = [];
+  let top = ROWS;
+  for (const {firstColumn, firstRow} of dynamic.sort((a, b) => a.firstColumn - b.firstColumn || a.firstRow - b.firstRow))
+    if (firstRow < top) rooms.push({firstColumn, lastColumn: COLS - 1, firstRow: top = firstRow, lastRow: ROWS - 1, column: firstColumn, known: false});
+  return rooms;
 }
 
 // All that the dynamic arrays could fill: to the right as far as the formula's row is empty, and in each of those columns down to the

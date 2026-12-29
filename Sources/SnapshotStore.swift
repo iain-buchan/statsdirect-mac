@@ -12,6 +12,18 @@ final class SnapshotStore: NSObject, WKURLSchemeHandler {
     static let scheme = "sdsnapshot"
     let directory: URL
     private var files: [String: URL] = [:]
+    // Recovery never reopens a filename. Capture the exact bytes on their
+    // existing trip to this page, and bind each replay URL to a single fresh page.
+    private var capturing: [String: Document] = [:]
+    private var replays: [String: (web: WKWebView, data: Data)] = [:]
+    func capture(_ doc: Document) {
+        for id in doc.snapshotIDs { capturing[id] = doc }
+    }
+    func registerRecovery(_ data: Data, for web: WKWebView) -> String {
+        let id = UUID().uuidString
+        replays[id] = (web, data)
+        return id
+    }
     private var active = Set<ObjectIdentifier>()
     private override init() {
         let temporary = FileManager.default.temporaryDirectory
@@ -32,8 +44,12 @@ final class SnapshotStore: NSObject, WKURLSchemeHandler {
     func register(_ file: URL) -> String { let id = UUID().uuidString; files[id] = file; return id }
     func file(for id: String) -> URL? { files[id] }
     func url(for id: String) -> String { "\(Self.scheme)://blob/\(id)" }
-    func forget(_ id: String) { if let file = files.removeValue(forKey: id) { try? FileManager.default.removeItem(at: file) } }
-    func shutdown() { files = [:]; active.removeAll(); try? FileManager.default.removeItem(at: directory) }
+    func forget(_ id: String) {
+        capturing.removeValue(forKey: id)
+        replays.removeValue(forKey: id)
+        if let file = files.removeValue(forKey: id) { try? FileManager.default.removeItem(at: file) }
+    }
+    func shutdown() { capturing = [:]; replays = [:]; files = [:]; active.removeAll(); try? FileManager.default.removeItem(at: directory) }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         let key = ObjectIdentifier(task); active.insert(key)
@@ -65,11 +81,20 @@ final class SnapshotStore: NSObject, WKURLSchemeHandler {
                 }
             }
         case "GET":
-            guard url.host == "blob", let id = url.pathComponents.last, let file = files[id] else { respond(404, text("No such snapshot."), "text/plain"); return }
+            if url.host == "blob", let id = url.pathComponents.last, let replay = replays[id], replay.web === webView {
+                respond(200, replay.data, "application/octet-stream")
+                return
+            }
+            guard url.host == "blob", let id = url.pathComponents.last, let file = files[id],
+                  capturing[id] == nil || capturing[id]?.web === webView else { respond(404, text("No such snapshot."), "text/plain"); return }
             DispatchQueue.global(qos: .userInitiated).async {
                 let data = try? Data(contentsOf: file)
                 DispatchQueue.main.async {
-                    if let data { respond(200, data, "application/octet-stream") } else { respond(404, text("The snapshot file is missing."), "text/plain") }
+                    if let data {
+                        if self.active.contains(key), let doc = self.capturing[id],
+                           doc.worksheetRecovery?.capture(id, data: data) == false { doc.worksheetRecovery = nil }
+                        respond(200, data, "application/octet-stream")
+                    } else { respond(404, text("The snapshot file is missing."), "text/plain") }
                 }
             }
         default: respond(405, text("Method not allowed."), "text/plain")

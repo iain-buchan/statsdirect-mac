@@ -139,7 +139,8 @@ extension Viewer {
         status.stringValue = "Opening \(url.lastPathComponent)…"
         let source = url.resolvingSymlinksInPath()
         // The engine writes each sheet's cells to a typed snapshot file; the grid fetches them by id.
-        var request: [String: Any] = ["action": "open", "path": (verifiedCopy ?? source).path, "snapshot": SnapshotStore.shared.directory.path]
+        var request: [String: Any] = ["action": "open", "path": (verifiedCopy ?? source).path, "snapshot": SnapshotStore.shared.directory.path,
+                                      "region": WorksheetRegion.formulas()]
         if let password { request["password"] = password }
         workbookRequest(request) { result in
             defer {
@@ -151,11 +152,10 @@ extension Viewer {
                     self.askWorkbookPassword(url, retry: password != nil)
                 } else { self.status.stringValue = "Excel import failed"; self.showError(error.localizedDescription) }
             case .success(var workbook):
-                let doc = self.newDocument(kind: "grid", title: url.lastPathComponent, url: self.root.appendingPathComponent("Grid/index.html"))
+                let doc = self.newDocument(kind: "grid", title: url.lastPathComponent, url: self.root.appendingPathComponent("Grid/index.html"), openedFileURL: url)
                 doc.workbookID = workbook["id"] as? String
                 doc.workbookName = url.lastPathComponent
                 doc.workbookSourceURL = source
-                doc.openedFileURL = url
                 doc.workbookDataCopy = workbook["dataCopy"] as? Bool == true
                 doc.hasGraphicalModels = workbook["graphicalModels"] is [String:Any]
                 doc.graphicalModelsWarning = workbook["graphicalModelsWarning"] as? String
@@ -207,13 +207,27 @@ extension Viewer {
         }
     }
     func loadPendingWorkbook(_ doc: Document) {
-        guard let workbook = doc.pendingWorkbook else { return }
+        guard var workbook = doc.pendingWorkbook else { return }
+        if doc.recoveryParent == nil {
+            let sheets = workbook["sheets"] as? [[String: Any]] ?? []
+            let fresh = doc.workbookID == nil && doc.openedFileURL == nil && sheets.count == 1 &&
+                (sheets.first?["cells"] as? [Any])?.isEmpty == true && doc.snapshotIDs.isEmpty
+            let backed = doc.workbookID != nil && !doc.workbookDataCopy && !sheets.isEmpty && sheets.count == doc.snapshotIDs.count
+            if (fresh || backed) && doc.gridVersion == 0 && !doc.gridDirty && doc.rDataFormat == nil && doc.csvSaveName == nil {
+                doc.worksheetRecovery = WorksheetRecovery(workbook)
+                SnapshotStore.shared.capture(doc)
+            }
+        }
+        workbook["recoveryToken"] = doc.worksheetRecovery?.token
         doc.web.callAsyncJavaScript("return window.statsDirectGrid.loadWorkbook(data)", arguments: ["data": workbook], in: nil, in: .page) { result in
-            guard self.documents.contains(where: { $0 === doc }) else { return }
+            guard self.documents.contains(where: { $0 === doc }) || self.restoringGrids.contains(where: { $0 === doc }) else { return }
             for id in doc.snapshotIDs { SnapshotStore.shared.forget(id) }; doc.snapshotIDs = []
+            if doc.recoveryParent != nil { self.finishWorksheetRecovery(doc, result: result); return }
             guard !doc.gridUnavailable else { return }
             switch result {
-            case .failure(let error): self.showError("The worksheet could not be displayed: " + self.javaScriptMessage(error))
+            case .failure(let error):
+                doc.worksheetRecovery = nil
+                self.showError("The worksheet could not be displayed: " + self.javaScriptMessage(error))
             case .success:
                 doc.pendingWorkbook = nil
                 doc.aiWorksheet = nil
@@ -266,6 +280,10 @@ extension Viewer {
         // (pull request 77's second review; Windows 5.4.8): a name that was free is only ever added, and a file is replaced only
         // while it is the version that was there.
         let chosen = chosen ?? ChosenName(url)
+        guard !doc.recoveredCopy || !chosen.taken else {
+            showError("Save the recovered workbook under a new name first. The existing file has been kept.")
+            return
+        }
         if doc.gridValuePending { finishWorksheetValue(doc) { self.saveExcel(doc, to: url, chosen: chosen, onSaved: onSaved) }; return }
         // The diagrams that an earlier version saved in the workbook are kept as they were: the editor writes none (Windows 5.4.17).
         writeExcel(doc, to:url, chosen:chosen, onSaved:onSaved)
@@ -289,6 +307,8 @@ extension Viewer {
             if let id = doc.workbookID { request["id"] = id }
             if let inserts = info["inserts"] as? [[String: Any]], !inserts.isEmpty { request["inserts"] = inserts }
             request["worksheetEdits"] = info["worksheetEdits"]
+            // The formula results the grid holds (Grid/engine-calculation.mjs, holdsForSave): the writer marks them, so the hold outlasts the save.
+            request["holds"] = info["holds"]
             if let models = info["graphicalModels"] as? [String:Any], let anchors = info["graphicalAnchors"] as? [String:Any] {
                 request["graphicalModels"] = models
                 request["graphicalAnchors"] = anchors
@@ -307,6 +327,7 @@ extension Viewer {
                 case .success(let saved):
                     if version == doc.gridVersion { doc.gridDirty = false }
                     guard self.documents.contains(where: { $0 === doc }) else { return }
+                    doc.recoveredCopy = false
                     doc.csvSaveName = nil
                     doc.rDataFormat = nil
                     doc.workbookName = url.lastPathComponent; doc.workbookSourceURL = url.resolvingSymlinksInPath(); doc.workbookDataCopy = false
@@ -314,7 +335,7 @@ extension Viewer {
                     doc.web.evaluateJavaScript("window.statsDirectGrid?.renameWorkbook?.(\(self.jsString(doc.workbookName)))")
                     self.graphicalModels?.workbooksChanged()
                     let missing = saved["uncachedFormulas"] as? Int ?? 0
-                    self.gridStatus(doc, "Saved all worksheets to " + url.lastPathComponent + (missing > 0 ? ". \(missing) formula results require recalculation in Excel." : ""))
+                    self.gridStatus(doc, "Saved all worksheets to " + url.lastPathComponent + (missing > 0 ? ". Excel calculates \(missing == 1 ? "one formula" : "\(missing) formulas") when it opens the file." : ""))
                     self.status.stringValue = "Saved " + url.lastPathComponent   // replaces the reason an earlier save failed
                     onSaved?()
                 }

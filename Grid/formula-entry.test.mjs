@@ -1,0 +1,119 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {build} from 'esbuild';
+import * as source from './formula-entry.mjs';
+import table from './formula-functions.json' with {type:'json'};
+
+// What may be typed is decided twice: here on the page, and by the engine's own reader when the workbook is saved
+// (FormulaEngine/Tests/EntryTests.cs). Both go through the same lists of formulas.
+const lines=name=>readFileSync(new URL('../FormulaEngine/Tests/'+name,import.meta.url),'utf8').split('\n').slice(0,-1).map(line=>line.split('\t'));
+const cases=lines('entry-cases.txt'), refused=lines('entry-refused.txt');
+const sheets=cases.filter(([kind])=>kind==='sheet').map(([,name])=>name);
+const namesIn=list=>JSON.parse(list.find(([kind])=>kind==='known')[1]);
+
+// The page is built for the web view of macOS 14.
+const packed=await build({entryPoints:[fileURLToPath(new URL('./formula-entry.mjs',import.meta.url))],
+  target:'safari17', platform:'browser', format:'esm', bundle:true, minify:true, write:false});
+const bundle=await import('data:text/javascript;base64,'+Buffer.from(packed.outputFiles[0].contents).toString('base64'));
+
+for(const [kind,page] of Object.entries({source,bundle})) test(kind+': what may be typed, and how a file\'s formula is shown',()=>{
+  const known=page.namesOf(namesIn(cases)), names=(name,sheet)=>known(name,sheet ?? 'S1');
+  const count={o:0,d:0,no:0,shown:0};
+  for(const [decision,text,other] of cases) {
+    if(!Object.hasOwn(count,decision)) continue;
+    count[decision]++;
+    if(decision==='no') assert.throws(()=>page.parseNewEntry('='+text,sheets,names),Error,text);
+    else if(decision==='shown') {
+      assert.equal(page.editableFormula(text,sheets,names) ?? '',other,text);
+      // Entered as it is shown, it stays an ordinary formula.
+      if(other) assert.deepEqual(page.parseNewEntry('='+other,sheets,names),{body:other,dynamic:false},text);
+    } else {
+      assert.deepEqual(page.parseNewEntry('='+text,sheets,names),{body:text,dynamic:decision==='d'},text);
+      if(decision==='d') assert.equal(page.editableDynamic(other,sheets,names),text);
+      if(!text.includes('@')) assert.equal(page.visibleFormula(other),text);
+    }
+  }
+  assert.ok(Object.values(count).every(n=>n>25),JSON.stringify(count));
+});
+
+// Every formula of which Excel's answers are recorded is taken here, but for the few in entry-refused.txt (x), and none
+// that Excel refuses is (r). One that is entered as an ordinary formula has to give in Excel what the dynamic one gives.
+test('the formulas with Excel\'s answers are taken, those it refuses are not, and an ordinary one means the same as a dynamic one',()=>{
+  const known=source.namesOf(namesIn(refused)), names=(name,sheet)=>known(name,sheet ?? 'S1');
+  const left=new Set(refused.filter(([kind])=>kind==='x').map(([,text])=>text));
+  const here=['S1','V1','E1','T2'], seen=new Set(), decide=text=>{ try { return source.parseNewEntry('='+text,here,names); } catch { return null; } };
+  let ordinary=0, alike=0, shown=0;
+  const wrong=[], other=[];
+  for(const file of ['excel-lists','excel-edges','excel-nested','excel-everyday','excel-subtotal'])
+    for(const [row,recorded,first,,dynamic] of lines(file+'.txt')) {
+      if(!/^(?:\d+|-)$/.test(row) || first===undefined) continue;
+      const text=source.visibleFormula(recorded);
+      if(!seen.has(text)) {
+        seen.add(text);
+        const entry=decide(text);
+        if(left.has(text)===!!entry || entry && entry.body!==text) wrong.push(text);
+        if(entry && !entry.dynamic) {
+          ordinary++;
+          // (One answer stands for all three kinds where they are alike.)
+          if(dynamic===undefined || dynamic===first) alike++;
+          else other.push(text);
+        }
+      }
+      const older=source.editableFormula(text,here,names);
+      if(older===null) continue;
+      shown++;
+      const again=decide(older);
+      if(!again || again.dynamic || source.editableFormula(older.replaceAll('@',''),here,names)!==source.editableFormula(text.replaceAll('@',''),here,names)) wrong.push(older);
+    }
+  assert.deepEqual(wrong.slice(0,10),[]);
+  // Forecasts by smoothing over whole columns are for viewing only; COLUMN() was asked in two columns.
+  assert.deepEqual(other,['COLUMN()','FORECAST.ETS.CONFINT(7,O:O,I:I)','FORECAST.ETS(6,A:A,B:B)']);
+  assert.ok(ordinary>75000 && alike===ordinary-3 && shown>60000,[ordinary,alike,shown].join());
+  for(const [kind,text] of refused) if(kind==='r') assert.equal(decide(text),null,text);
+});
+
+test('a refusal says what to do',()=>{
+  const known=source.namesOf(namesIn(cases)), names=(name,sheet)=>known(name,sheet ?? 'S1');
+  for(const [text,reason] of [
+    ['A1','Begin a formula with ='], ['=','Enter a formula'], ['=A1\n+1','line breaks'], ['=1 2','operator or a comma'], ['=SUM(A1','close the parentheses'],
+    ['=(A1','Close the parentheses'], ['=Nope!A1','worksheet name'], ['=A1048577','XFD1048576'], ['=NOSUCH(1)','does not calculate NOSUCH'],
+    ['=nosuch+1','no name nosuch'], ['=Weights(1)','Weights is not a function'], ['=ROUND(1)','ROUND needs 2 arguments'], ['=IF(1)','IF needs 2 to 3 arguments'],
+    ['=COUNTIF({1,2},1)','COUNTIF needs cells or a range as its first argument'], ['=SUMIFS(A1:A2,B1:B2)','SUMIFS needs 3 to 255'], ['=SUMIFS(A1:A2,B1:B2,1,C1:C2)','criterion'],
+    ['=IFS(A1,1,B1)','a value'], ['=SORTBY(A1:A5,B1:B5,1,C1:C5)','an order'], ['=AGGREGATE(9,6,A1,B1,3)','fifth'], ['=1234567890123456','15 significant'], ['=1E309','number range'], ['={1,2;3}','same number of values'], ['={A1}','between { and }'],
+    ['="'+'x'.repeat(256)+'"','255 characters'], ['=A1'+' '.repeat(8190),'8,192'], ['=HYPERLINK("https://example.org")','#A1'], ['=CELL("filename",A1)','cell property'],
+    ['=LET(x2,1,x2)','cannot look like a cell'], ['=LET(x,1,x,2,x)','twice'], ['=_xlfn.STDEV.S(A1:A5)','without _xl'], ['=5(1)','operator'], ['=(5)(1)','can be called'],
+    ['='+'ABS('.repeat(66)+'1'+')'.repeat(66),'64 levels'], ['='+Array(2100).fill('A1').join('+'),'Split the formula'], ['=😀','quotation marks'],
+  ]) assert.throws(()=>source.parseNewEntry(text,sheets,names),error=>error.constructor===Error && error.message.includes(reason),text.slice(0,60)+' | '+reason);
+  for(const text of [null,undefined,{},[],1]) assert.throws(()=>source.parseNewEntry(text),Error);
+});
+
+test('the lengths a formula may have, with the marks a file puts into it',()=>{
+  const taken=text=>{ try { source.parseNewEntry(text,['S1']); return true; } catch { return false; } };
+  assert.ok(taken('=A1'+' '.repeat(8189)));
+  assert.ok(taken('=STDEV.S(A1:A5'+' '.repeat(8191-6-14)+')') && !taken('=STDEV.S(A1:A5'+' '.repeat(8191-5-14)+')'));
+  assert.ok(taken('='+'ABS('.repeat(64)+'1'+')'.repeat(64)));
+  assert.ok(taken('=SUM('+Array(255).fill('A1').join(',')+')') && !taken('=SUM('+Array(256).fill('A1').join(',')+')'));
+  assert.ok(taken('='+Array(1990).fill('A1').join('+')));
+  assert.ok(taken('="'+'x'.repeat(255)+'"') && taken('="😀"&"µ"'));
+});
+
+test('worksheets are found whatever their capitals, and only those of the workbook; without a list any is taken',()=>{
+  for(const text of ["sTuDy!A1+'RAW Data'!B5","'o''BRIEN'!A1","équipe!$XFD$1",'A1&"Missing!A1"'])
+    assert.equal(source.parseNewEntry('='+text,['Study','Raw data',"O'Brien",'Équipe']).body,text);
+  // (.NET compares letter by letter, so ß is not SS.)
+  assert.throws(()=>source.parseNewEntry('=SS!A1',['ß']),/worksheet name/);
+  assert.equal(source.parseNewEntry('=Any!A1').body,'Any!A1');
+});
+
+test('suggestions and help go by the same table as the check',()=>{
+  assert.deepEqual([...source.formulaFunctions],Object.keys(table));
+  assert.deepEqual(Object.keys(table),Object.keys(table).toSorted());
+  assert.equal(new Set(source.formulaSuggestions).size,source.formulaFunctions.length+2);
+  for(const name of source.formulaSuggestions) assert.ok(source.formulaHelp('='+name.toLowerCase()+'(').startsWith(name+' · '),name);
+  for(const name of ['WEBSERVICE','RTD','INFO','ECMA.CEILING']) assert.equal(source.formulaHelp('='+name+'('),'');
+  assert.match(source.formulaHelp('=MINVERSE('),/spills/);
+  assert.match(source.formulaHelp('=@ROUND('),/^ROUND · 2 arguments/);
+  assert.match(source.formulaHelp('=TODAY('),/an analysis cannot use it/);
+});

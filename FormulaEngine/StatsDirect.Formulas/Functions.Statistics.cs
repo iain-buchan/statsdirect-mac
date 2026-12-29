@@ -1,0 +1,977 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace StatsDirect.Formulas;
+
+/// <summary>
+/// A test as COUNTIF and SUMIF write it: "&gt;5", "&lt;&gt;apple", "a*", 12, or an empty text for empty cells.
+/// </summary>
+internal readonly struct Criterion
+{
+    enum Test : byte { Number, Text, Pattern, Logical, Error, Blank, Never, Unsure }
+
+    readonly Test test;
+    readonly char op;           // = N < > L G
+    readonly double number;
+    readonly string text;
+    readonly bool emptyText;
+    // For a test against text: what Excel might take the text for by a region's rules (a number, a date, a time); else null.
+    readonly RegionText? region;
+    // What Doubt found for each other text met, so that a column of a few age bands is read once each.
+    readonly Dictionary<string, bool>? met;
+
+    Criterion(Test test, char op, double number, string text, bool emptyText = false, RegionText? region = null)
+    {
+        this.test = test; this.op = op; this.number = number; this.text = text; this.emptyText = emptyText; this.region = region;
+        if (region != null && !region.Word) met = [];
+    }
+
+    public RegionText? Region => region;
+
+    public bool IsNumberTest => test == Test.Number;
+    /// <summary>
+    /// A test in order against text with a digit in it ("&gt;1/3/2024", "&lt;1 March"). To Excel that may be a date or a
+    /// number by the rules of the user's region, and then every answer changes. Not calculated here.
+    /// </summary>
+    public bool IsUnsure => test == Test.Unsure;
+    /// <summary>Whether some cell could make the answer depend on a region's rules (Doubt).</summary>
+    public bool CanDoubt => region != null || (test == Test.Number && op == '=');
+    /// <summary>
+    /// Whether this cell makes the answer depend on a region's rules. Excel reads the text of a test, and for equality
+    /// the text of the cells, as numbers, dates and times where its region's rules allow. So there is doubt where the
+    /// test is against text that might be a number somewhere and the cell holds a number it might be, or other text
+    /// that might be the same number ("1/3/2024" and "01/03/2024"); and where the test is for a number and the cell
+    /// holds text that might be that number ("1,234" for 1234). The same text on both sides is equal everywhere, but
+    /// passes "&lt;&gt;" only where the text is a number, since a test against a number lets all text through.
+    /// </summary>
+    public bool Doubt(ValueKind kind, double cellNumber, string? cellText)
+    {
+        if (region != null)
+        {
+            if (kind == ValueKind.Number) return region.MightBe(cellNumber);
+            if (kind != ValueKind.Text) return false;
+            if (TextOrder.Criteria.Equals(cellText, text)) return op == 'N';
+            if (op == 'N') return false;
+            if (Value.TryReadNumber(cellText, out double read)) return region.MightBe(read);
+            // A date with its month by name is compared with other text as text (the README says so).
+            if (met == null) return false;
+            if (met.TryGetValue(cellText!, out bool known)) return known;
+            var other = RegionText.Read(cellText);
+            return met[cellText!] = other != null && !other.Word && RegionText.MightBeSame(region, other);
+        }
+        if (test != Test.Number || op != '=' || kind != ValueKind.Text || Value.TryReadNumber(cellText, out _)) return false;
+        var cell = RegionText.Read(cellText);
+        return cell != null && cell.MightBe(number);
+    }
+    public bool IsPlainTextEquality => test == Test.Text && op == '=';
+    /// <summary>The test compares texts, and may count in Value.Unsure that Excel elsewhere might have it otherwise (TextOrder).</summary>
+    public bool ComparesTexts => test == Test.Text;
+    /// <summary>For a cell that passes a test for one text: whether the two are the same but for a character that is passed over.</summary>
+    public bool SameInDoubt(string? cellText) => test == Test.Text && cellText != null && TextOrder.SameInDoubt(cellText, text);
+    /// <summary>A test for one number or one text: the rows that pass it are in the index of a column (KeyRows).</summary>
+    public bool IsForOneValue => op == '=' && (test == Test.Number || test == Test.Text);
+    public char Op => op;
+    public double Number => number;
+    public string Text => text;
+
+    public static Criterion Parse(in Value v)
+    {
+        switch (v.Kind)
+        {
+            case ValueKind.Number: return new Criterion(Test.Number, '=', v.Number, "");
+            case ValueKind.Boolean: return new Criterion(Test.Logical, '=', v.Number, "");
+            case ValueKind.Error: return new Criterion(Test.Error, '=', v.Number, "");
+            // An empty cell as the test, or nothing between the commas, is a test for 0: empty cells do not pass it.
+            case ValueKind.Empty: return new Criterion(Test.Number, '=', 0, "0");
+        }
+        string s = v.Text;
+        char op = '=';
+        int skip = 0;
+        if (s.StartsWith(">=", StringComparison.Ordinal)) { op = 'G'; skip = 2; }
+        else if (s.StartsWith("<=", StringComparison.Ordinal)) { op = 'L'; skip = 2; }
+        else if (s.StartsWith("<>", StringComparison.Ordinal)) { op = 'N'; skip = 2; }
+        else if (s.StartsWith('>')) { op = '>'; skip = 1; }
+        else if (s.StartsWith('<')) { op = '<'; skip = 1; }
+        else if (s.StartsWith('=')) { op = '='; skip = 1; }
+        string rest = s[skip..];
+        // "", "=" and "<>" with nothing after them are tests for empty cells. ">", "<", ">=" and "<=" with nothing after
+        // them (">"&A1 where A1 is empty) let nothing through.
+        if (rest.Length == 0 && op is ('>' or '<' or 'G' or 'L')) return new Criterion(Test.Never, op, 0, "");
+        if (rest.Length == 0) return new Criterion(Test.Blank, op == 'N' ? 'N' : op, 0, "", emptyText: skip == 0);
+        if (Value.TryReadNumber(rest, out double n, asTest: true)) return new Criterion(Test.Number, op, n, rest);
+        // Also in wide letters.
+        string word = rest.Length is not (4 or 5) || TextOrder.IsPlain(rest) ? rest : TextOrder.SameKey(rest);
+        if (rest.Length == 4 && word.Equals("TRUE", StringComparison.OrdinalIgnoreCase)) return new Criterion(Test.Logical, op, 1, "");
+        if (rest.Length == 5 && word.Equals("FALSE", StringComparison.OrdinalIgnoreCase)) return new Criterion(Test.Logical, op, 0, "");
+        if (Value.TryParseError(rest, out var code)) return new Criterion(Test.Error, op, (double)code, "");
+        // With no * and no ? in it a test is the text itself, a ~ included. In a pattern a ~ at the end, which stands
+        // before nothing, is dropped.
+        bool pattern = (op is '=' or 'N') && rest.AsSpan().IndexOfAny('*', '?') >= 0;
+        if (pattern) return new Criterion(Test.Pattern, op, 0, EndsInMark(rest) ? rest[..^1] : rest);
+        var might = RegionText.Read(rest);
+        if (op is not ('=' or 'N') && (Formulas.Region.Here != null ? might != null : rest.AsSpan().IndexOfAnyInRange('0', '9') >= 0)) return new Criterion(Test.Unsure, op, 0, rest);
+        return new Criterion(Test.Text, op, 0, rest, region: might);
+    }
+
+    /// <summary>Whether a cell that holds nothing passes.</summary>
+    public bool MatchesEmpty => test == Test.Blank ? op != 'N' && op is '=' : op == 'N';
+
+    public bool Matches(ValueKind kind, double cellNumber, string? cellText)
+    {
+        switch (test)
+        {
+            case Test.Blank:
+                // "" passes empty cells and empty text; "=" passes empty cells only; "<>" passes whatever holds something.
+                if (op == 'N') return kind != ValueKind.Empty;
+                if (op != '=') return false;
+                return kind == ValueKind.Empty || (emptyText && kind == ValueKind.Text && cellText!.Length == 0);
+            case Test.Number:
+                // Numbers that agree to fifteen figures are equal, as with the comparison operators. Text that reads as
+                // the number passes "="; "<>" passes all text.
+                if (kind == ValueKind.Number) return Compare(Value.Order15(cellNumber, number));
+                if (kind == ValueKind.Text && op == '=' && Value.TryReadNumber(cellText, out double parsed)) return Value.Order15(parsed, number) == 0;
+                return op == 'N';
+            case Test.Logical:
+                if (kind == ValueKind.Boolean) return Compare(cellNumber.CompareTo(number));
+                return op == 'N';
+            case Test.Error:
+                if (kind == ValueKind.Error) return op == '=' ? cellNumber == number : op == 'N' && cellNumber != number;
+                return op == 'N';
+            case Test.Pattern:
+            {
+                bool hit = kind == ValueKind.Text && Like(text, cellText!);
+                return op == '=' ? hit : !hit;
+            }
+            case Test.Never: case Test.Unsure: return false;
+            default:
+                if (kind != ValueKind.Text) return op == 'N';
+                // The same or not by the key of COUNTIF and its kin; before or after as text is ordered (TextOrder).
+                if (op is '=' or 'N')
+                {
+                    bool same = TextOrder.Criteria.Equals(cellText, text);
+                    if (same && TextOrder.SameInDoubt(cellText!, text)) Value.Unsure++;
+                    return same == (op == '=');
+                }
+                return Compare(TextOrder.Compare(cellText!, text));
+        }
+    }
+
+    bool Compare(int c) => op switch { '=' => c == 0, 'N' => c != 0, '<' => c < 0, '>' => c > 0, 'L' => c <= 0, _ => c >= 0 };
+
+    /// <summary>Whether a pattern ends in a ~ that stands before nothing.</summary>
+    public static bool EndsInMark(ReadOnlySpan<char> pattern) => (pattern.Length - pattern.TrimEnd('~').Length) % 2 != 0;
+
+    /// <summary>Excel's wildcards: * for any run of characters, ? for one, ~ before a character that is meant literally.</summary>
+    public static bool Like(ReadOnlySpan<char> pattern, ReadOnlySpan<char> s)
+    {
+        int p = 0, i = 0, star = -1, mark = 0;
+        while (i < s.Length)
+        {
+            if (p < pattern.Length)
+            {
+                char c = pattern[p];
+                if (c == '*')
+                {
+                    if (p + 1 == pattern.Length) return true;       // whatever follows
+                    star = p++; mark = i;
+                    continue;
+                }
+                bool literal = false;
+                if (c == '~' && p + 1 < pattern.Length) { c = pattern[p + 1]; literal = true; }
+                if ((!literal && c == '?') || TextOrder.SameLetter(c, s[i]))
+                {
+                    p += literal ? 2 : 1;
+                    i++;
+                    continue;
+                }
+            }
+            if (star < 0) return false;
+            p = star + 1;
+            i = ++mark;
+        }
+        while (p < pattern.Length && pattern[p] == '*') p++;
+        return p == pattern.Length;
+    }
+}
+
+internal static partial class FunctionTable
+{
+    static Value Spread(RangeStats s, bool sample, bool root)
+    {
+        long n = s.Count;
+        if (n < (sample ? 2 : 1)) return DIV0;
+        double v = s.SumSquares / (sample ? n - 1 : n);
+        return Real(root ? Math.Sqrt(v) : v);
+    }
+
+    /// <summary>The value met most often and, among those met as often, the one that stands first; not a number when none is met twice.</summary>
+    static double MostMet(double[] values)
+    {
+        var counts = new Dictionary<double, int>();
+        foreach (double x in values) counts[x] = counts.GetValueOrDefault(x) + 1;
+        int best = 1;
+        double mode = double.NaN;
+        foreach (double x in values)
+            if (counts[x] > best) { best = counts[x]; mode = x; }
+        return mode;
+    }
+
+    static Fn OfNumbers(Func<RangeStats, Value> f) => (ctx, call) =>
+    {
+        var s = Numbers(ctx, call, out var early);
+        return s == null ? early : f(s);
+    };
+
+    /// <summary>The value a share of the way along the sorted numbers, with the place counted from zero and a part place read between neighbours.</summary>
+    static Value AtPlace(double[] sorted, double place)
+    {
+        if (place < 0 || place > sorted.Length - 1) return NUM;
+        int below = (int)Math.Floor(place);
+        double part = place - below;
+        if (below + 1 >= sorted.Length || part == 0) return Value.Num(sorted[below]);
+        double step = sorted[below + 1] - sorted[below];
+        // Two numbers of opposite sign near the largest a cell holds: their distance is too large to hold, the value between them is not.
+        return Value.Num(double.IsFinite(step) ? sorted[below] + part * step : sorted[below] * (1 - part) + sorted[below + 1] * part);
+    }
+
+    static Value Percentile(EvalContext ctx, FuncNode call, bool exclusive, bool quartile)
+    {
+        var s = Numbers(ctx, call, out var early, 0, 1);
+        if (s == null) return early;
+        if (!Num(ctx, call.Args[1], out double k, out var error)) return error;
+        return PercentileOf(s, k, exclusive, quartile);
+    }
+
+    /// <summary>The value a share of the way along the numbers, or so many quarters of the way, by either of Excel's two rules.</summary>
+    static Value PercentileOf(RangeStats s, double k, bool exclusive, bool quartile)
+    {
+        if (quartile)
+        {
+            if (k < 0) return NUM;
+            k = Math.Truncate(k);
+            if (exclusive ? k < 1 || k > 3 : k > 4) return NUM;
+            k /= 4;
+        }
+        if (s.Count == 0) return NUM;
+        var sorted = s.Sorted;
+        if (!exclusive) return k < 0 || k > 1 ? NUM : AtPlace(sorted, k * (sorted.Length - 1));
+        if (k <= 0 || k >= 1) return NUM;
+        return AtPlace(sorted, k * (sorted.Length + 1) - 1);
+    }
+
+    static Value Rank(EvalContext ctx, FuncNode call, bool average)
+    {
+        if (!Num(ctx, call.Args[0], out double x, out var error)) return error;
+        var s = Numbers(ctx, call, out var early, 1, 1);
+        if (s == null) return early;
+        double order = 0;
+        if (call.Args.Length > 2)
+        {
+            Value way = One(ctx, call.Args[2]);
+            if (ctx.Blocked) return Value.Empty;
+            // No text is an order, not even one that reads as a number.
+            if (way.IsText) return VALUE;
+            if (!ToNum(way, out order, out error)) return error;
+        }
+        var (below, belowOrEqual) = s.Position(x);
+        int ties = belowOrEqual - below;
+        if (ties == 0) return NA;
+        double first = order != 0 ? below + 1 : s.Count - belowOrEqual + 1;
+        return Value.Num(average ? first + (ties - 1) / 2.0 : first);
+    }
+
+    static Value NthLargest(EvalContext ctx, FuncNode call, bool largest)
+    {
+        var s = Numbers(ctx, call, out var early, 0, 1);
+        if (s == null) return early;
+        if (!Num(ctx, call.Args[1], out double k, out var error)) return error;
+        return NthOf(s, k, largest);
+    }
+
+    /// <summary>The largest or the smallest of the numbers but so many.</summary>
+    static Value NthOf(RangeStats s, double k, bool largest)
+    {
+        // A place that is not whole: LARGE takes the next one up, SMALL the one below (LARGE(…,1.5) is the second largest).
+        if (!(k >= 1 && k <= s.Count)) return NUM;
+        var sorted = s.Sorted;
+        return Value.Num(largest ? sorted[sorted.Length - (int)Math.Ceiling(k)] : sorted[(int)Math.Floor(k) - 1]);
+    }
+
+    /// <summary>
+    /// The two lists of CORREL, SLOPE and their kin, value beside value; a pair counts where both are numbers.
+    /// <paramref name="yFirst"/>: SLOPE(known_ys, known_xs) names the ys first. In what comes back x is the other one.
+    /// </summary>
+    static PairStats? Pair(EvalContext ctx, Node first, Node second, bool yFirst, out Value early)
+    {
+        if (!ListArg(ctx, first, out var one, out early) || !ListArg(ctx, second, out var two, out early)) return null;
+        if (one.Count != two.Count) { early = NA; return null; }
+        PairStats? p;
+        if (one.Cells && two.Cells && one.Rows == two.Rows)
+        {
+            RangeArea fullA = one.Area, fullB = two.Area, a = fullA, b = fullB;
+            if (!ctx.Enter(ref a) || !ctx.Enter(ref b)) return null;
+            // The two were written with one shape; they are read down to the last used row of either.
+            int rows = Math.Max(a.Rows, b.Rows), cols = Math.Max(a.Cols, b.Cols);
+            a = new RangeArea(fullA.Sheet, fullA.Row0, fullA.Col0, fullA.Row0 + rows - 1, fullA.Col0 + cols - 1);
+            b = new RangeArea(fullB.Sheet, fullB.Row0, fullB.Col0, fullB.Row0 + rows - 1, fullB.Col0 + cols - 1);
+            p = yFirst ? ctx.Cache.Pair(b, a) : ctx.Cache.Pair(a, b);
+        }
+        else
+        {
+            var left = one.Read(ctx);
+            var right = left == null ? null : two.Read(ctx);
+            if (left == null || right == null) return null;
+            p = PairOf(left, right, yFirst);
+        }
+        if (p.Tainted) ctx.TaintedByInput = true;
+        if (p.Error != ErrorCode.None) { early = Value.Err(p.Error); return null; }
+        return p;
+    }
+
+    /// <summary>The same of two arrays: the first error, pair after pair and the first list's before the second's, is the answer.</summary>
+    static PairStats PairOf(ArrayValue first, ArrayValue second, bool yFirst)
+    {
+        var p = new PairStats();
+        DoubleList xs = new(), ys = new();
+        for (int i = 0; i < first.Count; i++)
+        {
+            byte one = first.Kinds[i], two = second.Kinds[i];
+            if (one == (byte)ValueKind.Error || two == (byte)ValueKind.Error)
+            {
+                p.Error = (one == (byte)ValueKind.Error ? first : second).Get(i).Error;
+                return p;
+            }
+            if (one != (byte)ValueKind.Number || two != (byte)ValueKind.Number) continue;
+            (yFirst ? ys : xs).Add(first.Numbers[i]);
+            (yFirst ? xs : ys).Add(second.Numbers[i]);
+        }
+        p.N = xs.Count;
+        if (p.N == 0) return p;
+        MeanAndSquares(xs, out p.MeanX, out p.Sxx);
+        MeanAndSquares(ys, out p.MeanY, out p.Syy);
+        Adder products = default;
+        for (int i = 0; i < xs.Count; i++) products.Add((xs.Items[i] - p.MeanX) * (ys.Items[i] - p.MeanY));
+        p.Sxy = products.Value;
+        return p;
+    }
+
+    static Fn OfPair(bool yFirst, Func<PairStats, Value> f) => (ctx, call) =>
+    {
+        var p = Pair(ctx, call.Args[0], call.Args[1], yFirst, out var early);
+        return p == null ? early : f(p);
+    };
+
+    /// <summary>COUNTIF, SUMIF and AVERAGEIF: a test range and, beside it, a range of values, which takes the test range's shape from its own top left cell.</summary>
+    static Value CountOrSumIf(EvalContext ctx, FuncNode call, int what)
+    {
+        var args = call.Args;
+        if (!Cells(ctx, args[0], out var full, out var notCells)) return notCells;
+        var tests = full;
+        if (ctx.Blocked || !ctx.Enter(ref tests)) return Value.Empty;
+        Value criterionValue = One(ctx, args[1]);
+        if (ctx.Blocked) return Value.Empty;
+        if (criterionValue.IsLong) return VALUE;
+        var criterion = Criterion.Parse(criterionValue);
+        if (criterion.IsUnsure) return NotCalculatedHere;
+        bool separate = what != 0 && args.Length > 2 && args[2] is not MissingNode;
+        RangeArea values = tests;
+        if (separate)
+        {
+            if (!Cells(ctx, args[2], out var given, out notCells)) return notCells;
+            // The values take the shape the tests were written with, from the first cell of the range given. As
+            // written, not as far as the tests' worksheet has been used: a test may pass on an empty cell (Codex's
+            // review of 19080dc2, finding 17).
+            values = new RangeArea(given.Sheet, given.Row0, given.Col0, Math.Min(given.Row0 + full.Rows - 1, Sheet.MaxRows - 1), Math.Min(given.Col0 + full.Cols - 1, Sheet.MaxColumns - 1));
+            // Cells that the formula does not name (finding 2).
+            if (values.Row1 > given.Row1 || values.Col1 > given.Col1) ctx.ReadBeyond = true;
+            if (!ctx.Enter(ref values)) return Value.Empty;
+        }
+        bool large = values.Rows * (long)values.Cols >= RangeCache.KeepFrom, sure = false;
+        if (large && tests.Col0 == tests.Col1)
+        {
+            // How many numbers are above or below one: by its place among them.
+            if (what == 0 && criterion.IsNumberTest && criterion.Op is not ('=' or 'N'))
+            {
+                var s = ctx.Stats(call, 0, tests);
+                var (below, belowOrEqual) = s.Position15(criterion.Number);
+                return Value.Num(criterion.Op switch { '<' => below, 'L' => belowOrEqual, '>' => s.Count - belowOrEqual, _ => s.Count - below });
+            }
+            // Text that a region's rules might read as a number or a date: the column as a whole says whether that matters.
+            if (criterion.IsPlainTextEquality && criterion.Region is { } might)
+            {
+                if (RangeCache.RegionDoubt(ctx.Stats(call, 0, tests), might, criterion.Text)) return NotCalculatedHere;
+                sure = true;
+            }
+        }
+        bool clean = large && NoneForViewing(tests) && NoneForViewing(values);
+        // The rows that pass, where the column's index knows them.
+        ReadOnlySpan<int> only = default;
+        bool unsureRows = false;
+        var keys = clean && tests.Col0 == tests.Col1 ? tests.Sheet.ColOrNull(tests.Col0) : null;
+        bool known = keys != null && RowsThatPass(ctx, criterion, sure, keys, tests.Row0, tests.Row0 + values.Rows - 1, out only, out unsureRows);
+        if (known && what == 0)
+        {
+            int looked = 0;
+            for (int i = 0; unsureRows && i < only.Length; i++)
+            {
+                EvalContext.Steps(ref looked);
+                if (criterion.SameInDoubt(keys!.Texts![only[i]])) { Value.Unsure++; break; }
+            }
+            return Value.Num(only.Length);
+        }
+        if (!clean || (known ? only.Length : values.Rows * (long)values.Cols) < RangeCache.KeepTestedFrom)
+            return CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
+        // Kept: a column of formulas that adds up a few groups goes through the rows once for each.
+        var question = new Tested(what, full, [tests, values], [criterionValue]);
+        if (ctx.Cache.TryTested(question, out Value answer)) return answer;
+        int unsure = Value.Unsure;
+        answer = CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
+        if (Value.Unsure == unsure) ctx.Cache.KeepTested(question, answer);
+        return answer;
+    }
+
+    /// <summary>
+    /// The rows from <paramref name="row0"/> to <paramref name="row1"/> of a column that pass a test for one value, by the
+    /// column's index. False where the cells have to be looked at one by one. <paramref name="unsure"/>: some of the texts
+    /// may be the same as the test's only but for a character that is passed over (Criterion.SameInDoubt says of which row).
+    /// </summary>
+    static bool RowsThatPass(EvalContext ctx, scoped in Criterion criterion, bool sure, Column column, int row0, int row1, out ReadOnlySpan<int> rows, out bool unsure)
+    {
+        rows = default;
+        unsure = false;
+        return criterion.IsForOneValue && ctx.Cache.RowsOf(column, row1 - row0 + 1) is { } index && index.Find(criterion, sure, row0, row1, out rows, out unsure);
+    }
+
+    /// <summary>Whether none of the range's columns holds a result for viewing only.</summary>
+    static bool NoneForViewing(in RangeArea area)
+    {
+        for (int c = area.Col0; c <= area.Col1; c++)
+            if (area.Sheet.ColOrNull(c) is { TaintCount: > 0 }) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Goes through the cells of one test, and through the values beside them: all, or only those rows that are
+    /// <paramref name="known"/> to pass. <paramref name="full"/> is the range of the tests as it is written.
+    /// </summary>
+    static Value CountOrSumIn(EvalContext ctx, int what, in RangeArea full, in RangeArea tests, in RangeArea values, in Criterion criterion, bool sure, bool known, ReadOnlySpan<int> only)
+    {
+        bool watch = criterion.CanDoubt && !sure, doubt = false;
+        int taken = 0;
+        if (what == 0)
+        {
+            long count = criterion.MatchesEmpty ? full.Rows * (long)full.Cols - tests.Rows * (long)tests.Cols : 0;
+            for (int c = tests.Col0; c <= tests.Col1; c++)
+            {
+                var column = tests.Sheet.ColOrNull(c);
+                int last = column == null ? -1 : Math.Min(tests.Row1, column.Capacity - 1);
+                if (column != null && EvalContext.AnyTaint(column, tests.Row0, last)) ctx.TaintedByInput = true;
+                for (int r = tests.Row0; r <= tests.Row1; r++)
+                {
+                    if (r > last) { if (criterion.MatchesEmpty) count += tests.Row1 - r + 1; break; }
+                    EvalContext.Steps(ref taken);
+                    var kind = (ValueKind)column!.Kinds[r];
+                    string? cellText = kind == ValueKind.Text ? column.Texts![r] : null;
+                    if (watch && criterion.Doubt(kind, column.Numbers[r], cellText)) doubt = true;
+                    if (criterion.Matches(kind, column.Numbers[r], cellText)) count++;
+                }
+            }
+            return doubt ? NotCalculatedHere : Value.Num(count);
+        }
+
+        // The two are read side by side as far as the values' worksheet has been used. A test cell beyond the part of
+        // its own worksheet that has been used is an empty cell.
+        GroupTotal total = default;
+        for (int j = 0; j < values.Cols; j++)
+        {
+            var tc = tests.Sheet.ColOrNull(tests.Col0 + j);
+            var vc = values.Sheet.ColOrNull(values.Col0 + j);
+            if (vc == null) continue;
+            int lastTest = tc == null ? -1 : Math.Min(tests.Row1, tc.Capacity - 1);
+            int have = Math.Min(values.Rows, vc.Capacity - values.Row0);
+            if ((tc != null && EvalContext.AnyTaint(tc, tests.Row0, lastTest)) || EvalContext.AnyTaint(vc, values.Row0, values.Row0 + have - 1)) ctx.TaintedByInput = true;
+            for (int k = 0; k < (known ? only.Length : have); k++)
+            {
+                EvalContext.Steps(ref taken);
+                int i = known ? only[k] - tests.Row0 : k;
+                if (i >= have) break;
+                int tr = tests.Row0 + i, vr = values.Row0 + i;
+                byte vk = vc.Kinds[vr];
+                // A doubt about two texts matters only where the value beside them counts.
+                bool counts = vk is (byte)ValueKind.Number or (byte)ValueKind.Error;
+                if (!known)
+                {
+                    var kind = tr > lastTest ? ValueKind.Empty : (ValueKind)tc!.Kinds[tr];
+                    string? cellText = kind == ValueKind.Text ? tc!.Texts![tr] : null;
+                    double number = kind == ValueKind.Empty ? 0 : tc!.Numbers[tr];
+                    if (watch && criterion.Doubt(kind, number, cellText)) doubt = true;
+                    if (!counts || !criterion.Matches(kind, number, cellText)) continue;
+                }
+                else if (!counts) continue;
+                else if (criterion.ComparesTexts && criterion.SameInDoubt(tc!.Texts![tr])) Value.Unsure++;
+                if (vk == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)vc.Numbers[vr]);
+                total.Add(vc.Numbers[vr]);
+            }
+        }
+        if (doubt) return NotCalculatedHere;
+        if (what == 1) return Real(total.Sum);
+        return total.Count == 0 ? DIV0 : Real(total.Mean);
+    }
+
+    /// <summary>COUNTIFS, SUMIFS, AVERAGEIFS, MINIFS, MAXIFS: several tests that must all pass.</summary>
+    static Value ManyIfs(EvalContext ctx, FuncNode call, int what)
+    {
+        var args = call.Args;
+        int first = what == 0 ? 0 : 1;
+        if ((args.Length - first) % 2 != 0 || args.Length - first < 2) return VALUE;
+        int tests = (args.Length - first) / 2;
+        // The ranges of the tests, and last that of the values, or once more the first where rows are counted.
+        var areas = new RangeArea[tests + 1];
+        var criteria = new Criterion[tests];
+        var given = new Value[tests];
+        RangeArea shape = default;
+        for (int t = 0; t < tests; t++)
+        {
+            if (!Cells(ctx, args[first + 2 * t], out var area, out var notCells)) return notCells;
+            if (t == 0) shape = area;
+            else if (area.Rows != shape.Rows || area.Cols != shape.Cols) return VALUE;
+            if (ctx.Blocked || !ctx.Enter(ref area)) return Value.Empty;
+            areas[t] = area;
+            Value v = One(ctx, args[first + 2 * t + 1]);
+            if (ctx.Blocked) return Value.Empty;
+            if (v.IsLong) return VALUE;
+            criteria[t] = Criterion.Parse(given[t] = v);
+        }
+        foreach (var c in criteria)
+            if (c.IsUnsure) return NotCalculatedHere;
+        // The tests for one value come first, whichever way the rows are gone through: a test that depends on the order of
+        // texts, which may be in doubt, is then only made in the rows that pass those.
+        for (int t = 1, first1 = 0; t < tests; t++)
+        {
+            while (first1 < t && criteria[first1].IsForOneValue) first1++;
+            if (first1 == t || !criteria[t].IsForOneValue) continue;
+            (areas[first1], areas[t]) = (areas[t], areas[first1]);
+            (criteria[first1], criteria[t]) = (criteria[t], criteria[first1]);
+            (given[first1], given[t]) = (given[t], given[first1]);
+        }
+        RangeArea values = areas[0];
+        if (what != 0)
+        {
+            if (!Cells(ctx, args[0], out values, out var noValues)) return noValues;
+            if (values.Rows != shape.Rows || values.Cols != shape.Cols) return VALUE;
+            if (!ctx.Enter(ref values)) return Value.Empty;
+        }
+        areas[tests] = values;
+        int rows = values.Rows, cols = shape.Cols;
+        if (what == 0) foreach (var area in areas) rows = Math.Max(rows, area.Rows);
+        long looks = rows * (long)cols;
+        bool clean = looks >= RangeCache.KeepFrom;
+        foreach (var area in areas) clean = clean && NoneForViewing(area);
+        // Of the tests for one value whose rows the index of their column knows, the one with the fewest: the others are
+        // looked at in those rows alone.
+        ReadOnlySpan<int> only = default;
+        bool unsureRows = false;
+        int by = -1;
+        if (clean && cols == 1)
+            for (int t = 0; t < tests; t++)
+                if (areas[t].Sheet.ColOrNull(areas[t].Col0) is { } column &&
+                    RowsThatPass(ctx, criteria[t], false, column, areas[t].Row0, areas[t].Row0 + rows - 1, out var found, out bool unsure1) &&
+                    (by < 0 || found.Length < only.Length)) { only = found; by = t; unsureRows = unsure1; }
+        if (by >= 0) looks = only.Length;
+        if (!clean || looks < RangeCache.KeepTestedFrom) return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
+        var question = new Tested(3 + what, shape, areas, given);
+        if (ctx.Cache.TryTested(question, out Value answer)) return answer;
+        int unsure = Value.Unsure;
+        answer = ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
+        if (Value.Unsure == unsure) ctx.Cache.KeepTested(question, answer);
+        return answer;
+    }
+
+    /// <summary>
+    /// Goes through the rows of several tests: all, or where <paramref name="by"/> is one of the tests, only those that are known
+    /// to pass that one. <paramref name="areas"/> are the ranges of the tests and last that of the values.
+    ///
+    /// A doubt about two texts (their order, or whether a character that is passed over matters) counts only in a row
+    /// that every other test lets through, and where the value beside it counts: whichever test is written first, and
+    /// by the index as cell by cell.
+    /// </summary>
+    static Value ManyIfsIn(EvalContext ctx, int what, in RangeArea shape, RangeArea[] areas, Criterion[] criteria, int rows, int by, ReadOnlySpan<int> only, bool unsureRows)
+    {
+        int tests = criteria.Length, cols = shape.Cols;
+        var values = areas[tests];
+        bool watch = false, doubt = false;
+        foreach (var c in criteria) watch |= c.CanDoubt;
+        bool texts = false;
+        foreach (var c in criteria) texts |= c.ComparesTexts;
+        bool allPassEmpty = true;
+        foreach (var c in criteria) allPassEmpty &= c.MatchesEmpty;
+        GroupTotal total = default;
+        long n = 0;
+        var tested = new Column?[tests];
+        int taken = 0;
+        for (int j = 0; j < cols; j++)
+        {
+            for (int t = 0; t < tests; t++) tested[t] = areas[t].Sheet.ColOrNull(areas[t].Col0 + j);
+            var vc = what == 0 ? null : values.Sheet.ColOrNull(values.Col0 + j);
+            int reach = by >= 0 ? only.Length : Reach();
+            if (what == 0 && allPassEmpty) n += rows - reach;
+            for (int k = 0; k < reach; k++)
+            {
+                EvalContext.Steps(ref taken, tests);
+                int i = by >= 0 ? only[k] - areas[by].Row0 : k;
+                bool pass = true, inDoubt = false, mightPass = false;
+                int before = texts ? Value.Unsure : 0;
+                for (int t = 0; t < tests && pass; t++)
+                {
+                    if (t == by) continue;
+                    var column = tested[t];
+                    int r = areas[t].Row0 + i;
+                    var kind = column == null || r >= column.Capacity ? ValueKind.Empty : (ValueKind)column.Kinds[r];
+                    if (kind != ValueKind.Empty && column!.Flags != null && (column.Flags[r] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
+                    string? cellText = kind == ValueKind.Text ? column!.Texts![r] : null;
+                    // A row in doubt by one test counts as in doubt only if every other test lets it through.
+                    if (watch && criteria[t].Doubt(kind, kind == ValueKind.Empty ? 0 : column!.Numbers[r], cellText)) { inDoubt = true; continue; }
+                    int asked = texts ? Value.Unsure : 0;
+                    pass = criteria[t].Matches(kind, kind == ValueKind.Empty ? 0 : column!.Numbers[r], cellText);
+                    if (!pass && texts && Value.Unsure != asked) pass = mightPass = true;
+                }
+                int vr = values.Row0 + i;
+                if (!pass || (what != 0 && (vc == null || vr >= vc.Capacity || vc.Kinds[vr] is not ((byte)ValueKind.Number or (byte)ValueKind.Error))))
+                {
+                    if (texts) Value.Unsure = before;
+                    if (pass && inDoubt) doubt = true;
+                    continue;
+                }
+                if (unsureRows && criteria[by].SameInDoubt(tested[by]!.Texts![areas[by].Row0 + i])) Value.Unsure++;
+                if (mightPass) continue;
+                if (inDoubt) { doubt = true; continue; }
+                if (what == 0) { n++; continue; }
+                if (vc!.Flags != null && (vc.Flags[vr] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
+                if (vc.Kinds[vr] == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)vc.Numbers[vr]);
+                total.Add(vc.Numbers[vr]);
+                n++;
+            }
+
+            // How many rows of this column are looked at one by one, so that a whole worksheet takes as long as the
+            // cells it keeps. Behind the end of a column whose test an empty cell fails, no row passes; where empty
+            // cells pass every test, all rows pass behind the last end. A cell for viewing only further down is
+            // looked at as any other is.
+            int Reach()
+            {
+                int to = allPassEmpty ? End(vc, values.Row0) : rows;
+                for (int t = 0; t < tests; t++)
+                {
+                    int end = End(tested[t], areas[t].Row0);
+                    if (allPassEmpty) to = Math.Max(to, end);
+                    else if (!criteria[t].MatchesEmpty) to = Math.Min(to, end);
+                }
+                for (int t = 0; t < tests; t++)
+                    if (tested[t] is { } column && EvalContext.AnyTaint(column, areas[t].Row0 + to, areas[t].Row0 + rows - 1)) return rows;
+                return to;
+            }
+            int End(Column? column, int from) => column == null ? 0 : Math.Clamp(column.Capacity - from, 0, rows);
+        }
+        if (what == 0 && allPassEmpty) n += shape.Rows * (long)shape.Cols - rows * (long)cols;
+        if (doubt) return NotCalculatedHere;
+        return what switch
+        {
+            0 => Value.Num(n),
+            1 => Real(total.Sum),
+            2 => n == 0 ? DIV0 : Real(total.Mean),
+            3 => Value.Num(n == 0 ? 0 : total.Min),
+            _ => Value.Num(n == 0 ? 0 : total.Max),
+        };
+    }
+
+    static Value SumProduct(EvalContext ctx, FuncNode call)
+    {
+        var args = call.Args;
+        if (args.Length == 2 && args[0].TryArea(ctx, out var a) && args[1].TryArea(ctx, out var b) && a.Rows == b.Rows && a.Cols == b.Cols && a.Cols == 1)
+        {
+            // Two columns side by side, the usual case: read straight from the sheet.
+            if (ctx.Blocked || !ctx.Enter(ref a) || !ctx.Enter(ref b)) return Value.Empty;
+            var ca = a.Sheet.ColOrNull(a.Col0);
+            var cb = b.Sheet.ColOrNull(b.Col0);
+            // Each column is looked at for itself, whether or not the other holds anything (Codex's review of
+            // 19080dc2, finding 6): an error in one is the answer, and a result for viewing only makes the answer one.
+            if ((ca != null && EvalContext.AnyTaint(ca, a.Row0, a.Row1)) || (cb != null && EvalContext.AnyTaint(cb, b.Row0, b.Row1))) ctx.TaintedByInput = true;
+            if (ca != null)
+                for (int i = 0; i < Math.Min(a.Rows, ca.Capacity - a.Row0); i++)
+                    if (ca.Kinds[a.Row0 + i] == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)ca.Numbers[a.Row0 + i]);
+            if (cb != null)
+                for (int i = 0; i < Math.Min(b.Rows, cb.Capacity - b.Row0); i++)
+                    if (cb.Kinds[b.Row0 + i] == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)cb.Numbers[b.Row0 + i]);
+            if (ca == null || cb == null) return Value.Num(0);
+            int have = Math.Min(Math.Min(a.Rows, b.Rows), Math.Min(ca.Capacity - a.Row0, cb.Capacity - b.Row0));
+            double total = 0;
+            for (int i = 0; i < have; i++)
+                if (ca.Kinds[a.Row0 + i] == (byte)ValueKind.Number && cb.Kinds[b.Row0 + i] == (byte)ValueKind.Number)
+                    total += ca.Numbers[a.Row0 + i] * cb.Numbers[b.Row0 + i];
+            return Real(total);
+        }
+        ArrayValue? product = null;
+        double[]? running = null;
+        bool plainRanges = SideBySide(ctx, args, out var given, out var problem);
+        if (plainRanges && given.Length == 0) return problem;
+        for (int n = 0; n < args.Length; n++)
+        {
+            var array = plainRanges ? given[n] : ctx.ArrayArg(args[n]);
+            if (array == null) return Value.Empty;
+            if (product == null) { product = array; running = new double[array.Count]; Array.Fill(running, 1); }
+            else if (array.Rows != product.Rows || array.Cols != product.Cols)
+            {
+                // An error in this array or in one after it comes before their shapes, as in Excel.
+                for (; ; array = plainRanges ? given[n] : ctx.ArrayArg(args[n]))
+                {
+                    if (array == null) return Value.Empty;
+                    for (int i = 0; i < array.Count; i++)
+                        if (array.Kinds[i] == (byte)ValueKind.Error) return array.Get(i);
+                    if (++n == args.Length) return VALUE;
+                }
+            }
+            for (int i = 0; i < array.Count; i++)
+            {
+                byte kind = array.Kinds[i];
+                if (kind == (byte)ValueKind.Error) return array.Get(i);
+                running![i] *= kind == (byte)ValueKind.Number ? array.Numbers[i] : 0;
+            }
+        }
+        double sum = 0;
+        foreach (double x in running!) sum += x;
+        return Real(sum);
+    }
+
+    /// <summary>
+    /// Ranges given side by side to a function in which a cell that is empty in any of them adds nothing. They must
+    /// have one shape as written; they are then read no further than the last used row and column of any of them, so
+    /// that whole columns can be given. False when an argument is not a plain range. With true, no arrays means that
+    /// the function's answer is the problem handed back.
+    /// </summary>
+    static bool SideBySide(EvalContext ctx, Node[] args, out ArrayValue[] arrays, out Value problem)
+    {
+        arrays = [];
+        problem = Value.Empty;
+        var areas = new RangeArea[args.Length];
+        int rows = 1, cols = 1;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (!args[i].TryArea(ctx, out areas[i])) return false;
+            if (areas[i].Rows != areas[0].Rows || areas[i].Cols != areas[0].Cols) { problem = VALUE; return true; }
+            var used = areas[i].Used();
+            rows = Math.Max(rows, used.Rows);
+            cols = Math.Max(cols, used.Cols);
+        }
+        var read = new ArrayValue[args.Length];
+        for (int i = 0; i < args.Length; i++)
+        {
+            var a = areas[i];
+            var part = new RangeArea(a.Sheet, a.Row0, a.Col0, a.Row0 + rows - 1, a.Col0 + cols - 1);
+            if (ctx.Blocked || !ctx.Enter(ref part, shaped: true)) return true;
+            read[i] = ctx.RangeToArray(part);
+        }
+        arrays = read;
+        return true;
+    }
+
+    static Value TwoArrays(EvalContext ctx, FuncNode call, Func<double, double, double> term)
+    {
+        if (!TwoLists(ctx, call.Args[0], call.Args[1], out var a, out var b, out _, out var early)) return early;
+        // An error in the first range comes before any in the second.
+        foreach (var cells in (ReadOnlySpan<ArrayValue>)[a, b])
+            for (int i = 0; i < cells.Count; i++)
+                if (cells.Kinds[i] == (byte)ValueKind.Error) return cells.Get(i);
+        double total = 0;
+        bool any = false;
+        for (int i = 0; i < a.Count; i++)
+            if (a.Kinds[i] == (byte)ValueKind.Number && b.Kinds[i] == (byte)ValueKind.Number) { total += term(a.Numbers[i], b.Numbers[i]); any = true; }
+        return any ? Real(total) : DIV0;
+    }
+
+    static void RegisterStatistics()
+    {
+        Reg("AVERAGE", 1, Any, (ctx, call) =>
+        {
+            var agg = Agg.New();
+            if (!Total(ctx, call, ref agg)) return Value.Empty;
+            if (agg.Error != ErrorCode.None) return Value.Err(agg.Error);
+            return agg.Count == 0 ? DIV0 : Real(ctx.PlainSums ? agg.TrueMean : agg.Mean);
+        });
+        Reg("COUNT", 1, Any, (ctx, call) =>
+        {
+            var agg = Agg.New();
+            return Total(ctx, call, ref agg, counting: true, numbersOnly: true) ? Value.Num(agg.Count) : Value.Empty;
+        });
+        Reg("COUNTA", 1, Any, (ctx, call) =>
+        {
+            var agg = Agg.New();
+            return Total(ctx, call, ref agg, counting: true) ? Value.Num(agg.Filled) : Value.Empty;
+        });
+        Reg("COUNTBLANK", 1, 1, (ctx, call) =>
+        {
+            if (!Cells(ctx, call.Args[0], out var full, out var notCells)) return notCells;
+            var area = full;
+            if (ctx.Blocked || !ctx.Enter(ref area)) return Value.Empty;
+            var s = ctx.Stats(call, 0, area);
+            long emptyTexts = 0;
+            if (s.A.Texts > 0) emptyTexts = RangeCache.TextCountsOf(s).GetValueOrDefault("");
+            return Value.Num(full.Rows * (long)full.Cols - s.A.Filled + emptyTexts);
+        });
+        Reg("MIN", 1, Any, (ctx, call) =>
+        {
+            var agg = Agg.New();
+            if (!Total(ctx, call, ref agg)) return Value.Empty;
+            return agg.Error != ErrorCode.None ? Value.Err(agg.Error) : Value.Num(agg.Count == 0 ? 0 : agg.Min);
+        });
+        Reg("MAX", 1, Any, (ctx, call) =>
+        {
+            var agg = Agg.New();
+            if (!Total(ctx, call, ref agg)) return Value.Empty;
+            return agg.Error != ErrorCode.None ? Value.Err(agg.Error) : Value.Num(agg.Count == 0 ? 0 : agg.Max);
+        });
+        Reg("STDEV.S|STDEV", 1, Any, OfNumbers(s => Spread(s, sample: true, root: true)));
+        Reg("STDEV.P|STDEVP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: true)));
+        Reg("VAR.S|VAR", 1, Any, OfNumbers(s => Spread(s, sample: true, root: false)));
+        Reg("VAR.P|VARP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: false)));
+        Reg("DEVSQ", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(s.SumSquares)));
+        Reg("AVEDEV", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(s.Kept(1, t =>
+        {
+            double mean = t.Centre;
+            Adder total = default;
+            foreach (double x in t.Values) total.Add(Math.Abs(x - mean));
+            return total.Value / t.Count;
+        }))));
+        Reg("GEOMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(2, t =>
+        {
+            double total = 0;
+            foreach (double x in t.Values) total += Math.Log(x);
+            return Math.Exp(total / t.Count);
+        }))));
+        Reg("HARMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(3, t =>
+        {
+            double total = 0;
+            foreach (double x in t.Values) total += 1 / x;
+            return t.Count / total;
+        }))));
+        Reg("MEDIAN", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : AtPlace(s.Sorted, (s.Count - 1) / 2.0)));
+        Reg("MODE.SNGL|MODE", 1, Any, (ctx, call) =>
+        {
+            double mode;
+            // One range: its mode is kept with what else is known of it.
+            if (call.Args.Length == 1 && call.Args[0].TryArea(ctx, out var area) && !area.IsSingleCell)
+            {
+                if (ctx.Blocked || !ctx.Enter(ref area)) return Value.Empty;
+                var s = ctx.Stats(call, 0, area);
+                if (s.A.Error != ErrorCode.None) return Value.Err(s.A.Error);
+                mode = s.Count == 0 ? double.NaN : s.Kept(4, t => MostMet(t.Values));
+            }
+            else
+            {
+                var values = ModeNumbers(ctx, call, out var early);
+                if (values == null) return early;
+                mode = MostMet(values);
+            }
+            return double.IsNaN(mode) ? NA : Value.Num(mode);
+        });
+        Reg("SKEW", 1, Any, OfNumbers(s =>
+        {
+            long n = s.Count;
+            if (n < 3) return DIV0;
+            double sd = Math.Sqrt(s.SumSquares / (n - 1));
+            if (sd == 0) return DIV0;
+            return Real(s.Kept(5, t =>
+            {
+                double mean = t.Centre;
+                Adder total = default;
+                foreach (double x in t.Values) { double z = (x - mean) / sd; total.Add(z * z * z); }
+                return total.Value * n / ((n - 1.0) * (n - 2.0));
+            }));
+        }));
+        Reg("SKEW.P", 1, Any, OfNumbers(s =>
+        {
+            long n = s.Count;
+            if (n < 3) return DIV0;
+            double sd = Math.Sqrt(s.SumSquares / n);
+            if (sd == 0) return DIV0;
+            return Real(s.Kept(6, t =>
+            {
+                double mean = t.Centre;
+                Adder total = default;
+                foreach (double x in t.Values) { double z = (x - mean) / sd; total.Add(z * z * z); }
+                return total.Value / n;
+            }));
+        }));
+        Reg("KURT", 1, Any, OfNumbers(s =>
+        {
+            long n = s.Count;
+            if (n < 4) return DIV0;
+            double sd = Math.Sqrt(s.SumSquares / (n - 1));
+            if (sd == 0) return DIV0;
+            return Real(s.Kept(7, t =>
+            {
+                double mean = t.Centre;
+                Adder total = default;
+                foreach (double x in t.Values) { double z = (x - mean) / sd; total.Add(z * z * z * z); }
+                return total.Value * n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0)) - 3.0 * (n - 1.0) * (n - 1.0) / ((n - 2.0) * (n - 3.0));
+            }));
+        }));
+        Reg("LARGE", 2, 2, (ctx, call) => NthLargest(ctx, call, largest: true));
+        Reg("SMALL", 2, 2, (ctx, call) => NthLargest(ctx, call, largest: false));
+        Reg("RANK.EQ|RANK", 2, 3, (ctx, call) => Rank(ctx, call, average: false));
+        Reg("RANK.AVG", 2, 3, (ctx, call) => Rank(ctx, call, average: true));
+        Reg("PERCENTILE.INC|PERCENTILE", 2, 2, (ctx, call) => Percentile(ctx, call, exclusive: false, quartile: false));
+        Reg("PERCENTILE.EXC", 2, 2, (ctx, call) => Percentile(ctx, call, exclusive: true, quartile: false));
+        Reg("QUARTILE.INC|QUARTILE", 2, 2, (ctx, call) => Percentile(ctx, call, exclusive: false, quartile: true));
+        Reg("QUARTILE.EXC", 2, 2, (ctx, call) => Percentile(ctx, call, exclusive: true, quartile: true));
+        Reg("PERCENTRANK.INC|PERCENTRANK", 2, 3, (ctx, call) => PercentRank(ctx, call, exclusive: false));
+        Reg("TRIMMEAN", 2, 2, (ctx, call) =>
+        {
+            var s = Numbers(ctx, call, out var early, 0, 1);
+            if (s == null) return early;
+            if (!Num(ctx, call.Args[1], out double share, out var error)) return error;
+            if (share < 0 || share >= 1 || s.Count == 0) return NUM;
+            var sorted = s.Sorted;
+            int drop = (int)Math.Floor(sorted.Length * share / 2);
+            double total = 0;
+            for (int i = drop; i < sorted.Length - drop; i++) total += sorted[i];
+            return Real(total / (sorted.Length - 2 * drop));
+        });
+        Reg("STANDARDIZE", 3, 3, (ctx, call) =>
+        {
+            if (!Num(ctx, call.Args[0], out double x, out var error) || !Num(ctx, call.Args[1], out double mean, out error) || !Num(ctx, call.Args[2], out double sd, out error)) return error;
+            return sd <= 0 ? NUM : Real((x - mean) / sd);
+        });
+        Reg("FISHER", 1, 1, F1(x => Math.Abs(x) >= 1 ? NUM : Value.Num(Math.Atanh(x))));
+        Reg("FISHERINV", 1, 1, F1(x => Value.Num(Math.Tanh(x))));
+
+        Reg("CORREL|PEARSON", 2, 2, OfPair(false, p => p.N == 0 || p.Sxx == 0 || p.Syy == 0 ? DIV0 : Real(p.Sxy / Math.Sqrt(p.Sxx * p.Syy))));
+        Reg("RSQ", 2, 2, OfPair(true, p => p.N == 0 || p.Sxx == 0 || p.Syy == 0 ? DIV0 : Real(p.Sxy * p.Sxy / (p.Sxx * p.Syy))));
+        Reg("SLOPE", 2, 2, OfPair(true, p => p.N == 0 || p.Sxx == 0 ? DIV0 : Real(p.Sxy / p.Sxx)));
+        Reg("INTERCEPT", 2, 2, OfPair(true, p => p.N == 0 || p.Sxx == 0 ? DIV0 : Real(p.MeanY - p.Sxy / p.Sxx * p.MeanX)));
+        Reg("COVARIANCE.P|COVAR", 2, 2, OfPair(false, p => p.N == 0 ? DIV0 : Real(p.Sxy / p.N)));
+        Reg("COVARIANCE.S", 2, 2, OfPair(false, p => p.N < 2 ? DIV0 : Real(p.Sxy / (p.N - 1))));
+        Reg("STEYX", 2, 2, OfPair(true, p => p.N < 3 || p.Sxx == 0 ? DIV0 : Real(Math.Sqrt(Math.Max(0, p.Syy - p.Sxy * p.Sxy / p.Sxx) / (p.N - 2)))));
+        Reg("FORECAST.LINEAR|FORECAST", 3, 3, (ctx, call) =>
+        {
+            if (!Num(ctx, call.Args[0], out double x, out var error)) return error;
+            var p = Pair(ctx, call.Args[1], call.Args[2], yFirst: true, out var early);
+            if (p == null) return early;
+            return p.N == 0 || p.Sxx == 0 ? DIV0 : Real(p.MeanY + p.Sxy / p.Sxx * (x - p.MeanX));
+        });
+        Reg("SUMPRODUCT", 1, Any, SumProduct);
+        Reg("SUMXMY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, (x, y) => (x - y) * (x - y)));
+        Reg("SUMX2MY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, (x, y) => x * x - y * y));
+        Reg("SUMX2PY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, (x, y) => x * x + y * y));
+
+        Reg("COUNTIF", 2, 2, (ctx, call) => CountOrSumIf(ctx, call, 0));
+        Reg("SUMIF", 2, 3, (ctx, call) => CountOrSumIf(ctx, call, 1));
+        Reg("AVERAGEIF", 2, 3, (ctx, call) => CountOrSumIf(ctx, call, 2));
+        Reg("COUNTIFS", 2, Any, (ctx, call) => ManyIfs(ctx, call, 0));
+        Reg("SUMIFS", 3, Any, (ctx, call) => ManyIfs(ctx, call, 1));
+        Reg("AVERAGEIFS", 3, Any, (ctx, call) => ManyIfs(ctx, call, 2));
+        Reg("MINIFS", 3, Any, (ctx, call) => ManyIfs(ctx, call, 3));
+        Reg("MAXIFS", 3, Any, (ctx, call) => ManyIfs(ctx, call, 4));
+    }
+}

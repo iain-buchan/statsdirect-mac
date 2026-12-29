@@ -424,7 +424,7 @@ function rowsPlan(store, selected, axes) {
     };
     if (high < 0) return null;
     store.cols.forEach((cells, c) => column(c) && forEachFilledRow(cells, low, high, r => { if (marked[r]) visit(c, r); }));
-    if (store.formulaRegions.length) {
+    if ((store.calculationRegions ?? store.formulaRegions).length) {
       const chosen = [];   // the selected rows, in order
       for (let r = low; r <= high; r++) if (marked[r]) chosen.push(r);
       for (let c = 0; c < store.columns.length; c++) {
@@ -564,6 +564,7 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
     const entire = entirePlan(store, axes), selected = selectedPlan(store, selection, axes), reason = typeof selected === 'string' ? selected : null;
     return {sheet: sheet.name, entire: entire && summary(store, entire, axes), selected: reason ? null : summary(store, selected, axes), selectedReason: reason};
   }
+  if (store.projectionPending) throw new Error(store.formulaHold?.() || 'The worksheet is still being calculated. Try again in a moment.');
   if (!['entire', 'selected'].includes(scope)) throw new Error('Choose the entire worksheet or selected cells.');
   const plan = scope === 'entire' ? entirePlan(store, axes) : selectedPlan(store, selection, axes);
   if (!plan || typeof plan === 'string') throw new Error(scope === 'entire' ? 'The worksheet contains no data.' : 'Select worksheet cells, columns or rows to import.');
@@ -581,7 +582,7 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
     const kinds = new Uint8Array(count), numbers = new Float64Array(count), counts = new Uint32Array(CLASSES);
     for (let k = 0; k < count; k++) {
       const r = at(k), text = store.get(c, r), kind = store.kind(c, r);
-      if (store.formulaUnavailable(c, r)) throw new Error(RECALCULATE);
+      if (store.formulaUnavailable(c, r)) throw new Error(store.whyUnusable(c, r) || RECALCULATE);
       if (text.includes('\0')) throw new Error(`Cell ${firstNull(store, plan)} contains a null character, which R cannot hold. Remove it, then open the R import again.`);
       kinds[k] = classify(text, kind, numbers, k);
       if (k < start) continue;

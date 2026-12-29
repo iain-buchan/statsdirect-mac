@@ -16,7 +16,7 @@ public static partial class WorkbookIO {
     static readonly ConcurrentDictionary<string, string> dataCopies = new();
     const string DataCopyNotice = "Imported worksheet values. Formula results are from the last Excel save; formulas, formatting, charts and macros are not copied. Save as a new .xlsx workbook to keep the original intact.";
 
-    static object Open(string path, string snapshotDir, string password) {
+    static object Open(string path, string snapshotDir, string password, RegionSettings region = null) {
         if (!File.Exists(path)) throw new Exception("The workbook could not be found.");
         // Format detection, rather than extension alone, decides the reader. Only ordinary, unencrypted XLSX packages use
         // the existing preserving editor. Every other transitional SpreadsheetML package (.xlsm, .xltx and .xltm, and a
@@ -24,7 +24,7 @@ public static partial class WorkbookIO {
         // an .xlsx's do (RULES 3.9 has no exception by file format). The rest go through the compatibility reader: .xls,
         // .xlt, .xlsb, Strict OOXML, encrypted packages and mislabelled files.
         return TransitionalPackage(path) switch {
-            true => OpenXlsx(path, snapshotDir),
+            true => OpenXlsx(path, snapshotDir, region: region),
             false => OpenXlsx(path, snapshotDir, dataCopy: true),
             null => ImportValues(path, snapshotDir, password)
         };

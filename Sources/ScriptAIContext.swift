@@ -372,7 +372,7 @@ struct WorksheetAIRead: Codable, Equatable {
                     data = [:]
                 }
                 guard data["hasStaleFormulas"] as? Bool != true, data["hasErrors"] as? Bool != true else {
-                    throw ChatGPTTutor.Failure(message:"Check the selection for cell errors or missing formula results. Recalculate in Excel before sharing.")
+                    throw ChatGPTTutor.Failure(message:"Check the selection for cell errors or formula results that cannot be used before sharing.")
                 }
                 // Coverage and the subset warning describe other rows. They
                 // belong to the local receipt and exported R script. Only the
@@ -585,6 +585,8 @@ struct WorksheetAIRead: Codable, Equatable {
     /// A3): Learning, Script AI and Worksheet AI Assist reads alike.
     static func refuseUnavailable(_ data: [String:Any]) throws {
         guard data["hasStaleFormulas"] as? Bool == true else { return }
+        // Where StatsDirect calculates the worksheet, the page says why the cell cannot be used (GridStore.whyUnusable).
+        if let reason = data["unavailableReason"] as? String { throw ChatGPTTutor.Failure(message: reason + " The worksheet was not read.") }
         let cell = (data["unavailableCell"] as? String).map { "Cell \($0) holds" } ?? "The range holds"
         throw ChatGPTTutor.Failure(message: cell + " a formula result that may be out of date or was never saved, so the worksheet was not read. Recalculate and save the workbook in Excel, then reopen it.")
     }

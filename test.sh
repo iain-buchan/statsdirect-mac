@@ -23,6 +23,8 @@ python3 Tests/test_covariance_pairs.py
 python3 Tests/test_random_selections.py
 # The engine's record of a run and the R scripts its writer makes from it (the statsdirect_r_script entry), run in R against the engine's results.
 python3 Tests/test_run_record.py Tests/operation-driver Tests/engine-driver
+# The worksheets' formula engine against the recorded answers of Excel and R. GitHub runs it as a step of its own.
+if [[ -z "${GITHUB_ACTIONS:-}" ]]; then FormulaEngine/test.sh; fi
 # R session files (.sdrsession): the engine's writer and reader, and the reader's refusals.
 python3 Tests/test_r_session_file.py Tests/engine-driver
 if command -v node >/dev/null 2>&1; then STATSDIRECT_CONTENT_ROOT="$PWD/Content" STATSDIRECT_LEARN_ARCHIVE="$PWD/Docs/Learn/bank.mjs" node --import ./Learn/test-register.mjs --test Grid/*.test.mjs Learn/Upstream/Learning/*.test.mjs Learn/*.test.mjs Report/*.test.mjs Tests/r-console-ui.test.mjs Tests/r-console-recovery.test.mjs; fi

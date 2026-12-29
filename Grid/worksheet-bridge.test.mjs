@@ -2,6 +2,7 @@
 // memory only. Render its callbacks with a minimal hook host and the installed
 // Glide types and editor providers. No browser, pasteboard or provider calls.
 // Mouse routing and layout still need the macOS WebKit grid selection suite.
+import {standIn} from './session-stand-in.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
@@ -90,7 +91,7 @@ function worksheet({hiddenRow=true}={}) {
   render();
   const text=()=>api().csvData().split(/\r?\n/).map(row=>row.split(','));
   const command=(action,options,token)=>api().worksheetCommand(action,options,token);
-  return {dispatchPaste,api,grid,select,render,find,textOf,edit,messages,text,command};
+  return {dispatchPaste,api,grid,select,render,find,textOf,edit,messages,text,command,document};
 }
 
 for (const method of ['analysisSource','startWorksheetRangePick']) {
@@ -865,4 +866,189 @@ test('Undo followed immediately by Enter retains the new editor until it is fini
   assert.equal(w.text()[1][0],'New value');
   w.api().undo();w.render();
   assert.equal(w.text()[1][0],'One');
+});
+
+// Exercise the app's real grid provider and bar callbacks on a synthetic
+// worksheet. The input, pointer coordinates and DOM focus are simulated,
+// and a stand-in answers for the app's formula engine.
+function formulaPage(){
+  const sheets=[
+    {name:'Study',rows:100,columns:5,headerRow:false,cells:[{col:0,row:0,kind:'number',text:'11'}],
+     styles:[{col:4,row:0,numberFormat:'@'}]},
+    {name:"O'Brien (data)",rows:200,columns:7,headerRow:false,locked:true,
+     hiddenSpans:[{first:1,last:1},{columns:true,first:1,last:1}],cells:[{col:2,row:2,kind:'number',text:'123'}]},
+  ];
+  const engine=standIn(sheets);
+  globalThis.webkit={messageHandlers:{statsDirectFormula:{postMessage:async({request})=>request?engine.send(request):null}}};
+  const w=worksheet();
+  delete globalThis.webkit;       // the page looks for its engine once, as it starts
+  w.api().applyWorkbook({name:'Point.xlsx',id:'scratch',sheets,formulaSession:{engine:'csharp',cells:2,formulas:0,held:0}});
+  w.render();w.select(0,0);w.render();
+  const bar=()=>w.find(n=>n.props.id==='cellValue');
+  const field={value:'',focus(){w.document.activeElement=field;},setSelectionRange(a,b){field.selectionStart=a;field.selectionEnd=b;}};
+  bar().ref.current=field;
+  w.find(n=>n.props.className==='canvas').ref.current={clientTop:0,getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:400})};
+  w.grid().ref.current={getBounds:(x,y)=>({x:48+120*x,y:36+29*y,width:120,height:29}),scrollTo(){},focus(){w.document.activeElement=null;}};
+  const render=()=>{ w.render();field.value=bar().value; };
+  function enter(text,caret=text.length){
+    field.focus();field.value=text;field.setSelectionRange(caret,caret);
+    bar().onChange({currentTarget:field});
+    render();
+  }
+  function key(key){
+    let stopped=false;
+    bar().onKeyDown({key,nativeEvent:{},currentTarget:field,preventDefault(){stopped=true;},stopPropagation(){}});
+    render();
+    return stopped;
+  }
+  const tab=()=>w.find(n=>n.props.role==='tab' && n.children[0]==="O'Brien (data)");
+  const main=()=>w.find(n=>n.type==='main');
+  function point(x,y,endX=x,endY=y,cancel=false){
+    const pointer=(x,y,type)=>({type,button:0,pointerId:1,clientX:49+x*120,clientY:37+y*29,
+      target:{closest:s=>s==='.canvas'},currentTarget:{setPointerCapture(){}},preventDefault(){},stopPropagation(){}});
+    main().onPointerDownCapture(pointer(x,y,'pointerdown'));render();
+    main().onPointerMoveCapture(pointer(endX,endY,'pointermove'));render();
+    main().onPointerUpCapture(pointer(endX,endY,cancel?'pointercancel':'pointerup'));render();
+  }
+  const read=(x=0,y=0)=>w.grid().getCellContent([x,y]).data;
+  return {w,field,bar,key,point,enter,render,tab,main,read};
+}
+
+test('A typed formula waits for the engine, then shows its result; the cell keeps the formula',async()=>{
+  const {w,enter,key,read,render}=formulaPage();
+  const settled=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));render();};
+  const shown=(x,y)=>w.grid().getCellContent([x,y]).displayData;
+  await settled();
+  w.select(1,0);render();
+  enter('=A1*3');assert.ok(key('Enter'));
+  assert.equal(shown(1,0),'','no result yet');
+  await settled();
+  assert.equal(shown(1,0),'33');
+  assert.equal(read(1,0),'=A1*3');
+  w.api().setCellText({col:0,row:0,text:'5'});await settled();
+  assert.equal(shown(1,0),'15');
+  w.api().undo();w.api().undo();await settled();
+  assert.equal(shown(1,0),'');
+});
+test('Without an engine what looks like a formula is text',()=>{
+  const w=worksheet();
+  w.api().setCellText({col:0,row:1,text:'=1+1'});w.render();
+  assert.equal(w.text()[1][0],'=1+1');
+  assert.equal(w.find(n=>n.props.className==='fx'),undefined,'and no button offers a function');
+});
+for(const via of ['grid','bar']) {
+  test(via+' keeps refused formulas pending through Return, blur, save and read. Retry is one undoable edit',()=>{
+    const {w,bar,key,enter,render,read}=formulaPage();
+    const text='=ROUND(AVERAGE(D3:D7),2)+COLUMN(1/0)';
+    if(via==='grid') {
+      const overlay=w.edit(0,0);
+      overlay.type(text);render();
+      assert.deepEqual(overlay.finish,[[undefined,[0,0]]]);
+    } else enter(text);
+    assert.ok(key('Enter'));
+    assert.equal(bar()['aria-invalid'],true);
+    bar().onBlur();render();
+    assert.equal(w.api().finishValueEdit(),false);
+    assert.throws(()=>w.api().analysisSource(),/edited worksheet cell/);
+    assert.throws(()=>w.api().applyWorkbook({name:'new',sheets:[{name:'Other',rows:100,columns:4}]}),/edited worksheet cell/);
+    assert.equal(w.messages.findLast(m=>m.action==='cellValueEditing').pending,true);
+    assert.equal(bar().value,text);
+    assert.equal(read(),'11');
+    assert.equal(w.api().isWorkbookEdited(),false);
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,0]);
+    enter(text.replace('1/0','C1'));
+    assert.ok(key('Enter'));
+    assert.equal(read(),text.replace('1/0','C1'));
+    assert.equal(w.messages.findLast(m=>m.action==='cellValueEditing').pending,false);
+    w.api().undo();render();assert.equal(read(),'11');
+    w.api().redo();render();assert.equal(read(),text.replace('1/0','C1'));
+  });
+  test(via+' permits pointing with the mouse and closes one missing final parenthesis',()=>{
+    const {w,field,point,key,enter,render,read}=formulaPage();
+    if(via==='grid'){ w.edit(0,0).type('=AVERAGE(');render(); }
+    else enter('=AVERAGE(');
+    assert.equal(w.document.activeElement,field);
+    point(3,6,3,2);
+    assert.equal(field.value,'=AVERAGE(D3:D7');
+    assert.equal(field.selectionStart,field.value.length);
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,0]);
+    assert.ok(key('Enter'));assert.equal(read(),'=AVERAGE(D3:D7)');
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,1]);
+    w.api().undo();render();assert.equal(read(),'11');
+  });
+  test(via+' inserts a cross-sheet reference from a read-only surface without changing the active sheet',()=>{
+    const {w,field,tab,main,key,point,enter,render,read}=formulaPage();
+    if(via==='grid'){ w.edit(0,0).type('=SUM(');render(); }
+    else enter('=SUM(');
+    main().onPointerDownCapture({button:0,target:{closest:s=>s.includes('.sheetbar')}});
+    let keptFocus=false;
+    tab().onMouseDown({preventDefault(){keptFocus=true;}});
+    tab().onClick();render();
+    assert.ok(keptFocus);
+    assert.ok(tab()['aria-selected']);
+    assert.equal(w.grid().rows,199);
+    assert.equal(w.grid().getCellContent([1,1]).readonly,true);
+    assert.equal(read(1,1),'123');
+    assert.equal(field.value,'=SUM(');
+    point(1,1,1,4);
+    assert.equal(field.value,"=SUM('O''Brien (data)'!C3:C6");
+    assert.equal(tab()['aria-selected'],false);
+    assert.equal(w.grid().rows,100);
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,0]);
+    assert.ok(key('Enter'));assert.equal(read(),"=SUM('O''Brien (data)'!C3:C6)");
+    w.api().undo();render();assert.equal(read(),'11');
+  });
+}
+test('Tab inserts the selected name at the caret, once at top level and again inside a formula',()=>{
+  for(const [start,completed,rest] of [['=AVER','=AVERAGE(','B3:B6)'],['=ROUND(AVER','=ROUND(AVERAGE(','B3:B6),2)']]){
+    const {field,enter,key,read}=formulaPage();
+    enter(start);
+    assert.ok(key('Tab'));
+    assert.equal(field.value,completed);
+    assert.equal(field.selectionStart,completed.length);
+    enter(completed+rest);
+    assert.ok(key('Enter'));
+    assert.equal(read(),completed+rest);
+  }
+});
+test('Cancelling a range pick or an invalid draft leaves contents and earlier history unchanged',()=>{
+  const {w,field,bar,point,enter,key,read,render}=formulaPage();
+  w.api().setCellText({col:0,row:0,text:'22'});render();
+  enter('=SUM(C3:C7,B1)',5);
+  field.setSelectionRange(5,10);
+  point(3,2,3,6,true);
+  assert.equal(bar().value,'=SUM(C3:C7,B1)');
+  enter('=SUM(');key('Enter');
+  assert.equal(bar().value,'=SUM(');
+  assert.ok(key('Escape'));assert.equal(read(),'22');assert.equal(bar().value,'22');
+  w.api().undo();render();assert.equal(read(),'11');
+});
+test('Text-formatted cells and apostrophe literals bypass formula repairs',()=>{
+  const {w,enter,key,read,render}=formulaPage();
+  w.select(4,0);render();
+  enter('=SUM(B2');key('Enter');
+  assert.equal(read(4,0),"'=SUM(B2");
+  w.select(0,0);render();enter("'=SUM(B2");key('Enter');
+  assert.equal(read(),"'=SUM(B2");
+});
+test('An edited worksheet invalidates the address behind the pending formula until Escape',()=>{
+  const {w,enter,render,bar,key,read}=formulaPage();
+  enter('=AVERAGE(D3:D7');
+  w.api().setCellText({col:0,row:0,text:'22'});render();
+  assert.equal(w.api().finishValueEdit(),false);render();
+  assert.equal(bar().value,'=AVERAGE(D3:D7');
+  assert.equal(read(),'22');
+  key('Escape');assert.equal(bar().value,'22');
+  enter('=AVERAGE(D3:D7');key('Enter');assert.equal(read(),'=AVERAGE(D3:D7)');
+  w.api().undo();render();assert.equal(read(),'22');
+});
+test('As in Excel, what is typed over a formula without a leading = takes its place, and Undo brings the formula back',()=>{
+  const {w,enter,render,bar,key,read}=formulaPage();
+  enter('=SUM(B2:B5)');key('Enter');
+  w.select(0,0);render();
+  w.edit(0,0).type('SUM(B2:B5)');render();
+  key('Enter');
+  assert.equal(read(),'SUM(B2:B5)');
+  w.api().undo();render();assert.equal(read(),'=SUM(B2:B5)');
+  w.api().undo();render();assert.equal(read(),'11');
 });

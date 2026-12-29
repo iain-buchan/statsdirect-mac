@@ -143,6 +143,11 @@ jobs:
       - name: Use my AI, the model choice and the allowance
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'ai' }}
         run: Scripts/test-use-my-ai.sh "$PWD/StatsDirect.app"
+      - name: Formula engine
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'ai' }}
+        # Every function and rule against the recorded answers of Excel and R, and the writer that puts typed formulas into a
+        # workbook. The limits of time in these tests are for a faster computer than the runner.
+        run: DOTNET="$(command -v dotnet)" FORMULA_TEST_SLOWER=8 FormulaEngine/test.sh
       - name: Conversation R replay and Learning recovery
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |

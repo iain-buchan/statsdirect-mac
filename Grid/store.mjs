@@ -1,4 +1,5 @@
-import {projectedMerges,trackLegacy,retainedLayoutBytes} from './worksheet-shifts.mjs';
+import {parseNewEntry,editableDynamic,editableFormula} from './formula-entry.mjs';
+import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
 import {numberFormat, percentage} from './number-format.mjs';
@@ -16,12 +17,12 @@ import {shownDuration} from './serial.mjs';
 // formula() and loaded() instead of a per-cell Map.
 export const MAX_ROWS = 1048576,
   MAX_COLS = 16384;
-const CHUNK_BITS = 12,
+export const CHUNK_BITS = 12,
   CHUNK = 1 << CHUNK_BITS,
   MASK = CHUNK - 1;
 export const KINDS = ['blank', 'number', 'text', 'datetime', 'timespan', 'boolean', 'error'];
 const KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
-const BLANK = 0, NUMBER = 1, TEXT = 2;
+const BLANK = 0, NUMBER = 1, TEXT = 2, ERROR = 6;
 export function kindIndex(name) { return KIND_INDEX.get(name) ?? TEXT; }
 const LOADED = 1, MODIFIED = 2;
 // Sort, Fill and a typed paste can move e.g. a date onto the address of a text cell.
@@ -164,6 +165,11 @@ export function deriveKind(text, original) {
   const trimmed = text.trim();
   return NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !keepsDigits(trimmed) ? NUMBER : TEXT;
 }
+// An array that shrinks can empty hundreds of thousands of cells: no call for each of them.
+function emptyPage(ch) {
+  for(let i=0;i<CHUNK;i++)if(ch.kind[i] || ch.flags[i])return false;
+  return true;
+}
 export class Column {
   constructor() {
     this.chunks = new Map();
@@ -173,6 +179,33 @@ export class Column {
     this.count = 0;
     this.max = -1;
     this.maxDirty = false;
+  }
+  // Snapshot-only path for a contiguous block of typed numbers, optionally
+  // with a title. Validate the complete block before touching the column.
+  // A sheet edit must still take the ordinary history and flag path.
+  loadNumbers(b) {
+    const {rows,kinds,nums,texts,formulas,extras}=b, n=rows.length;
+    if (n<256 || this.chunks.size || extras?.size || b.col>=MAX_COLS ||
+        !(nums instanceof Float64Array) || nums.length!==n) return false;
+    const first=kinds[0]===TEXT && texts.get(0) ? 1 : 0;
+    if (texts.size!==first || rows[0]+n>MAX_ROWS) return false;
+    for (let i=0;i<n;i++)
+      if (rows[i]!==rows[0]+i || i>=first && (kinds[i]!==NUMBER || !Number.isFinite(nums[i]))) return false;
+    if (first) {
+      this.write(rows[0],TEXT,NaN,texts.get(0));
+      this.setFlags(rows[0],LOADED);
+    }
+    for (let i=first;i<n;) {
+      const r=rows[i], start=r&MASK, end=Math.min(n,i+CHUNK-start), ch=this.chunk(r,true);
+      ch.num.set(nums.subarray(i,end),start);
+      ch.kind.fill(NUMBER,start,start+end-i);
+      ch.flags.fill(LOADED,start,start+end-i);
+      i=end;
+    }
+    if (formulas) for (const [i,f] of formulas) if (i<n && f) this.formula.set(rows[i],f);
+    this.count=n;
+    this.max=rows[n-1];
+    return true;
   }
   chunk(r, create) {
     const index = r >> CHUNK_BITS;
@@ -202,7 +235,7 @@ export class Column {
     const i = r & MASK, k = ch.kind[i];
     if (k === BLANK) return '';
     const n = ch.num[i];
-    return k === NUMBER && !Number.isNaN(n) ? String(n) : this.text.get(r) ?? '';
+    return k === NUMBER && !Number.isNaN(n) ? String(n) : this.text.get(r) ?? (k===ERROR?'#SHEET!':'');
   }
   // Write one cell: kind index, numeric value (NaN when text is stored) and text.
   write(r, kind, num, text) {
@@ -237,7 +270,7 @@ export class Column {
         const k = ch.kind[i];
         if (k === BLANK) { if (this.formula.has(base + i)) fn(base + i, '', BLANK); continue; }
         const n = ch.num[i], r = base + i;
-        fn(r, k === NUMBER && !Number.isNaN(n) ? String(n) : this.text.get(r) ?? '', k);
+        fn(r, k === NUMBER && !Number.isNaN(n) ? String(n) : this.text.get(r) ?? (k===ERROR?'#SHEET!':''), k);
       }
     }
   }
@@ -246,6 +279,9 @@ export class Column {
 // Every edit of a page's workbook takes the next number, whichever worksheet it changes, so that Undo and Redo can go through them in
 // order (WorkbookStore.undo). An edit undone before the latest edit can no longer be done again.
 export const editHistory = {steps: 0, edited: 0};
+
+// Whether formulas read differently after a step: rows, columns or cells move, or a worksheet comes, goes or takes another name.
+const rewords = step => !!(step.inserts?.length || step.metadata?.rewords);
 
 export class GridStore {
   constructor(example) {
@@ -281,6 +317,11 @@ export class GridStore {
     this.excelRows = false;
     this.csvRows = 0;
     this.formulasStale = false;
+    this.formulaAuthoring = false;
+    this.authoredFormulas = new Map();
+    // The formulas typed here whose text is from before the last change of rows, columns or worksheets (WorkbookStore.reworded).
+    this.staleTexts = new Set();
+    this.formulaValidation = new Map();
     // The steps in force that changed a value or moved a cell, on which formula results depend (WorkbookStore.resultsChanged).
     this.valueSteps = 0;
     // The loader's array, spill and What-If Data Table result regions; formulaResultSpans indexes them when first asked.
@@ -295,6 +336,7 @@ export class GridStore {
     return this.cols[c];
   }
   get(c, r) {
+    if (this.localCalculation && this.formulasStale && this.readOnly(c,r)) return '';
     const col = this.cols[c];
     return col ? col.get(r) : '';
   }
@@ -306,6 +348,24 @@ export class GridStore {
     const col = this.cols[c];
     return col ? col.formula.get(r) ?? '' : '';
   }
+  // The formula of a cell as it reads now. One typed here is kept as it reads, and one of the file's as the file has it: how that reads
+  // after rows, columns or worksheets changed comes from the formula session (calcRewrites). Null where it is not known: the session has
+  // not said it yet, or cannot, or the file has no text for it ('=', in a new row of a table).
+  formulaNow(c, r) {
+    const text = this.formula(c, r), key = c + ',' + r;
+    if (!text) return '';
+    if (this.authoredFormulas.has(key)) return this.staleTexts.has(key) ? null : text;
+    return this.calcRewrites?.get(key) ?? (this.formulaTextsUnknown || text === '=' ? null : text);
+  }
+  // The formulas typed here, each with the text given for it: how it reads after a change, or as it did before one that is undone.
+  retype(formulas) {
+    this.authoredFormulas = formulas;
+    for (const [key, wire] of formulas) {
+      const [c, r] = key.split(',').map(Number), body = wire.replace(/^~[CD]~/, '');
+      if (body) this.col(c).formula.set(r, body);
+    }
+    this.formulaValidation.clear();
+  }
   // Whether any formula in the worksheet passes this test.
   someFormula(test) {
     for (const col of this.cols) for (const text of col.formula.values()) if (test(text)) return true;
@@ -316,9 +376,10 @@ export class GridStore {
   // spans sorted by row that neither overlap nor touch (shared, so not to be changed). Columns inserted since the file was
   // loaded have none; the others keep their own.
   formulaResultSpans(c) {
-    if (!this.formulaRegions.length) return NO_FORMULA_SPANS;
+    const regions=this.calculationRegions ?? this.formulaRegions;
+    if (!regions.length) return NO_FORMULA_SPANS;
     let index = this.formulaIndex;
-    if (index?.regions !== this.formulaRegions) index = this.formulaIndex = regionIndex(this.formulaRegions);
+    if (index?.regions !== regions) index = this.formulaIndex = regionIndex(regions);
     let spans = index.byColumn.get(c);
     if (spans) return spans;
     let original = c;
@@ -339,9 +400,33 @@ export class GridStore {
   // A formula cell whose value cannot be used: the workbook has been edited since it was opened, so
   // results may be out of date, or the file saved no result. A saved result of empty text (the
   // loader's savedEmpty flag) is a blank cell, not a missing result.
+  get projectionPending() {
+    return !!(this.localCalculation && this.formulasStale && this.mayProject);
+  }
   formulaUnavailable(c, r) {
     if (!this.readOnly(c, r)) return false;
+    if (this.localCalculation) return this.formulasStale || this.calcErrors?.has(c+','+r) === true;
     return this.formulasStale || this.get(c, r) === '' && this.cols[c]?.extra.get(r)?.savedEmpty !== true;
+  }
+  // Where StatsDirect calculates the worksheet: why the value of this cell cannot be used, and what can be done about it. '' where it
+  // can be used, and where Excel does the calculating: the caller then says what it always said.
+  whyUnusable(c, r) {
+    if (!this.localCalculation) return '';
+    const cell = 'Cell ' + columnName(c) + (r + 1), key = c + ',' + r, error = this.kind(c, r) === 'error' ? this.get(c, r) : '';
+    if (!this.readOnly(c, r)) return error ? `${cell} holds the error ${error}. Correct it, or clear the cell if its value is missing.` : '';
+    if (this.formulasStale) return this.formulaHold?.() || `${cell} is still being calculated. Try again in a moment.`;
+    if (!this.calcErrors?.has(key)) return '';
+    const reason = {
+      held: 'is on hold, because its result here differs from the one saved in the file. Choose Review results to compare them.',
+      saved: 'shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).',
+      unchecked: 'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.',
+    }[this.calcWarnings?.get(key)] ?? {
+      '#UNSUPPORTED!': 'holds a formula that StatsDirect does not calculate. It may read a date without its year, such as 5/6, which means another day each year. ' +
+        'Write the year, leave the cell out, or type its value over the formula.',
+      '#CIRCULAR!': 'holds a formula that reads its own result. Correct the formula.',
+      '#SPILL!': 'holds an array formula that has no room for its results. Clear the cells in its way.',
+    }[error] ?? `shows the error ${error}. Correct its formula or the cells that it reads.`;
+    return cell + ' ' + reason;
   }
   // The first formula or formula result cell whose value cannot be used, as [c, r], or null. Only stored cells are read: a
   // result region's rows that the store holds no chunk for have no saved result.
@@ -361,6 +446,11 @@ export class GridStore {
   unavailableResultRow(c, from, to, last = false) {
     if (from > to) return -1;
     if (this.formulasStale) return last ? to : from;
+    if (this.localCalculation) {
+      if (this.calcErrors?.size) for (let r=last?to:from; r>=from && r<=to; r+=last?-1:1)
+        if (this.calcErrors.has(c+','+r)) return r;
+      return -1;
+    }
     const column = this.cols[c], unusable = (ch, r) => ch.kind[r & MASK] === BLANK && column.extra.get(r)?.savedEmpty !== true;
     if (last) {
       for (let r = to; r >= from;) {
@@ -449,6 +539,11 @@ export class GridStore {
     let maxRow = -1, maxCol = -1;
     for (const b of columns) {
       const col = this.col(b.col), n = b.rows.length;
+      if (col.loadNumbers(b)) {
+        maxRow=Math.max(maxRow,col.max);
+        maxCol=Math.max(maxCol,b.col);
+        continue;
+      }
       for (let i = 0; i < n; i++) {
         const r = b.rows[i];
         if (r >= MAX_ROWS || b.col >= MAX_COLS) throw new Error('Cell is outside the worksheet.');
@@ -520,7 +615,8 @@ export class GridStore {
       const r = unavailableRow(this,c,axes.rows,0,MAX_ROWS-1);
       if (r >= 0) { unavailable = [c,r]; break; }
     }
-    if (unavailable) throw new Error(`Cell ${columnName(unavailable[0])}${unavailable[1] + 1} holds a formula result that may be out of date or was never saved. Recalculate and save the workbook in Excel, then reopen it, to copy these columns.`);
+    if (unavailable) throw new Error(this.whyUnusable(...unavailable) ||
+      `Cell ${columnName(unavailable[0])}${unavailable[1] + 1} holds a formula result that may be out of date or was never saved. Recalculate and save the workbook in Excel, then reopen it, to copy these columns.`);
     return columns.map(c => {
       const col = this.cols[c], rows = [], kinds = [], nums = [], texts = new Map();
       if (header) { rows.push(0); kinds.push(TEXT); nums.push(NaN); texts.set(0, this.columnTitle(c)); }
@@ -533,6 +629,21 @@ export class GridStore {
       return {col: c, rows, kinds, nums, texts, formulas: new Map()};
     });
   }
+  // The values of the worksheet as typed column records (snapshot.mjs), for a formula session that is opened with them
+  // (FormulaSession.begin): no formula, and nothing that one has given.
+  valueColumns() {
+    return this.cols.flatMap((col, c) => {
+      const rows = new Uint32Array(col.count), kinds = new Uint8Array(col.count), nums = new Float64Array(col.count), texts = new Map();
+      let n = 0;
+      col.forEach((r, text, k) => {
+        if (k === BLANK || this.readOnly(c, r)) return;
+        rows[n] = r; kinds[n] = k; nums[n] = k === NUMBER ? col.numAt(r) : NaN;
+        if (Number.isNaN(nums[n])) texts.set(n, text);
+        n++;
+      });
+      return n ? [{col: c, rows: rows.subarray(0, n), kinds: kinds.subarray(0, n), nums: nums.subarray(0, n), texts, formulas: new Map()}] : [];
+    });
+  }
   growColumns(cols) {
     while (this.columns.length < cols) this.columns.push('Variable ' + columnName(this.columns.length));
     this.columns.length = cols;
@@ -542,10 +653,188 @@ export class GridStore {
   // from the text. Returns true if anything changed.
   // What is typed in the worksheet, or in the line above it.
   // An entry is the value that it stands for, and the cell takes its number format with it in one Undo step. A column's name is text.
+  // readOnly still protects computed results from every value-writing channel. Only the two local editors can commit an
+  // expression via type(). The saved results of the file's dynamic arrays are given up here, never an expression or a
+  // value outside the array's own range: the formula session fills the cells afresh.
+  retireSavedArrays(){
+    const drop=this.savedSpills;
+    if(!drop?.length || !this.formulaAuthoring)return;
+    const owners=new Set(),slots=[];
+    for(const area of drop){
+      const {firstColumn:x,firstRow:y,lastColumn:right,lastRow:bottom}=area;
+      if(!this.formula(x,y)||right<x||bottom<y||(right-x+1)*(bottom-y+1)>250000)
+        throw Error('Unverified saved array.');
+      for(let c=x;c<=right;c++)for(let r=y;r<=bottom;r++){
+        const k=c+','+r;
+        if(owners.has(k)||owners.size>=250000)throw Error('Unverified saved array.');
+        owners.add(k);
+        if(c===x && r===y)continue;
+        const col=this.cols[c];
+        if(!col)continue;
+        if(col.formula.has(r) && col.formula.get(r)!=='=')throw Error('Unexpected formula in a saved array.');
+        slots.push([c,r]);
+      }
+    }
+    for(const [c,r] of slots) {
+      const col=this.cols[c];
+      if(col.flagsAt(r))col.setFlags(r,0);
+      col.formula.delete(r);col.extra.delete(r);
+    }
+    this.clearOrdinarySpillSlots(slots);
+    this.formulaRegions=this.formulaRegions.map(a=>a.arrayKind==='dynamic'?
+      {...a,lastColumn:a.firstColumn,lastRow:a.firstRow}:a);
+    this.formulaIndex=null;
+  }
+  dynamicAnchor(c,r) {
+    if(!this.formulaRegions.length)return;
+    if(this.dynamicIndex?.regions!==this.formulaRegions)
+      this.dynamicIndex={regions:this.formulaRegions,byPosition:new Map(this.formulaRegions
+        .filter(a=>a.arrayKind==='dynamic').map(a=>[a.firstColumn+','+a.firstRow,a]))};
+    return this.dynamicIndex.byPosition.get(c+','+r);
+  }
+  editableExpression(c,r) {
+    if (!this.formulaAuthoring || this.locked) return null;
+    const dynamic=this.dynamicAnchor(c,r);
+    if (this.formulaResult(c,r) && !dynamic) return null;
+    const source=this.formulaNow(c,r);
+    if (!source) return null;
+    const key=c+','+r;
+    if (this.authoredFormulas.has(key)) return source;
+    // protectedFormulaCells names cells of the file, by where they stand in it.
+    const origin=this.shifts.length ? cellOrigin({store:this},c,r) : {c,r};
+    if (origin.insertion || !this.protectedFormulaCells || this.protectedFormulaCells.has(origin.c+','+origin.r)) return null;
+    const tag=(dynamic?'D':'S')+source;
+    const hit=this.formulaValidation.get(tag);
+    if (hit!==undefined) return hit;
+    const body=(dynamic?editableDynamic:editableFormula)(source,this.formulaSheetNames?.(),this.formulaNames);
+    // Only memoise the currently visible working set.
+    if(this.formulaValidation.size>=512)this.formulaValidation.clear();
+    this.formulaValidation.set(tag,body);
+    return body;
+  }
+  editorText(c,r) {
+    const body=this.editableExpression(c,r);
+    if(body!==null)return '='+body;
+    const text=this.entry(c,r);
+    return this.formulaAuthoring && !this.readOnly(c,r) && this.kind(c,r)==='text' && /^[=']/.test(text) ? "'"+text : text;
+  }
+  typeFormula(c,r,text) {
+    const key=c+','+r;
+    if (!this.formulaAuthoring || this.locked || !Number.isInteger(c) || !Number.isInteger(r) ||
+        c<0 || c>=this.columns.length || r<0 || r>=this.rows || c>=MAX_COLS || r>=MAX_ROWS)
+      throw Error('Select a writable worksheet cell.');
+    const reads=this.formulaNow(c,r);
+    if (reads===null && !/^=?\s*$/.test(text)) throw Error(this.localCalculation && this.formulasStale ?
+      'Wait until the worksheet has been calculated, then change this formula.' :
+      'Rows, columns or worksheets have changed since this formula was read. Save the workbook and open it again to edit the formula.');
+    if (reads!==null && this.readOnly(c,r) && this.editableExpression(c,r)===null)
+      throw Error(this.protectedFormula(c,r));
+    if (this.mergedRegions.some(m=>c>=m.firstColumn && c<=m.lastColumn && r>=m.firstRow && r<=m.lastRow))
+      throw Error('Choose a cell outside a merged range.');
+    const was=this.dynamicAnchor(c,r);
+    if(was && (was.lastColumn!==c || was.lastRow!==r))
+      throw Error('Wait for the saved array to finish calculating before changing its formula.');
+    const previous=this.formula(c,r)||null;
+    const {body:formula,dynamic}=was && text==='' ? {body:'',dynamic:false} : parseNewEntry(text,this.formulaSheetNames?.(),this.formulaNames);
+    if (previous && formula===this.editableExpression(c,r) && !!was===dynamic)return false;
+    const wire=dynamic?'~D~'+formula:formula||'~C~';
+    this.beforeFormula?.(formula,c,r);
+    const col=this.col(c), before=this.authoredFormulas.get(key), stale=this.staleTexts.has(key);
+    const kind=col.kindAt(r), num=col.numAt(r), value=col.get(r);
+    // The first answer may come only after a recovery. The date or time that the cell showed is kept until then.
+    const previousKind=col.calculationKinds?.get(r);
+    const format=numberFormat(this.formats.get(key)?.numberFormat).kind;
+    const resultKind=previousKind ?? ([3,4].includes(kind) ? kind :
+      format==='date'?kindIndex('datetime'):format==='time'?kindIndex('timespan'):undefined);
+    const replay=(source,authored,project,back)=>{
+      const col=this.col(c); // rows that moved meanwhile, and moved back, have left another object in its place
+      if(was || dynamic) {
+        this.formulaRegions=this.formulaRegions.filter(a=>a.firstColumn!==c || a.firstRow!==r);
+        if(project)this.formulaRegions.push({firstColumn:c,lastColumn:c,firstRow:r,lastRow:r,arrayKind:'dynamic'});
+        this.mayProject=true;
+        this.formulaIndex=null;
+      }
+      const units=source ? resultKind : previousKind;
+      if(units===undefined) col.calculationKinds?.delete(r);
+      else (col.calculationKinds??=new Map()).set(r,units);
+      const empty=source || authored==='~C~';
+      col.write(r,empty?BLANK:kind,empty?NaN:num,empty?'':value);
+      if(source)col.formula.set(r,source);else col.formula.delete(r);
+      if(authored)this.authoredFormulas.set(key,authored);else this.authoredFormulas.delete(key);
+      this.formulasStale=true;
+      // The marks of the result that is gone go with it, on Undo too.
+      for(const field of ['calcErrors','calcPreview','calcWarnings','calcRewrites'])this[field]?.delete(key);
+      this.staleTexts.delete(key);
+      if(back && stale)this.staleTexts.add(key);
+      // A formula of the file's comes back as it read when it was replaced, which is not always how the file has it.
+      if(back && source && !authored && reads && (reads!==source || this.formulaTextsUnknown))(this.calcRewrites??=new Map()).set(key,reads);
+    };
+    const step={patches:[],authoredFormula:{col:c,row:r,formula:wire,previous}};
+    return this.commitStep(step,{redo:()=>replay(formula,wire,dynamic),undo:()=>replay(previous,before,!!was,true),
+        bytes:384+2*(value.length+formula.length+(previous?.length??0))});
+  }
+  // Said of a formula, or a result of one, that can be changed in Excel alone.
+  protectedFormula(c,r) {
+    return this.formulaAuthoring && c>=0 ? 'Cell '+columnName(c)+(r+1)+' belongs to a formula that StatsDirect cannot change. Change it in Excel.' :
+      'Formula cells are read-only. Edit their formulas in Excel.';
+  }
+  // Whether an edit may put a value in the place of a formula, or nothing. Of an array it is the cell with the formula that counts.
+  replaceable(c,r) {
+    const array=this.dynamicAnchor(c,r);
+    return this.editableExpression(c,r)!==null && (!array || array.lastColumn===c && array.lastRow===r);
+  }
+  // The formulas of these cells go with the step that writes to the cells, and come back with its Undo.
+  formulasTaken(cells) {
+    const taken=cells.map(([c,r])=>{
+      const key=c+','+r, source=this.formula(c,r);
+      return {c,r,key,source,reads:this.formulaNow(c,r),authored:this.authoredFormulas.get(key),dynamic:!!this.dynamicAnchor(c,r),
+        kind:this.cols[c].calculationKinds?.get(r)};
+    });
+    const arrays=taken.some(x=>x.dynamic), keys=new Set(taken.map(x=>x.key));
+    const each=what=>()=>{
+      if(arrays){
+        this.formulaRegions=this.formulaRegions.filter(a=>!keys.has(a.firstColumn+','+a.firstRow));
+        this.mayProject=true;
+        this.formulaIndex=null;
+      }
+      for(const x of taken){
+        for(const field of ['calcErrors','calcPreview','calcWarnings','calcRewrites'])this[field]?.delete(x.key);
+        what(x,this.col(x.c));
+      }
+      this.formulasStale=true;
+    };
+    return {bytes:taken.reduce((n,x)=>n+320+2*x.source.length,0),
+      redo:each((x,col)=>{
+        col.formula.delete(x.r);
+        col.calculationKinds?.delete(x.r);
+        this.authoredFormulas.set(x.key,'~C~');
+      }),
+      undo:each((x,col)=>{
+        col.formula.set(x.r,x.source);
+        if(x.kind!==undefined)(col.calculationKinds??=new Map()).set(x.r,x.kind);
+        if(x.authored)this.authoredFormulas.set(x.key,x.authored);else this.authoredFormulas.delete(x.key);
+        if(x.dynamic)this.formulaRegions.push({firstColumn:x.c,lastColumn:x.c,firstRow:x.r,lastRow:x.r,arrayKind:'dynamic'});
+        if(!x.authored && x.reads && (x.reads!==x.source || this.formulaTextsUnknown))(this.calcRewrites??=new Map()).set(x.key,x.reads);
+      })};
+  }
   type(edits) {
+    if(this.formulaAuthoring){
+      if(edits.length===1 && edits[0][2]==='' && this.dynamicAnchor(edits[0][0],edits[0][1]))
+        return this.typeFormula(...edits[0]);
+      const formulas=edits.filter(([c,r,text])=>text.startsWith('=') &&
+        (this.formula(c,r) || numberFormat(this.entryFormat(c,r)).kind!=='text'));
+      if(formulas.length){
+        if(edits.length!==1)throw Error('Enter one formula at a time.');
+        return this.typeFormula(...formulas[0]);
+      }
+    }
     const values = [], formats = [];
     for (const [c, r, text] of edits) {
-      if (text === this.entry(c, r)) continue;
+      if (text === this.editorText(c, r)) continue;
+      if(this.formulaAuthoring && text.startsWith("'") && /^[=']/.test(text.slice(1))){
+        values.push([c,r,text.slice(1),'text']);
+        continue;
+      }
       const read = this.read(c, r, text);
       values.push(read ? [c, r, read.text, read.kind] : [c, r, text]);
       if (read?.format) formats.push([c + ',' + r, {...this.formats.get(c + ',' + r), numberFormat: read.format}]);
@@ -574,7 +863,10 @@ export class GridStore {
     const replay = side => () => {
       for (const edit of edits) if (edit[side] === undefined) map.delete(edit[0]); else map.set(edit[0], edit[side]);
     };
-    return edits.length ? {redo: replay(2), undo: replay(1), bytes} : null;
+    if (!edits.length) return null;
+    const metadata = {redo: replay(2), undo: replay(1), bytes};
+    if (this.recoveryEnabled && note === valueFormats && field === 'formats') metadata.valueEdits = edits;
+    return metadata;
   }
   // The text of a cell as a label in an analysis: a date without its midnight, so that 2020-06-05 is one group whether it was typed or
   // read from a file, and a duration in hours.
@@ -589,13 +881,17 @@ export class GridStore {
   }
   // The text of a cell in another program or a text file: a date without a time where the worksheet shows none, and a duration in hours.
   plainText(c, r) {
+    if (this.localCalculation && this.calcPreview?.has(c+','+r))
+      throw new Error(this.whyUnusable(c,r)+' Copy other cells.');
     const text = this.get(c, r), kind = this.kind(c, r);
     return kind === 'timespan' ? shownDuration(text) :
       kind === 'datetime' && numberFormat(this.formats.get(c + ',' + r)?.numberFormat).day ? text.replace(MIDNIGHT, '') : text;
   }
   // The number format by which an entry is read. A column's name, such as a year, is not a value of the column.
   entryFormat(c, r) { return this.headerRow && r === 0 ? undefined : this.formats.get(c + ',' + r)?.numberFormat; }
-  apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false) {
+  // Empties these cells, formulas included.
+  clear(edits) { return this.apply(edits, this.rows, this.columns.length, [], null, false, true); }
+  apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed) {
     const byColumn = new Map();
     for (const [c, r, value, kind] of edits) {
       let b = byColumn.get(c);
@@ -604,9 +900,11 @@ export class GridStore {
       b.rows.push(r); b.nums.push(n); b.kinds.push(typeof kind === 'string' && KIND_INDEX.has(kind) ? kind : undefined);
       if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
     }
-    return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata, typed);
+    return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata, typed, taking);
   }
-  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false) {
+  // taking: whether the edit may take the place of formulas: what the user types, pastes or clears may, what an analysis writes may not.
+  // The recovery of a worksheet names the cells (worksheet-recovery.mjs).
+  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed) {
     if (this.locked) throw new Error('This worksheet is locked.');
     if (rows > MAX_ROWS || cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
     if (inserts.length && this.autoFilter) throw new Error('Remove AutoFilter before inserting results.');
@@ -619,7 +917,15 @@ export class GridStore {
       preview.length = Math.min(preview.length, MAX_COLS);
     }
     const merges=projectedMerges(this.mergedRegions,inserts);
-    const patches = [];
+    const patches = [], taken = new Map();
+    if (taking && this.formulaAuthoring && !inserts.length) for (const {col: c, rows: edited} of batches) for (const r of edited) {
+      if (!this.cols[c]?.formula.has(r) || taking !== true && !taking.has(c + ',' + r) || !this.replaceable(c, r)) continue;
+      if (taken.size >= 100000 && !taken.has(c + ',' + r)) throw new Error('Edit a smaller range at a time.');
+      taken.set(c + ',' + r, [c, r]);
+    }
+    // The cells that an array fills are nobody's once its formula goes: what they show is no part of the step.
+    const freed = taken.size ? this.calculationRegions?.filter(a => a.arrayKind === 'dynamic' && taken.has(a.firstColumn + ',' + a.firstRow) &&
+      (a.lastColumn > a.firstColumn || a.lastRow > a.firstRow)) ?? [] : [];
     let bytes = inserts.length ? inserts.length*retainedLayoutBytes(this) : 0;
     for (const b of batches) {
       const c = b.col;
@@ -643,12 +949,13 @@ export class GridStore {
       }
       const rowsOut = new Uint32Array(index.size), beforeNum = new Float64Array(index.size), beforeKind = new Uint8Array(index.size), beforeText = new Map(),
         afterNum = new Float64Array(index.size), afterKind = new Uint8Array(index.size), afterText = new Map();
-      const moved = b.kinds?.some(Boolean);
+      const moved = b.recoveryInputs ? b.recoveryInputs.some(x => x !== null) : b.kinds?.some(Boolean);
       const beforeInput = moved ? new Uint8Array(index.size) : null, afterInput = moved ? new Uint8Array(index.size) : null;
       let k = 0, changed = 0;
       for (const [r, i] of index) {
         let num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
-        const current = col.get(r);
+        const goes = taken.has(c + ',' + r), free = !goes && freed.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow);
+        const current = free ? '' : col.get(r);
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
         const explicit = b.kinds?.[i], format = this.formats.size ? this.entryFormat(c, r) : undefined;
         let original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
@@ -660,8 +967,19 @@ export class GridStore {
           if (pasted !== undefined) text = String(num = pasted);
         }
         const kind = text === '' ? BLANK : explicit ? KIND_INDEX.get(explicit) : deriveKind(text, original);
-        const oldKind = col.kindAt(r);
-        if ((col.formula.has(r) || results && this.formulaResult(before, r)) && (text !== current || kind !== oldKind)) throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
+        const oldKind = free ? BLANK : col.kindAt(r);
+        if (!goes && !free && (col.formula.has(r) || results && this.formulaResult(before, r)) && (text !== current || kind !== oldKind)) {
+          if (this.formulaAuthoring) {
+            const owner=this.calculationRegions?.find(a=>a.arrayKind==='dynamic' &&
+              before>=a.firstColumn && before<=a.lastColumn && r>=a.firstRow && r<=a.lastRow);
+            if (owner) throw new Error('Spill result. Edit '+columnName(owner.firstColumn)+(owner.firstRow+1)+' to change this array.');
+            if (this.formula(before,r) && this.staleTexts.has(before+','+r))
+              throw new Error('Wait until the worksheet has been calculated, then change this formula.');
+            if (this.editableExpression(before,r)!==null)
+              throw new Error('Cell '+columnName(before)+(r+1)+' holds a formula. Clear the cell first.');
+          }
+          throw new Error(this.protectedFormula(before, r));
+        }
         if (text === current && kind === oldKind) continue;
         if (text && merged?.some(m=>r>=m.firstRow && r<=m.lastRow && (c!==m.firstColumn || r!==m.firstRow)))
           throw new Error('Only the top left cell of a merged range can hold a value. Unmerge the cells in Excel first.');
@@ -669,9 +987,9 @@ export class GridStore {
         if (moved) {
           beforeInput[k] = input;
           // Zero means no override. A moved blank (kind 0) must override a former text cell too.
-          afterInput[k] = explicit ? kind + 1 : input;
+          afterInput[k] = b.recoveryInputs?.[i] ?? (explicit ? kind + 1 : input);
         }
-        beforeKind[k] = oldKind; beforeNum[k] = col.numAt(r);
+        beforeKind[k] = oldKind; beforeNum[k] = free ? NaN : col.numAt(r);
         if (oldKind !== BLANK && Number.isNaN(beforeNum[k])) beforeText.set(k, current);
         afterKind[k] = kind; afterNum[k] = kind === NUMBER ? (Number.isNaN(num) ? canonical(text) : num) : NaN;
         if (kind !== BLANK && Number.isNaN(afterNum[k])) afterText.set(k, text);
@@ -680,26 +998,46 @@ export class GridStore {
       }
       cols = Math.max(cols, c + 1);
       if (changed) {
-        patches.push({col: c, rows: rowsOut.subarray(0, k), before: {input: beforeInput, num: beforeNum.subarray(0, k), kind: beforeKind.subarray(0, k), text: beforeText}, after: {input: afterInput, num: afterNum.subarray(0, k), kind: afterKind.subarray(0, k), text: afterText}});
-        // subarray retains its full backing buffer until this step expires.
-        if (moved) bytes += beforeInput.byteLength + afterInput.byteLength;
-        bytes += rowsOut.byteLength + beforeNum.byteLength + beforeKind.byteLength + afterNum.byteLength + afterKind.byteLength;
+        // A large paste can change only one cell. Copy sparse patches so Undo
+        // doesn't pin the whole paste. For dense edits keep the original buffers
+        // and charge their actual allocation, including unused capacity.
+        const retain = a => !a || k === index.size ? a :
+          k * 2 < index.size ? a.slice(0, k) : a.subarray(0, k);
+        const patch = {col: c, rows: retain(rowsOut),
+          before: {input: retain(beforeInput), num: retain(beforeNum), kind: retain(beforeKind), text: beforeText},
+          after: {input: retain(afterInput), num: retain(afterNum), kind: retain(afterKind), text: afterText}};
+        patches.push(patch);
+        bytes += patch.rows.buffer.byteLength;
+        for (const side of [patch.before,patch.after])
+          bytes += side.num.buffer.byteLength + side.kind.buffer.byteLength + (side.input?.buffer.byteLength ?? 0);
         for (const t of beforeText.values()) bytes += t.length * 2;
         for (const t of afterText.values()) bytes += t.length * 2;
       }
     }
-    if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length && !metadata) return false;
+    if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length && !metadata && !taken.size) return false;
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
+    if (taken.size) {
+      const formulas = this.formulasTaken([...taken.values()]), others = metadata;
+      step.taken = [...taken.values()];
+      step.frees = freed.length > 0;
+      metadata = {...others, bytes: formulas.bytes + (others?.bytes ?? 0),
+        redo: () => { others?.redo(); formulas.redo(); }, undo: () => { formulas.undo(); others?.undo(); }};
+    }
     return this.commitStep(step, metadata);
   }
-  // With `movesCells`, a formula result may change as well as the layout.
-  change(redo, undo, bytes = 0, canUndo, movesCells = false) {
-    return this.commitStep({patches:[]}, {redo,undo,bytes,canUndo,movesCells});
+  // With `movesCells`, a formula result may change as well as the layout. `shift` says what moved, for the formula
+  // session (worksheet-shifts.mjs, formula-session.mjs). `rewords`: formulas may read differently afterwards, though no cell moves.
+  change(redo, undo, bytes = 0, canUndo, movesCells = false, shift, rewords = movesCells) {
+    return this.commitStep({patches:[]}, {redo,undo,bytes,canUndo,movesCells,shift,rewords});
   }
   commitStep(step, metadata) {
     if (this.locked) throw new Error('This worksheet is locked.');
     step.metadata = metadata;
     step.bytes = (step.bytes ?? 0) + (metadata?.bytes ?? 0);
+    if (rewords(step)) {
+      this.beforeRewording?.(metadata?.shift?.op);
+      step.bytes += this.formulaTexts?.()?.bytes ?? 0;
+    }
     if (step.bytes > UNDO_BYTES) throw new Error('This edit is too large to undo. Select a smaller range.');
     this.replay(step, true);
     // undoBytes counts the steps held for undo and redo. A new edit discards the redo steps, which then no longer count before the
@@ -739,9 +1077,52 @@ export class GridStore {
     }
     this.originals = moved;
   }
+  // Empties cells that an array filled, and notes in `pages` which pages they lie on.
+  emptySlots(slots, pages = new Set()) {
+    const stride = MAX_ROWS / CHUNK;
+    for (const [c,r] of slots) {
+      const col = this.cols[c];
+      if (!col?.chunk(r,false)) continue;
+      col.write(r,BLANK,NaN,'');
+      pages.add(c * stride + (r >> CHUNK_BITS));
+    }
+    return pages;
+  }
+  // Gives back those of the pages on which nothing is left. Several arrays can share a page, as can blank cells that
+  // carry edit or load flags.
+  dropEmptyPages(pages) {
+    const stride = MAX_ROWS / CHUNK;
+    for (const page of pages) {
+      const chunks = this.cols[Math.floor(page / stride)].chunks, index = page % stride, ch = chunks.get(index);
+      if (ch && emptyPage(ch)) chunks.delete(index);
+    }
+  }
+  clearOrdinarySpillSlots(slots) {
+    if (slots.length) this.dropEmptyPages(this.emptySlots(slots));
+  }
+  clearSpills(keepBounds=false) {
+    if (!this.calculationRegions) return;
+    // The cells an array fills keep their last results until the formula session's next answer replaces them
+    // (engine-calculation.mjs); they are stale meanwhile, and read-only as before. Before rows or columns move they
+    // are emptied like any other, and the session's answer fills them where they belong.
+    if (keepBounds) return;
+    this.clearOrdinarySpillSlots(this.calculationSlots);
+    this.calculationRegions=this.calculationSlots=this.formulaIndex=null;
+  }
   replay(step, forward) {
+    const rewording = rewords(step);
+    // How the formulas of the workbook read before the change, for its Undo (WorkbookStore.reworded).
+    if (rewording && forward) step.texts = this.formulaTexts?.();
+    this.clearSpills(!step.inserts?.length && !step.metadata?.movesCells && !step.frees);
     this.replayStep(step, forward);
-    if (step.patches.length || step.inserts?.length || step.metadata?.movesCells) this.valueSteps += forward ? 1 : -1;
+    if (rewording) this.reworded?.(forward ? null : step.texts);
+    // The formula session is told which cells the step touched (formula-session.mjs).
+    this.onReplay?.(step, forward);
+    if (this.recoveryEnabled) {
+      this.recoveryAction = {step,version:this.version,verb:!forward ? 'undo' : step.order ? 'redo' : 'edit'};
+    }
+    if (this.localCalculation) this.formulasStale=true;
+    if (step.authoredFormula || step.taken || step.patches.length || step.inserts?.length || step.metadata?.movesCells) this.valueSteps += forward ? 1 : -1;
   }
   replayStep(step, forward) {
     const changes=step.inserts??[], applied=[], oldExtent=this.cols.length;
@@ -855,12 +1236,13 @@ export class GridStore {
       b.rows.push(row); b.nums.push(n); b.kinds.push(kind);
       if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
     };
-    const done = () => this.applyBatches([...batches.values()], this.rows, this.columns.length, [], this.changeEntries('formats', formats, valueFormats), !literal);
+    const done = () => this.applyBatches([...batches.values()], this.rows, this.columns.length, [], this.changeEntries('formats', formats, valueFormats), !literal, true);
     return {put, done};
   }
   paired(c1, c2, start = this.headerRow ? 1 : 0, end = this.usedRows()) {
     if (this.headerRow) start = Math.max(1, start);
     if (c1 < 0 || c2 < 0 || c1 >= this.columns.length || c2 >= this.columns.length) throw new Error('Choose columns that exist in this worksheet.');
+    if (this.projectionPending) throw new Error('Recalculate the worksheet before using possible array formula results.');
     if (c1 === c2) throw new Error('Choose two different columns.');
     const axes = hiddenAxes(this);
     if (axes.columns.hidden(c1) || axes.columns.hidden(c2)) throw new Error('A selected column is hidden.');
@@ -869,6 +1251,8 @@ export class GridStore {
       if (axes.rows.hidden(r)) continue;
       try {
         const unavailable = [c1, c2].filter(c => this.formulaUnavailable(c, r));
+        const why = unavailable.length && this.whyUnusable(unavailable[0], r);
+        if (why) throw new Error(why);
         if (unavailable.some(c => this.get(c, r) === '' && this.cols[c].extra.get(r)?.savedEmpty !== true)) throw new Error('A formula has no saved result. Recalculate and save this workbook in Excel before analysing it.');
         if (unavailable.length) throw new Error('This selection contains formula results that may be out of date. Save, recalculate in Excel, and reopen the workbook before analysing these cells.');
         before.push(numeric(this.get(c1, r)));
@@ -916,7 +1300,8 @@ export class GridStore {
   // it is built (the application checks the exact size again before writing).
   csvFile(delimiter = ',') {
     const unavailable = this.firstUnavailableResult();
-    if (unavailable) throw new Error(`Cell ${columnName(unavailable[0])}${unavailable[1] + 1} holds a formula result that may be out of date or was never saved. Recalculate and save the workbook in Excel, then reopen it, before saving it as CSV or TSV.`);
+    if (unavailable) throw new Error(this.whyUnusable(...unavailable) ||
+      `Cell ${columnName(unavailable[0])}${unavailable[1] + 1} holds a formula result that may be out of date or was never saved. Recalculate and save the workbook in Excel, then reopen it, before saving it as CSV or TSV.`);
     return this.csv(delimiter, CSV_FILE_LIMIT);
   }
 }

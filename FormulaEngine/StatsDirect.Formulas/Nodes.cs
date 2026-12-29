@@ -1,0 +1,1009 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace StatsDirect.Formulas;
+
+/// <summary>What the place that a part of a formula stands in takes from it (Node.As).</summary>
+internal enum Use : byte
+{
+    /// <summary>The value. Of a reference to one cell that is the cell's value.</summary>
+    Whole,
+    /// <summary>
+    /// The same, except that a reference to one cell stays a reference: a Range value of one cell. A total passes over
+    /// a text in a cell that INDEX or IF hands it, as it does in a cell that it names itself: =SUM(INDEX(E1:E8,3)) is
+    /// =SUM(E3).
+    /// </summary>
+    Reference,
+    /// <summary>
+    /// One value, in an ordinary formula: either side of an operator, an argument of a function of single values. Of
+    /// a range that is the cell in the formula's own row or column (EvalContext.CellsFor).
+    /// </summary>
+    One,
+}
+
+/// <summary>One part of a parsed formula.</summary>
+internal abstract class Node
+{
+    /// <summary>The value at the cell the context names. A reference to one cell gives that cell's value.</summary>
+    public abstract Value Eval(EvalContext ctx);
+
+    /// <summary>
+    /// The value for a place that takes it in its own way. Only what may give a reference, or an array of which Excel
+    /// takes one value in some places, has a way of its own.
+    /// </summary>
+    public virtual Value As(EvalContext ctx, Use use) => Eval(ctx);
+
+    /// <summary>The cells meant, when the node is a reference. Functions that read ranges ask this first (EvalContext.AreaOf).</summary>
+    public virtual bool TryArea(EvalContext ctx, out RangeArea area) { area = default; return false; }
+}
+
+internal sealed class ConstNode(Value value) : Node
+{
+    public readonly Value Value = value;
+    public override Value Eval(EvalContext ctx) => Value;
+}
+
+/// <summary>An argument left out, as the second one in IF(A1,,0).</summary>
+internal sealed class MissingNode : Node
+{
+    public static readonly MissingNode Instance = new();
+    public override Value Eval(EvalContext ctx) => Value.Empty;
+}
+
+internal sealed class CellRefNode(RefTemplate reference) : Node
+{
+    public readonly RefTemplate Ref = reference;
+
+    public override Value Eval(EvalContext ctx)
+    {
+        int row = Ref.Row0Fixed ? Ref.Row0 : ctx.Row + Ref.Row0, col = Ref.Col0Fixed ? Ref.Col0 : ctx.Col + Ref.Col0;
+        if ((uint)row >= Sheet.MaxRows || (uint)col >= Sheet.MaxColumns) return Value.Err(ErrorCode.Ref);
+        return ctx.ReadCell(Ref.OnSheet ?? ctx.Sheet, row, col);
+    }
+
+    public override Value As(EvalContext ctx, Use use) => use == Use.Reference && TryArea(ctx, out var area) ? ctx.CellsFor(area, use) : Eval(ctx);
+
+    public override bool TryArea(EvalContext ctx, out RangeArea area) => Ref.Resolve(ctx.Sheet, ctx.Row, ctx.Col, out area);
+}
+
+internal sealed class AreaRefNode(RefTemplate reference) : Node
+{
+    public readonly RefTemplate Ref = reference;
+
+    public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
+
+    public override Value As(EvalContext ctx, Use use) =>
+        Ref.Resolve(ctx.Sheet, ctx.Row, ctx.Col, out var area) ? ctx.CellsFor(area, use) : Value.Err(ErrorCode.Ref);
+
+    public override bool TryArea(EvalContext ctx, out RangeArea area) => Ref.Resolve(ctx.Sheet, ctx.Row, ctx.Col, out area);
+}
+
+/// <summary>D3#: everything the array formula in D3 fills.</summary>
+internal sealed class SpillRefNode(Node anchor) : Node
+{
+    public override bool TryArea(EvalContext ctx, out RangeArea area)
+    {
+        if (!anchor.TryArea(ctx, out area)) return false;
+        var sheet = area.Sheet;
+        var column = sheet.ColOrNull(area.Col0);
+        // A cell that holds no formula has no array, so there is no range to give: #REF!. That is an emptied cell, a
+        // cell typed over since, and a cell that another formula's array fills.
+        if (column == null || area.Row0 >= column.Capacity || !column.HasFormula(area.Row0)) return false;
+        if (column.IsDirty(area.Row0)) { ctx.Block(area); return true; }
+        // The range is the formula's result as much as the values in it. Where that result is on hold, for viewing
+        // only, not calculated or in a ring, so is whatever asks for the range, were it only for its size.
+        ctx.NoteCell(column, area.Row0);
+        var spill = sheet.Spills.Count == 0 ? null : sheet.SpillAnchoredAt(area.Row0, area.Col0);
+        if (spill != null) area = new RangeArea(sheet, spill.Row, spill.Col, spill.Row + spill.Rows - 1, spill.Col + spill.Cols - 1);
+        return true;
+    }
+
+    public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
+
+    public override Value As(EvalContext ctx, Use use)
+    {
+        if (!TryArea(ctx, out var area)) return Value.Err(ErrorCode.Ref);
+        return ctx.Blocked ? Value.Empty : ctx.CellsFor(area, use);
+    }
+}
+
+/// <summary>
+/// @A1:A10: the one cell of the range that shares the formula's row or column. Of anything else @ gives one value as
+/// Excel does: of a range that a function gave back, again the cell in the formula's row or column; of an array, its
+/// first value. What stands under the @ is worked out as it would be without it: @SUM(A1:A10*2) adds ten products.
+/// </summary>
+internal sealed class SingleNode(Node inner) : Node
+{
+    public readonly Node Inner = inner;
+
+    public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
+
+    public override Value As(EvalContext ctx, Use use)
+    {
+        RangeArea area;
+        if (Inner is AreaRefNode or SpillRefNode)
+        {
+            // Only the one cell is read, and only that cell is waited for.
+            if (!Inner.TryArea(ctx, out area)) return Value.Err(ErrorCode.Ref);
+            if (ctx.Blocked) return Value.Empty;
+        }
+        else
+        {
+            Value v = Inner.As(ctx, use == Use.Reference ? use : Use.Whole);
+            if (v.Kind == ValueKind.Array) return v.AsArray.Count > 0 ? v.AsArray.Get(0) : Value.Empty;
+            if (v.Kind != ValueKind.Range || ctx.Blocked) return v;
+            area = v.AsRange.Area;
+        }
+        if (!ctx.Crossing(area, out var cell)) return Value.Err(ErrorCode.Value);
+        return ctx.CellsFor(cell, use == Use.Reference ? use : Use.Whole);
+    }
+}
+
+/// <summary>
+/// A name whose definition is a formula. In an ordinary formula, and in an old array formula, Excel works the name's
+/// own formula out as an old array formula; where one value is wanted of it, it gives the first of an array and the
+/// cell of a range in the formula's row or column. (A dynamic array formula reads it as if it were written there, and
+/// so is a name read that is simply a reference or a value: none of these needs this node.)
+/// </summary>
+internal sealed class NameNode(Node inner, bool apart) : Node
+{
+    public const string ListOfColumns = "a name that is a VLOOKUP or a HLOOKUP of several columns or rows";
+
+    public Node Inner => inner;
+
+    public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
+
+    public override Value As(EvalContext ctx, Use use)
+    {
+        Value v;
+        if (apart)
+        {
+            var kind = ctx.Kind;
+            Zone zone = ctx.Zone, outer = ctx.OuterZone;
+            ctx.Kind = FormulaKind.Fixed;
+            ctx.Zone = ctx.OuterZone = Zone.Arrays;
+            v = inner.As(ctx, use == Use.Reference ? use : Use.Whole);
+            ctx.Kind = kind;
+            ctx.Zone = zone;
+            ctx.OuterZone = outer;
+        }
+        else v = inner.As(ctx, use);
+        // What Excel gives of such a name follows no rule seen here: =SUM(name) takes the first column alone, =SUM(name*1) all.
+        if (ListsColumns(inner) && !ctx.Blocked && EvalContext.Several(v)) return ctx.Decline(ListOfColumns);
+        return use == Use.One ? ctx.FirstOf(v) : v;
+    }
+
+    /// <summary>Whether a name's formula is a lookup that may answer for several columns.</summary>
+    public static bool ListsColumns(Node formula) => formula is FuncNode { Def.Name: "VLOOKUP" or "HLOOKUP" };
+
+    public override bool TryArea(EvalContext ctx, out RangeArea area) => inner.TryArea(ctx, out area);
+}
+
+internal sealed class UnaryNode(char op, Node operand) : Node
+{
+    public char Op => op;
+    public Node Operand => operand;
+
+    public override Value Eval(EvalContext ctx)
+    {
+        if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this);
+        ctx.Depth++;
+        Value v = ctx.OneOf(operand);
+        ctx.Depth--;
+        if (op == '+')
+        {
+            // A plus sign leaves every value as it is, and makes values of a reference: =SUM(+E3) counts TRUE in E3.
+            return v.Kind == ValueKind.Range && !ctx.Blocked ? Value.Arr(ctx.ToArray(v)) : v;
+        }
+        if (v.Kind >= ValueKind.Range)
+        {
+            char o = op;
+            return ctx.Map(v, x => Apply(o, x));
+        }
+        return Apply(op, v);
+    }
+
+    static Value Apply(char op, in Value v)
+    {
+        if (v.IsError) return v;
+        if (!v.TryNumber(out double x)) return Value.NotANumber(v);
+        return Value.Num(op == '-' ? -x : x / 100);
+    }
+}
+
+internal sealed class BinaryNode(char op, Node left, Node right) : Node
+{
+    public char Op => op;
+    public Node Left => left;
+    public Node Right => right;
+    /// <summary>
+    /// The formula's last operation, outside any brackets. Where that is + or -, Excel gives 0 for an answer that is
+    /// only a rounding step away from nothing: =0.1+0.2-0.3 is 0, and =(0.1+0.2-0.3) is 5.55E-17 (Value.NearZero).
+    /// </summary>
+    public bool Last;
+
+    public override Value Eval(EvalContext ctx)
+    {
+        // A sum of thousands of cells is thousands of these, each inside the next: see EvalContext.Depth.
+        if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this);
+        long held = ctx.Holding.Bytes;
+        ctx.Depth++;
+        Value l = ctx.OneOf(left), r = ctx.OneOf(right);
+        ctx.Depth--;
+        if (l.Kind == ValueKind.Number && r.Kind == ValueKind.Number)
+        {
+            double x = l.Number, y = r.Number;
+            switch (op)
+            {
+                case '+': return Value.Result(Last && !ctx.PlainSums ? Value.NearZero(x, x + y) : x + y);
+                case '-': return Value.Result(Last && !ctx.PlainSums ? Value.NearZero(x, x - y) : x - y);
+                case '*': return Value.Result(x * y);
+                case '/': return Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Result(x / y);
+            }
+        }
+        // p and m stand for the last + and - of a formula.
+        char o = Last && !ctx.PlainSums ? (op == '+' ? 'p' : 'm') : op;
+        if (l.Kind >= ValueKind.Range || r.Kind >= ValueKind.Range)
+        {
+            Value each = ctx.Broadcast(o, l, r);
+            ctx.Holding.Keep(held, each);
+            return each;
+        }
+        Value result = Apply(o, l, r);
+        // A power comes from the system's mathematics library, whose last digit differs between machines.
+        if (op == '^' && ctx.Nudge != 0 && result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, ResultScale.Own));
+        return result;
+    }
+
+    /// <summary>One operator on two single values. L, G and N stand for &lt;=, &gt;= and &lt;&gt;; p and m for a formula's last + and -.</summary>
+    public static Value Apply(char op, in Value l, in Value r)
+    {
+        switch (op)
+        {
+            case '+': case '-': case '*': case '/': case '^': case 'p': case 'm':
+                // The left side is read as a number before the right side counts: "abc"-NA() is #VALUE!, as in Excel.
+                if (l.IsError) return l;
+                if (!l.TryNumber(out double x)) return Value.NotANumber(l);
+                if (r.IsError) return r;
+                if (!r.TryNumber(out double y)) return Value.NotANumber(r);
+                return op switch
+                {
+                    '+' => Value.Result(x + y),
+                    '-' => Value.Result(x - y),
+                    'p' => Value.Result(Value.NearZero(x, x + y)),
+                    'm' => Value.Result(Value.NearZero(x, x - y)),
+                    '*' => Value.Result(x * y),
+                    '/' => Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Result(x / y),
+                    _ => Power(x, y),
+                };
+            case '&':
+                if (l.IsError) return l;
+                if (r.IsError) return r;
+                string first = l.ToString(), second = r.ToString();
+                // No text is longer than Excel's 32,767 characters: the rest is cut off, as in Excel.
+                return Value.Str(first.Length + second.Length > Value.MostText ? Value.Cut(string.Concat(first, second.AsSpan(0, Value.MostText - first.Length))) : string.Concat(first, second));
+            default:
+                if (l.IsError) return l;
+                if (r.IsError) return r;
+                if (op is '=' or 'N') return Value.Bool(Value.EqualOp(l, r) == (op == '='));
+                int c = Value.CompareOp(l, r);
+                return Value.Bool(op switch { '<' => c < 0, '>' => c > 0, 'L' => c <= 0, _ => c >= 0 });
+        }
+    }
+
+    /// <summary>
+    /// Excel's power: 0^0 is #NUM! and 0 to a negative power #DIV/0!. A negative number to a fraction is its real root
+    /// where one over the power, to fifteen figures, is an odd whole number: (-8)^(1/3) is -2. Otherwise #NUM!.
+    /// A negative power is one over the power without its sign: where that is too small to write with all its figures
+    /// it counts as nothing, and one over it is #DIV/0!. A negative number has whole powers up to 4,294,967,294 only.
+    /// </summary>
+    public static Value Power(double x, double y)
+    {
+        if (x == 0)
+        {
+            if (y == 0) return Value.Err(ErrorCode.Num);
+            if (y < 0) return Value.Err(ErrorCode.Div0);
+        }
+        if (TooLargeFor(x, y)) return Value.Err(ErrorCode.Num);
+        if (y < 0 && VanishesUnder(x, y)) return Value.Err(ErrorCode.Div0);
+        if (x >= 0 || y == Math.Truncate(y)) return Value.Result(Math.Pow(x, y));
+        double root = Value.To15(1 / y);
+        return Math.Abs(1 / y) < 2147483646.5 && root == Math.Truncate(root) && root % 2 != 0
+            ? Value.Result(-Math.Exp(y * Math.Log(-x))) : Value.Err(ErrorCode.Num);
+    }
+
+    /// <summary>A power Excel does not take of a negative number, though it is a whole number.</summary>
+    internal static bool TooLargeFor(double x, double y) => x < 0 && Math.Abs(y) >= 4294967295;
+
+    /// <summary>The power without its sign is below the smallest number Excel writes, for a number that may have it.</summary>
+    internal static bool VanishesUnder(double x, double y) => (x > 0 || y == Math.Truncate(y)) && Math.Abs(Math.Pow(x, -y)) < 2.2250738585072014E-308;
+}
+
+internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
+{
+    public readonly FunctionDef Def = def;
+    public readonly Node[] Args = args;
+    /// <summary>
+    /// The kept answer last used for each argument, so that a formula filled down a column finds it without a search
+    /// (a search for each of 100,000 formulas of two such functions was a third of the time of the whole calculation).
+    /// The answer is the cache's, and this only says where it is: it keeps nothing alive. A formula that kept its
+    /// answers for itself kept them for as long as the workbook was open, long after another formula stood in its
+    /// cell: 33 medians of 100,000 cells, one in the place of the other, held 49 MB (Codex's review of 19080dc2,
+    /// finding 21).
+    /// </summary>
+    public WeakReference<RangeStats>?[]? LastStats;
+    /// <summary>
+    /// It stands at the top of its formula, with nothing round it but operators and functions of single values
+    /// (Parser.MarkTop). IF and its kin ask for this in old array formulas of one cell (FunctionTable.Abreast).
+    /// </summary>
+    public bool AtTop;
+    /// <summary>The arguments that may turn out to be a list where the function takes one value; null until they are looked for (FunctionTable.ForEach).</summary>
+    public int[]? Open;
+    /// <summary>The same call for the rows in use, where it works on whole columns; null until that has been looked for (WholeColumns.Of).</summary>
+    public WholeColumns? Whole;
+
+    public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
+
+    public override Value As(EvalContext ctx, Use use)
+    {
+        if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this, use);
+        if (Def.Whole != null && WholeColumns.Of(this) is { } whole && whole.Answer(ctx, use, this, out Value answer)) return answer;
+        if (!Def.Checked) ctx.TaintedByFunction = true;
+        // What stands inside the brackets is read as this function reads it (see Zone). In an array formula that is
+        // always as arrays; the place the function itself stands in differs from that only straight under an @.
+        Zone zone = ctx.Zone, outer = ctx.OuterZone, ones = ctx.OnesZone;
+        ctx.OuterZone = zone;
+        if (ctx.Ordinary)
+        {
+            ctx.Zone = FunctionTable.Inside(Def.Reads, zone);
+            ctx.OnesZone = FunctionTable.InsideOne(Def, zone);
+        }
+        else ctx.Zone = Zone.Arrays;
+        long held = ctx.Holding.Bytes;
+        ctx.Depth++;
+        ctx.Use = use;
+        ctx.Among = false;
+        Value result = ctx.Nudge != 0 && Def.Inexact ? Moved(ctx, Def.Call) : Def.Call(ctx, this);
+        ctx.Depth--;
+        // Excel has no infinity: a number too large to hold is #NUM! where it arises, alone or in an array, so that no
+        // later step of the formula makes an ordinary number of it again (1 divided by it is 0).
+        if (result.Kind == ValueKind.Number) { if (!double.IsFinite(result.Number)) result = Value.Err(ErrorCode.Num); }
+        else if (result.Kind == ValueKind.Array) result.AsArray.KeepFinite();
+        // Nor a text of more than 32,767 characters: #VALUE!, as in Excel (Value.MostText).
+        else if (result.Kind == ValueKind.Text && result.Text!.Length > Value.MostText) result = Value.Err(ErrorCode.Value);
+        ctx.Holding.Keep(held, result);
+        ctx.Zone = zone;
+        ctx.OuterZone = outer;
+        ctx.OnesZone = ones;
+        if (use == Use.One && Def.GivesOne) result = ctx.FirstOf(result);
+        // A function as a value comes out of the functions that may hand one on (IF, CHOOSE) and of no other. The
+        // parser keeps functions out of every other function's arguments (ValueOnlyNode); this is the second lock.
+        if (result.Kind == ValueKind.Error && result.Object != null && !Def.PassesFunctions) result = ctx.Decline(EvalContext.FunctionAsValue);
+        // Something inside was not calculated: whatever the rest of the formula makes of it, the formula is not calculated.
+        if (result.Kind == ValueKind.Error && result.Number == (double)ErrorCode.Unsupported) { ctx.TaintedByFunction = true; ctx.NotCalculated = true; }
+        return result;
+    }
+
+    /// <summary>The result moved by a hair, for the second look at a saved result that differs (Calculator.WithinRounding).</summary>
+    internal Value Moved(EvalContext ctx, Fn call)
+    {
+        double scaleOutside = ctx.Scale;
+        long termsOutside = ctx.Terms;
+        ctx.Scale = 0;
+        ctx.Terms = 0;
+        Value result = call(ctx, this);
+        if (result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, Def.Scale));
+        ctx.Scale = scaleOutside;
+        ctx.Terms = termsOutside;
+        return result;
+    }
+}
+
+/// <summary>
+/// How a place in a formula reads a range that stands where one value is wanted.
+///
+/// A formula that Excel holds as an array formula, old or new, answers for every cell of such a range, and its result
+/// is an array: every place in it is an Arrays place. A formula that a file holds as an ordinary formula is read the
+/// older way. At its top a range gives the one cell in the formula's own row or column: a Value place. Straight inside
+/// SUMPRODUCT, INDEX, MMULT and many more Excel works with whole ranges again: an Arrays place. How deep that goes
+/// depends on the functions on the way (Reading). An operator changes nothing: each side of it is read as the operator's
+/// own place. A function of single values passes an Arrays place on, and so does every argument of one value. A total,
+/// and all else that goes through a list, makes a Shallow place of it: ranges and operators still work with whole
+/// ranges, but the arguments of a function that stands there are read in Value places. So =SUMPRODUCT(SUM(A1:A9*2))
+/// doubles nine cells, =SUMPRODUCT(SUM(LEN(A1:A9))) takes the length of one, and =SUMPRODUCT(LEN(A1:A9)) of nine. IF,
+/// VLOOKUP and their kin read at the formula's row wherever they stand (Row). A Value place stays one until a function
+/// with Arrays places comes. Inside the few functions of which Excel's answer is not known the place is Unknown, and a
+/// formula that would need the answer is not calculated.
+///
+/// An array written into the formula, or made in it, is answered for each of its values in every kind of formula. Only
+/// of what some functions hand on does a Value place take one value (FunctionDef.GivesOne).
+///
+/// A range that comes out of SWITCH, IFS, XLOOKUP, TAKE, DROP or REDUCE as the formula is worked out is used whole in a
+/// Value place: =SUM(ABS(SWITCH(1,1,A1:A5))) adds five numbers. Only at the top of the formula, and in the arguments of
+/// one value on the way down from it, is it read at the formula's row as a range written there is: a Top place. So
+/// =ABS(SWITCH(1,1,A1:A5)) is #VALUE! below row 5. IF and its kin, LET and LAMBDA end it: what stands inside them is a
+/// Value place. At a Top place N, T and the functions of the former Analysis ToolPak also refuse an array that comes
+/// from what may hand a reference on (EvalContext.Refuse); in the arguments of INDEX, TAKE, XLOOKUP and their kin
+/// (FunctionDef.FromTop) they take it, though a range is read at the row there too: a Row place.
+/// </summary>
+internal enum Zone : byte { Arrays, Shallow, Value, Row, Top, Unknown }
+
+/// <summary>Where a formula is being worked out, and what it has met on the way.</summary>
+internal sealed partial class EvalContext(Workbook book, Calculator calc)
+{
+    public readonly Workbook Book = book;
+    public readonly Calculator Calc = calc;
+    public readonly RangeCache Cache = new(book);
+    /// <summary>What the formula being worked out holds in its arrays.</summary>
+    public readonly Holding Holding = new();
+    public Sheet Sheet = null!;
+    public int Row, Col;
+    /// <summary>
+    /// How Excel reads the part of the formula being worked out: as the formula itself is read, but a name's own
+    /// formula as an old array formula (NameNode), and the calculation of a LAMBDA in a name as a dynamic one.
+    /// </summary>
+    public FormulaKind Kind;
+    /// <summary>It is read as an ordinary formula is.</summary>
+    public bool Ordinary => Kind == FormulaKind.Ordinary;
+    /// <summary>It is read as a dynamic array formula is.</summary>
+    public bool Dynamic => Kind == FormulaKind.Dynamic;
+    /// <summary>
+    /// What the place that the function being worked out stands in takes from it. A function that turns on it reads it
+    /// before it works out any of its arguments: each function among them has its own.
+    /// </summary>
+    public Use Use;
+    /// <summary>
+    /// The function being worked out answers for one of several values (FunctionTable.ForEach), of which its answer is to
+    /// be one value. It reads this as it reads Use.
+    /// </summary>
+    public bool Among;
+    /// <summary>How the place being worked out reads a range where one value is wanted.</summary>
+    public Zone Zone;
+    /// <summary>The same for the place in which the function being worked out stands. Kept by FuncNode.Eval.</summary>
+    public Zone OuterZone;
+    /// <summary>The same for the arguments of which the function being worked out takes one value, in an ordinary formula. Kept by FuncNode.Eval.</summary>
+    public Zone OnesZone;
+    /// <summary>The function being worked out stands where an ordinary formula takes one value of a range.</summary>
+    public bool OneWanted => OuterZone is Zone.Value or Zone.Row or Zone.Top;
+    /// <summary>
+    /// A function at the top of an ordinary formula refused what it was given: the whole formula is #VALUE!, whatever
+    /// stands round the function. =ISNUMBER(N(IF(1,{1,2}))) is #VALUE! and not FALSE.
+    /// </summary>
+    public bool Refused;
+    /// <summary>The formula is an old array formula over several cells. (Set by Calculator.Work.)</summary>
+    public bool OverCells;
+    /// <summary>The rows that stand for whole columns in what is being worked out (RowsInUseNode), and whether something in it has rows of its own (WholeColumns).</summary>
+    public int FirstRow, LastRow;
+    public bool RowsDiffer;
+    /// <summary>
+    /// Some part of the formula was not calculated. Whatever the rest of the formula made of that part, the formula is
+    /// not calculated (Calculator.Work): IFERROR does not turn "not calculated" into its second argument.
+    /// </summary>
+    public bool NotCalculated;
+    /// <summary>The formula read a cell whose value is for viewing only.</summary>
+    public bool TaintedByInput;
+    /// <summary>The formula used a function that is not on the checked list.</summary>
+    public bool TaintedByFunction;
+    /// <summary>The formula met cells that have to be calculated first. Its result is thrown away and it is tried again after them.</summary>
+    public bool Blocked;
+    /// <summary>
+    /// The formula has read a cell that it does not name: SUMIF and AVERAGEIF give their third range the shape of the
+    /// first, and LOOKUP reads its results as far as what it searched (FormulaTable.ReadsBeyond).
+    /// </summary>
+    public bool ReadBeyond;
+    public RangeArea Need;
+    /// <summary>The formula read a cell that shows #CIRCULAR!. Whatever it makes of that, its own result is #CIRCULAR!.</summary>
+    public bool ReadCircular;
+
+    /// <summary>
+    /// Not 0 only during the second look at a saved result that differs (Calculator.WithinRounding): the share by
+    /// which the result of every sum, mean and statistical function inside the formula is moved, up or down by the
+    /// pattern, to see how far the formula's answer follows.
+    /// </summary>
+    public double Nudge;
+    public int NudgePattern, NudgeStep;
+    /// <summary>
+    /// Set only during that second look: sums are given as plain addition leaves them, without Excel's 0 for a total
+    /// a rounding step from nothing. Not every program that saves workbooks follows Excel there.
+    /// </summary>
+    public bool PlainSums;
+    /// <summary>What the function being worked out read, for that movement: the largest number, and how many.</summary>
+    public double Scale;
+    public long Terms;
+
+    /// <summary>Called by whatever gathers a function's numbers.</summary>
+    public void NoteRead(in Agg read)
+    {
+        if (Nudge == 0 || read.Count == 0) return;
+        Terms += read.Count;
+        Scale = Math.Max(Scale, Math.Max(Math.Abs(read.Min), Math.Abs(read.Max)));
+    }
+
+    /// <summary>
+    /// A function's result, moved by a share of its size, or of the size its kind of result is uncertain by
+    /// (ResultScale): a sum of numbers that cancel is uncertain by a share of the largest of them, and the variance of
+    /// numbers that are all the same by the square of that.
+    /// </summary>
+    public double Move(double x, ResultScale kind)
+    {
+        // A rounding step for each number added. A plain total or mean is uncertain by no more than that, as a share
+        // of the largest number added; every other inexact step by at least the step allowance.
+        double share = kind == ResultScale.Total ? Nudge * Math.Max(64.0, Terms) / 4096.0 : Nudge * Math.Max(1.0, Terms / 4096.0);
+        bool up = NudgePattern switch { 0 => true, 1 => false, 2 => (NudgeStep & 1) == 0, _ => (NudgeStep & 1) != 0 };
+        NudgeStep++;
+        if (kind == ResultScale.Root)
+        {
+            // The whole movement of the second look, there and back, is the allowance for such a rate.
+            double within = Nudge / Book.StepAllowance * (Book.RootAllowance / 2) * Math.Max(1.0, Math.Abs(x));
+            return up ? x + within : x - within;
+        }
+        double least = kind switch
+        {
+            ResultScale.Unit => 1,
+            ResultScale.Total or ResultScale.Data or ResultScale.Spread => Scale,
+            ResultScale.SpreadSquared => share * Scale * Scale,
+            _ => 0,
+        };
+        double by = share * Math.Max(Math.Abs(x), least);
+        if (up) return x + by;
+        return kind is ResultScale.Spread or ResultScale.SpreadSquared && x >= 0 ? Math.Max(0, x - by) : x - by;
+    }
+
+    public void Begin(Sheet sheet, int row, int col, FormulaKind kind = FormulaKind.Dynamic)
+    {
+        Sheet = sheet; Row = row; Col = col;
+        Kind = kind is FormulaKind.Ordinary or FormulaKind.Fixed ? kind : FormulaKind.Dynamic;
+        Zone = OuterZone = Ordinary ? Zone.Top : Zone.Arrays;
+        Refused = false;
+        NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
+        ReadBeyond = false;
+        Locals = null;
+        CallDepth = 0;
+        Depth = 0;
+        calls = 0;
+        deadline = 0;
+        drawing = false;
+        Holding.Begin();
+    }
+
+    /// <summary>The calculation's own number, from which each formula's random numbers come (Draw). Another at every calculation.</summary>
+    internal ulong Seed;
+    ulong drawn;
+    bool drawing;
+
+    /// <summary>
+    /// A random number from 0 up to 1, without 1 itself. Every formula has a stream of its own, begun afresh each time
+    /// it is worked out: however often it is worked out within one calculation, it draws the same numbers. A list of
+    /// random length had another length each time it was looked at, never settled, and showed #CIRCULAR! (the check of
+    /// 9b1c951c, finding 5). The numbers are those of SplitMix64 (Steele, Lea and Flood, 2014): 53 bits of each.
+    /// </summary>
+    public double Draw()
+    {
+        if (!drawing)
+        {
+            drawing = true;
+            drawn = Mixed(Seed ^ Mixed(((ulong)(uint)Sheet.Id << 34 | (ulong)(uint)Row << 14 | (uint)Col) + 0x9E3779B97F4A7C15));
+        }
+        drawn += 0x9E3779B97F4A7C15;
+        return (Mixed(drawn) >> 11) * (1.0 / (1UL << 53));
+    }
+
+    static ulong Mixed(ulong z)
+    {
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        return z ^ (z >> 31);
+    }
+
+    /// <summary>
+    /// Says that the formula is not calculated here, and why; the reason goes on the workbook's list. The value stands
+    /// in for the part that was not calculated.
+    /// </summary>
+    public Value Decline(string why)
+    {
+        NotCalculated = true;
+        TaintedByFunction = true;
+        Book.NotCalculated.Add(why);
+        return Value.Err(ErrorCode.Unsupported);
+    }
+
+    /// <summary>More than one value: a range of several cells, or an array of several elements.</summary>
+    public static bool Several(in Value v) =>
+        v.Kind == ValueKind.Array ? v.AsArray.Count > 1 : v.Kind == ValueKind.Range && !v.AsRange.Area.IsSingleCell;
+
+    /// <summary>
+    /// What stands where one value is wanted: either side of an operator, an argument of a function of single values.
+    /// In an array formula that is whatever stands there, and the answer is given for each of its values. An ordinary
+    /// formula reads one value of a range, the cell in the formula's own row or column; an array is answered for each
+    /// of its values there as well.
+    /// </summary>
+    public Value OneOf(Node node)
+    {
+        if (Kind != FormulaKind.Ordinary || Zone is Zone.Arrays or Zone.Shallow) return node.Eval(this);
+        if (Zone == Zone.Value) return node.As(this, Use.One);
+        if (Zone != Zone.Unknown)
+        {
+            Value one = node.As(this, Use.One);
+            return one.Kind == ValueKind.Range ? FirstOf(one) : one;
+        }
+        Value v = node.Eval(this);
+        if (Blocked || v.Kind < ValueKind.Range) return v;
+        return Several(v) ? Decline("several values where one is wanted, inside a function of which Excel's reading in an ordinary formula is not known") : FirstOf(v);
+    }
+
+    /// <summary>
+    /// What a Value place takes of a value that was worked out whole: of an array the first, of a range the cell in
+    /// the formula's own row or column.
+    /// </summary>
+    public Value FirstOf(in Value v)
+    {
+        if (Blocked || v.Kind < ValueKind.Range) return v;
+        if (v.Kind == ValueKind.Range) return CellsFor(v.AsRange.Area, Use.One);
+        var array = v.AsArray;
+        return array.Count == 0 ? Value.Empty : array.Get(0);
+    }
+
+    /// <summary>The first value of an array, and the first cell of a range that a function handed on to an ordinary formula.</summary>
+    public Value First(in Value v)
+    {
+        if (Blocked || v.Kind != ValueKind.Range || !Ordinary) return FirstOf(v);
+        var area = v.AsRange.Area;
+        return ReadCell(area.Sheet, area.Row0, area.Col0);
+    }
+
+    /// <summary>What a function gives back when it refuses its arguments at the top of the formula (Refused).</summary>
+    public Value Refuse()
+    {
+        Refused = true;
+        return Value.Err(ErrorCode.Value);
+    }
+
+    /// <summary>
+    /// What cells give the place that a reference to them stands in. Where one value is taken of several cells only
+    /// the one cell is read, and only that cell is waited for (the parser has said so: Parser.OneCell).
+    /// </summary>
+    public Value CellsFor(RangeArea area, Use use)
+    {
+        if (area.IsSingleCell) return use == Use.Reference ? Value.Range(new RangeRef(area)) : ReadCell(area.Sheet, area.Row0, area.Col0);
+        if (use == Use.One) return Intersect(area);
+        return Enter(ref area, shaped: true) ? Value.Range(new RangeRef(area)) : Value.Empty;
+    }
+
+    /// <summary>
+    /// The cells that an argument refers to: it is written as a reference, or a function hands one on, to one cell too
+    /// (INDEX, IF, OFFSET). Where it is no reference its value is in <paramref name="v"/>. Whoever reads the cells makes
+    /// them ready (Enter), and looks first whether anything waits (Blocked).
+    /// </summary>
+    public bool AreaOf(Node arg, out RangeArea area, out Value v)
+    {
+        v = default;
+        if (arg.TryArea(this, out area)) return true;
+        v = arg.As(this, Use.Reference);
+        if (Blocked || v.Kind != ValueKind.Range) return false;
+        area = v.AsRange.Area;
+        return true;
+    }
+
+    public void Block(in RangeArea area)
+    {
+        if (Blocked) return;
+        Blocked = true;
+        Need = area;
+    }
+
+    /// <summary>What a formula takes on from a cell whose result it uses without reading its value: the size of the range an array formula fills.</summary>
+    public void NoteCell(Column column, int row)
+    {
+        if (column.Flags != null && (column.Flags[row] & Column.TaintMask) != 0) TaintedByInput = true;
+        if (column.Kinds[row] != (byte)ValueKind.Error) return;
+        if (column.CircularCount != 0 && column.IsCircular(row)) ReadCircular = true;
+        else if (column.NotCalculatedCount != 0 && column.IsNotCalculated(row)) NotCalculated = true;
+    }
+
+    /// <summary>
+    /// An empty cell that an array formula wants and cannot fill, or could fill and has no result for, is no blank
+    /// to rely on (Calculator.InRoom): the formula that reads it takes the array formula's doubt on.
+    /// </summary>
+    Value EmptyAt(Sheet sheet, int row, int col)
+    {
+        Take(Book.Calc.DoubtAt(sheet, row, col, this));
+        return Value.Empty;
+    }
+
+    void Take(Doubt doubt)
+    {
+        if (doubt == Doubt.None) return;
+        if ((doubt & Doubt.Viewing) != 0) TaintedByInput = true;
+        if ((doubt & Doubt.NotCalculated) != 0) NotCalculated = true;
+        if ((doubt & Doubt.Circular) != 0) ReadCircular = true;
+    }
+
+    public Value ReadCell(Sheet sheet, int row, int col)
+    {
+        var column = sheet.ColOrNull(col);
+        if (column == null || row >= column.Capacity) return Book.Calc.Rooms == 0 ? Value.Empty : EmptyAt(sheet, row, col);
+        var flags = column.Flags;
+        if (flags != null)
+        {
+            byte f = flags[row];
+            if (f != 0)
+            {
+                if ((f & (byte)CellFlags.Dirty) != 0) { Block(new RangeArea(sheet, row, col, row, col)); return Value.Empty; }
+                if ((f & Column.TaintMask) != 0) TaintedByInput = true;
+            }
+        }
+        byte kind = column.Kinds[row];
+        if (kind == (byte)ValueKind.Number)
+            return Nudge != 0 && Calc.Rounded != null ? Value.Num(Calc.TowardsFile(this, sheet, row, col, column.Numbers[row])) : Value.Num(column.Numbers[row]);
+        if (kind == 0) return Book.Calc.Rooms == 0 ? Value.Empty : EmptyAt(sheet, row, col);
+        if (kind == (byte)ValueKind.Error)
+        {
+            if (column.CircularCount != 0 && column.IsCircular(row)) ReadCircular = true;
+            else if (column.NotCalculatedCount != 0 && column.IsNotCalculated(row)) NotCalculated = true;
+        }
+        return column.Read(row);
+    }
+
+    /// <summary>
+    /// Makes a range ready to be read: with nothing in it waiting for calculation, and cut down to the part of the
+    /// sheet that has been used. A range that may be read as an array keeps its shape as written instead. False when
+    /// something waits; the formula is then tried again later.
+    /// </summary>
+    public bool Enter(ref RangeArea area, bool shaped = false)
+    {
+        if (Book.StopAsked) throw new CalculationStopped();
+        if (Book.Calc.Rooms != 0) Take(Book.Calc.DoubtIn(area, this));
+        if (!shaped) area = area.Used();
+        var columns = area.Sheet.Columns;
+        int last = Math.Min(area.Col1, columns.Length - 1);
+        for (int c = area.Col0; c <= last; c++)
+        {
+            var column = columns[c];
+            if (column == null) continue;
+            if (column.DirtyCount != 0 && column.AnyDirty(area.Row0, area.Row1)) { Block(area); return false; }
+            if (column.CircularCount != 0 && column.AnyCircular(area.Row0, area.Row1)) ReadCircular = true;
+            if (column.NotCalculatedCount != 0 && column.AnyNotCalculated(area.Row0, area.Row1)) NotCalculated = true;
+        }
+        return true;
+    }
+
+    /// <summary>Whether any cell in these rows is for viewing only. Whoever reads a range asks this once for what it read.</summary>
+    public static bool AnyTaint(Column column, int row0, int row1)
+    {
+        if (column.TaintCount == 0) return false;
+        var flags = column.Flags!;
+        if (row1 >= flags.Length) row1 = flags.Length - 1;
+        for (int r = row0; r <= row1; r++)
+            if ((flags[r] & Column.TaintMask) != 0) return true;
+        return false;
+    }
+
+    /// <summary>The one cell of a range that shares the formula's row or column, as Excel reads a range where one value is wanted.</summary>
+    public Value Intersect(in RangeArea area)
+    {
+        if (area.Col0 == area.Col1 && Row >= area.Row0 && Row <= area.Row1) return ReadCell(area.Sheet, Row, area.Col0);
+        if (area.Row0 == area.Row1 && Col >= area.Col0 && Col <= area.Col1) return ReadCell(area.Sheet, area.Row0, Col);
+        return Value.Err(ErrorCode.Value);
+    }
+
+    /// <summary>The same cell as a reference; a range of one cell is that cell wherever it lies. False where there is none.</summary>
+    public bool Crossing(in RangeArea area, out RangeArea cell)
+    {
+        cell = area;
+        if (area.IsSingleCell) return true;
+        if (area.Col0 == area.Col1 && Row >= area.Row0 && Row <= area.Row1) cell = new RangeArea(area.Sheet, Row, area.Col0, Row, area.Col0);
+        else if (area.Row0 == area.Row1 && Col >= area.Col0 && Col <= area.Col1) cell = new RangeArea(area.Sheet, area.Row0, Col, area.Row0, Col);
+        else return false;
+        return true;
+    }
+
+    /// <summary>A kept answer for a large range, or a fresh one for a small range.</summary>
+    public RangeStats Stats(FuncNode call, int arg, in RangeArea area)
+    {
+        var s = Known(call, arg, area);
+        if (s.A.Tainted) TaintedByInput = true;
+        return s;
+    }
+
+    /// <summary>The same, not yet gone through, for a caller that has asked for itself whether any cell is for viewing only.</summary>
+    public RangeStats Known(FuncNode call, int arg, in RangeArea area)
+    {
+        RangeStats? s;
+        if (area.Rows * (long)area.Cols < RangeCache.KeepFrom) s = Cache.Fresh(area);
+        else
+        {
+            var slots = call.LastStats ??= new WeakReference<RangeStats>?[call.Args.Length];
+            var last = slots[arg];
+            if (last == null || !last.TryGetTarget(out s) || !s.Area.Equals(area) || !Cache.StillTrue(s))
+            {
+                s = Cache.Get(area);
+                if (last == null) slots[arg] = new WeakReference<RangeStats>(s); else last.SetTarget(s);
+            }
+        }
+        return s;
+    }
+
+    // ---- arrays ----
+
+    public ArrayValue ToArray(in Value v)
+    {
+        if (v.Kind == ValueKind.Array) return v.AsArray;
+        if (v.Kind == ValueKind.Range) return RangeToArray(v.AsRange.Area);
+        return ArrayValue.Single(v);
+    }
+
+    /// <summary>The argument as an array, whatever it is: a range is copied, a single value is an array of one.</summary>
+    public ArrayValue? ArrayArg(Node arg)
+    {
+        if (AreaOf(arg, out var area, out Value v)) return Blocked || !Enter(ref area, shaped: true) ? null : RangeToArray(area);
+        return Blocked ? null : ToArray(v);
+    }
+
+    /// <summary>
+    /// As ArrayArg, for the functions that hand a whole array on (SORT, UNIQUE): an error that is the whole
+    /// argument, not an element of an array, is the function's answer, so that ROWS of it is the error and not 1.
+    /// Where null comes back, the answer is in whole: the error, or nothing while the formula waits.
+    /// </summary>
+    public ArrayValue? ArrayArg(Node arg, out Value whole)
+    {
+        whole = Value.Empty;
+        if (AreaOf(arg, out var area, out Value v)) return Blocked || !Enter(ref area, shaped: true) ? null : RangeToArray(area);
+        if (Blocked) return null;
+        if (v.IsError) { whole = v; return null; }
+        return ToArray(v);
+    }
+
+    /// <summary>A copy of a range that has been made ready with <see cref="Enter"/>.</summary>
+    public ArrayValue RangeToArray(in RangeArea area)
+    {
+        if (area.TooLargeForArray)
+        {
+            // More than sixteen whole columns as an array: not calculated here (RangeArea.MostAsArray).
+            TaintedByFunction = true;
+            NotCalculated = true;
+            return ArrayValue.Single(Value.Err(ErrorCode.Unsupported));
+        }
+        int rows = area.Rows, cols = area.Cols;
+        var result = new ArrayValue(rows, cols);
+        bool allNumbers = true;
+        for (int j = 0; j < cols; j++)
+        {
+            var column = area.Sheet.ColOrNull(area.Col0 + j);
+            int have = column == null ? 0 : Math.Min(rows, column.Capacity - area.Row0);
+            if (have < rows) allNumbers = false;
+            if (have <= 0) continue;
+            if (!TaintedByInput && AnyTaint(column!, area.Row0, area.Row0 + have - 1)) TaintedByInput = true;
+            var kinds = column!.Kinds;
+            var numbers = column.Numbers;
+            if (cols == 1)
+            {
+                Array.Copy(numbers, area.Row0, result.Numbers, 0, have);
+                Array.Copy(kinds, area.Row0, result.Kinds, 0, have);
+            }
+            else
+                for (int i = 0, at = j; i < have; i++, at += cols) { result.Numbers[at] = numbers[area.Row0 + i]; result.Kinds[at] = kinds[area.Row0 + i]; }
+            for (int i = 0, at = j; i < have; i++, at += cols)
+            {
+                byte kind = kinds[area.Row0 + i];
+                if (kind == (byte)ValueKind.Number) continue;
+                allNumbers = false;
+                if (kind == (byte)ValueKind.Text) result.WithTexts()[at] = column.Texts![area.Row0 + i];
+            }
+        }
+        result.AllNumbers = allNumbers;
+        return result;
+    }
+
+    /// <summary>A function of one value applied to each element.</summary>
+    public Value Map(in Value v, Func<Value, Value> f)
+    {
+        if (Blocked) return Value.Empty;
+        var a = ToArray(v);
+        var result = new ArrayValue(a.Rows, a.Cols);
+        for (int i = 0; i < a.Count; i++)
+        {
+            Tick();
+            Value item = f(a.Get(i));
+            // One element that is not calculated: the formula is not, whatever COUNT or IFERROR make of the array.
+            if (item.Error == ErrorCode.Unsupported) { TaintedByFunction = true; NotCalculated = true; }
+            result.Set(i, item);
+        }
+        result.DetectNumbers();
+        return Value.Arr(result);
+    }
+
+    /// <summary>A function of two values applied element by element; a single value, row or column is repeated to fit.</summary>
+    public Value Map2(in Value l, in Value r, Func<Value, Value, Value> f)
+    {
+        if (Blocked) return Value.Empty;
+        ArrayValue? a = l.Kind >= ValueKind.Range ? ToArray(l) : null, b = r.Kind >= ValueKind.Range ? ToArray(r) : null;
+        int rows = Math.Max(a?.Rows ?? 1, b?.Rows ?? 1), cols = Math.Max(a?.Cols ?? 1, b?.Cols ?? 1);
+        var result = new ArrayValue(rows, cols);
+        for (int i = 0, k = 0; i < rows; i++)
+            for (int j = 0; j < cols; j++, k++)
+            {
+                Tick();
+                Value item = f(Element(a, l, i, j), Element(b, r, i, j));
+                if (item.Error == ErrorCode.Unsupported) { TaintedByFunction = true; NotCalculated = true; }
+                result.Set(k, item);
+            }
+        result.DetectNumbers();
+        return Value.Arr(result);
+    }
+
+    static Value Element(ArrayValue? a, in Value single, int i, int j)
+    {
+        if (a == null) return single;
+        int r = a.Rows == 1 ? 0 : i, c = a.Cols == 1 ? 0 : j;
+        return r >= a.Rows || c >= a.Cols ? Value.Err(ErrorCode.NA) : a.Get(r * a.Cols + c);
+    }
+
+    static bool Reaches(ArrayValue? a, int i, int j) => a == null || ((a.Rows == 1 || i < a.Rows) && (a.Cols == 1 || j < a.Cols));
+
+    /// <summary>
+    /// An operator between arrays, ranges and single values. A place that one of the two does not reach is #N/A, an
+    /// error on the other side or not.
+    /// </summary>
+    public Value Broadcast(char op, in Value l, in Value r)
+    {
+        if (Blocked) return Value.Empty;
+        ArrayValue? a = l.Kind >= ValueKind.Range ? ToArray(l) : null, b = r.Kind >= ValueKind.Range ? ToArray(r) : null;
+        int rows = Math.Max(a?.Rows ?? 1, b?.Rows ?? 1), cols = Math.Max(a?.Cols ?? 1, b?.Cols ?? 1);
+        var result = new ArrayValue(rows, cols);
+        bool sameShape = (a == null || (a.Rows == rows && a.Cols == cols)) && (b == null || (b.Rows == rows && b.Cols == cols));
+        Tick();
+        bool numbers = (a?.AllNumbers ?? l.IsNumber) && (b?.AllNumbers ?? r.IsNumber);
+        if (sameShape && numbers && op != '&' && op != '^')
+        {
+            // The usual case: a column of numbers against a column of numbers or one number.
+            double[]? x = a?.Numbers, y = b?.Numbers;
+            double xs = l.Number, ys = r.Number;
+            var to = result.Numbers;
+            var kinds = result.Kinds;
+            bool comparison = op is '=' or 'N' or '<' or '>' or 'L' or 'G';
+            bool clean = true;
+            for (int k = 0; k < to.Length; k++)
+            {
+                double p = x != null ? x[k] : xs, q = y != null ? y[k] : ys, v;
+                switch (op)
+                {
+                    case '+': v = p + q; break;
+                    case '-': v = p - q; break;
+                    case 'p': v = Value.NearZero(p, p + q); break;
+                    case 'm': v = Value.NearZero(p, p - q); break;
+                    case '*': v = p * q; break;
+                    case '/':
+                        if (Math.Abs(q) < Value.SmallestKept) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Div0; clean = false; continue; }
+                        v = p / q; break;
+                    case '=': v = Value.Order15(p, q) == 0 ? 1 : 0; break;
+                    case 'N': v = Value.Order15(p, q) != 0 ? 1 : 0; break;
+                    case '<': v = Value.Order15(p, q) < 0 ? 1 : 0; break;
+                    case '>': v = Value.Order15(p, q) > 0 ? 1 : 0; break;
+                    case 'L': v = Value.Order15(p, q) <= 0 ? 1 : 0; break;
+                    default: v = Value.Order15(p, q) >= 0 ? 1 : 0; break;
+                }
+                if (!double.IsFinite(v)) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Num; clean = false; continue; }
+                if (Math.Abs(v) < Value.SmallestKept) v = 0;
+                to[k] = v;
+                kinds[k] = comparison ? (byte)ValueKind.Boolean : (byte)ValueKind.Number;
+            }
+            result.AllNumbers = clean && !comparison;
+            return Value.Arr(result);
+        }
+        for (int i = 0, k = 0; i < rows; i++)
+        {
+            Tick();
+            for (int j = 0; j < cols; j++, k++)
+            {
+                Value item = Reaches(a, i, j) && Reaches(b, i, j) ? BinaryNode.Apply(op, Element(a, l, i, j), Element(b, r, i, j)) : Value.Err(ErrorCode.NA);
+                if (item.Kind == ValueKind.Text) Holding.Take(Holding.Of(item.Text!));
+                result.Set(k, item);
+            }
+        }
+        result.DetectNumbers();
+        return Value.Arr(result);
+    }
+}

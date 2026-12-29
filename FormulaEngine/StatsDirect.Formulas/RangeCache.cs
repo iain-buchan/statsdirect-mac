@@ -1,0 +1,826 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+
+namespace StatsDirect.Formulas;
+
+/// <summary>
+/// A running sum that keeps what each addition rounds away, so that the total is the nearest number to the true
+/// total. It is used for sums of distances from a mean (the spread of a column, its skewness, the sums behind a
+/// regression line), where adding one number after another drifts in the last few digits.
+///
+/// SUM does not use it, on purpose: it adds the numbers one after another in the order they stand, as Excel does, so
+/// that it gives Excel's own total (Agg.Total). AVERAGE takes the mean of the true total (Agg.Mean), which the
+/// scan keeps beside the plain sum.
+/// </summary>
+internal struct Adder
+{
+    double high, low;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Add(double x)
+    {
+        double t = high + x, z = t - high;
+        low += (high - (t - z)) + (x - z);
+        high = t;
+    }
+
+    public readonly double Value => double.IsFinite(high) ? high + low : high;
+}
+
+/// <summary>What one pass over a range finds: how many numbers, their sum, the smallest and largest, and the first error.</summary>
+internal struct Agg
+{
+    public long Count;
+    /// <summary>The numbers added one after another in the order they stand, as Excel adds them.</summary>
+    public double Sum;
+    /// <summary>The sum as it stood before the last number was added. Excel's SUM gives 0 where that last addition leaves next to nothing.</summary>
+    public double Before;
+    /// <summary>What the additions rounded away: Sum + Low is the nearest number to the true total.</summary>
+    public double Low;
+    public double Min, Max;
+    /// <summary>Cells that hold anything at all.</summary>
+    public long Filled;
+    public long Texts, Logicals;
+    public ErrorCode Error;
+    /// <summary>Some cell read is for viewing only.</summary>
+    public bool Tainted;
+
+    public static Agg New() => new() { Min = double.PositiveInfinity, Max = double.NegativeInfinity };
+
+    public void Add(double x)
+    {
+        Count++; Filled++;
+        double t = Sum + x, z = t - Sum;
+        Low += (Sum - (t - z)) + (x - z);
+        Before = Sum; Sum = t;
+        if (x < Min) Min = x;
+        if (x > Max) Max = x;
+    }
+
+    /// <summary>SUM: the numbers added in turn, the last addition giving 0 where Excel's does (Value.NearZero).</summary>
+    public readonly double Total => Count == 0 ? 0 : Value.NearZero(Before, Sum);
+
+    /// <summary>
+    /// AVERAGE: the mean of the true total, which does not drift in the last digits on a long column. It is R's mean.
+    /// Numbers that are all the same give that
+    /// number, and where SUM's last addition gives 0, so does this. Only meaningful when there is a number.
+    /// </summary>
+    public readonly double Mean => Sum != 0 && Value.NearZero(Before, Sum) == 0 ? 0 : TrueMean;
+
+    /// <summary>The mean of the true total, whatever SUM's last addition gives.</summary>
+    public readonly double TrueMean
+    {
+        get
+        {
+            if (Min == Max) return Min;             // all the same: that number, whatever adding it up and dividing would give
+            double total = Sum + Low;
+            return (double.IsFinite(total) ? total : Sum) / Count;
+        }
+    }
+
+    /// <summary>
+    /// Excel reports the first error it meets: argument after argument, and within a range row by row, which is the
+    /// order the Scanner reads in. So the first error noted stays, whatever stands in a later argument
+    /// (PRODUCT(A1:A3,B1:B3) gives the error of A2 though B1 holds another).
+    /// </summary>
+    public void NoteError(ErrorCode e) { if (Error == ErrorCode.None) Error = e; }
+
+    /// <summary>Takes in what a range's kept answer found, as numbers that come after the ones already here.</summary>
+    public void Merge(in Agg other)
+    {
+        if (other.Count != 0)
+        {
+            if (Count == 0) { Sum = other.Sum; Before = other.Before; Low = other.Low; }
+            else
+            {
+                // Not number by number. A caller that needs Excel's own total reads the range afresh instead (FunctionTable.Total).
+                Before = Sum; Low += other.Low; Sum += other.Sum;
+            }
+        }
+        Count += other.Count; Filled += other.Filled; Texts += other.Texts; Logicals += other.Logicals;
+        if (other.Min < Min) Min = other.Min;
+        if (other.Max > Max) Max = other.Max;
+        if (Error == ErrorCode.None) Error = other.Error;
+        Tainted |= other.Tainted;
+    }
+}
+
+/// <summary>A growing list of numbers.</summary>
+internal sealed class DoubleList(int capacity = 16)
+{
+    public double[] Items = new double[capacity];
+    public int Count;
+
+    public void Add(double x)
+    {
+        if (Count == Items.Length) Array.Resize(ref Items, Count * 2);
+        Items[Count++] = x;
+    }
+
+    public void Reserve(int more)
+    {
+        if (Count + more > Items.Length) Array.Resize(ref Items, Math.Max(Count + more, Items.Length * 2));
+    }
+
+    public double[] ToArray() => Items.AsSpan(0, Count).ToArray();
+}
+
+/// <summary>
+/// The columns of a block, for what reads it row after row as Excel does. A column drops out behind its last row, so
+/// that a whole worksheet takes as long as the cells it keeps, and not as long as its rows times its columns.
+/// </summary>
+internal sealed class BlockRows
+{
+    readonly Column[] columns;
+    int count, next;
+    public readonly int LastRow = -1;
+
+    public BlockRows(in RangeArea area)
+    {
+        columns = new Column[area.Cols];
+        next = area.Row0;
+        for (int c = area.Col0; c <= area.Col1; c++)
+        {
+            if (area.Sheet.ColOrNull(c) is not { } column || column.Capacity <= area.Row0) continue;
+            columns[count++] = column;
+            LastRow = Math.Max(LastRow, Math.Min(area.Row1, column.Capacity - 1));
+        }
+    }
+
+    /// <summary>The columns that reach this row, from left to right. The rows are asked for as they rise.</summary>
+    public ReadOnlySpan<Column> At(int row)
+    {
+        if (row < next) return columns.AsSpan(0, count);
+        int kept = 0;
+        next = int.MaxValue;
+        for (int i = 0; i < count; i++)
+        {
+            var column = columns[i];
+            if (column.Capacity <= row) continue;
+            next = Math.Min(next, column.Capacity);
+            columns[kept++] = column;
+        }
+        count = kept;
+        return columns.AsSpan(0, count);
+    }
+}
+
+/// <summary>Reads ranges and arrays by Excel's rule for totals: numbers count, text and logical values in cells do not, an error stops it.</summary>
+internal static class Scanner
+{
+    /// <summary>A range that has been made ready with EvalContext.Enter.</summary>
+    public static void Scan(in RangeArea area, ref Agg agg, DoubleList? numbers = null)
+    {
+        var sheet = area.Sheet;
+        if (area.Col0 == area.Col1)
+        {
+            var column = sheet.ColOrNull(area.Col0);
+            if (column != null) ScanColumn(column, area.Row0, Math.Min(area.Row1, column.Capacity - 1), ref agg, numbers);
+            return;
+        }
+        // Several columns are read row by row, so that a sum adds in the order Excel reads a range.
+        var block = new BlockRows(area);
+        if (!agg.Tainted)
+            foreach (var column in block.At(area.Row0))
+                if (EvalContext.AnyTaint(column, area.Row0, area.Row1)) { agg.Tainted = true; break; }
+        int taken = 0;
+        for (int r = area.Row0; r <= block.LastRow; r++)
+        {
+            var columns = block.At(r);
+            EvalContext.Steps(ref taken, columns.Length);
+            foreach (var column in columns)
+            {
+                byte kind = column.Kinds[r];
+                if (kind == (byte)ValueKind.Number) { agg.Add(column.Numbers[r]); numbers?.Add(column.Numbers[r]); }
+                else if (kind != 0) Other(kind, column.Numbers[r], ref agg);
+            }
+        }
+    }
+
+    static void ScanColumn(Column column, int row0, int last, ref Agg agg, DoubleList? list)
+    {
+        if (last < row0) return;
+        var kinds = column.Kinds;
+        var numbers = column.Numbers;
+        long count = 0;
+        double sum = agg.Sum, before = agg.Before, low = agg.Low, min = agg.Min, max = agg.Max;
+        list?.Reserve(last - row0 + 1);
+        for (int r = row0; r <= last; r++)
+        {
+            byte kind = kinds[r];
+            if (kind == (byte)ValueKind.Number)
+            {
+                double x = numbers[r];
+                // The sum as Excel adds it, and beside it what each addition rounded away.
+                double t = sum + x, z = t - sum;
+                low += (sum - (t - z)) + (x - z);
+                before = sum; sum = t;
+                count++;
+                if (x < min) min = x;
+                if (x > max) max = x;
+                if (list != null) list.Items[list.Count++] = x;
+            }
+            else if (kind != 0) Other(kind, numbers[r], ref agg);
+        }
+        agg.Sum = sum; agg.Before = before; agg.Low = low;
+        agg.Min = min; agg.Max = max; agg.Count += count; agg.Filled += count;
+        if (!agg.Tainted && EvalContext.AnyTaint(column, row0, last)) agg.Tainted = true;
+    }
+
+    static void Other(byte kind, double number, ref Agg agg)
+    {
+        agg.Filled++;
+        if (kind == (byte)ValueKind.Error) agg.NoteError((ErrorCode)(int)number);
+        else if (kind == (byte)ValueKind.Text) agg.Texts++;
+        else agg.Logicals++;
+    }
+
+    public static void Scan(ArrayValue array, ref Agg agg, DoubleList? numbers = null)
+    {
+        var kinds = array.Kinds;
+        var values = array.Numbers;
+        numbers?.Reserve(values.Length);
+        for (int i = 0; i < values.Length; i++)
+        {
+            byte kind = kinds[i];
+            if (kind == (byte)ValueKind.Number) { agg.Add(values[i]); numbers?.Add(values[i]); }
+            // A place with nothing in it counts for COUNTA, unlike an empty cell.
+            else if (kind == 0) agg.Filled++;
+            else Other(kind, values[i], ref agg);
+        }
+    }
+}
+
+/// <summary>Sums over two ranges read side by side, as CORREL and SLOPE need them. Rows where either cell is not a number are left out.</summary>
+internal sealed class PairStats
+{
+    public long Stamp;
+    public RangeArea X, Y;
+    public long N;
+    public double MeanX, MeanY, Sxx, Syy, Sxy;
+    public ErrorCode Error;
+    public bool Tainted;
+}
+
+/// <summary>
+/// The numbers a test selected: how many, their sum as Excel adds them one after another (SUMIF), and what the mean
+/// needs to be the mean of the true total (AVERAGEIF, AVERAGEIFS, DAVERAGE), as Agg.TrueMean is for AVERAGE.
+/// </summary>
+internal struct GroupTotal
+{
+    public double Sum, Low, Min, Max;
+    public long Count;
+
+    public void Add(double x)
+    {
+        double t = Sum + x, z = t - Sum;
+        Low += (Sum - (t - z)) + (x - z);
+        Sum = t;
+        if (Count++ == 0) Min = Max = x;
+        else if (x < Min) Min = x;
+        else if (x > Max) Max = x;
+    }
+
+    /// <summary>
+    /// The mean of the true total, right to the last place: R's, where R adds in extended precision. Numbers that are all the same give that number. Only meaningful when there is a number.
+    /// </summary>
+    public readonly double Mean
+    {
+        get
+        {
+            if (Min == Max) return Min;
+            double total = Sum + Low;
+            return (double.IsFinite(total) ? total : Sum) / Count;
+        }
+    }
+}
+
+/// <summary>Where each value first stands in a row or column, for MATCH, VLOOKUP and XLOOKUP when the match must be exact.</summary>
+internal sealed class FirstIndex
+{
+    public readonly Dictionary<double, int> Numbers = [];
+    public int True = -1, False = -1;
+    /// <summary>The room the index takes, as RangeCache counts what its answers hold: four numbers for each entry.</summary>
+    public long Size => 4L * (Numbers.Count + plain.Count + (others?.Count ?? 0));
+
+    /// <summary>The texts of printable ASCII, nearly all there are: for those, the same without regard to case is the same in the order of text.</summary>
+    readonly Dictionary<string, int> plain = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The other texts, each distinct one with the place where it first stands, under the number the order of text gives it (TextOrder.Hash).</summary>
+    Dictionary<int, List<(string Text, int Place)>>? others;
+    /// <summary>Every text that way: made when a text beyond ASCII is first looked for, which may be the same as one of ASCII (a wide Ａ is A).</summary>
+    Dictionary<int, List<(string Text, int Place)>>? all;
+
+    public void Add(string text, int place)
+    {
+        if (TextOrder.IsPlain(text)) plain.TryAdd(text, place);
+        else Add(others ??= [], text, place);
+    }
+
+    static void Add(Dictionary<int, List<(string Text, int Place)>> table, string text, int place)
+    {
+        int hash = TextOrder.Hash(text);
+        if (!table.TryGetValue(hash, out var list)) table[hash] = list = [];
+        foreach (var (other, _) in list)
+            if (string.Equals(other, text)) return;
+        list.Add((text, place));
+    }
+
+    /// <summary>The first place of a text that an exact lookup takes for this one (TextOrder.SameForLookup); -1 when there is none.</summary>
+    public int PlaceOf(string text, bool wildcards)
+    {
+        if (TextOrder.IsPlain(text))
+        {
+            int place = plain.TryGetValue(text, out int p) ? p : -1;
+            // Of the others only those that stand before it matter, and only their likeness can put the answer in doubt.
+            int other = others == null ? -1 : First(others, text, wildcards, place < 0 ? int.MaxValue : place);
+            return other < 0 ? place : other;
+        }
+        if (all == null)
+        {
+            all = [];
+            foreach (var (ascii, place) in plain) Add(all, ascii, place);
+            if (others != null)
+                foreach (var list in others.Values)
+                    foreach (var (other, place) in list) Add(all, other, place);
+            foreach (var list in all.Values) list.Sort((one, two) => one.Place.CompareTo(two.Place));
+        }
+        return First(all, text, wildcards, int.MaxValue);
+    }
+
+    /// <summary>The first place before the one given at which a text is the same; -1 when there is none. The places of a list rise.</summary>
+    static int First(Dictionary<int, List<(string Text, int Place)>> table, string text, bool wildcards, int before)
+    {
+        if (table.TryGetValue(TextOrder.Hash(text), out var list))
+            foreach (var (other, place) in list)
+            {
+                if (place >= before) break;
+                if (TextOrder.SameForLookup(other, text, wildcards)) return place;
+            }
+        return -1;
+    }
+}
+
+/// <summary>
+/// What is known about one range. For a large range it is kept and used again by every formula that reads the same
+/// range, until something in the range is written: a formula in each of 100,000 rows that asks for the mean of the same
+/// column works that mean out once.
+/// </summary>
+internal sealed class RangeStats
+{
+    public RangeArea Area;
+    public long Stamp;
+    Agg a;
+    bool scanned;
+    double[]? values, sorted;
+    bool hasMoments;
+    double sumSquares;
+    Dictionary<int, double>? memo;
+    public FirstIndex? First;
+    public Dictionary<string, int>? TextCounts;
+    public RegionTexts? Region;
+
+    public RangeStats() { }
+
+    /// <summary>What one pass over the range finds, made when it is first asked for.</summary>
+    public ref readonly Agg A
+    {
+        get
+        {
+            if (!scanned)
+            {
+                a = Agg.New();
+                Scanner.Scan(Area, ref a);
+                scanned = true;
+            }
+            return ref a;
+        }
+    }
+
+    /// <summary>
+    /// How many questions about a range are answered by going through it, before it is put in order or indexed. The
+    /// ranges of a running window (=RANK(A5,A$1:A5), =MATCH(A5,A$1:A5,0)) are asked about once each.
+    /// </summary>
+    const int GoneThrough = 4;
+    int asked;
+    public bool GoThrough => sorted == null && First == null && ++asked <= GoneThrough;
+
+    /// <summary>The cache that keeps this answer, while it keeps it, and how much the answer holds by the cache's count (RangeCache.Holds).</summary>
+    internal RangeCache? Owner;
+    internal long Held;
+
+    /// <summary>The answer holds this much more: so many numbers, or what takes the room of so many.</summary>
+    internal void Took(long numbers)
+    {
+        if (Owner == null) return;
+        Held += numbers;
+        Owner.Holds(numbers);
+    }
+
+    /// <summary>For numbers gathered from several arguments.</summary>
+    public RangeStats(DoubleList numbers, in Agg agg)
+    {
+        values = numbers.ToArray();
+        a = agg;
+        scanned = true;
+    }
+
+    public long Count => A.Count;
+    /// <summary>The mean as AVERAGE gives it.</summary>
+    public double Mean => A.Mean;
+
+    bool hasCentre;
+    double centre;
+
+    /// <summary>
+    /// The mean that distances are taken from: the mean, put right by the mean of what is left over when it is taken
+    /// from every number (as R does). Numbers that are all the same then lie at no distance from it at all, and their
+    /// spread is exactly nothing.
+    /// </summary>
+    public double Centre
+    {
+        get
+        {
+            if (hasCentre) return centre;
+            double mean = Mean;
+            var rest = new Adder();
+            foreach (double x in Values) rest.Add(x - mean);
+            hasCentre = true;
+            return centre = mean + rest.Value / Values.Length;
+        }
+    }
+
+    /// <summary>The numbers in the order they stand.</summary>
+    public double[] Values
+    {
+        get
+        {
+            if (values != null) return values;
+            var list = new DoubleList((int)Math.Max(A.Count, 1));
+            var again = Agg.New();
+            Scanner.Scan(Area, ref again, list);
+            values = list.Count == list.Items.Length ? list.Items : list.ToArray();
+            Took(values.Length);
+            return values;
+        }
+    }
+
+    public double[] Sorted
+    {
+        get
+        {
+            if (sorted != null) return sorted;
+            var copy = (double[])Values.Clone();
+            Array.Sort(copy);
+            Took(copy.Length);
+            return sorted = copy;
+        }
+    }
+
+    /// <summary>The sum of squared distances from the mean: the mean first, then the distances, as Excel and R do it.</summary>
+    public double SumSquares
+    {
+        get
+        {
+            if (hasMoments) return sumSquares;
+            double mean = Centre;
+            var total = new Adder();
+            foreach (double x in Values) { double d = x - mean; total.Add(d * d); }
+            hasMoments = true;
+            return sumSquares = total.Value;
+        }
+    }
+
+    /// <summary>An answer that depends on the numbers alone, worked out once.</summary>
+    public double Kept(int key, Func<RangeStats, double> compute)
+    {
+        memo ??= [];
+        if (!memo.TryGetValue(key, out double v)) memo[key] = v = compute(this);
+        return v;
+    }
+
+    /// <summary>
+    /// How many of the numbers lie below x, and how many below it or equal to it, read to fifteen figures as COUNTIF
+    /// and the comparison operators read them.
+    /// </summary>
+    public (int Below, int BelowOrEqual) Position15(double x) => GoThrough ? Counted(x, fifteen: true) : Position15(Sorted, x);
+
+    /// <summary>The same by going through the numbers as they stand.</summary>
+    (int Below, int BelowOrEqual) Counted(double x, bool fifteen)
+    {
+        int below = 0, same = 0, taken = 0;
+        void Count(double n)
+        {
+            int c = fifteen ? Value.Order15(n, x) : n < x ? -1 : n > x ? 1 : 0;
+            if (c < 0) below++; else if (c == 0) same++;
+        }
+        if (values != null) foreach (double n in values) Count(n);
+        else
+            for (int c = Area.Col0; c <= Area.Col1; c++)
+            {
+                if (Area.Sheet.ColOrNull(c) is not { } column) continue;
+                int last = Math.Min(Area.Row1, column.Capacity - 1);
+                for (int r = Area.Row0; r <= last; r++)
+                {
+                    EvalContext.Steps(ref taken);
+                    if (column.Kinds[r] == (byte)ValueKind.Number) Count(column.Numbers[r]);
+                }
+            }
+        return (below, below + same);
+    }
+
+    public static (int Below, int BelowOrEqual) Position15(double[] s, double x)
+    {
+        int lo = 0, hi = s.Length;
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (Value.Order15(s[mid], x) < 0) lo = mid + 1; else hi = mid; }
+        int below = lo;
+        hi = s.Length;
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (Value.Order15(s[mid], x) <= 0) lo = mid + 1; else hi = mid; }
+        return (below, lo);
+    }
+
+    /// <summary>How many of the numbers are below x, and how many are below or equal.</summary>
+    public (int Below, int BelowOrEqual) Position(double x)
+    {
+        if (GoThrough) return Counted(x, fifteen: false);
+        var s = Sorted;
+        int lo = 0, hi = s.Length;
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (s[mid] < x) lo = mid + 1; else hi = mid; }
+        int below = lo;
+        hi = s.Length;
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (s[mid] <= x) lo = mid + 1; else hi = mid; }
+        return (below, lo);
+    }
+}
+
+internal sealed partial class RangeCache(Workbook book)
+{
+    /// <summary>Ranges with fewer cells than this are read afresh each time; keeping them would cost more than it saves.</summary>
+    public const int KeepFrom = 64;
+    const int Most = 4096;
+
+    readonly record struct AreaKey(int Sheet, int Row0, int Col0, int Row1, int Col1)
+    {
+        public AreaKey(in RangeArea a) : this(a.Sheet.Id, a.Row0, a.Col0, a.Row1, a.Col1) { }
+    }
+
+    readonly Dictionary<AreaKey, RangeStats> kept = [];
+    readonly Dictionary<(AreaKey, AreaKey), PairStats> pairs = [];
+
+    public int KeptCount => kept.Count + pairs.Count + columns.Count + tested.Count;
+
+    public void Clear()
+    {
+        // An answer that is let go may still be in a function's hands: what it takes from now is not counted here.
+        foreach (var s in kept.Values) s.Owner = null;
+        kept.Clear(); pairs.Clear(); columns.Clear(); tested.Clear();
+        held = 0;
+    }
+
+    /// <summary>
+    /// What the kept answers hold, counted in numbers of eight bytes: the numbers of a range as they stand and in
+    /// order, four for each entry of an index or of a count of texts, half a number for each row of an index. A limit on how
+    /// many answers are kept is no limit on what they hold. A formula filled down 20,000 rows that counts, ranks or
+    /// looks up in the rows above its own (=COUNTIF($A$1:A5,A5), =MATCH(A5,$A$1:A5,0)) asks about 20,000 ranges, each
+    /// one once, and the answers kept for 4,096 of them took 1.2 to 7 GB. All are let go when they hold more than 64
+    /// MB and more than four numbers for each cell the workbook has room for. Answers that many formulas share are
+    /// then made once more, which costs no more than making the answers that filled the room did. (A workbook whose
+    /// formulas all need, each of them, more shared answers than that at once would make them again and again: twelve
+    /// or more different ranges of a million cells in one formula, say, on a sheet that holds little else.)
+    /// </summary>
+    long held;
+    long mayHold = HoldAtLeast;
+    const long HoldAtLeast = 8_000_000;
+
+    internal void Holds(long numbers) => held += numbers;
+    internal long HeldNow => held;
+
+    /// <summary>Before another answer is kept: all are let go when there are too many of its kind, or when together they hold too much.</summary>
+    void Room(int count)
+    {
+        if (count < Most)
+        {
+            if (held <= mayHold) return;
+            mayHold = Math.Max(HoldAtLeast, 4 * book.CellRoom());
+            if (held <= mayHold) return;
+        }
+        Clear();
+    }
+
+    /// <summary>
+    /// Rows or columns have moved: no answer worked out before is true of the cells that now stand in its range.
+    /// </summary>
+    public void Forget() { Clear(); trustFrom = ++book.Clock; }
+    long trustFrom;
+
+    public RangeStats Fresh(in RangeArea area)
+    {
+        return new RangeStats { Area = area, Stamp = book.Clock };
+    }
+
+    public RangeStats Get(in RangeArea area)
+    {
+        var key = new AreaKey(area);
+        if (kept.TryGetValue(key, out var s))
+        {
+            if (StillTrue(s)) return s;
+            held -= s.Held;
+            s.Owner = null;
+            kept.Remove(key);
+        }
+        Room(kept.Count);
+        s = Fresh(area);
+        s.Owner = this;
+        return kept[key] = s;
+    }
+
+    /// <summary>Whether nothing in the range has been written since the answer was worked out.</summary>
+    public bool StillTrue(RangeStats s) => s.Stamp >= trustFrom && Unchanged(s.Area, s.Stamp);
+
+    static bool Unchanged(in RangeArea area, long stamp)
+    {
+        var columns = area.Sheet.Columns;
+        int last = Math.Min(area.Col1, columns.Length - 1);
+        for (int c = area.Col0; c <= last; c++)
+        {
+            var column = columns[c];
+            if (column != null && column.ChangedSince(stamp, area.Row0, area.Row1)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Both ranges made ready and of the same shape.</summary>
+    public PairStats Pair(in RangeArea x, in RangeArea y)
+    {
+        var key = (new AreaKey(x), new AreaKey(y));
+        bool keep = x.Rows * (long)x.Cols >= KeepFrom;
+        if (keep && pairs.TryGetValue(key, out var p) && Unchanged(x, p.Stamp) && Unchanged(y, p.Stamp)) return p;
+        p = new PairStats { X = x, Y = y, Stamp = book.Clock };
+        int rows = x.Rows, cols = x.Cols;
+        // Three passes: the means, what is left over when they are taken away (which puts them right), then the sums about them.
+        for (int pass = 0; pass < 3; pass++)
+        {
+            Adder sx = default, sy = default, sxx = default, syy = default, sxy = default;
+            long n = 0;
+            for (int j = 0; j < cols; j++)
+            {
+                var cx = x.Sheet.ColOrNull(x.Col0 + j);
+                var cy = y.Sheet.ColOrNull(y.Col0 + j);
+                if (pass == 0)
+                {
+                    // Each range is looked at for itself, whether or not the column beside it holds anything. The error
+                    // that stands highest is the answer, whichever range it is in.
+                    bool found = p.Error != ErrorCode.None;     // in a column before this one
+                    int highest = rows;
+                    foreach (var (column, from) in (ReadOnlySpan<(Column?, int)>)[(cx, x.Row0), (cy, y.Row0)])
+                    {
+                        if (column == null) continue;
+                        if (EvalContext.AnyTaint(column, from, from + rows - 1)) p.Tainted = true;
+                        for (int i = 0; !found && i < Math.Min(highest, column.Capacity - from); i++)
+                            if (column.Kinds[from + i] == (byte)ValueKind.Error) { p.Error = (ErrorCode)(int)column.Numbers[from + i]; highest = i; }
+                    }
+                }
+                if (cx == null || cy == null) continue;
+                int have = Math.Min(rows, Math.Min(cx.Capacity - x.Row0, cy.Capacity - y.Row0));
+                for (int i = 0; i < have; i++)
+                {
+                    if (cx.Kinds[x.Row0 + i] != (byte)ValueKind.Number || cy.Kinds[y.Row0 + i] != (byte)ValueKind.Number) continue;
+                    double a = cx.Numbers[x.Row0 + i], b = cy.Numbers[y.Row0 + i];
+                    if (pass == 0) { sx.Add(a); sy.Add(b); n++; }
+                    else if (pass == 1) { sx.Add(a - p.MeanX); sy.Add(b - p.MeanY); }
+                    else { double da = a - p.MeanX, db = b - p.MeanY; sxx.Add(da * da); syy.Add(db * db); sxy.Add(da * db); }
+                }
+            }
+            if (pass == 0) { p.N = n; if (n > 0) { p.MeanX = sx.Value / n; p.MeanY = sy.Value / n; } }
+            else if (pass == 1) { if (p.N > 0) { p.MeanX += sx.Value / p.N; p.MeanY += sy.Value / p.N; } }
+            else { p.Sxx = sxx.Value; p.Syy = syy.Value; p.Sxy = sxy.Value; }
+        }
+        if (keep)
+        {
+            Room(pairs.Count);
+            pairs[key] = p;
+        }
+        return p;
+    }
+
+    /// <summary>Where each value first stands in a single row or column.</summary>
+    public static FirstIndex IndexOf(RangeStats s)
+    {
+        if (s.First != null) return s.First;
+        var index = new FirstIndex();
+        var area = s.Area;
+        bool down = area.Col0 == area.Col1;
+        int n = down ? area.Rows : area.Cols;
+        for (int i = 0; i < n; i++)
+        {
+            var column = area.Sheet.ColOrNull(down ? area.Col0 : area.Col0 + i);
+            int row = down ? area.Row0 + i : area.Row0;
+            if (column == null || row >= column.Capacity) { if (down) break; continue; }
+            switch ((ValueKind)column.Kinds[row])
+            {
+                case ValueKind.Number: index.Numbers.TryAdd(column.Numbers[row], i); break;
+                case ValueKind.Text: index.Add(column.Texts![row]!, i); break;
+                case ValueKind.Boolean:
+                    if (column.Numbers[row] != 0) { if (index.True < 0) index.True = i; }
+                    else if (index.False < 0) index.False = i;
+                    break;
+            }
+        }
+        s.Took(index.Size);
+        return s.First = index;
+    }
+
+    /// <summary>The distinct texts of the range that a region's rules might make numbers, worked out once.</summary>
+    public static RegionTexts RegionTextsOf(RangeStats s)
+    {
+        if (s.Region != null) return s.Region;
+        var texts = new RegionTexts();
+        var plain = new List<double>();
+        foreach (string text in TextCountsOf(s).Keys)
+        {
+            if (Value.TryReadNumber(text, out double number)) { plain.Add(number); continue; }
+            if (texts.TooMany) continue;
+            var might = RegionText.Read(text);
+            if (might == null || might.Word) continue;
+            if (texts.Possible.Count == RegionTexts.Most) texts.TooMany = true; else texts.Possible.Add((text, might));
+        }
+        plain.Sort();
+        texts.Plain = [.. plain];
+        s.Took(texts.Plain.Length + 4L * texts.Possible.Count);
+        return s.Region = texts;
+    }
+
+    /// <summary>
+    /// Whether a test for equality with text that might be a number somewhere is in doubt over this range: it holds a
+    /// number that the text might be, or other text that might be the same number (Criterion.Doubt, cell by cell).
+    /// </summary>
+    public static bool RegionDoubt(RangeStats s, RegionText region, string text)
+    {
+        if (region.Any) return s.A.Count > 0 || s.A.Texts > 0;
+        if (s.A.Count > 0 && AnyMightBe(s.Sorted, region)) return true;
+        if (s.A.Texts == 0) return false;
+        var texts = RegionTextsOf(s);
+        if (AnyMightBe(texts.Plain, region)) return true;
+        // A date with its month by name is compared with other text as text (the README says so).
+        if (region.Word) return false;
+        if (texts.TooMany) return true;
+        foreach (var (other, might) in texts.Possible)
+            if (!TextOrder.Criteria.Equals(other, text) && RegionText.MightBeSame(region, might)) return true;
+        return false;
+    }
+
+    static bool AnyMightBe(double[] sorted, RegionText region)
+    {
+        if (sorted.Length == 0) return false;
+        foreach (double x in region.Numbers)
+        {
+            var (below, to) = RangeStats.Position15(sorted, x);
+            if (to > below) return true;
+        }
+        if (!region.HasDates) return false;
+        // Dates are whole numbers up to 31 December 9999; none that this text might be is below region.Earliest.
+        int lo = 0, hi = sorted.Length;
+        double from = Math.Max(0, region.Earliest);
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (sorted[mid] < from) lo = mid + 1; else hi = mid; }
+        for (int i = lo; i < sorted.Length && sorted[i] <= DateSerial.Last + 1; i++)
+            if (region.MightBe(sorted[i])) return true;
+        return false;
+    }
+
+    /// <summary>How often each text stands in the range, capitals and small letters taken as the same.</summary>
+    public static Dictionary<string, int> TextCountsOf(RangeStats s)
+    {
+        if (s.TextCounts != null) return s.TextCounts;
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var area = s.Area;
+        for (int c = area.Col0; c <= area.Col1; c++)
+        {
+            var column = area.Sheet.ColOrNull(c);
+            if (column?.Texts == null) continue;
+            int last = Math.Min(area.Row1, column.Capacity - 1);
+            for (int r = area.Row0; r <= last; r++)
+                if (column.Kinds[r] == (byte)ValueKind.Text)
+                {
+                    string text = column.Texts[r]!;
+                    counts[text] = counts.GetValueOrDefault(text) + 1;
+                }
+        }
+        s.Took(4L * counts.Count);
+        return s.TextCounts = counts;
+    }
+}
+
+/// <summary>What RangeCache.RegionTextsOf keeps for a range.</summary>
+internal sealed class RegionTexts
+{
+    /// <summary>More distinct texts than this are not looked through at every call: the test is then not calculated.</summary>
+    public const int Most = 1000;
+    /// <summary>Texts that might be numbers, dates or times somewhere, other than dates with a month by name.</summary>
+    public readonly List<(string Text, RegionText Might)> Possible = [];
+    public bool TooMany;
+    /// <summary>The texts that are plain numbers here, in order.</summary>
+    public double[] Plain = [];
+}

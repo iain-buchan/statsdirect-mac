@@ -70,6 +70,8 @@ export function worksheetInput(source, selected, first, last, layout) {
   if (layout) throw new Error('Groups by identifier need an open worksheet.');
   const visibleRows=physicalRows(axes.rows,first,last);
   const indices = new Set(selected), cells = source.cells.filter(c=>indices.has(c.col) && !axes.rows.hidden(c.row) && c.row >= first-1 && c.row < last);
+  const refusal=cells.find(c=>c.refusal)?.refusal;
+  if (refusal) throw new Error(refusal);
   if (cells.some(c=>c.kind==='error')) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   // As store.formulaUnavailable, for cells copied from a worksheet: a saved empty-text result is blank.
   if (cells.some(c=>c.formula && (source.formulasStale || !c.text && c.savedEmpty!==true))) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
@@ -236,6 +238,7 @@ const readColumn = ({title, values, serials, date1904}) =>
 // Builds the input from the values a lazy request returned ({columns:[{title,values}], errors, uncached}).
 export function worksheetInputFrom(pending, data) {
   if (!data || !Array.isArray(data.columns)) throw new Error('The worksheet did not return the selected columns. Refresh the worksheet.');
+  if (data.refusal) throw new Error(data.refusal);
   if (data.errors > 0) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   if (data.uncached > 0) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
   const {sheet, sheetName, columns, first, last, slices} = pending.request;

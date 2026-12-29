@@ -6,6 +6,7 @@ extension Viewer {
         guard let doc = document(for: webView) else { return }
         if let pane = doc.rConsolePane { pane.load(); return }
         if doc.kind == "grid" {
+            if doc.recoveryParent != nil { abandonWorksheetRecovery(doc); return }
             guard !doc.gridUnavailable else { return }
             let unsaved = doc.gridDirty || doc.gridValuePending
             doc.gridUnavailable = true
@@ -20,13 +21,21 @@ extension Viewer {
             doc.distributedExampleSheetNames = nil
             doc.aiWorksheet = nil
             worksheetAI?.worksheetStateChanged(doc)
-            // The source file can be reopened. The terminated renderer's edits and undo history are gone.
-            let loss = unsaved ? " Unsaved worksheet edits could not be recovered." : ""
+            if !doc.canRecoverWorksheet { doc.worksheetRecovery = nil }
+            let loss = doc.canRecoverWorksheet
+                ? " Recover the edits received before the interruption in a new workbook. Check the last entry. Unconfirmed typing may be missing."
+                : unsaved ? " Unsaved worksheet edits could not be recovered." : ""
             let label = NSTextField(wrappingLabelWithString: "The worksheet stopped." + loss)
             let button = NSButton(title: doc.openedFileURL == nil ? "New Data Workbook" : "Reopen Saved Workbook",
                                   target: self, action: #selector(reopenStoppedWorksheet(_:)))
             button.identifier = NSUserInterfaceItemIdentifier(doc.id)
-            let panel = NSStackView(views: [label, button])
+            let panel = NSStackView(views: [label])
+            if doc.canRecoverWorksheet {
+                let recover = NSButton(title: "Recover Worksheet", target: self, action: #selector(recoverWorksheet(_:)))
+                recover.identifier = NSUserInterfaceItemIdentifier(doc.id)
+                panel.addArrangedSubview(recover)
+            }
+            panel.addArrangedSubview(button)
             panel.orientation = .vertical
             panel.alignment = .leading
             panel.spacing = 10

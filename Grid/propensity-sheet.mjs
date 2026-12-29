@@ -32,7 +32,7 @@ function requireVisibleRows(sheet, last) {
 function hiddenColumns(sheet) { return hiddenAxes(sheet).columns.hidden; }
 function cell(sheet, c, r) {
   const {store} = sheet, kind = store.kind(c, r);
-  if (store.formulaUnavailable(c, r)) throw new Error(UNCALCULATED);
+  if (store.formulaUnavailable(c, r)) throw new Error(store.whyUnusable(c, r) || UNCALCULATED);
   if (kind === 'blank') return null;
   const text = store.get(c, r);
   if (kind === 'boolean') return text.toUpperCase();

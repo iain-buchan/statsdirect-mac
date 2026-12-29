@@ -69,7 +69,10 @@ export function rDataTables(workbook, currentSheet) {
     if(!visible.length) throw new Error('Show at least one column before exporting this worksheet as R data.');
     // A formula, or an array, spill or data-table result, that holds no usable value is refused wherever it is: one below
     // the last value is no row of the table, which would otherwise be saved without it and without a word.
-    if (visible.some(c=>unavailableRow(store,c,axes.rows,start,MAX_ROWS-1)>=0)) throw new Error('Recalculate formula results in Excel before saving this table as R data.');
+    for(const c of visible) {
+      const r=unavailableRow(store,c,axes.rows,start,MAX_ROWS-1);
+      if(r>=0) throw new Error(store.whyUnusable(c,r) || 'Recalculate formula results in Excel before saving this table as R data.');
+    }
     const kept=physicalRows(axes.rows,start+1,end), n=kept?.length ?? Math.max(0, end-start);
     const columns = [], data = [];
     visible.forEach((c,index) => {
@@ -78,7 +81,7 @@ export function rDataTables(workbook, currentSheet) {
       const seen = new Set(); let hasTime = false;
       for (let i = 0; i < n; i++) {
         const r = kept ? kept[i]-1 : i + start, text = store.get(c, r), kind = store.kind(c, r);
-        if (store.formulaUnavailable(c, r)) throw new Error('Recalculate formula results in Excel before saving this table as R data.');
+        if (store.formulaUnavailable(c, r)) throw new Error(store.whyUnusable(c, r) || 'Recalculate formula results in Excel before saving this table as R data.');
         rows[i] = i;
         const nonexistent = kind === 'datetime' && text.startsWith(NONEXISTENT_DAY);
         const k = text === '' || nonexistent ? 0 : kindIndex(kind);

@@ -135,6 +135,23 @@ function chunksIn(column, first, last) {
   }
   return chunks;
 }
+// Where StatsDirect calculates the worksheet, the first cell that an analysis would refuse is named with the reason, as the
+// analysis does (analysis-source.mjs, columnValues).
+function refuseUnusable(store, columns, first, last, rows) {
+  if (store.localCalculation) for (const c of columns) {
+    const why = [unavailableRow(store, c, rows, first, last), ...errorRow(chunksIn(store.cols[c], first, last), first, last, rows)]
+      .filter(r => r >= 0).sort((a, b) => a - b).map(r => store.whyUnusable(c, r)).find(Boolean);
+    if (why) throw new Error(why);
+  }
+}
+function errorRow(chunks, first, last, rows) {
+  let least = Infinity;
+  for (const [index, {kind}] of chunks) {
+    const start = index * kind.length;
+    for (let r = Math.max(first, start), end = Math.min(last, start + kind.length - 1); r <= end && r < least; r++) if (kind[r - start] === ERROR && !rows.hidden(r)) least = r;
+  }
+  return least < Infinity ? [least] : [];
+}
 function holdsError(chunks, first, last, rows) {
   for (const [index, {kind}] of chunks) {
     const start = index * kind.length;
@@ -236,6 +253,7 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
   // Refused in the analysis's order: Excel errors, then formula results it cannot use (checkColumnData), then the first
   // cell that is not a number, the left column first (ReadFrame reads one column after the other).
   try {
+    refuseUnusable(store, [left, right], first, last, axes.rows);
     checkColumnData({errors: Number(holdsError(chunksA, first, last, axes.rows) || holdsError(chunksB, first, last, axes.rows)),
       uncached: Number(unavailableRow(store, left, axes.rows, first, last)>=0 || unavailableRow(store, right, axes.rows, first, last)>=0)});
   } catch (error) { return {...result, error: error.message}; }

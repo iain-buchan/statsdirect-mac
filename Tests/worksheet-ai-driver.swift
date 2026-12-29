@@ -29,6 +29,7 @@ import WebKit
                             "The large-sample branch recommends", "This branch assumes", "The signed-rank test concerns",
                             "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
                             "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
+                            "for viewing only (≈)", "is on hold, because its result", "shows the error", "holds the error",
                             "This card compares two",
                             "Menu: "]
 

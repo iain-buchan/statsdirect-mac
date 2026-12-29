@@ -24,7 +24,23 @@ enum WorksheetRegion {
         dates.locale = language
         let names = [dates.monthSymbols, dates.shortMonthSymbols, dates.standaloneMonthSymbols, dates.shortStandaloneMonthSymbols]
         let months = names.flatMap { $0 ?? [] }.map { $0.lowercased(with: language).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
-        return ["order": order.count == 3 ? order : "dmy", "separator": separator, "decimalComma": money.decimalSeparator == ",",
+        return ["order": order.count == 3 ? order : "dmy", "separator": separator, "decimalComma": region.decimalSeparator == ",",
+                "decimalSeparator": region.decimalSeparator ?? ".", "groupingSeparator": region.groupingSeparator ?? "",
                 "currency": plain(money.currencySymbol).precomposedStringWithCompatibilityMapping, "months": months.count == 48 ? months : []]
+    }
+    /// The same for the formula engine, which reads the text of a cell as Excel does in the region (FormulaEngine, Region.cs): with the months
+    /// named in the region's own language, whatever this Mac speaks, and as they stand alone ("grudzień", not "grudnia").
+    static func formulas(region: Locale = .current) -> [String: Any] {
+        var settings = settings(region: region, language: region)
+        settings["months"] = Array((settings["months"] as? [String] ?? []).suffix(24))
+        let dates = DateFormatter(), money = NumberFormatter()
+        dates.locale = region; dates.dateStyle = .long; dates.timeStyle = .none
+        money.locale = region; money.numberStyle = .currency
+        // December 25, 1979, not 25 December 1979.
+        let long = (dates.dateFormat ?? "").filter { "Mdy".contains($0) }
+        settings["monthFirst"] = long.hasPrefix("M") && long.hasSuffix("y")
+        let amount = money.positiveFormat ?? ""
+        if let sign = amount.firstIndex(of: "\u{A4}"), let figure = amount.firstIndex(of: "0") { settings["currencyBehind"] = sign > figure }
+        return settings
     }
 }

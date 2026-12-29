@@ -91,6 +91,13 @@ internal static class EntryTests
 
     static void Limits()
     {
+        // A worksheet may be named like a mark of Excel's: the file gets it in quotation marks. Before a function or a name, a mark is not typed.
+        var named = new FormulaEntry(["S1", "_xlfn.Data", "_xlpm.x"]);
+        foreach (var (typed, file) in new[]
+        {
+            ("_xlfn.Data!A1+3", "'_xlfn.Data'!A1+3"), ("SUM(_XLFN.data!A1#)", "SUM(_xlfn.ANCHORARRAY('_XLFN.data'!A1))"), ("@_xlpm.x!A1:A3", "'_xlpm.x'!A1:A3"),
+            ("STDEV.S('_xlfn.Data'!A1:A3,_xlpm.x!A1)", "_xlfn.STDEV.S('_xlfn.Data'!A1:A3,'_xlpm.x'!A1)"), ("_xlfn.STDEV.S(A1:A3)", "refused"), ("LET(_xlpm.x,1,_xlpm.x)", "refused"),
+        }) T.Same(named.ToFile(typed, "S1", false) ?? named.ToFile(typed, "S1", true) ?? "refused", file, "what a file holds of =" + typed);
         var entry = new FormulaEntry(["S1"]);
         void Taken(string typed, bool taken, string what) => T.Same(entry.ToFile(typed, "S1", false) != null, taken, what);
         Taken("", false, "nothing");

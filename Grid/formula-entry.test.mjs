@@ -38,6 +38,16 @@ for(const [kind,page] of Object.entries({source,bundle})) test(kind+': what may 
   assert.ok(Object.values(count).every(n=>n>25),JSON.stringify(count));
 });
 
+for(const [kind,page] of Object.entries({source,bundle})) test(kind+': a worksheet named like a mark of Excel\'s keeps its name',()=>{
+  const sheets=['S1','_xlfn.Data','_xlpm.x'];
+  for(const text of ['_xlfn.Data!A1+3','SUM(_XLFN.data!A1#)',"STDEV.S('_xlfn.Data'!A1:A3,_xlpm.x!A1)"]) assert.equal(page.parseNewEntry('='+text,sheets).body,text);
+  for(const text of ['_xlfn.STDEV.S(A1:A3)','LET(_xlpm.x,1,_xlpm.x)','_xlfn.Other!A1']) assert.throws(()=>page.parseNewEntry('='+text,sheets),Error,text);
+  assert.equal(page.visibleFormula("_xlfn.STDEV.S(_xlfn.Data!A1:A3,'_xlfn.Data'!A1,_xlfn.ANCHORARRAY(_xlpm.x!A1))"),"STDEV.S(_xlfn.Data!A1:A3,'_xlfn.Data'!A1,_xlpm.x!A1#)");
+  // The file gets quotation marks round it, which count.
+  const long=length=>'=_xlfn.Data!A1+'+' '.repeat(length-16)+'1';
+  assert.ok(page.parseNewEntry(long(8190),sheets));assert.throws(()=>page.parseNewEntry(long(8191),sheets),/function names fit in 8,192 characters/);
+});
+
 // Every formula of which Excel's answers are recorded is taken here, but for the few in entry-refused.txt (x), and none
 // that Excel refuses is (r). One that is entered as an ordinary formula has to give in Excel what the dynamic one gives.
 test('the formulas with Excel\'s answers are taken, those it refuses are not, and an ordinary one means the same as a dynamic one',()=>{

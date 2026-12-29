@@ -274,6 +274,8 @@ function read(text,sheets,names,older) {
     const sheet=take(/(?:'((?:[^']|'')+)'|([\p{L}_\\][\p{L}\p{Nd}_.\\?]*))!/uy);
     if(sheet) {
       const name=sheetNamed(sheet[1]?.replaceAll("''","'") ?? sheet[2]);
+      // (The file gets quotation marks round a name such as _xlfn.Data.)
+      if(/^_xl/i.test(sheet[2])) mark("''");
       if(body[pos]===' ') fail('Put the cell reference immediately after !.');
       const part=reference() ?? (take(/#REF!/iy) ? {...value, refers:true} : undefined);
       if(part) return part;
@@ -528,8 +530,9 @@ export function visibleFormula(body) {
   if(!/_xl/i.test(body)) return body;
   // Of each bracket that is open: what closes it, where it began, and whether a sign stands in it outside other brackets.
   const open=[], out=[];
-  for(const [part] of body.matchAll(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\[[^\]]*\]|_xlfn\.(?:SINGLE|ANCHORARRAY)\(|(?<![\p{L}\p{Nd}_.\\?])_xl(?:fn\.(?:_xlws\.)?|pm\.|eta\.)|(?<![\p{L}\p{Nd}_.\\?])_xlop\.[\p{L}\p{Nd}_\\?]+|(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?|[\p{L}\p{Nd}_.\\?]+|[^]/giu)) {
-    if(/^_xlfn\.(?:SINGLE|ANCHORARRAY)\($/i.test(part)) {
+  for(const [part] of body.matchAll(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\[[^\]]*\]|(?<![\p{L}\p{Nd}_.\\?])[\p{L}_\\][\p{L}\p{Nd}_.\\?]*!|_xlfn\.(?:SINGLE|ANCHORARRAY)\(|(?<![\p{L}\p{Nd}_.\\?])_xl(?:fn\.(?:_xlws\.)?|pm\.|eta\.)|(?<![\p{L}\p{Nd}_.\\?])_xlop\.[\p{L}\p{Nd}_\\?]+|(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?|[\p{L}\p{Nd}_.\\?]+|[^]/giu)) {
+    if(part.endsWith('!')) out.push(part);
+    else if(/^_xlfn\.(?:SINGLE|ANCHORARRAY)\($/i.test(part)) {
       const single=/SINGLE/i.test(part);
       open.push({end:single ? '' : '#', at:out.length, single, signs:false});
       out.push(single ? '@' : '');

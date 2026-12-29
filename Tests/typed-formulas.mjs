@@ -280,3 +280,35 @@ test('saved at once after a change, and an engine that stops while the formulas 
   assert.deepEqual(reading(p), ['Sheet 1!C1 =SUM(A1:A3) 3'], 'a new session after the Undo');
   assert.deepEqual(fileFormulas((await p.save()).opened), {C1: 'SUM(A1:A3)'});
 });
+
+test('a formula stays with its worksheet when another one takes the old name, whatever the new name looks like', async () => {
+  const cells = [{name: 'Data', cells: {A1: 17}}, {name: 'Other', cells: {A1: 1, C5: 1}}, {name: 'Third', cells: {A1: 101}}];
+  const names = ['_xlfn.Data', '_xlpm.Data', '_xlfn._xlws.Data', '_xlws.Data', '_xleta.Data', 'Q1', 'R1C1', 'LOG10', 'TRUE', "It's", 'a"b', '"Data"', 'Maß', 'µ', 'data.1', '1 + Data', '#REF', 'DATA#', 'Data)'];
+  for (const name of names) for (const kind of ['new', 'typed into a file', 'of the file']) {
+    const p = kind === 'new' ? page() : await excel(kind === 'of the file' ? cells.with(1, {name: 'Other', cells: {A1: 1, C5: 1, B2: '=Data!A1+3', B3: '=SUM(Data!A1:A2,1)'}}) : cells), what = kind + ', ' + name;
+    if (kind === 'new') {
+      for (const other of ['Other', 'Third']) await p.run('insertSheet', 0, 0, 1, 1, {name: other}, p.w.sheets.length - 1);
+      await p.act(() => { p.w.sheets[0].name = 'Data'; return true; });
+      await p.type('A1', '17'); await p.type('A1', '101', 2);
+    }
+    await p.settled();
+    if (kind !== 'of the file') { await p.type('B2', '=Data!A1+3', 1); await p.type('B3', '=SUM(Data!A1:A2,1)', 1); }
+    const holds = when => assert.deepEqual([p.get('B2', 1), p.get('B3', 1)], ['20', '18'], what + when);
+    holds('');
+    await p.run('renameSheet', 0, 0, 1, 1, {name}, 0); holds(', renamed');
+    await p.run('renameSheet', 0, 0, 1, 1, {name: 'Data'}, 2); holds(', the old name taken');
+    const wanted = `'${name.replaceAll("'", "''")}'!A1`, plain = name + '!A1';
+    const reads = p.formula('B2', 1);
+    assert.ok(reads === wanted + '+3' || reads === plain + '+3', `${what}: ${reads}`);
+    // The same text typed again is the same formula, and the file keeps the worksheet.
+    await p.type('B4', '=' + reads, 1); assert.equal(p.get('B4', 1), '20', what + ', typed again');
+    // Without quotation marks, where the name may stand so.
+    if (/^[\p{L}_][\p{L}\p{Nd}_.]*$/u.test(name) && !/^(Q1|R1C1|LOG10|TRUE)$/.test(name)) { await p.type('B4', `=SUM(${name}!A1,3)`, 1); assert.equal(p.get('B4', 1), '20', what + ', typed plain'); }
+    await p.type('A1', '27', 0); assert.deepEqual([p.get('B2', 1), p.get('B3', 1), p.get('B4', 1)], ['30', '28', '30'], what + ', another number');
+    const {opened} = await p.save(), again = page(opened);
+    await again.settled();
+    assert.deepEqual(['B2', 'B3', 'B4'].map(x => again.get(x, 1)), ['30', '28', '30'], what + ', opened again');
+    await again.type('A1', '37', 0); await again.type('A1', '1', 2);
+    assert.deepEqual(['B2', 'B3', 'B4'].map(x => again.get(x, 1)), ['40', '38', '40'], what + ', another number after opening');
+  }
+});

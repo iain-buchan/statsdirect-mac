@@ -146,8 +146,9 @@ export const resultCount = reply => (reply.cells?.length ?? 0) + (reply.blocks ?
 
 // A formula's text without what may be spelt differently and Excel reads alike: the sign it begins with,
 // capitals, the quotation marks round a worksheet's name, which two corners of a range are named, and the marks a
-// file puts before the names of newer functions (_xlfn. and the like), with the whole of an array written as the
-// file has it, ANCHORARRAY(D5), or as it is typed, D5#. Text in double quotation marks is left as it is.
+// file puts before the names of newer functions and of parameters (_xlfn. and the like), with the whole of an array
+// written as the file has it, ANCHORARRAY(D5), or as it is typed, D5#. Text in double quotation marks and the name of
+// a worksheet are left as they are: of two texts that differ only there, one can name another worksheet.
 export function spelling(text) {
   const number = letters => [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
   const cells = (_, d1, c1, d2, r1, d3, c2, d4, r2) => {
@@ -157,14 +158,18 @@ export function spelling(text) {
   };
   const rows = (_, d1, r1, d2, r2) => +r1 <= +r2 ? d1 + r1 + ':' + d2 + r2 : d2 + r2 + ':' + d1 + r1;
   const columns = (_, d1, c1, d2, c2) => number(c1) <= number(c2) ? d1 + c1 + ':' + d2 + c2 : d2 + c2 + ':' + d1 + c1;
-  return String(text).replace(/^=/, '').split(/("(?:[^"]|"")*")/).map((part, i) => i % 2 ? part : part
-    .replace(/'((?:[^']|'')+)'!/g, (_, name) => name.replace(/''/g, "'") + '!')
+  const sheets = [], keep = name => '\u0001' + (sheets.push(name) - 1) + '\u0001!';
+  return String(text).replace(/^=/, '')
+    .replace(/"(?:[^"]|"")*"|'((?:[^']|'')+)'!|(?<![\p{L}\p{Nd}_.\\?])([\p{L}_\\][\p{L}\p{Nd}_.\\?]*)!/gu,
+      (all, quoted, plain) => quoted ? keep(quoted.replace(/''/g, "'")) : plain ? keep(plain) : all)
+    .split(/("(?:[^"]|"")*")/).map((part, i) => i % 2 ? part : part
     .toUpperCase()
-    .replace(/_XLFN\.|_XLWS\.|_XLPM\./g, '')
+    .replace(/_XLFN\.(?:_XLWS\.)?(?=[\p{L}\p{Nd}_.]+\()|_XLPM\./gu, '')
     .replace(/(?<![A-Z0-9_.])ANCHORARRAY\(([^()]+)\)/g, '$1#')
     .replace(/(?<![A-Z0-9_.$])(\$?)([A-Z]{1,3})(\$?)(\d+):(\$?)([A-Z]{1,3})(\$?)(\d+)(?![A-Z0-9_.(])/g, cells)
     .replace(/(?<![A-Z0-9_.$:])(\$?)(\d+):(\$?)(\d+)(?![A-Z0-9_.(:])/g, rows)
-    .replace(/(?<![A-Z0-9_.$:])(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![A-Z0-9_.(:$])/g, columns)).join('');
+    .replace(/(?<![A-Z0-9_.$:])(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![A-Z0-9_.(:$])/g, columns)).join('')
+    .replace(/\u0001(\d+)\u0001/g, (_, i) => sheets[i]);
 }
 
 // Where the cells of a list stand once whole rows or columns were put in or taken out, and whether any went with them.

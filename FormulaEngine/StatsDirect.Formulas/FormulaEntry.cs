@@ -65,10 +65,11 @@ public sealed class FormulaEntry
         if (typed.Length is 0 or > MostCharacters || !Typed(typed)) return null;
         var marks = new List<Mark>();
         if (!Read(typed, sheet, dynamic, marks)) return null;
-        // The marks were found in the order in which the parts were read, a function after what stands in its brackets.
+        // The marks were found in the order in which the parts were read, a function after what stands in its brackets. What opens
+        // a function comes before a name that is replaced at the same place.
         var file = new StringBuilder(typed.Length + 16);
         int from = 0;
-        foreach (var mark in marks.OrderBy(m => m.At))
+        foreach (var mark in marks.OrderBy(m => m.At).ThenBy(m => m.Over))
         {
             file.Append(typed, from, mark.At - from).Append(mark.Put);
             from = mark.At + mark.Over;
@@ -143,7 +144,7 @@ public sealed class FormulaEntry
             switch (t.Kind)
             {
                 case TokenKind.Bad or TokenKind.MemoOpen or TokenKind.MemoSep or TokenKind.MemoClose: return false;
-                case TokenKind.Name when t.Span.StartsWith("_xl", StringComparison.OrdinalIgnoreCase): return false;
+                case TokenKind.Name when t.Span.StartsWith("_xl", StringComparison.OrdinalIgnoreCase) && !t.Before('!'): return false;
                 case TokenKind.String when t.StringValue().Length > 255: return false;
                 case TokenKind.Number when !Kept(t.Span): return false;
                 case TokenKind.Error when t.ErrorValue > ErrorCode.NA: return false;

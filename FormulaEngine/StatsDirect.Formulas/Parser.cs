@@ -518,6 +518,8 @@ internal ref struct Parser
         }
         if (t.IsOp('!'))
         {
+            // A worksheet may be called _xlfn.Data. A file gets such a name in quotation marks: it is no mark of a function.
+            if (name.StartsWith("_xl", StringComparison.OrdinalIgnoreCase)) Marks?.Add(new Mark(save.Start, name.Length, StructureText.Quoted(name.ToString())));
             t.Next();
             return OnSheet(name);
         }

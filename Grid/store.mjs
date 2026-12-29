@@ -829,8 +829,12 @@ export class GridStore {
     return this.commitStep(step,{redo:()=>replay(formula,wire,dynamic),undo:()=>replay(previous,before,!!was,true),
         bytes:384+2*(value.length+formula.length+(previous?.length??0))});
   }
-  // Said of a formula, or a result of one, that can be changed in Excel alone.
+  // Said of a formula, or a result of one, that can be changed in Excel alone; and of a result of an array whose formula can be changed here.
   protectedFormula(c,r) {
+    const owner=this.formulaAuthoring && this.calculationRegions?.find(a=>a.arrayKind==='dynamic' && c>=a.firstColumn && c<=a.lastColumn &&
+      r>=a.firstRow && r<=a.lastRow && (c!==a.firstColumn || r!==a.firstRow));
+    if(owner && this.editableExpression(owner.firstColumn,owner.firstRow)!==null)
+      return 'Spill result. Edit '+columnName(owner.firstColumn)+(owner.firstRow+1)+' to change this array.';
     return this.formulaAuthoring && c>=0 ? 'Cell '+columnName(c)+(r+1)+' belongs to a formula that StatsDirect cannot change. Change it in Excel.' :
       'Formula cells are read-only. Edit their formulas in Excel.';
   }

@@ -373,6 +373,14 @@ test('refused, and nothing is lost: part of a row, results on hold, a formula th
   assert.equal((await again.save()).opened.sheets[0].cells.find(x => x.formula).formula, 'SUM(B2:B10)', 'the file still follows the move');
 });
 
+test('a cell that an array fills names the cell to edit, whatever is typed there', async () => {
+  const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 1}}]));
+  await p.type('B2', '=SEQUENCE(3,2)');
+  const before = [reading(p), p.w.revision];
+  for (const text of ['=1+1', '7', '']) await assert.rejects(p.type('C3', text), {message: 'Spill result. Edit B2 to change this array.'}, text);
+  assert.deepEqual([reading(p), p.w.revision], before);
+});
+
 test('saved at once after a change, and an engine that stops while the formulas are being read again', async () => {
   const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 1, A2: 2}}]));
   await p.type('C1', '=SUM(A1:A2)');

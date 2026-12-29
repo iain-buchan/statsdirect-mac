@@ -259,7 +259,7 @@ extension Viewer {
         if doc.rDataFormat != nil {
             panel.message = "Excel keeps the worksheet layout and all rows. R row names, factor levels and other R attributes may be lost. Your original R file is unchanged."
         } else if doc.csvSaveName != nil {
-            panel.message = "Save as Excel to keep all worksheets, hidden rows and formatting. The original text file is unchanged."
+            panel.message = "Save as Excel to keep all worksheets, formulas, hidden rows and formatting. The original text file is unchanged."
         }
         if doc.workbookDataCopy { panel.message = "Save the imported values as a new workbook. The original keeps its formulas, formatting, macros and any password protection." }
         panel.beginSheetModal(for: window) { response in

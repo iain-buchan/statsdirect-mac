@@ -1710,44 +1710,83 @@ public static partial class WorkbookIO {
             return true;
         } catch (OverflowException) { return false; }
     }
-    static readonly Regex Reference = new(@"(?<![A-Za-z0-9_.$])(\$?)([A-Za-z]{1,3})(\$?)([0-9]{1,7})(?![A-Za-z0-9_(])", RegexOptions.Compiled);
-    static readonly Regex ColumnRange = new(@"(?<![A-Za-z0-9_.$])(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(])", RegexOptions.Compiled);
-    static readonly Regex RowRange = new(@"(?<![A-Za-z0-9_.$:])(\$?)([0-9]{1,7}):(\$?)([0-9]{1,7})(?![A-Za-z0-9_(:])", RegexOptions.Compiled);
-    // Shared formulas are stored once; dependants shift the relative references of the master.
+    // Shared formulas are stored once; dependants shift the relative references of the master. Only addresses move. What only looks
+    // like one stays as it is: text ("Q1"), a worksheet's name with or without apostrophes ('Q1'!A1, Jan:Mar!B2), a table's column
+    // (Sales[Q1]), the function LOG10, and names such as Q1.total, Größe1 or YES2, which lies beyond the last column.
     public static string ShiftFormula(string formula, int dRow, int dCol) {
         if (dRow == 0 && dCol == 0) return formula;
-        var result = new StringBuilder(); int i = 0;
-        while (i < formula.Length) {
-            if (formula[i] == '"') {
-                int end = i + 1;
-                while (end < formula.Length) { if (formula[end] == '"') { if (end + 1 < formula.Length && formula[end + 1] == '"') { end += 2; continue; } break; } end++; }
-                end = Math.Min(end + 1, formula.Length); result.Append(formula, i, end - i); i = end; continue;
+        var result = new StringBuilder(formula.Length + 8);
+        for (int i = 0, end; i < formula.Length; i = end) {
+            string moved = null;
+            if (formula[i] is '"' or '\'') end = AfterQuotes(formula, i);
+            else if (formula[i] == '[') end = AfterBrackets(formula, i);
+            else if ((end = AfterWord(formula, i)) == i) end = i + 1;
+            else {
+                char next = end < formula.Length ? formula[end] : '\0';
+                int last = next == ':' ? AfterWord(formula, end + 1) : 0;
+                if (last > end + 1 && (last == formula.Length || formula[last] is not ('!' or '(')))
+                    moved = ShiftLines(formula.AsSpan(i, end - i), formula.AsSpan(end + 1, last - end - 1), dRow, dCol);
+                if (moved != null) end = last;
+                else if (next != '!' && !(next == '(' && formula.AsSpan(i, end - i).Equals("LOG10", StringComparison.OrdinalIgnoreCase)))
+                    moved = ShiftCell(formula.AsSpan(i, end - i), dRow, dCol);
             }
-            int next = formula.IndexOf('"', i); if (next < 0) next = formula.Length;
-            var segment = ColumnRange.Replace(formula.Substring(i, next - i), m => {
-                int c1 = ParseAddress(m.Groups[2].Value + "1").col, c2 = ParseAddress(m.Groups[4].Value + "1").col;
-                if (m.Groups[1].Value.Length == 0) c1 += dCol;
-                if (m.Groups[3].Value.Length == 0) c2 += dCol;
-                if (c1 < 1 || c1 > MaxCols || c2 < 1 || c2 > MaxCols) return "#REF!";
-                return m.Groups[1].Value + ColumnName(c1) + ":" + m.Groups[3].Value + ColumnName(c2);
-            });
-            segment = RowRange.Replace(segment, m => {
-                int r1 = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), r2 = int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture);
-                if (m.Groups[1].Value.Length == 0) r1 += dRow;
-                if (m.Groups[3].Value.Length == 0) r2 += dRow;
-                if (r1 < 1 || r1 > MaxRows || r2 < 1 || r2 > MaxRows) return "#REF!";
-                return m.Groups[1].Value + r1.ToString(CultureInfo.InvariantCulture) + ":" + m.Groups[3].Value + r2.ToString(CultureInfo.InvariantCulture);
-            });
-            result.Append(Reference.Replace(segment, m => {
-                var (r, c) = ParseAddress(m.Groups[2].Value + m.Groups[4].Value);
-                if (m.Groups[1].Value.Length == 0) c += dCol;
-                if (m.Groups[3].Value.Length == 0) r += dRow;
-                if (c < 1 || c > MaxCols || r < 1 || r > MaxRows) return "#REF!";
-                return m.Groups[1].Value + ColumnName(c) + m.Groups[3].Value + r.ToString(CultureInfo.InvariantCulture);
-            }));
-            i = next;
+            if (moved != null) result.Append(moved); else result.Append(formula, i, end - i);
         }
         return result.ToString();
+    }
+    // The end of the text or name that begins with a quotation mark or an apostrophe here. The mark doubled is part of it.
+    static int AfterQuotes(string formula, int i) {
+        char mark = formula[i++];
+        while (i < formula.Length)
+            if (formula[i++] == mark) { if (i < formula.Length && formula[i] == mark) i++; else break; }
+        return i;
+    }
+    // The end of [1] or [[#This Row],[Dose '[mg']]]. An apostrophe takes the meaning from the character after it.
+    static int AfterBrackets(string formula, int i) {
+        for (int depth = 0; i < formula.Length;) {
+            char c = formula[i++];
+            if (c == '\'') i++;
+            else if (c == '[') depth++;
+            else if (c == ']' && --depth == 0) break;
+        }
+        return Math.Min(i, formula.Length);
+    }
+    // The end of the run of characters that a name, a number or an address may have.
+    static int AfterWord(string formula, int i) {
+        while (i < formula.Length && (formula[i] > 127 ? !char.IsWhiteSpace(formula[i]) : char.IsAsciiLetterOrDigit(formula[i]) || formula[i] is '_' or '.' or '\\' or '?' or '$')) i++;
+        return i;
+    }
+    // Reads A1, a whole column (row 0) or a whole row (column 0), each with or without dollar signs, as far as the worksheet reaches.
+    static bool ReadAddress(ReadOnlySpan<char> word, out bool heldCol, out int col, out bool heldRow, out int row) {
+        int i = 0; heldRow = false; col = row = 0;
+        if (heldCol = word[0] == '$') i++;
+        int first = i;
+        for (; i < word.Length && char.IsAsciiLetter(word[i]); i++) col = col * 26 + (word[i] | 32) - 'a' + 1;
+        int letters = i - first;
+        if (letters == 0) (heldRow, heldCol) = (heldCol, false);
+        else if (i < word.Length && word[i] == '$') { heldRow = true; i++; }
+        first = i;
+        for (; i < word.Length && char.IsAsciiDigit(word[i]); i++) row = row * 10 + word[i] - '0';
+        int digits = i - first;
+        return i == word.Length && letters <= 3 && digits <= 7 && (digits == 0 ? letters > 0 && !heldRow : row is > 0 and <= MaxRows) && col <= MaxCols;
+    }
+    // The address moved: null when the word is none, #REF! when it leaves the worksheet.
+    static string ShiftCell(ReadOnlySpan<char> word, int dRow, int dCol) {
+        if (!ReadAddress(word, out bool heldCol, out int col, out bool heldRow, out int row) || col == 0 || row == 0) return null;
+        if (!heldCol) col += dCol;
+        if (!heldRow) row += dRow;
+        return col is < 1 or > MaxCols || row is < 1 or > MaxRows ? "#REF!" : (heldCol ? "$" : "") + ColumnName(col) + (heldRow ? "$" : "") + row.ToString(CultureInfo.InvariantCulture);
+    }
+    // Whole columns (A:C) or whole rows (1:3) moved: null when the two words are not such a range.
+    static string ShiftLines(ReadOnlySpan<char> from, ReadOnlySpan<char> to, int dRow, int dCol) {
+        if (!ReadAddress(from, out bool heldCol1, out int col1, out bool heldRow1, out int row1) || !ReadAddress(to, out bool heldCol2, out int col2, out bool heldRow2, out int row2)) return null;
+        bool columns = row1 == 0 && row2 == 0;
+        if (!columns && (col1 != 0 || col2 != 0)) return null;
+        string Line(bool held, int n) {
+            if (!held) n += columns ? dCol : dRow;
+            return n < 1 || n > (columns ? MaxCols : MaxRows) ? null : (held ? "$" : "") + (columns ? ColumnName(n) : n.ToString(CultureInfo.InvariantCulture));
+        }
+        return Line(columns ? heldCol1 : heldRow1, columns ? col1 : row1) is string a && Line(columns ? heldCol2 : heldRow2, columns ? col2 : row2) is string b ? a + ":" + b : "#REF!";
     }
 
     // ---- Save ------------------------------------------------------------------------

@@ -371,6 +371,27 @@ class WorksheetTests(unittest.TestCase):
                 self.assertEqual([r.formula1 for r in ws.data_validations.dataValidation], ['LOG10(A1)>0'])
                 self.assertEqual([f for area in ws.conditional_formatting for r in area.rules for f in r.formula], ['LOG10(A1)>1'])
 
+    def test_names_of_worksheets_that_need_apostrophes(self):
+        # Excel drops a formula with TRUE!A1, and writes 'Q1'!A1 itself. The names were left bare when anything moved or was renamed.
+        names = ['Q1', 'R2', 'RC', 'R1C1', 'TRUE', 'LOG10', "O'Neil", 'Data 2', 'Total']
+        quoted = {n: n if n == 'Total' else "'" + n.replace("'", "''") + "'" for n in names}
+        ws = self.study
+        for row, name in enumerate(names, 1):
+            sheet, at = self.book.create_sheet(name), "'" + name.replace("'", "''") + "'!"
+            sheet['A1'] = row
+            ws.cell(row, 4, f'={at}A1+SUM({at}$A$1:B2)')
+            self.book.defined_names.add(DefinedName(f'Name{row}', attr_text=f'{at}$A$1'))
+        ws['D20'], ws['D21'] = "=SUM('Q1:RC'!A1)", "=SUM('Data 2:Total'!A1)"
+        rule = DataValidation(type='custom', formula1="'Q1'!A1>0"); rule.add('A1'); ws.add_data_validation(rule)
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('insertRows', row=11)])
+        result = openpyxl.load_workbook(self.out); ws = result['Study']
+        self.assertEqual([ws.cell(r, 4).value for r in range(1, 10)], [f'={quoted[n]}!A1+SUM({quoted[n]}!$A$1:B2)' for n in names])
+        self.assertEqual([ws['D21'].value, ws['D22'].value], ["=SUM('Q1:RC'!A1)", "=SUM('Data 2:Total'!A1)"])
+        self.assertEqual([result.defined_names[f'Name{r}'].attr_text for r in range(1, 10)], [f'{quoted[n]}!$A$1' for n in names])
+        self.assertEqual([r.formula1 for r in ws.data_validations.dataValidation], ["'Q1'!A1>0"])
+
     def test_log10_in_a_table(self):
         self.trial('LOG10(C3)', lambda r: f'LOG10(C{r})')
         self.book.save(self.source)

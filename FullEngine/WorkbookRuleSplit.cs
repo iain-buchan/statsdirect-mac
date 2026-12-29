@@ -33,6 +33,31 @@ public static partial class WorkbookIO {
                 ? Function(ctx,range,ctx.Formula.AsSpan(range.Start,5),args) : CellCall(ctx,range,cell,args);
         protected virtual TransformedSymbol CellCall(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
             => base.CellFunction(ctx,range,cell,args);
+        // The name of a worksheet that could be read as something else stands in apostrophes, as in the formula engine: 'Q1'!A1,
+        // 'RC'!A1, and 'TRUE'!A1, without which Excel drops the formula. The parser writes them only where a character asks for them.
+        static TransformedSymbol Named(ModContext ctx, SymbolRange range, TransformedSymbol copy, string first, string last = null) {
+            var text = copy.AsSpan();
+            if (text[0] == '\'' || Plain(first) && (last == null || Plain(last))) return copy;
+            int end = text.IndexOf('!');
+            return TransformedSymbol.ToText(ctx.Formula,range,$"'{text[..end]}'{text[end..]}");
+        }
+        static bool Plain(string sheet) => StatsDirect.Formulas.StructureText.BeforeMark(sheet) == sheet;
+        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea area)
+            => Named(ctx,range,base.SheetReference(ctx,range,sheet,area),sheet);
+        public override TransformedSymbol Reference3D(ModContext ctx, SymbolRange range, string first, string last, ReferenceArea area)
+            => Named(ctx,range,base.Reference3D(ctx,range,first,last,area),first,last);
+        public override TransformedSymbol SheetName(ModContext ctx, SymbolRange range, string sheet, string name)
+            => Named(ctx,range,base.SheetName(ctx,range,sheet,name),sheet);
+        public override TransformedSymbol Function(ModContext ctx, SymbolRange range, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> args)
+            => Named(ctx,range,base.Function(ctx,range,sheet,function,args),sheet);
+        public override TransformedSymbol ExternalSheetReference(ModContext ctx, SymbolRange range, int book, string sheet, ReferenceArea area)
+            => Named(ctx,range,base.ExternalSheetReference(ctx,range,book,sheet,area),sheet);
+        public override TransformedSymbol ExternalReference3D(ModContext ctx, SymbolRange range, int book, string first, string last, ReferenceArea area)
+            => Named(ctx,range,base.ExternalReference3D(ctx,range,book,first,last,area),first,last);
+        public override TransformedSymbol ExternalSheetName(ModContext ctx, SymbolRange range, int book, string sheet, string name)
+            => Named(ctx,range,base.ExternalSheetName(ctx,range,book,sheet,name),sheet);
+        public override TransformedSymbol ExternalFunction(ModContext ctx, SymbolRange range, int book, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> args)
+            => Named(ctx,range,base.ExternalFunction(ctx,range,book,sheet,function,args),sheet);
     }
 
     // The formula of a rule, or one that cells share, as another cell reads it. A relative reference that passes the last row or

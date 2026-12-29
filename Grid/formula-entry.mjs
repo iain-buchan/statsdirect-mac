@@ -111,6 +111,9 @@ function read(text,sheets,names,older) {
   const start=text.indexOf(body[0],1);
   let pos=0, level=0, zone=VALUE, dynamic=false, length=body.length, sheetIndex;
   const locals=[], signs=[];
+  // A formula that works with functions goes into the file as one that may fill cells, whatever it gives: with ROW, COLUMN or IFNA
+  // inside a LAMBDA, one entered in the older way makes Excel for Windows close when it calculates the file.
+  const withFunction=part=>{ if(!older) dynamic=true; return part; };
 
   const fail=reason=>{throw new Error(reason+' Check character '+(start+pos+1)+'.');};
   function take(pattern) {
@@ -363,11 +366,11 @@ function read(text,sheets,names,older) {
       return {refers:true, call:own.call!==false, one:own.one, ranges:own.one};
     }
     const known=names?.(name);
-    if(known) return nameOf(known);
+    if(known) return known.call ? withFunction(nameOf(known)) : nameOf(known);
     // A function's name without brackets hands the function over: BYROW(A1:C3,SUM).
     if(Object.hasOwn(table,key)) {
       mark('_xleta.');
-      return {call:true};
+      return withFunction({call:true});
     }
     throw new Error('This workbook has no name '+name.slice(0,40)+'. Put text in quotation marks, and brackets after a function.');
   }
@@ -381,7 +384,7 @@ function read(text,sheets,names,older) {
       if(own ? own.call===false : !known?.call) throw new Error(own || known ? name.slice(0,40)+' is not a function.' :
         'StatsDirect does not calculate '+name.slice(0,40).toUpperCase()+'. Check the spelling or use another function.');
       if(own) mark('_xlpm.');
-      return callOf();
+      return withFunction(callOf());
     }
     mark(marks[def[MARK]]);
     const outer=zone, args=givenArguments(def,outer,choices.test(key));
@@ -491,7 +494,7 @@ function read(text,sheets,names,older) {
     zone=outer;
     locals.length=seen;
     if(!take(/\)/y)) fail('Separate arguments with commas and close LAMBDA with ).');
-    return {call:true, closed:true};
+    return withFunction({call:true, closed:true});
   }
 
   const result=comparison();

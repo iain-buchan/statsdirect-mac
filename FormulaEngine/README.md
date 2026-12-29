@@ -98,6 +98,11 @@ which, the page keeps the kind with each formula, and for a formula typed in the
 A formula of any other kind (a data table, a kind the reader could not name) is never calculated and shows the file's
 result for viewing only.
 
+**What is typed and works with a function** (a LAMBDA, a name that stands for one, or a function handed on, as in
+`BYROW(A1:C3,SUM)`) always goes into the file as a dynamic formula (`withFunction` in `Grid/formula-entry.mjs`). Excel for
+Windows closes when it calculates an ordinary formula that calls a LAMBDA with ROW, COLUMN or IFNA inside, such as
+`LAMBDA(x,ROW(x))(A4)`. As a dynamic formula it works.
+
 **A list where a function takes one value** (`Functions.Lists.cs`): `=SUM(LARGE(A1:A10,{1,2,3}))` and
 `=SUM(COUNTIF(A1:A10,{1,4,9}))` answer once for each value, in the shape that covers all the lists; a place that a
 shorter list does not reach is `#N/A`. `MarkLists` says for each function which arguments this holds for. The lookups

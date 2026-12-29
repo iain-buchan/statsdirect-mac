@@ -198,9 +198,26 @@ Each was held to exact arithmetic or to R before it was listed.
 - Once a formula has been typed, single cells cannot be shifted ("Insert Cells", "Delete Cells") until the workbook has been saved
   and opened again. Whole rows and columns can.
 
+## Excel for Windows
+
+The answers in the tests are Excel for Mac's. On 29 December 2026 the engine was also run on Windows and compared with Excel 16 for
+Windows (build 20625, United Kingdom):
+
+- The engine's own tests pass there, all 254, from the same source.
+- 144,373 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
+  known too, the two Excels agree in 141,326 of 141,784.
+- Of the 96,289 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ
+  (functions of complex numbers, `SIN(PI())`, `COS(PI()/2)`); about a dozen are texts; the others are `IRR({-1,1})`, one RATE, AMORDEGRC
+  with next to nothing left at the end, MID from character 2^31 and `EDATE(@range,1)`.
+- **Texts that are compared or put in order.** For some characters the two Excels have rules of their own, and this engine has those of
+  Excel for Mac. The micro sign (µ, U+00B5) matters most, because it stands in units such as µmol/L: Excel for Windows puts it before the
+  letters and does not take it for the Greek letter μ (U+03BC), as Excel for Mac does. Others are the no-break space, wide letters and
+  digits, ² beside 2, and æ, œ and þ beside ae, oe and th.
+- In the Example workbook, with some 200,000 formulas, rows or columns were put in or taken out 70 times. The text of every formula was
+  Excel's each time.
+
 ## Not done yet
 
-- Excel for Windows: every answer here is Excel for Mac's, except that 181 texts and 46 formulas about dates were also asked of Excel
-  16 for Windows in the United Kingdom. The two agree wherever both were asked.
-- **A formula goes into one cell at a time.** Fill, Paste and a drag carry values, not formulas. The engine is ready for it (a column
+- The reader and the writer of workbooks and the page have not been run on Windows.
+- **A formula goes into one cell at a time.** Fill and Paste carry values, not formulas. The engine is ready for it (a column
   with one formula is one formula and a run of rows); the page and the writer are not.

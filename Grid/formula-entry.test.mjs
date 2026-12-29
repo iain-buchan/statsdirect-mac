@@ -44,6 +44,8 @@ test('the formulas with Excel\'s answers are taken, those it refuses are not, an
   const known=source.namesOf(namesIn(refused)), names=(name,sheet)=>known(name,sheet ?? 'S1');
   const left=new Set(refused.filter(([kind])=>kind==='x').map(([,text])=>text));
   const here=['S1','V1','E1','T2'], seen=new Set(), decide=text=>{ try { return source.parseNewEntry('='+text,here,names); } catch { return null; } };
+  // What works with a function is entered again as a formula that may fill cells: see withFunction in formula-entry.mjs.
+  const withFunction=new RegExp('LAMBDA\\(|_xleta\\.|[(,](?:SUM|ABS|PI|PERCENTOF)[,)]|\\b(?:'+namesIn(refused).filter(n=>n.call).map(n=>n.name).join('|')+')\\b');
   let ordinary=0, alike=0, shown=0;
   const wrong=[], other=[];
   for(const file of ['excel-lists','excel-edges','excel-nested','excel-everyday','excel-subtotal'])
@@ -65,7 +67,7 @@ test('the formulas with Excel\'s answers are taken, those it refuses are not, an
       if(older===null) continue;
       shown++;
       const again=decide(older);
-      if(!again || again.dynamic || source.editableFormula(older.replaceAll('@',''),here,names)!==source.editableFormula(text.replaceAll('@',''),here,names)) wrong.push(older);
+      if(!again || again.dynamic && !withFunction.test(recorded) || source.editableFormula(older.replaceAll('@',''),here,names)!==source.editableFormula(text.replaceAll('@',''),here,names)) wrong.push(older);
     }
   assert.deepEqual(wrong.slice(0,10),[]);
   // Forecasts by smoothing over whole columns are for viewing only; COLUMN() was asked in two columns.

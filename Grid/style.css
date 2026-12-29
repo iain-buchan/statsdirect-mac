@@ -85,6 +85,10 @@ footer span:last-child { flex-shrink: 0; }
 
 .canvas { position: relative; }
 .empty-grid { margin: 1em; }
+/* Only the button takes the pointer: a click beside the last column still clears the selection, as before. */
+.dvn-scroll-inner > .dvn-stack + div { pointer-events:none !important; }
+.add-column { pointer-events:auto; width:36px; padding:0; border:solid #d5dbe2; border-width:0 1px 1px 0; border-radius:0; background:#f6f8f9; color:#23695f; font-size:18px; line-height:1; cursor:pointer; }
+.add-column:hover { background:#dbeae5; }
 .worksheet-dialog { width:min(390px,95vw); max-width:95vw; max-height:92vh; overflow:auto; scroll-padding-bottom:60px; padding:20px; color:#20313a; border:1px solid #c7d4db; border-radius:10px; box-shadow:0 7px 26px #122c3a36; }
 .worksheet-dialog::backdrop { background:#152a3533; }
 .worksheet-dialog form, .worksheet-dialog label { display:flex; flex-direction:column; gap:5px; min-width:0; }

@@ -14,9 +14,40 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions: String</h1>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">CHAR</span><span style="color: #000000;">(Number between 1 and 255)</span>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ARRAYTOTEXT</span><span style="color: #000000;">(range [,format])</span>
         </p>
-        <p><span style="color: #000000;">Character that corresponds to the supplied ANSI code number.</span>
+        <p><span style="color: #000000;">All values of a range in one text, with commas between them. With format 1 they are written as an array constant.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TEXTJOIN, VALUETOTEXT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ASC</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">In a Japanese, Chinese or Korean region: changes full-width characters into half-width ones. Elsewhere the text stays as it is.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: DBCS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BAHTTEXT</span><span style="color: #000000;">(number)</span>
+        </p>
+        <p><span style="color: #000000;">The number written out in Thai words as an amount in baht.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: DOLLAR, FIXED</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHAR</span><span style="color: #000000;">(number between 1 and 255)</span>
+        </p>
+        <p><span style="color: #000000;">Character that corresponds to the supplied ANSI code number</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
         </p>
         <p><span style="color: #000000;">See also: CODE</span>
         </p>
@@ -32,7 +63,48 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         </p>
         <p><span style="color: #000000;">Numeric code of the first character in the supplied string of text.</span>
         </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
         <p><span style="color: #000000;">See also: CHAR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONCAT</span><span style="color: #000000;">(text list)</span>
+        </p>
+        <p><span style="color: #000000;">Joins texts, cells and ranges to one text.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONCATENATE, TEXTJOIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONCATENATE</span><span style="color: #000000;">(text list)</span>
+        </p>
+        <p><span style="color: #000000;">Joins texts and cells to one text, as with the &amp; operator.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONCAT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DBCS</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">In a Japanese, Chinese or Korean region: changes half-width characters into full-width ones. Elsewhere the text stays as it is.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: ASC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ENCODEURL</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">The text as it may stand in a web address: a space becomes %20.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FILTERXML</span><span style="color: #000000;">(XML text, XPath)</span>
+        </p>
+        <p><span style="color: #000000;">The parts of an XML text that an XPath expression selects.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FIND</span><span style="color: #000000;">(search text, text [,start position])</span>
@@ -42,11 +114,54 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: EXACT, LEN, MID, SEARCH</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FINDB</span><span style="color: #000000;">(text to find, text [,start])</span>
+        </p>
+        <p><span style="color: #000000;">As FIND. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: FIND, SEARCHB</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">JIS</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">The same as DBCS, in Japanese versions of Excel.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: DBCS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">LEFT</span><span style="color: #000000;">(text [,numchars])</span>
+        </p>
+        <p><span style="color: #000000;">Returns the leftmost characters in the text string. Numchars is the number of characters to return.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MID, RIGHT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">LEFTB</span><span style="color: #000000;">(text [,bytes])</span>
+        </p>
+        <p><span style="color: #000000;">As LEFT. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: LEFT, RIGHTB</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">LEN</span><span style="color: #000000;">(text)</span>
         </p>
         <p><span style="color: #000000;">Number of characters in the text string, spaces included.</span>
         </p>
         <p><span style="color: #000000;">See also: EXACT, SEARCH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">LENB</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">As LEN. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: LEN</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">LOWER</span><span style="color: #000000;">(text)</span>
@@ -63,11 +178,79 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: CODE, FIND, LEFT, RIGHT, SEARCH</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MIDB</span><span style="color: #000000;">(text, start, bytes)</span>
+        </p>
+        <p><span style="color: #000000;">As MID. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: MID</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">NUMBERVALUE</span><span style="color: #000000;">(text [,decimal sign] [,group sign])</span>
+        </p>
+        <p><span style="color: #000000;">Number for a text with the given signs: NUMBERVALUE("1.234,5",",",".") gives 1234.5 in every region.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: VALUE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">PHONETIC</span><span style="color: #000000;">(reference)</span>
+        </p>
+        <p><span style="color: #000000;">Phonetic reading (furigana) that is stored with a Japanese text.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">PROPER</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">Returns the text string in proper-case format, i.e., the first alphabetic character in a word and alphabetic characters following a number, punctuation mark or space are capitalized.</span>
+        </p>
+        <p><span style="color: #000000;">See also: LOWER, UPPER</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">REGEXEXTRACT</span><span style="color: #000000;">(text, pattern [,what to give] [,ignore case])</span>
+        </p>
+        <p><span style="color: #000000;">The part of the text that matches a regular expression: the first match, or with 1 every match, or with 2 the groups of the first match.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: REGEXREPLACE, REGEXTEST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">REGEXREPLACE</span><span style="color: #000000;">(text, pattern, replacement [,occurrence] [,ignore case])</span>
+        </p>
+        <p><span style="color: #000000;">Replaces what matches a regular expression, everywhere or only the given occurrence.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: REGEXEXTRACT, SUBSTITUTE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">REGEXTEST</span><span style="color: #000000;">(text, pattern [,ignore case])</span>
+        </p>
+        <p><span style="color: #000000;">TRUE if any part of the text matches a regular expression.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: REGEXEXTRACT, SEARCH</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">REPLACE</span><span style="color: #000000;">(original text, start position, number of characters, replacement text)</span>
         </p>
         <p><span style="color: #000000;">Replaces part of a text string with another text string.</span>
         </p>
         <p><span style="color: #000000;">See also: MID, SEARCH, TRIM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">REPLACEB</span><span style="color: #000000;">(text, start, bytes, new text)</span>
+        </p>
+        <p><span style="color: #000000;">As REPLACE. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: REPLACE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">REPT</span><span style="color: #000000;">(text, number)</span>
@@ -82,16 +265,34 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: LEFT, MID</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">RIGHTB</span><span style="color: #000000;">(text [,bytes])</span>
+        </p>
+        <p><span style="color: #000000;">As RIGHT. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: LEFTB, RIGHT</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SEARCH</span><span style="color: #000000;">(search text, text [,start position])</span>
         </p>
-        <p><span style="color: #000000;">Locates the position of the first character of a specified text string (search text) within another text string. Start position is the character position where the search begins (default is 1).</span>
+        <p><span style="color: #000000;">Locates the position of the first character of a specified text string (search text) within another text string. Start position is the character position where the search begins (default is 1)</span>
         </p>
         <p><span style="color: #000000;">See also: FIND, MID, REPLACE, SUBSTITUTE</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SEARCHB</span><span style="color: #000000;">(text to find, text [,start])</span>
+        </p>
+        <p><span style="color: #000000;">As SEARCH. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: FINDB, SEARCH</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SUBSTITUTE</span><span style="color: #000000;">(text, old text, new text [, instance])</span>
         </p>
-        <p><span style="color: #000000;">Replaces a specified text string (old text), occurring within another text string (text), with a new text string. Instance specifies the occurrence of old text to replace (omission replaces every instance), e.g. SUBSTITUTE ("Shipment 45, Bin 45", "45", "52", 2) returns Shipment 45, Bin 52.</span>
+        <p><span style="color: #000000;">Replaces a specified text string (old text), occurring within another text string (text), with a new text string. Instance specifies the occurrence of old text to replace (omission replaces every instance); e.g.: SUBSTITUTE ("Shipment 45, Bin 45", "45", "52", 2) returns Shipment 45, Bin 52.</span>
         </p>
         <p><span style="color: #000000;">See also: REPLACE, TRIM</span>
         </p>
@@ -100,7 +301,45 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         </p>
         <p><span style="color: #000000;">Transforms the given number into text, using the specified formatting; e.g.: TEXT(34626.2, "MM/DD/YY") returns 10/19/94.</span>
         </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
         <p><span style="color: #000000;">See also: DOLLAR, FIXED, T, VALUE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">TEXTAFTER</span><span style="color: #000000;">(text, separator [,occurrence] [,ignore case] [,end counts] [,value if not found])</span>
+        </p>
+        <p><span style="color: #000000;">Text after a separator: after its first occurrence, or another one. A negative occurrence counts from the end.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TEXTBEFORE, TEXTSPLIT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">TEXTBEFORE</span><span style="color: #000000;">(text, separator [,occurrence] [,ignore case] [,end counts] [,value if not found])</span>
+        </p>
+        <p><span style="color: #000000;">Text before a separator: before its first occurrence, or another one. A negative occurrence counts from the end.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TEXTAFTER, TEXTSPLIT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">TEXTJOIN</span><span style="color: #000000;">(separator, leave out empty cells, text list)</span>
+        </p>
+        <p><span style="color: #000000;">Joins texts, cells and ranges with a separator between them. The second argument is TRUE to leave out empty cells.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONCAT, TEXTSPLIT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">TEXTSPLIT</span><span style="color: #000000;">(text, column separator [,row separator] [,leave out empty parts] [,ignore case] [,fill])</span>
+        </p>
+        <p><span style="color: #000000;">Splits a text at its separators into cells beside, or below, each other.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TEXTAFTER, TEXTBEFORE, TEXTJOIN</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">TRIM</span><span style="color: #000000;">(text)</span>
@@ -108,6 +347,20 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">Removes all spaces from text except single spaces between words.</span>
         </p>
         <p><span style="color: #000000;">See also: CLEAN, MID, REPLACE, SUBSTITUTE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">UNICHAR</span><span style="color: #000000;">(number)</span>
+        </p>
+        <p><span style="color: #000000;">Character with the given Unicode number.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHAR, UNICODE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">UNICODE</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">Unicode number of the first character.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CODE, UNICHAR</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">UPPER</span><span style="color: #000000;">(text)</span>
@@ -121,7 +374,18 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         </p>
         <p><span style="color: #000000;">Returns the specified text as a number.</span>
         </p>
+        <p><span style="color: #000000;">On Mac a point in the text is the decimal sign in every region.</span>
+        </p>
         <p><span style="color: #000000;">See also: DOLLAR, FIXED, TEXT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">VALUETOTEXT</span><span style="color: #000000;">(value [,format])</span>
+        </p>
+        <p><span style="color: #000000;">The value as text. With format 1, text stands in quotation marks.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ARRAYTOTEXT, TEXT</span>
         </p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

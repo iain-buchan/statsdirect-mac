@@ -14,11 +14,97 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions: Financial</h1>
         <p> </p>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ACCRINT</span><span style="color: #000000;">(issue, first interest, settlement, rate, par, payments a year [,basis] [,method])</span>
+        </p>
+        <p><span style="color: #000000;">Accrued interest of a security that pays interest at regular times.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ACCRINTM, COUPDAYBS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ACCRINTM</span><span style="color: #000000;">(issue, settlement, rate, par [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Accrued interest of a security that pays all its interest at maturity.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ACCRINT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AMORDEGRC</span><span style="color: #000000;">(cost, bought, end of first period, salvage, period, rate [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Depreciation in one period by the French degressive method, with a coefficient that depends on the life of the asset.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AMORLINC, DB</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AMORLINC</span><span style="color: #000000;">(cost, bought, end of first period, salvage, period, rate [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Depreciation in one period by the French linear method.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AMORDEGRC, SLN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPDAYBS</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Days from the start of the coupon period to the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPDAYS, COUPDAYSNC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPDAYS</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Days in the coupon period that holds the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPDAYBS, COUPDAYSNC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPDAYSNC</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Days from the settlement date to the next coupon date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPDAYBS, COUPDAYS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPNCD</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Next coupon date after the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPPCD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPNUM</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Number of coupons to be paid between settlement and maturity.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPNCD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPPCD</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Last coupon date before the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPNCD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CUMIPMT</span><span style="color: #000000;">(rate, periods, present value, first period, last period, type)</span>
+        </p>
+        <p><span style="color: #000000;">Interest paid on a loan from one period to another. Type is 0 for payments at the end of a period and 1 at its beginning.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CUMPRINC, IPMT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CUMPRINC</span><span style="color: #000000;">(rate, periods, present value, first period, last period, type)</span>
+        </p>
+        <p><span style="color: #000000;">Capital repaid on a loan from one period to another. Type is as in CUMIPMT.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CUMIPMT, PPMT</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DB</span><span style="color: #000000;">(cost, salvage, life, period [, months])</span>
         </p>
         <p><span style="color: #000000;">Real depreciation of an asset for a specific period using the fixed-declining balance method. Cost is the initial cost of the asset, salvage is the salvage value of the asset and life is the number of periods in its useful life. Months is the number of months in the first year of the item's life (default is 12). The time units for life and period must match.</span>
         </p>
-        <p><span style="color: #000000;">See also: DDB, SLN, </span><span style="color: #000000;">SYD, VDB</span>
+        <p><span style="color: #000000;">See also: DDB, SLN, SYD, VDB</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DDB</span><span style="color: #000000;">(cost, salvage, life, period [,factor])</span>
@@ -28,11 +114,48 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: DB, SLN, SYD, VDB</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DISC</span><span style="color: #000000;">(settlement, maturity, price, redemption [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Discount rate of a security.</span>
+        </p>
+        <p><span style="color: #000000;">See also: PRICEDISC, YIELDDISC</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DOLLAR</span><span style="color: #000000;">(number [,precision])</span>
         </p>
         <p><span style="color: #000000;">Returns the number as text, using currency format. The number of decimal places to the right of the decimal point is indicated by precision.</span>
         </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
         <p><span style="color: #000000;">See also: FIXED, TEXT, VALUE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DOLLARDE</span><span style="color: #000000;">(price, fraction)</span>
+        </p>
+        <p><span style="color: #000000;">Changes a price with a fraction, such as 1.02 for 1 and 2/16, into a decimal number.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DOLLARFR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DOLLARFR</span><span style="color: #000000;">(price, fraction)</span>
+        </p>
+        <p><span style="color: #000000;">Changes a decimal price into one with a fraction, the reverse of DOLLARDE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DOLLARDE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DURATION</span><span style="color: #000000;">(settlement, maturity, coupon, yield, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Macaulay duration in years of a security with regular interest.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MDURATION</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EFFECT</span><span style="color: #000000;">(nominal rate, periods a year)</span>
+        </p>
+        <p><span style="color: #000000;">Effective yearly interest rate for a nominal rate and the number of times a year that interest is added.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NOMINAL</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FV</span><span style="color: #000000;">(interest, number of payments per annuity, payment [,present value of annuity] [,type])</span>
@@ -40,6 +163,20 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">Future value of an annuity based on regular payments and a fixed interest rate. Type indicates when the payments are due: 0 for the end of period, 1 for the beginning of the period.</span>
         </p>
         <p><span style="color: #000000;">See also: IPMT, NPER, PMT, PPMT, PV, RATE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FVSCHEDULE</span><span style="color: #000000;">(principal, rates)</span>
+        </p>
+        <p><span style="color: #000000;">Value of a sum after a series of interest rates, one after the other.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">INTRATE</span><span style="color: #000000;">(settlement, maturity, investment, redemption [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Interest rate of a security that is fully invested.</span>
+        </p>
+        <p><span style="color: #000000;">See also: RECEIVED</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">IPMT</span><span style="color: #000000;">(interest rate, period, number of payments, present value [,future value] [,type])</span>
@@ -51,19 +188,40 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">IRR</span><span style="color: #000000;">(cash flow [,guess])</span>
         </p>
-        <p><span style="color: #000000;">Internal rate of return for a series of periodic cash flows given as a reference to a range (e.g. RR(B1:B6)). Guess (default is 10%) is the estimate of the internal rate of return.</span>
+        <p><span style="color: #000000;">Internal rate of return for a series of periodic cash flows given as a reference to a range (e.g. IRR(B1:B6)). Guess (default is 10%) is the estimate of the internal rate of return.</span>
         </p>
         <p><span style="color: #000000;">See also: MIRR, NPV, RATE</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ISPMT</span><span style="color: #000000;">(rate, period, periods, present value)</span>
+        </p>
+        <p><span style="color: #000000;">Interest paid in one period of a loan with equal repayments of capital. The first period is 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: IPMT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MDURATION</span><span style="color: #000000;">(settlement, maturity, coupon, yield, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Modified duration of a security with a par value of 100.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DURATION</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">MIRR</span><span style="color: #000000;">(cash flows, finance rate, reinvest rate)</span>
         </p>
-        <p><span style="color: #000000;">Modified internal rate of return for a series (given as a reference to a range)of periodic cash flows. Cash received and cash paid have positive and negative values, respectively. The order of calculation is the order in which the values appear. Finance rate is the interest rate paid on money used in the cash flow and reinvest rate is the interest rate received on money reinvested from the cash flow.</span>
+        <p><span style="color: #000000;">Modified internal rate of return for a series (given as a reference to a range) of periodic cash flows. Cash received and cash paid have positive and negative values, respectively. The order of calculation is the order in which the values appear. Finance rate is the interest rate paid on money used in the cash flow and reinvest rate is the interest rate received on money reinvested from the cash flow.</span>
         </p>
         <p><span style="color: #000000;">See also: IRR, NPV, RATE</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">NPER</span><span style="color: #000000;">(interest rate, pmt, pf, [,fv] [,type])</span>
+        <p><span style="font-weight: bold;color: #000000;">NOMINAL</span><span style="color: #000000;">(effective rate, periods a year)</span>
+        </p>
+        <p><span style="color: #000000;">Nominal yearly interest rate for an effective rate and the number of times a year that interest is added.</span>
+        </p>
+        <p><span style="color: #000000;">See also: EFFECT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">NPER</span><span style="color: #000000;">(interest rate, pmt, pf [,fv] [,type])</span>
         </p>
         <p><span style="color: #000000;">Number of periods of an investment based on regular periodic payments and a fixed interest rate. Pmt is the fixed payment made each period, pf is the present value that a series of future payments is currently worth, fv is the balance to attain after the final payment (default is 0) and type indicates when the payments are due: 0 refers to payments due at the end of the period and 1 at the beginning.</span>
         </p>
@@ -77,18 +235,76 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: FV, IRR, PV</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ODDFPRICE</span><span style="color: #000000;">(settlement, maturity, issue, first coupon, rate, yield, redemption, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Price per 100 of a security whose first period is shorter or longer than the others.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ODDFYIELD, PRICE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ODDFYIELD</span><span style="color: #000000;">(settlement, maturity, issue, first coupon, rate, price, redemption, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Yield of a security whose first period is shorter or longer than the others.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ODDFPRICE, YIELD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ODDLPRICE</span><span style="color: #000000;">(settlement, maturity, last interest, rate, yield, redemption, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Price per 100 of a security whose last period is shorter or longer than the others.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ODDLYIELD, PRICE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ODDLYIELD</span><span style="color: #000000;">(settlement, maturity, last interest, rate, price, redemption, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Yield of a security whose last period is shorter or longer than the others.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ODDLPRICE, YIELD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">PDURATION</span><span style="color: #000000;">(rate, present value, future value)</span>
+        </p>
+        <p><span style="color: #000000;">Number of periods that an investment needs to reach a value.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NPER, RRI</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">PMT</span><span style="color: #000000;">(interest rate, number of periods per annuity, pv [,fv] [,type])</span>
         </p>
-        <p><span style="color: #000000;">Returns the periodic payment of an annuity, based on regular payments and a fixed periodic interest rate. Pv is the amount the annuity is currently worth and fv is the amount the annuity will be worth (default is 0). Type indicates when the payments are due: 0 refers to payments due at the end of the period and 1 at the beginning.</span>
+        <p><span style="color: #000000;">Returns the periodic payment of an annuity, based on regular payments and a fixed periodic interest rate. Pv is the amount the annuity is currently worth and fv is the amount the annuity will be worth (default is 0). Type indicates when the payments are due: 0 refers to payments due at the end of</span>
+        </p>
+        <p><span style="color: #000000;">the period and 1 at the beginning.</span>
         </p>
         <p><span style="color: #000000;">See also: FV, IPMT, NPER, PPMT, PV, RATE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">PPMT</span><span style="color: #000000;">(interest rate, period, number of periods, pv [,fv] [,type])</span>
         </p>
-        <p><span style="color: #000000;">Returns the principle paid on an annuity for a given period. Pv is the amount the annuity is currently worth and fv is the amount the annuity will be worth (default is 0). Type indicates when the payments are due: 0 refers to payments due at the end of the period and 1 at the beginning.</span>
+        <p><span style="color: #000000;">Returns the principal paid on an annuity for a given period. Pv is the amount the annuity is currently worth and fv is the amount the annuity will be worth (default is 0). Type indicates when the payments are due: 0 refers to payments due at the end of the period and 1 at the beginning.</span>
         </p>
         <p><span style="color: #000000;">See also: FV, IPMT, NPER, PMT, PV, RATE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">PRICE</span><span style="color: #000000;">(settlement, maturity, rate, yield, redemption, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Price per 100 of a security that pays interest at regular times.</span>
+        </p>
+        <p><span style="color: #000000;">See also: YIELD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">PRICEDISC</span><span style="color: #000000;">(settlement, maturity, discount, redemption [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Price per 100 of a discounted security.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DISC, YIELDDISC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">PRICEMAT</span><span style="color: #000000;">(settlement, maturity, issue, rate, yield [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Price per 100 of a security that pays its interest at maturity.</span>
+        </p>
+        <p><span style="color: #000000;">See also: YIELDMAT</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">PV</span><span style="color: #000000;">(interest rate, number of periods in the investment, pmt [,fv] [,type])</span>
@@ -105,6 +321,27 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: FV, IPMT, NPER, PMT, PPMT, PV</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">RECEIVED</span><span style="color: #000000;">(settlement, maturity, investment, discount [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Amount received at maturity for a security that is fully invested.</span>
+        </p>
+        <p><span style="color: #000000;">See also: INTRATE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">RRI</span><span style="color: #000000;">(periods, present value, future value)</span>
+        </p>
+        <p><span style="color: #000000;">Interest rate for each period that makes the present value grow to the future value.</span>
+        </p>
+        <p><span style="color: #000000;">See also: PDURATION, RATE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SLN</span><span style="color: #000000;">( initial cost, salvage value, number of periods of useful life)</span>
+        </p>
+        <p><span style="color: #000000;">Depreciation of an asset for a specific period of time using the straight line balance method.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DDB, SYD, VDB</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SYD</span><span style="color: #000000;">(initial cost, salvage value, number of periods in useful life, period)</span>
         </p>
         <p><span style="color: #000000;">Depreciation of an asset for a specified period using the sum-of-years method. Period refers to the period for which to calculate the depreciation.</span>
@@ -112,11 +349,67 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: DDB, SLN, VDB</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">TBILLEQ</span><span style="color: #000000;">(settlement, maturity, discount)</span>
+        </p>
+        <p><span style="color: #000000;">Yield of a Treasury bill, expressed as for a bond.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TBILLPRICE, TBILLYIELD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">TBILLPRICE</span><span style="color: #000000;">(settlement, maturity, discount)</span>
+        </p>
+        <p><span style="color: #000000;">Price per 100 of a Treasury bill.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TBILLEQ, TBILLYIELD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">TBILLYIELD</span><span style="color: #000000;">(settlement, maturity, price)</span>
+        </p>
+        <p><span style="color: #000000;">Yield of a Treasury bill.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TBILLEQ, TBILLPRICE</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">VDB</span><span style="color: #000000;">(initial cost, salvage value, number of periods in useful life, start period, end period [, factor] [,method])</span>
         </p>
         <p><span style="color: #000000;">Depreciation of an asset for a specified period using a variable method of depreciation. Start period and end period are the beginning and end periods for which to calculate the depreciation. Factor is the rate at which the balance declines (default is 2) and method is a logical value that determines if the method to be used should be switched to straight-line method when the depreciation is greater than the declining balance calculation.</span>
         </p>
         <p><span style="color: #000000;">See also: DDB, SLN, SYD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">XIRR</span><span style="color: #000000;">(values, dates [,guess])</span>
+        </p>
+        <p><span style="color: #000000;">Yearly rate of return for payments on given dates. At least one value must be positive and one negative.</span>
+        </p>
+        <p><span style="color: #000000;">See also: IRR, XNPV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">XNPV</span><span style="color: #000000;">(rate, values, dates)</span>
+        </p>
+        <p><span style="color: #000000;">Net present value of payments on given dates.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NPV, XIRR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">YIELD</span><span style="color: #000000;">(settlement, maturity, rate, price, redemption, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Yield of a security that pays interest at regular times.</span>
+        </p>
+        <p><span style="color: #000000;">See also: PRICE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">YIELDDISC</span><span style="color: #000000;">(settlement, maturity, price, redemption [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Yearly yield of a discounted security.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DISC, PRICEDISC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">YIELDMAT</span><span style="color: #000000;">(settlement, maturity, issue, rate, price [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Yearly yield of a security that pays its interest at maturity.</span>
+        </p>
+        <p><span style="color: #000000;">See also: PRICEMAT</span>
         </p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

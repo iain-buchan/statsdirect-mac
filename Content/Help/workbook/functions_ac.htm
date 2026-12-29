@@ -14,11 +14,27 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions A-C</h1>
         <p> </p>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ABS</span><span style="color: #000000;">(any number)</span>
         </p>
         <p><span style="color: #000000;">Absolute value with sign stripped so abs(1)=1 and abs(-1)=1.</span>
         </p>
         <p><span style="color: #000000;">See also: SIGN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ACCRINT</span><span style="color: #000000;">(issue, first interest, settlement, rate, par, payments a year [,basis] [,method])</span>
+        </p>
+        <p><span style="color: #000000;">Accrued interest of a security that pays interest at regular times.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ACCRINTM, COUPDAYBS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ACCRINTM</span><span style="color: #000000;">(issue, settlement, rate, par [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Accrued interest of a security that pays all its interest at maturity.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ACCRINT</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ACOS</span><span style="color: #000000;">(number from 1 to -1)</span>
@@ -35,11 +51,85 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: ASINH, ATANH, COSH</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ACOT</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Angle in radians, between 0 and pi, of which x is the cotangent.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ATAN, COT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ACOTH</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Inverse hyperbolic cotangent of x, for x below -1 or above 1.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ATANH, COTH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ADDRESS</span><span style="color: #000000;">(row, column [,type] [,A1 style] [,worksheet])</span>
+        </p>
+        <p><span style="color: #000000;">Address of a cell as text. Type 1 gives $A$1, 2 gives A$1, 3 gives $A1 and 4 gives A1.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COLUMN, INDIRECT, ROW</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AGGREGATE</span><span style="color: #000000;">(function number, option, range [,k or further ranges])</span>
+        </p>
+        <p><span style="color: #000000;">One of 19 summaries of a range by its number, such as 1 for the mean, 4 for the largest, 9 for the sum and 12 for the median. With option 6 it leaves out cells that show an error.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SUBTOTAL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AMORDEGRC</span><span style="color: #000000;">(cost, bought, end of first period, salvage, period, rate [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Depreciation in one period by the French degressive method, with a coefficient that depends on the life of the asset.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AMORLINC, DB</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AMORLINC</span><span style="color: #000000;">(cost, bought, end of first period, salvage, period, rate [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Depreciation in one period by the French linear method.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AMORDEGRC, SLN</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">AND</span><span style="color: #000000;">(logical list)</span>
         </p>
         <p><span style="color: #000000;">True if all arguments are true, false if at least one is false.</span>
         </p>
         <p><span style="color: #000000;">e.g. AND(A1+B1&gt;5, A1+C1&lt;10) true if A1=4, B1=2 and C1=5, false if C1=6.</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ARABIC</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">Number for a Roman numeral, such as 2026 for "MMXXVI".</span>
+        </p>
+        <p><span style="color: #000000;">See also: ROMAN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AREAS</span><span style="color: #000000;">(reference)</span>
+        </p>
+        <p><span style="color: #000000;">Number of separate areas in a reference.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COLUMNS, ROWS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ARRAYTOTEXT</span><span style="color: #000000;">(range [,format])</span>
+        </p>
+        <p><span style="color: #000000;">All values of a range in one text, with commas between them. With format 1 they are written as an array constant.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TEXTJOIN, VALUETOTEXT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ASC</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">In a Japanese, Chinese or Korean region: changes full-width characters into half-width ones. Elsewhere the text stays as it is.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: DBCS</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ASIN</span><span style="color: #000000;">(number from - 1 to 1)</span>
@@ -77,11 +167,221 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: ACOS, ASINH, TANH</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AVEDEV</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Mean of the absolute deviations of the values from their mean.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DEVSQ, STDEV.S</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">AVERAGE</span><span style="color: #000000;">(number list)</span>
         </p>
         <p><span style="color: #000000;">Average (arithmetic mean) of the supplied list.</span>
         </p>
         <p><span style="color: #000000;">See also: MIN, MAX</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AVERAGEA</span><span style="color: #000000;">(value list)</span>
+        </p>
+        <p><span style="color: #000000;">Mean of the values, counting text and FALSE as 0 and TRUE as 1.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AVERAGEIF</span><span style="color: #000000;">(range, criterion [,average range])</span>
+        </p>
+        <p><span style="color: #000000;">Mean of the cells that meet the criterion, such as "&gt;5". With an average range, the mean of its cells beside those that meet the criterion.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGEIFS, COUNTIF, SUMIF</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AVERAGEIFS</span><span style="color: #000000;">(average range, range 1, criterion 1 [,range 2, criterion 2, ...])</span>
+        </p>
+        <p><span style="color: #000000;">Mean of the cells of the average range for which every criterion is met.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGEIF, COUNTIFS, SUMIFS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BAHTTEXT</span><span style="color: #000000;">(number)</span>
+        </p>
+        <p><span style="color: #000000;">The number written out in Thai words as an amount in baht.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: DOLLAR, FIXED</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BASE</span><span style="color: #000000;">(number, base [,length])</span>
+        </p>
+        <p><span style="color: #000000;">The number written in another base from 2 to 36, as text. The length adds zeros in front.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DECIMAL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BESSELI</span><span style="color: #000000;">(x, order)</span>
+        </p>
+        <p><span style="color: #000000;">Modified Bessel function I of x.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: BESSELJ, BESSELK</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BESSELJ</span><span style="color: #000000;">(x, order)</span>
+        </p>
+        <p><span style="color: #000000;">Bessel function J of x.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: BESSELI, BESSELY</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BESSELK</span><span style="color: #000000;">(x, order)</span>
+        </p>
+        <p><span style="color: #000000;">Modified Bessel function K of x.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: BESSELI, BESSELY</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BESSELY</span><span style="color: #000000;">(x, order)</span>
+        </p>
+        <p><span style="color: #000000;">Bessel function Y of x.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: BESSELJ, BESSELK</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BETA.DIST</span><span style="color: #000000;">(x, alpha, beta, cumulative [,lower limit] [,upper limit])</span>
+        </p>
+        <p><span style="color: #000000;">Beta distribution at x: the cumulative probability if cumulative is TRUE, the density if it is FALSE. The limits are 0 and 1 unless you give others.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BETA.INV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BETA.INV</span><span style="color: #000000;">(probability, alpha, beta [,lower limit] [,upper limit])</span>
+        </p>
+        <p><span style="color: #000000;">Value of a beta distribution for which the cumulative probability is the given one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BETA.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BETADIST</span><span style="color: #000000;">(x, alpha, beta [,lower limit] [,upper limit])</span>
+        </p>
+        <p><span style="color: #000000;">Older name for the cumulative probability of BETA.DIST.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BETA.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BETAINV</span><span style="color: #000000;">(probability, alpha, beta [,lower limit] [,upper limit])</span>
+        </p>
+        <p><span style="color: #000000;">Older name of BETA.INV.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BETA.INV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BIN2DEC</span><span style="color: #000000;">(binary number)</span>
+        </p>
+        <p><span style="color: #000000;">Changes a binary number into a decimal one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DEC2BIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BIN2HEX</span><span style="color: #000000;">(binary number [,digits])</span>
+        </p>
+        <p><span style="color: #000000;">Changes a binary number into a hexadecimal one, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: HEX2BIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BIN2OCT</span><span style="color: #000000;">(binary number [,digits])</span>
+        </p>
+        <p><span style="color: #000000;">Changes a binary number into an octal one, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: OCT2BIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BINOM.DIST</span><span style="color: #000000;">(successes, trials, probability of success, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Binomial probability of the number of successes, or of that number or fewer if cumulative is TRUE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BINOM.DIST.RANGE, BINOM.INV, <a href="../distributions/binomial.htm">binomial distribution</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BINOM.DIST.RANGE</span><span style="color: #000000;">(trials, probability of success, successes [,most successes])</span>
+        </p>
+        <p><span style="color: #000000;">Binomial probability of the number of successes, or of any number from the first to the second one given.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BINOM.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BINOM.INV</span><span style="color: #000000;">(trials, probability of success, probability)</span>
+        </p>
+        <p><span style="color: #000000;">Smallest number of successes for which the cumulative binomial probability is at least the given one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BINOM.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BINOMDIST</span><span style="color: #000000;">(successes, trials, probability of success, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of BINOM.DIST.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BINOM.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BITAND</span><span style="color: #000000;">(number 1, number 2)</span>
+        </p>
+        <p><span style="color: #000000;">Number made of the bits that are 1 in both numbers.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BITOR, BITXOR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BITLSHIFT</span><span style="color: #000000;">(number, bits)</span>
+        </p>
+        <p><span style="color: #000000;">Moves the bits of the number to the left: each step doubles it.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BITRSHIFT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BITOR</span><span style="color: #000000;">(number 1, number 2)</span>
+        </p>
+        <p><span style="color: #000000;">Number made of the bits that are 1 in either number.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BITAND, BITXOR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BITRSHIFT</span><span style="color: #000000;">(number, bits)</span>
+        </p>
+        <p><span style="color: #000000;">Moves the bits of the number to the right: each step halves it, without the remainder.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BITLSHIFT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BITXOR</span><span style="color: #000000;">(number 1, number 2)</span>
+        </p>
+        <p><span style="color: #000000;">Number made of the bits that differ between the numbers.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BITAND, BITOR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BYCOL</span><span style="color: #000000;">(range, LAMBDA function)</span>
+        </p>
+        <p><span style="color: #000000;">Applies a function to each column of a range, such as BYCOL(A2:D9,LAMBDA(c,MAX(c))). The result fills a row.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BYROW, LAMBDA</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">BYROW</span><span style="color: #000000;">(range, LAMBDA function)</span>
+        </p>
+        <p><span style="color: #000000;">Applies a function to each row of a range, such as BYROW(A2:D9,LAMBDA(r,SUM(r))). The result fills a column.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BYCOL, LAMBDA</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">CEILING</span><span style="color: #000000;">(number, significance)</span>
@@ -91,11 +391,92 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: EVEN, FLOOR, INT, ODD, ROUND, TRUNC</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CEILING.MATH</span><span style="color: #000000;">(number [,multiple] [,mode])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds up to a whole number, or to the given multiple. Negative numbers are rounded towards 0 unless mode is given and is not 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING, FLOOR.MATH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CEILING.PRECISE</span><span style="color: #000000;">(number [,multiple])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds up to a whole number, or to the given multiple, whatever the sign.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.MATH, FLOOR.PRECISE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CELL</span><span style="color: #000000;">(information [,reference])</span>
+        </p>
+        <p><span style="color: #000000;">Information about a cell, such as "row" or "address".</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: ADDRESS, ROW</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">CHAR</span><span style="color: #000000;">(number between 1 and 255)</span>
         </p>
         <p><span style="color: #000000;">Character that corresponds to the supplied ANSI code number</span>
         </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
         <p><span style="color: #000000;">See also: CODE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHIDIST</span><span style="color: #000000;">(x, degrees of freedom)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of CHISQ.DIST.RT.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.DIST.RT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHIINV</span><span style="color: #000000;">(probability, degrees of freedom)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of CHISQ.INV.RT.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.INV.RT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHISQ.DIST</span><span style="color: #000000;">(x, degrees of freedom, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Chi-square distribution at x: the cumulative (lower tail) probability if cumulative is TRUE, the density if it is FALSE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.DIST.RT, CHISQ.INV, <a href="../distributions/chisq.htm">chi-square distribution</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHISQ.DIST.RT</span><span style="color: #000000;">(x, degrees of freedom)</span>
+        </p>
+        <p><span style="color: #000000;">Upper tail probability of the chi-square distribution: the P value of a chi-square statistic.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.DIST, CHISQ.TEST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHISQ.INV</span><span style="color: #000000;">(probability, degrees of freedom)</span>
+        </p>
+        <p><span style="color: #000000;">Value of chi-square for which the lower tail probability is the given one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.DIST, CHISQ.INV.RT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHISQ.INV.RT</span><span style="color: #000000;">(probability, degrees of freedom)</span>
+        </p>
+        <p><span style="color: #000000;">Value of chi-square for which the upper tail probability is the given one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.DIST.RT, CHISQ.INV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHISQ.TEST</span><span style="color: #000000;">(observed range, expected range)</span>
+        </p>
+        <p><span style="color: #000000;">P value of the chi-square test of observed against expected counts. You work out the expected counts yourself. The StatsDirect method does that for you and also gives measures of association.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.DIST.RT, <a href="../chi_square_tests/rc.htm">r by c chi-square test</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHITEST</span><span style="color: #000000;">(observed range, expected range)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of CHISQ.TEST.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHISQ.TEST</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">CHOOSE</span><span style="color: #000000;">(index, item list)</span>
@@ -103,6 +484,24 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">Value, from a list of items, indicated by the supplied index number. The index number can also be a cell reference or a formula that returns a value from 1 to 29.</span>
         </p>
         <p><span style="color: #000000;">See also: INDEX</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHOOSECOLS</span><span style="color: #000000;">(range, column 1 [,column 2, ...])</span>
+        </p>
+        <p><span style="color: #000000;">The columns of a range with the given numbers. Negative numbers count from the end.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHOOSEROWS, TAKE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHOOSEROWS</span><span style="color: #000000;">(range, row 1 [,row 2, ...])</span>
+        </p>
+        <p><span style="color: #000000;">The rows of a range with the given numbers. Negative numbers count from the end.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHOOSECOLS, TAKE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">CLEAN</span><span style="color: #000000;">(text)</span>
@@ -115,6 +514,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="font-weight: bold;color: #000000;">CODE</span><span style="color: #000000;">(text)</span>
         </p>
         <p><span style="color: #000000;">Numeric code of the first character in the supplied string of text.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
         </p>
         <p><span style="color: #000000;">See also: CHAR</span>
         </p>
@@ -133,6 +534,78 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: COLUMN, ROWS</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COMBIN</span><span style="color: #000000;">(n, k)</span>
+        </p>
+        <p><span style="color: #000000;">Number of ways to choose k of n objects when their order does not count.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COMBINA, PERMUT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COMBINA</span><span style="color: #000000;">(n, k)</span>
+        </p>
+        <p><span style="color: #000000;">Number of ways to choose k of n objects when their order does not count and an object can be chosen again.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COMBIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COMPLEX</span><span style="color: #000000;">(real part, imaginary part [,suffix])</span>
+        </p>
+        <p><span style="color: #000000;">Makes a complex number, such as "3+4i", for the functions whose names begin with IM.</span>
+        </p>
+        <p><span style="color: #000000;">See also: IMAGINARY, IMREAL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONCAT</span><span style="color: #000000;">(text list)</span>
+        </p>
+        <p><span style="color: #000000;">Joins texts, cells and ranges to one text.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONCATENATE, TEXTJOIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONCATENATE</span><span style="color: #000000;">(text list)</span>
+        </p>
+        <p><span style="color: #000000;">Joins texts and cells to one text, as with the &amp; operator.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONCAT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONFIDENCE</span><span style="color: #000000;">(alpha, standard deviation, size)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of CONFIDENCE.NORM.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONFIDENCE.NORM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONFIDENCE.NORM</span><span style="color: #000000;">(alpha, standard deviation, size)</span>
+        </p>
+        <p><span style="color: #000000;">Half the width of the confidence interval for a mean when the standard deviation of the population is known. Alpha is 0.05 for a 95% interval.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONFIDENCE.T</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONFIDENCE.T</span><span style="color: #000000;">(alpha, standard deviation, size)</span>
+        </p>
+        <p><span style="color: #000000;">Half the width of the confidence interval for a mean, from Student's t distribution. Alpha is 0.05 for a 95% interval.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CONFIDENCE.NORM, <a href="../parametric_methods/single_sample_t.htm">single sample t test</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CONVERT</span><span style="color: #000000;">(number, from unit, to unit)</span>
+        </p>
+        <p><span style="color: #000000;">Changes a number from one unit to another, such as CONVERT(A2,"lbm","kg") or CONVERT(A2,"F","C"). Upper and lower case count.</span>
+        </p>
+        <p><span style="color: #000000;">See also: <a href="../data_preparation/conversion_factors.htm">conversion factors</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CORREL</span><span style="color: #000000;">(range 1, range 2)</span>
+        </p>
+        <p><span style="color: #000000;">Pearson's correlation coefficient (r) of paired values. The StatsDirect method adds its confidence interval and P value.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COVARIANCE.S, RSQ, <a href="../regression_and_correlation/simple_linear.htm">simple linear regression and correlation</a></span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">COS</span><span style="color: #000000;">(Any number)</span>
         </p>
         <p><span style="color: #000000;">Cosine of an angle in radians (*PI/180 to convert the angle from degrees to radians).</span>
@@ -147,11 +620,39 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: ASINH, ATANH, COS</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COT</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Cotangent of an angle in radians.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ACOT, TAN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COTH</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Hyperbolic cotangent of x.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ACOTH, TANH</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">COUNT</span><span style="color: #000000;">(value list)</span>
         </p>
         <p><span style="color: #000000;">Counts the number of values in a list containing only numbers or numerical values.</span>
         </p>
         <p><span style="color: #000000;">See also: AVERAGE, COUNTA, SUM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUNTA</span><span style="color: #000000;">(expression list)</span>
+        </p>
+        <p><span style="color: #000000;">Number of non-blank values in the supplied list of expressions, e.g. COUNTA(32, 45, "Earnings", " ") returns 4.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGE, COUNT, PRODUCT, SUM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUNTBLANK</span><span style="color: #000000;">(range)</span>
+        </p>
+        <p><span style="color: #000000;">Number of empty cells in the range. A formula with the result "" counts as empty.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUNT, COUNTA, COUNTIF</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">COUNTIF</span><span style="color: #000000;">(range, criteria)</span>
@@ -161,11 +662,109 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: AVERAGE, COUNTA, SUM, SUMIF</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">COUNTA</span><span style="color: #000000;">(expression list)</span>
+        <p><span style="font-weight: bold;color: #000000;">COUNTIFS</span><span style="color: #000000;">(range 1, criterion 1 [,range 2, criterion 2, ...])</span>
         </p>
-        <p><span style="color: #000000;">Number of non-blank values in the supplied list of expressions, e.g. COUNTA(32, 45, "Earnings", " ") returns 4.</span>
+        <p><span style="color: #000000;">Number of places in the ranges where every criterion is met.</span>
         </p>
-        <p><span style="color: #000000;">See also: AVERAGE, COUNT, PRODUCT, SUM</span>
+        <p><span style="color: #000000;">See also: AVERAGEIFS, COUNTIF, SUMIFS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPDAYBS</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Days from the start of the coupon period to the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPDAYS, COUPDAYSNC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPDAYS</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Days in the coupon period that holds the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPDAYBS, COUPDAYSNC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPDAYSNC</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Days from the settlement date to the next coupon date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPDAYBS, COUPDAYS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPNCD</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Next coupon date after the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPPCD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPNUM</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Number of coupons to be paid between settlement and maturity.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPNCD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COUPPCD</span><span style="color: #000000;">(settlement, maturity, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Last coupon date before the settlement date.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUPNCD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COVAR</span><span style="color: #000000;">(range 1, range 2)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of COVARIANCE.P.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COVARIANCE.P</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COVARIANCE.P</span><span style="color: #000000;">(range 1, range 2)</span>
+        </p>
+        <p><span style="color: #000000;">Covariance of paired values that are the whole population: the sum of products of deviations divided by the number of pairs.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COVARIANCE.S, CORREL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COVARIANCE.S</span><span style="color: #000000;">(range 1, range 2)</span>
+        </p>
+        <p><span style="color: #000000;">Covariance of paired values that are a sample: the sum of products of deviations divided by the number of pairs less one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COVARIANCE.P, CORREL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CRITBINOM</span><span style="color: #000000;">(trials, probability of success, probability)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of BINOM.INV.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BINOM.INV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CSC</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Cosecant of an angle in radians: 1/SIN(x).</span>
+        </p>
+        <p><span style="color: #000000;">See also: SEC, SIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CSCH</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Hyperbolic cosecant of x: 1/SINH(x).</span>
+        </p>
+        <p><span style="color: #000000;">See also: SECH, SINH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CUMIPMT</span><span style="color: #000000;">(rate, periods, present value, first period, last period, type)</span>
+        </p>
+        <p><span style="color: #000000;">Interest paid on a loan from one period to another. Type is 0 for payments at the end of a period and 1 at its beginning.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CUMPRINC, IPMT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CUMPRINC</span><span style="color: #000000;">(rate, periods, present value, first period, last period, type)</span>
+        </p>
+        <p><span style="color: #000000;">Capital repaid on a loan from one period to another. Type is as in CUMIPMT.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CUMIPMT, PPMT</span>
         </p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

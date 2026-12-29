@@ -407,4 +407,8 @@
   <Map Name="GRAPHICAL_MODELS" Link="graphics/graphical_models.htm" ResolvedId="1407" />
   <Map Name="PROPENSITY_SCORES" Link="regression_and_correlation/propensity_scores.htm" ResolvedId="1408" />
   <Map Name="FUNNEL_PLOT" Link="graphics/funnel.htm" ResolvedId="1409" />
+  <Map Name="FUNCTIONS_STATISTICAL" Link="workbook/functions_statistical.htm" ResolvedId="1410" />
+  <Map Name="FUNCTIONS_ENGINEERING" Link="workbook/functions_engineering.htm" ResolvedId="1411" />
+  <Map Name="FUNCTIONS_DATABASE" Link="workbook/functions_database.htm" ResolvedId="1412" />
+  <Map Name="FUNCTIONS_ARRAYS" Link="workbook/functions_arrays.htm" ResolvedId="1413" />
 </CatapultAliasFile>

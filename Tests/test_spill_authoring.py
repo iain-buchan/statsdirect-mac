@@ -130,6 +130,22 @@ class SpillWorkbook(unittest.TestCase):
         patch_xml(self.saved,fresh)
         self.assertNotIn('priorArrayErrors',self.read(self.saved)['sheets'][0])
 
+    def test_with_the_holds_of_the_page_an_array_is_marked_where_the_page_says_so(self):
+        def errors(by,meta,parts):
+            by['B2'].set('t','e')
+            by['B2'].find(NS+'v').text='#DIV/0!'
+        source=self.fixture(broken=errors)
+        # The engine agrees with the error in B2: nothing is left to settle.
+        self.save([entry(0,0,'','number','2')],id=source,holds=[dict(name='Study',errors=[],results=[])])
+        sheet=self.read(self.saved)['sheets'][0]
+        self.assertNotIn('priorArrayErrors',sheet)
+        self.assertNotIn('priorDifferences',sheet)
+        # The array has given up B3, which takes a number, so its formula is written again (Grid/workbook.mjs, exportCells).
+        source=self.read(self.inputs)['id']
+        self.save([entry(0,0,'','number','2'),spill(1,'SEQUENCE(A1)'),entry(1,2,'','number','53')],id=source,
+                  holds=[dict(name='Study',errors=[],results=[[1,0]])])
+        self.assertEqual(self.read(self.saved)['sheets'][0]['priorDifferences'],[[1,0]])
+
     def test_child_and_scalar_errors_follow_only_the_original_owners(self):
         def errors(by,meta,parts):
             # B1 has a numeric cache, but its child B2 is erroneous. C1:C2

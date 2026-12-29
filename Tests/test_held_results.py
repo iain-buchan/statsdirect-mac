@@ -143,11 +143,17 @@ class HeldResults(unittest.TestCase):
         self.save([entry(0, 0, '', 'number', '4')], id=reopened['id'])
         self.assertEqual(marks(self.saved), {})
 
-    def test_a_formula_entered_anew_and_a_cell_without_a_formula_carry_no_mark(self):
+    def test_a_formula_that_is_written_again_carries_the_mark_the_page_names_and_a_cell_without_a_formula_none(self):
+        # B1 is typed anew: in question only where the page says so (the same formula again, or Undo). E1 is a new cell.
+        cells = [entry(1, 0, '=A1+1'), entry(4, 0, '=A1+2'), entry(0, 0, '', 'number', '3')]
         source = self.fixture()
-        self.save([entry(1, 0, '=A1+1'), entry(0, 0, '', 'number', '3')], id=source,
-                  holds=self.held(errors=[(1, 0), (0, 1)], results=[(1, 0), (0, 3)]))
-        self.assertEqual(marks(self.saved), {})
+        self.save(cells, id=source, holds=self.held(errors=[(0, 1)], results=[(0, 3), (2, 1)]))
+        self.assertEqual(marks(self.saved), {'C2': 'result'})
+        source = self.read(self.inputs)['id']
+        self.save(cells, id=source, holds=self.held(errors=[(1, 0), (0, 1)], results=[(1, 0), (4, 0), (0, 3)]))
+        self.assertEqual(marks(self.saved), {'B1': 'errorresult', 'E1': 'result'})
+        sheet = self.read(self.saved)['sheets'][0]
+        self.assertEqual([sheet['priorFormulaErrors'], sheet['priorDifferences']], [[[1, 0]], [[1, 0], [4, 0]]])
 
     def test_a_save_without_an_edit_leaves_the_file_as_it_is(self):
         source = self.fixture()

@@ -180,6 +180,43 @@ async function walk(seed, {structure = true, held = false} = {}) {
     }
   }
 }
+test('a result that the user has to settle is on hold again in the file, also when its formula is written again', async () => {
+  const sequence = {A1: 4, C1: ['_xlfn.SEQUENCE(A1)', 901, 'C1:C4'], C2: 2, C3: 3, C4: 4};
+  for (const approved of [true, false]) {
+    // An array whose result was used without the values of the file gives up two cells, and one of them takes a number.
+    const p = page(await excelWithResults([{name: 'Data', cells: sequence}]));
+    await p.settled();
+    assert.equal(p.state()['Data!C1'], '=SEQUENCE(A1)# 901 held');
+    if (!approved) { await assert.rejects(p.type('C3', '53'), /Edit C1 to change this array/); continue; }
+    assert.equal(p.calc.accept(p.calc.state.generation), true);
+    await p.settled();
+    await p.type('A1', '2'); await p.type('C3', '53');
+    assert.deepEqual(shown(p, 'C1', 'C2', 'C3', 'C4'), ['1', '2', '53', '']);
+    const again = await reopened(p);
+    assert.equal(again.state()['Data!C1'], '=SEQUENCE(A1)# 1 held');
+    assert.equal((await reopened(again)).state()['Data!C1'], '=SEQUENCE(A1)# 1 held');
+  }
+  // The same formula typed over one on hold is the same question. Another formula is not.
+  for (const [text, last] of [['=A1*3', '=A1*3 6 held'], ['=A1*4', '=A1*4 8 ok']]) {
+    const p = page(await excelWithResults([{name: 'Data', cells: {A1: 2, B1: ['A1*3', 901]}}]));
+    await p.settled();
+    await p.type('B1', '65'); await p.type('B1', text);
+    assert.equal(p.state()['Data!B1'], last);
+    assert.equal((await reopened(p)).state()['Data!B1'], last);
+  }
+  // An array that holds an error as Excel does leaves no question, however often it is saved. One that differs does.
+  const inverse = {A1: 4, C1: ['1/(_xlfn.SEQUENCE(A1)-2)', -1, 'C1:C4'], C2: '#DIV/0!', C3: 1, C4: 0.5};
+  for (const [change, state] of [[{}, 'ok'], [{C3: 77}, 'held'], [{C2: 7}, 'held'], [{C3: '#DIV/0!'}, 'held']]) {
+    const p = page(await excelWithResults([{name: 'Data', cells: {...inverse, ...change}}]));
+    await p.settled();
+    assert.equal(p.state()['Data!C1'], '=1/(SEQUENCE(A1)-2)# -1 ' + state, JSON.stringify(change));
+    await p.type('A3', '1');
+    const again = await reopened(p);
+    assert.equal(again.state()['Data!C1'], '=1/(SEQUENCE(A1)-2)# -1 ' + state, JSON.stringify(change) + ', saved');
+    assert.equal((await reopened(again)).state()['Data!C1'], '=1/(SEQUENCE(A1)-2)# -1 ' + state, JSON.stringify(change) + ', saved again');
+  }
+});
+
 test('random edits, Undo and Redo: the worksheet, its recovery and its file always agree', async () => {
   for (let seed = FIRST; seed < FIRST + WALKS; seed++) await walk(seed, {structure: false});
 });

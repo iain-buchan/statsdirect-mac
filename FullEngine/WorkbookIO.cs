@@ -1991,7 +1991,9 @@ public static partial class WorkbookIO {
             yield return (row, cells);
         }
     }
-    static void WriteCellValue(XmlWriter w, ColumnData col, int i, string existingStyle, bool newWorkbook, bool date1904, bool recalc = false) {
+    // "held": what the page says of the formula that is written here, as in CopyCell. A formula that is written again (typed anew,
+    // or the head of an array that has given up a cell) can still be the one whose result the user has to settle.
+    static void WriteCellValue(XmlWriter w, ColumnData col, int i, string existingStyle, bool newWorkbook, bool date1904, bool recalc = false, int held = 0) {
         byte kind = col.Kinds[i]; string text = col.TextAt(i);
         string style = existingStyle;
         if (newWorkbook && kind == 3 && style == null) style = DateStyle.ToString(CultureInfo.InvariantCulture);
@@ -2001,6 +2003,8 @@ public static partial class WorkbookIO {
         if (col.AuthoredAt(i) is { Length: > 0 } formula) {
             bool spill = col.Dynamic?.Contains(i) == true;
             if (spill) w.WriteAttributeString("cm", col.DynamicMetadata.ToString(CultureInfo.InvariantCulture));
+            if (held > 0 && (held & 1) != 0) w.WriteComment(SpillRecheck);
+            if (held > 0 && (held & 2) != 0) w.WriteComment(HeldResult);
             w.WriteStartElement("f", MainNs);
             if (spill) {
                 w.WriteAttributeString("t", "array");
@@ -2449,7 +2453,7 @@ public static partial class WorkbookIO {
         void WriteNewCell(int row, int col, ColumnData data, int i) {
             if (!data.HasOutput(i)) return;
             writer.WriteStartElement("c", MainNs); writer.WriteAttributeString("r", ColumnName(col + 1) + (row + 1).ToString(CultureInfo.InvariantCulture));
-            WriteCellValue(writer, data, i, styleFor(data, i, null), false, date1904); writer.WriteEndElement();
+            WriteCellValue(writer, data, i, styleFor(data, i, null), false, date1904, held: held?.GetValueOrDefault((row, col)) ?? 0); writer.WriteEndElement();
         }
         void WriteNewRow(int row, List<(int col, ColumnData data, int i)> cells) {
             if (cells.All(c => !c.data.HasOutput(c.i))) return;
@@ -2619,7 +2623,7 @@ public static partial class WorkbookIO {
                 (nameError || richError) && a.name == "vm" || dynamicOwner && a.name == "cm")) continue;
                 else writer.WriteAttributeString(a.prefix, a.name, a.ns, a.value);
             writer.WriteAttributeString("r", address);
-            WriteCellValue(writer, edit, editIndex, styleFor(edit, editIndex, style), false, date1904, recalc);
+            WriteCellValue(writer, edit, editIndex, styleFor(edit, editIndex, style), false, date1904, recalc, held);
             foreach (var c in children) if (c.name != "v" && c.name != "is" && c.name != "f") writer.WriteRaw(c.innerXml);
         } else {
             foreach (var a in attributes) {
@@ -2633,11 +2637,11 @@ public static partial class WorkbookIO {
             bool noValue = !children.Any(c => c.name == "v" && !string.IsNullOrEmpty(c.text));
             // Without holds from the page (held < 0), an error value in the file or an earlier marker keeps the refusal, on a
             // formula of plain form. With them the session decides, for every form of formula: a formula that has been
-            // corrected is not refused, and a filled-down formula is not missed.
-            // Either way a mark that is already there is not lost while the cell still has no value.
+            // corrected is not refused, a filled-down formula is not missed, and an array that rightly holds an error is not
+            // put on hold.
             bool refusal = held < 0
                 ? (dynamicOwner || scalarFormula) && (failedChild || attributes.Any(a => a.ns.Length == 0 && a.name == "t" && a.value == "e")) || hasFormula && recheck && noValue
-                : hasFormula && ((held & 1) != 0 || dynamicOwner && failedChild);
+                : hasFormula && (held & 1) != 0;
             if (refusal) writer.WriteComment(SpillRecheck);
             if (hasFormula && (held < 0 ? disputed && noValue : (held & 2) != 0)) writer.WriteComment(HeldResult);
             foreach (var c in children) {

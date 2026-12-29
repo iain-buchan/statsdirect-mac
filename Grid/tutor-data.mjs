@@ -167,7 +167,7 @@ export function localSummaryData(workbook, index, selection = {}) {
   if (area.blocked) return area;
   const store = sheet.store, headings = store.headerRow && area.firstRow === 1;
   const firstRow = headings ? 2 : area.firstRow, lastRow = area.lastRow, rowCount = lastRow-firstRow+1;
-  let hasErrors = false, hasStaleFormulas = false;
+  let hasErrors = false, hasStaleFormulas = store.projectionPending;
   const columns = area.columns.map(c => {
     let unit, text = false;
     const values = Array.from({length:rowCount}, (_,i) => {
@@ -362,8 +362,9 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const columnLabel=columns.map(c=>columnName(c)).join(', '),without=hiddenRows.length?hiddenRowNames(hiddenRows):'';
   const usedLast=Math.min(requestedLast,bounds.lastRow),names=hiddenSubject(axes.rows.gaps(requestedFirst-1,usedLast-1),hiddenColumns);
   const headingsHidden=store.headerRow&&axes.rows.hidden(0);
-  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow&&!headingsHidden,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}${without?` (without hidden ${without})`:''}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable,
-    ...(unavailable?{unavailableCell:columnName(unavailable[0])+(unavailable[1]+1)}:{}),
+  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow&&!headingsHidden,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}${without?` (without hidden ${without})`:''}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable || store.projectionPending,
+    ...(unavailable?{unavailableCell:columnName(unavailable[0])+(unavailable[1]+1),
+      ...(store.whyUnusable(...unavailable)?{unavailableReason:store.whyUnusable(...unavailable)}:{})}:{}),
     ...(names?{hiddenLeftOut:`${names} hidden in the worksheet and left out, as in StatsDirect's analyses.`}:{}),
     // The rows of the values, in order, when they do not run on from firstRow. The names of the hidden ones are for the receipt on this Mac.
     ...(without?{worksheetRows:runs.slice(0,100).map(([first,last])=>first===last?String(first+1):`${first+1}-${last+1}`).join(', ')+(runs.length>100?', and more: read fewer rows to have their numbers':''),hiddenRowNames:without}:{}),

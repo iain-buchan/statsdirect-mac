@@ -242,7 +242,7 @@ export function replaceAction(store,selection,{query,replacement='',all=false}) 
     if (next===text) return;
     // As on Windows, a formula's result is never replaced. One such cell must not stop the others.
     if (store.readOnly(c,r)) {
-      if (!all) throw new Error('This cell shows the result of a formula. Edit the formula in Excel.');
+      if (!all) throw new Error(store.formulaAuthoring ? 'This cell shows the result of a formula. Edit the formula to change it.' : 'This cell shows the result of a formula. Edit the formula in Excel.');
       formulas++;
       return;
     }

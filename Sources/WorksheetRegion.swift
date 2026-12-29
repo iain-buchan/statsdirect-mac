@@ -24,7 +24,8 @@ enum WorksheetRegion {
         dates.locale = language
         let names = [dates.monthSymbols, dates.shortMonthSymbols, dates.standaloneMonthSymbols, dates.shortStandaloneMonthSymbols]
         let months = names.flatMap { $0 ?? [] }.map { $0.lowercased(with: language).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
-        return ["order": order.count == 3 ? order : "dmy", "separator": separator, "decimalComma": money.decimalSeparator == ",",
+        return ["order": order.count == 3 ? order : "dmy", "separator": separator, "decimalComma": region.decimalSeparator == ",",
+                "decimalSeparator": region.decimalSeparator ?? ".", "groupingSeparator": region.groupingSeparator ?? "",
                 "currency": plain(money.currencySymbol).precomposedStringWithCompatibilityMapping, "months": months.count == 48 ? months : []]
     }
 }

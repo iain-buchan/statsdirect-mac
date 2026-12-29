@@ -43,7 +43,16 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
     for (let c = 0, depth = 0; c < MAX_COLS; c++) if ((depth += changes[c]) > 0) column(c)[flag] = true;
   };
   mark(store.mergedRegions, 'merged');
-  mark(store.formulaRegions, 'results');
+  const results = store.calculationRegions ?? store.formulaRegions;
+  mark(results, 'results');
+  // Insertion immediately before a covered column cuts through its owner
+  // only when the same rectangle also contains the preceding column.
+  // Track the cut alongside the destination through all planned frames.
+  // The native insertion preflight already checks regions recorded in the
+  // package. Also check the live footprint, which only the grid knows.
+  mark(store.calculationRegions?.filter(a => a.firstColumn < a.lastColumn).map(a => ({
+    firstColumn: a.firstColumn + 1, lastColumn: a.lastColumn
+  })), 'insideResult');
   const movedCol = c => column(c).edits;
   const at = (c, r) => column(c).edits.get(r) ?? {text: column(c).source?.get(r) ?? ''};
   const rowsOf = c => {
@@ -93,11 +102,13 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
         const target = column(c);
         if (target.merged) throw new Error('The selected columns contain merged cells. Write the results elsewhere.');
         if (target.results) throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
-        if ([...target.source?.formula.keys() ?? []].some(r=>!hidden.hidden(r))) throw new Error('The selected columns hold formulas, which are read-only here. Write the results elsewhere.');
+        if ([...target.source?.formula.keys() ?? []].some(r=>!hidden.hidden(r))) throw new Error('The selected columns hold formulas. Write the results elsewhere.');
       }
       for (const c of replaced) for (const r of rowsOf(c)) movedCol(c).set(r, BLANK);
     }
     if (shift) {
+      if (added && column(first).insideResult)
+        throw new Error('Inserting the results here would split a formula array. Write the results in a new worksheet.');
       inserts.push({col: first, count: added});
       column(first);
       virtual.splice(first, 0, ...Array.from({length: added}, () => ({source: null, edits: new Map()})));

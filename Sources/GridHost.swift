@@ -24,6 +24,7 @@ extension Viewer: WKScriptMessageHandler {
         guard message.name == "statsDirectGrid", message.frameInfo.isMainFrame, let web = message.webView, let doc = document(for: web), doc.kind == "grid", !doc.gridUnavailable,
               web.url?.standardizedFileURL == root.appendingPathComponent("Grid/index.html").standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        guard doc.recoveryParent == nil || action == "ready" && !doc.gridPageReady else { return }
         switch action {
         case "ready":
             doc.gridPageReady = true
@@ -67,6 +68,7 @@ extension Viewer: WKScriptMessageHandler {
         case "cellValueEditing":
             doc.gridValuePending = body["pending"] as? Bool == true
         case "changed":
+            if doc.worksheetRecovery?.append(body, version: doc.gridVersion) == false { doc.worksheetRecovery = nil }
             doc.gridDirty = true; doc.gridVersion += 1
             graphicalModels?.workbooksChanged()
             for guide in propensityGuides where guide.workbook === doc { guide.sourceMayHaveChanged() }
@@ -255,7 +257,7 @@ extension Viewer: WKScriptMessageHandler {
                                 doc.csvSaveName = url.lastPathComponent; doc.rDataFormat = nil
                                 if doc.gridVersion == version { doc.gridDirty = false }
                             }
-                            let note = completeDocument ? "Saved current worksheet" : "Exported a data copy. Save as Excel to keep the workbook layout. Copy saved"
+                            let note = completeDocument ? "Saved current worksheet" : "Exported a copy of the values. Save as Excel to keep the workbook layout and any formulas. Copy saved"
                             self.gridStatus(doc, "\(note) to \(url.lastPathComponent)")
                             self.status.stringValue = "Saved " + url.lastPathComponent
                             if completeDocument { onSaved?() }

@@ -211,6 +211,9 @@ function layout(store,d,legacy,below=new Set()) {
     }
   }
   for(const k of cellMaps) attrs[k]=moveMap(store[k],d);
+  // Formulas typed here go with their cells. So do the ranges that the file gives its dynamic arrays (WorkbookStore.exportCells, released).
+  if(store.authoredFormulas.size)attrs.authoredFormulas=moveMap(store.authoredFormulas,d);
+  if(store.savedSpills?.length)attrs.savedSpills=shiftedRegions(store.savedSpills,d);
   if (!d.add && (attrs.hyperlinks.size!==store.hyperlinks.size || attrs.initialHyperlinks.size!==store.initialHyperlinks.size)) {
     // The writer applies shifts before sort moves. If deletion removes a hyperlink at only one
     // of those two positions, applying it now would discard a different record's target.
@@ -248,6 +251,8 @@ export function trackLegacy(store,ins,forward) {
   }
   store.formulaIndex=null;
 }
+// Where a range of the file's stands now, as merged cells do: [] once all of it has been deleted.
+export const rangeNow = (store,range) => store.shifts.reduce((ranges,op)=>shiftedRegions(ranges,dimensions(op),!!op.analysis,true),[range]);
 // A partial shift changes the cells but leaves the hidden axis in place.
 // Do not pull a previously hidden identifier or observation into view.
 export function checkShiftVisibility(store,op) {
@@ -307,6 +312,10 @@ export function shiftStep(store,op,filled=[]) {
   filled=filled.filter(f=>!f.below&&!f.heading);
   checkShiftVisibility(store,op);
   check(store,d);
+  // The cells that an array fills have no formula of their own, and it keeps or loses all of them. Whole rows and columns go
+  // through what a dynamic array fills, as in Excel: the formula session fills it anew. What the file itself gives an array
+  // moves as one (layout, above), since the writer moves it so.
+  if (store.calculationRegions) shiftedRegions(store.calculationRegions.filter(a=>!d.whole || a.arrayKind!=='dynamic'),d);
   const next=layout(store,d,false,below);
   const prior=Object.fromEntries(Object.keys(next).map(key=>[key,store[key]]));
   const oldExtent=store.cols.length,oldRows=store.rows,oldColumns=store.columns.slice(),oldCSV=store.csvRows;
@@ -325,6 +334,10 @@ export function shiftStep(store,op,filled=[]) {
       bytes+=columnBytes(cut);
       if(bytes>256*1024*1024)throw new Error('This deletion is too large to undo. Select a smaller range.');
     }
+    // The undo record must contain only inputs. A saved copy of a
+    // transient spill cell would become a literal on restoration.
+    if (d.vertical || !d.whole) for(const [c,r] of store.calculationSlots??[])
+      if (!address(c,r,d)) removed.get(c)?.write(r,0,NaN,'');
     for(const [key,value] of store.originals)if(!movedKey(key,d))removedOriginals.set(key,value);
     bytes+=removedOriginals.size*96;
   }
@@ -352,5 +365,7 @@ export function shiftStep(store,op,filled=[]) {
     const count=forward && !d.vertical && d.add?Math.min(MAX_COLS,oldColumns.length+d.n):oldColumns.length;
     store.columns=forward?Array.from({length:count},(_,i)=>columnName(i)):oldColumns.slice();
   }
-  return {bytes,redo:()=>update(true),undo:()=>update(false)};
+  // For the formula session (formula-session.mjs): the operation, and the cells that the step itself fills.
+  const fills=[...filled.flatMap(({col,row,count})=>Array.from({length:count},(_,i)=>[col,row+i])),...headings.map(({col,row})=>[col,row])];
+  return {bytes,redo:()=>update(true),undo:()=>update(false),shift:{op,fills}};
 }

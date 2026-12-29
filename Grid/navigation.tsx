@@ -28,8 +28,9 @@ export function selectAdjacentCell(cell: Item, movement: Movement, columns: numb
 }
 
 type TrackEdit = (finish?: () => void, pending?: boolean) => void;
+type StartFormula = (text:string, caret:number) => boolean;
 
-function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<T>, track?: TrackEdit): ProvideEditorCallback<T> {
+function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<T>, track?: TrackEdit, startFormula?:StartFormula): ProvideEditorCallback<T> {
   return cell => {
     const supplied = provide(cell);
     if (!supplied) return;
@@ -39,6 +40,19 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
       const latest = React.useRef(props);
       latest.current = props;
       const draft = React.useRef<T>();
+      const transferFormula = (value:T) => {
+        const text = 'data' in value && value.data;
+        if (!startFormula || typeof text !== 'string') return false;
+        const active = document.activeElement as HTMLTextAreaElement | null;
+        const caret = active?.value === text ? active.selectionStart : text.length;
+        if (!startFormula(text,caret)) return false;
+        // Glide commits on outside clicks, before the grid can insert a
+        // reference. Pass this edit to the formula bar without writing it.
+        draft.current = undefined;
+        track?.();
+        latest.current.onFinishedEditing(undefined,[0,0]);
+        return true;
+      };
       const finish = React.useCallback(() => {
         const value = draft.current;
         // Even a pristine editor is positioned in window coordinates. Closing
@@ -51,17 +65,20 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
         if (!track) return;
         if (props.initialValue !== undefined) draft.current = props.value;
         track(finish, !!draft.current);
+        if (draft.current) transferFormula(draft.current);
         return () => track();
       }, []);
       const cell = props.value as {data?: unknown; numberFormat?: string};
       const percent = (props.initialValue !== undefined || draft.current) && percentTyped(String(cell.data ?? ''), cell.numberFormat);
       return <div className={percent ? 'percent-entry' : undefined} onKeyDownCapture={event => {
+        if(/^'?=/.test(String(cell.data??'')) && event.key.startsWith('Arrow'))return;
         const movement = cellMovement(event, false);
         if (!movement) return;
         event.preventDefault();
         event.stopPropagation();
         props.onFinishedEditing(props.value, movement);
       }}><Editor {...props} onChange={value => {
+        if (transferFormula(value)) return;
         if (track) { draft.current = value; track(finish, true); }
         props.onChange(value);
       }}/></div>;
@@ -82,8 +99,8 @@ window.addEventListener('keydown', event => {
 }, true);
 
 // Retain Glide's parsing, formatting, validation, Tab and Escape behaviour.
-export function makeArrowKeyEditor(track?: TrackEdit): ProvideEditorCallback<GridCell> {
-  const textEditor = withArrowNavigation(textCellRenderer.provideEditor!, track);
+export function makeArrowKeyEditor(track?: TrackEdit, startFormula?:StartFormula): ProvideEditorCallback<GridCell> {
+  const textEditor = withArrowNavigation(textCellRenderer.provideEditor!, track, startFormula);
   return cell => cell.kind === GridCellKind.Text ? textEditor(cell) : undefined;
 }
 export const arrowKeyEditor = makeArrowKeyEditor();

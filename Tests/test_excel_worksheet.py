@@ -525,7 +525,7 @@ class WorksheetTests(unittest.TestCase):
         ws = openpyxl.load_workbook(self.out)['Study']
         self.assertEqual([ws[a].value for a in ('C5', 'D5', 'C6', 'D6', 'D7')], [25, '=C5*2', 26, '=C6*2', '=C7*2'])
         self.assertIsNone(openpyxl.load_workbook(self.out, data_only=True)['Study']['D5'].value)
-        self.save(opened, [tab(shifts=[shift('insertRows', row=4)]), tab('Reads')], cells={'Study': [number(3, 4, 7)]}, fail='Study!D5: formula cells are read-only')
+        self.save(opened, [tab(shifts=[shift('insertRows', row=4)]), tab('Reads')], cells={'Study': [number(3, 4, 7)]}, fail='Study!D5 holds a formula that StatsDirect cannot change')
         def filled(*steps):
             return self.request('validateInserts', id=opened['id'], worksheetEdits=[tab('Reads'), tab(shifts=list(steps))])['filled']
         self.assertEqual(filled(shift('insertRows', row=4, height=2)), [dict(sheet=1, col=3, row=4, count=2, formulas=['C5*2', 'C6*2'])])

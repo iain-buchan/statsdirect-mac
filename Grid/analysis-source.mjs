@@ -175,11 +175,11 @@ export function pickedGroupRanges(workbook, sheetIndex, selection) {
 function readGroupedRanges(workbook, request) {
   const ranges = request.groupRanges;
   if (!Array.isArray(ranges) || !ranges.length || ranges.length > MAX_COLS) throw new Error('Choose the worksheet ranges for this analysis.');
-  let errors=0, uncached=0;
+  let errors=0, uncached=0, refusal='';
   const columns = ranges.map(r=>{
     if (!Number.isInteger(r.sheetIndex) || typeof r.sheetName !== 'string') throw new Error('Choose a valid worksheet for each range.');
     const result = readSlices(workbook,r.sheetIndex,{sheet:r.sheetIndex,sheetName:r.sheetName,revision:r.revision,slices:[r]});
-    errors+=result.errors; uncached+=result.uncached;
+    errors+=result.errors; uncached+=result.uncached; refusal||=result.refusal??'';
     const column=result.columns[0], store=workbook.sheets[r.sheetIndex].store;
     const choices=describeSlice(store,r,hiddenAxes(store));
     // A rejected choice can be restored without recording unused labels from outside the range.
@@ -197,7 +197,7 @@ function readGroupedRanges(workbook, request) {
       if (c.origin.role==='data'||c.origin.role==='outcome') alignBlankTitle(c,ids[0]);
     }
   }
-  return {columns,errors,uncached};
+  return {columns,errors,uncached,...(refusal ? {refusal} : {})};
 }
 
 // A leading missing measurement is a title only when the reference proves its physical row.
@@ -224,7 +224,7 @@ function readSlices(workbook, sheetIndex, request) {
   requireWorksheetRevision(workbook, store, revision);
   if (!slices.length || slices.length > MAX_COLS)
     throw new Error('Choose at least one worksheet range.');
-  let errors = 0, uncached = 0;
+  let errors = 0, uncached = 0, refusal = '';
   const axes=hiddenAxes(store);
   const columns = slices.map(slice => {
     const {column, firstRow, lastRow, heading} = slice;
@@ -241,6 +241,7 @@ function readSlices(workbook, sheetIndex, request) {
     const data = columnValues(workbook, sheetIndex, {...request, slices: undefined, columns: [column], first: firstRow + (hasTitle ? 1 : 0), last: lastRow}, axes);
     errors += data.errors;
     uncached += data.uncached;
+    refusal ||= data.refusal ?? '';
     const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column, axes);
     const {values, serials, date1904} = data.columns[0];
     return {title, values, ...(serials ? {serials} : {}), ...(date1904 ? {date1904} : {}), origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
@@ -253,11 +254,13 @@ function readSlices(workbook, sheetIndex, request) {
       if (reference) alignBlankTitle(c,reference);
     }
   }
-  return {columns, errors, uncached};
+  return {columns, errors, uncached, ...(refusal ? {refusal} : {})};
 }
 
-// Errors a form reports for a column read, in the words the forms have always used.
+// Errors a form reports for a column read, in the words the forms have always used. Where StatsDirect calculates the worksheet,
+// `refusal` names the first cell that cannot be used and says why (GridStore.whyUnusable).
 export function checkColumnData(data) {
+  if (data.refusal) throw new Error(data.refusal);
   if (data.errors > 0) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   if (data.uncached > 0) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
 }
@@ -292,7 +295,7 @@ export function columnValues(workbook, sheetIndex, request, axes) {
   if (!blankBeyond && columns.some(c=>axes.columns.hidden(c))) throw new Error('A chosen column is hidden. Refresh worksheet and choose visible columns.');
   const visibleRows=physicalRows(axes.rows,first,last), count=visibleRows?.length ?? last-first+1;
   if (!count) throw new Error('Select at least one visible data row.');
-  let errors = 0, uncached = 0;
+  let errors = 0, uncached = 0, refusal = '';
   const out = columns.map(c => {
     const values = new Array(count), kinds = new Array(count);
     let serials;
@@ -306,14 +309,20 @@ export function columnValues(workbook, sheetIndex, request, axes) {
         if (serial !== null) (serials ??= new Array(count).fill(null))[i] = serial;
         values[i] = store.label(c, r);
       }
+      const unavailable = store.formulaUnavailable(c, r);
       if (kind === 'error') errors++;
-      if (store.formulaUnavailable(c, r)) uncached++;
+      if (unavailable) uncached++;
+      if ((unavailable || kind === 'error') && !refusal) refusal = store.whyUnusable(c, r);
     }
     return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {}), ...(store.date1904 ? {date1904: true} : {})};
   });
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.
-  return {name: workbook.name + ' / ' + sheet.name, columns: out, errors, uncached, first, last, ...(visibleRows ? {visibleRows} : {}), revision: readRevision(workbook, sheet)};
+  if (store.projectionPending && !uncached) {
+    uncached=1;
+    refusal ||= store.formulaHold?.() || 'The worksheet is still being calculated. Try again in a moment.';
+  }
+  return {name: workbook.name + ' / ' + sheet.name, columns: out, errors, uncached, ...(refusal ? {refusal} : {}), first, last, ...(visibleRows ? {visibleRows} : {}), revision: readRevision(workbook, sheet)};
 }
 // The revision of a read and the sheet it read, which a later write or copy relying on the read must find unchanged.
 export function readRevision(workbook, sheet) {

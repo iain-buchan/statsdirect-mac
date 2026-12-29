@@ -11,6 +11,8 @@ int main(int argc, char** argv) {
     auto release = (void(*)(char*))dlsym(library, "statsdirect_workbook_free");
     auto copied = (char*(*)(const void*, long))dlsym(library, "statsdirect_workbook_copied_cells");
     if (!invoke || !release || !copied) return 1;
+    auto formula = (char*(*)(const char*, const char*))dlsym(library, "statsdirect_formula");
+    auto formulaRelease = (void(*)(char*))dlsym(library, "statsdirect_formula_free");
     std::string input;
     while (std::getline(std::cin, input)) {
         char* result;
@@ -19,6 +21,16 @@ int main(int argc, char** argv) {
             std::ifstream file(input.substr(13), std::ios::binary);
             std::string copy((std::istreambuf_iterator<char>(file)), {});
             result = copied(copy.data(), copy.size());
+        } else if (input.rfind("formula ", 0) == 0) {
+            // "formula <workbook id> <request>": one request to the workbook's formula session, as the page sends it.
+            if (!formula || !formulaRelease) return 1;
+            auto space = input.find(' ', 8);
+            if (space == std::string::npos) return 1;
+            result = formula(input.substr(8, space - 8).c_str(), input.c_str() + space + 1);
+            if (!result) return 2;
+            std::cout << result << std::endl;
+            formulaRelease(result);
+            continue;
         } else result = invoke(input.c_str());
         if (!result) return 2;
         std::cout << result << std::endl;

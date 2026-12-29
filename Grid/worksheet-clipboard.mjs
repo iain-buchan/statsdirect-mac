@@ -71,7 +71,7 @@ export class WorksheetClipboard {
       const key = c + ',' + r;
       return {
         text: store.get(c,r), kind: store.kind(c,r), formula: store.formula(c,r),
-        unavailable: store.formulaUnavailable(c,r),
+        unavailable: store.formulaUnavailable(c,r) && (store.whyUnusable(c,r) || 'Recalculate and save the workbook in Excel before copying formula results as values.'),
         format: store.formats.get(key), comment: store.comments.get(key)
       };
     }));
@@ -93,8 +93,8 @@ export class WorksheetClipboard {
       if (mode === 'formats') throw new Error('Copy cells in this workbook first. Plain text has no cell formats.');
       const x = destination.col(0), y = destination.row(0), copied = knownCells(text,textCells);
       const changed = pasteBlock(store,x,y,text,destination.range,{...copied,keepFormats:mode==='values'}), note = changed && pastedNote(store,x,y,text,copied);
-      const message = mode === 'values' ? 'Pasted values' : copied.cell ? 'Pasted values and number formats from Excel. StatsDirect does not calculate its formulas.' :
-        'Pasted plain text. StatsDirect keeps formula text without calculating it.';
+      const message = mode === 'values' ? 'Pasted values' : copied.cell ? 'Pasted values and number formats from Excel. Its formulas are not copied.' :
+        'Pasted plain text' + (/(?:^|[\t\r\n])"?=/.test(text) ? '. A pasted formula stays text: type it to calculate.' : '');
       return {changed,message:note ? `${mode === 'values' ? 'Pasted values.' : message} ${note}` : message};
     }
     if ((mode==='formats' || mode==='all') && (snapshot.stylesOmitted || store.stylesOmitted))
@@ -132,7 +132,7 @@ export class WorksheetClipboard {
           const literal = cell.formula.startsWith('=') ? cell.formula : '=' + cell.formula;
           edits.push([c,r,literal,'text']);
         } else {
-          if (cell.unavailable) throw new Error('Recalculate and save the workbook in Excel before copying formula results as values.');
+          if (cell.unavailable) throw new Error(cell.unavailable);
           edits.push([c,r,cell.text,cell.kind]);
         }
       }
@@ -147,8 +147,8 @@ export class WorksheetClipboard {
       }
     }
     const metadata = deltas.length ? {bytes, undo:()=>restore('old'), redo:()=>restore('value')} : undefined;
-    const changed = store.apply(edits, height, width, [], metadata);
-    const message = formulas ? 'Pasted formulas as text. StatsDirect does not calculate worksheet formulas.' :
+    const changed = store.apply(edits, height, width, [], metadata, false, true);
+    const message = formulas ? 'Pasted formulas as text. Type a formula to calculate it.' :
       changed ? 'Pasted selection · Undo restores the previous cells' : 'No cells changed';
     return {changed, message};
   }

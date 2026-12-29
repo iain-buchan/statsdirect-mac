@@ -168,7 +168,7 @@ function filterRows(store,selection,options) {
   const search=query.toLowerCase(), hidden=[];
   let matches=0;
   for (const [a,b] of axes.rows.visible(first,last)) for (let row=a;row<=b;row++) {
-    if (store.formulaUnavailable(column,row)) throw new Error('Recalculate and save the workbook in Excel before filtering formula results.');
+    if (store.formulaUnavailable(column,row)) throw new Error(store.whyUnusable(column,row) || 'Recalculate and save the workbook in Excel before filtering formula results.');
     const value=store.get(column,row);
     const keep=mode==='blank'?value==='':mode==='nonblank'?value!=='':
       mode==='equals'?value.toLowerCase()===search || store.plainText(column,row).toLowerCase()===search:value.toLowerCase().includes(search);

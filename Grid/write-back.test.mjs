@@ -397,3 +397,19 @@ test('replacement includes an array tail beyond the last populated worksheet col
   assert.throws(()=>planWriteBack(s,[replacement(2)],'ReplaceSelection',{columns:[0,6]}),/formula/i);
   assert.deepEqual(s.inserts,[]);
 });
+
+test('planned result columns cannot cut a live spill whose recorded anchor was one cell',()=>{
+  const s=sheet(), output=frame('Ranks',['1','2','3']);
+  const at=c=>({columns:[c],firstRow:2,lastRow:4});
+  s.formulaRegions=[{arrayKind:'dynamic',firstRow:2,lastRow:2,firstColumn:3,lastColumn:3}];
+  s.calculationRegions=[{...s.formulaRegions[0],lastRow:50001,lastColumn:4}];
+  s.growColumns(6);
+  for(const [where,c] of [['AfterSelection',3],['BeforeSelection',4],['ReplaceSelection',4]]){
+    assert.throws(()=>planWriteBack(s,[output],where,at(c),{backed:true}),/array|read-only/);
+  }
+  for(const [where,c] of [['BeforeSelection',3],['AfterSelection',4]]) {
+    assert.doesNotThrow(()=>planWriteBack(s,[output],where,at(c),{backed:true}));
+  }
+  assert.equal(s.get(0,1),'1');
+  assert.equal(s.shifts.length,0);
+});

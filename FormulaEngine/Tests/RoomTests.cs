@@ -1,0 +1,989 @@
+using System.Globalization;
+using System.Text;
+using StatsDirect.Formulas;
+
+namespace StatsDirect.Formulas.Tests;
+
+/// <summary>
+/// Array formulas that have no room, are on hold or have no result, and what reads the cells round them. The numbered
+/// cases are those of the check of the array repair (Claude, 28 December 2026); the crowded worksheets are its method:
+/// arrays packed so closely that they stand in their own way and in each other's.
+/// </summary>
+static class RoomTests
+{
+    public static void All()
+    {
+        T.Run("array check 1: arrays that stand in their own way or in each other's come to an end", InTheirOwnWay);
+        T.Run("array check 2: an array in a file with more cells than an array may have", LargerThanAnArray);
+        T.Run("array check 3: an array confirmed at first and not at the second look", ConfirmedNoLonger);
+        T.Run("array check 4: an array stopped by its own data has room again", RoomAgain);
+        T.Run("array check 5: an emptied cell of an array on hold", EmptiedCellOfHeldArray);
+        T.Run("array check 6: OFFSET into the range an array wants, worked out in full", OffsetIntoWantedRange);
+        // The check of a5d52ca1, 53b07ee5 and 57d06221 (Claude, 28 December 2026), by its own numbers.
+        T.Run("third check 1: a formula that reads further than it says, when rows, columns or a worksheet's name change", ReadsFurtherAfterMoves);
+        T.Run("third check 2: INDIRECT and OFFSET when an array loses its room", RunTimeReadersOfLostRoom);
+        T.Run("third check 3: an emptied cell of an old array formula on hold, and of a data table", EmptiedCellOfFixedRange);
+        T.Run("third check 4: a chain of lists, each made from the size of the one before by INDIRECT", ChainOfLists);
+        T.RunLong("third check 5: time that grows with the rows and not with their square", ManyRooms);
+        T.Run("the index of arrays by their cells finds what a plain list finds", CellIndex);
+        T.Run("third check 6: an array formula whose range the file does not say, or says in two ways", RangeTheFileDoesNotSay);
+        T.Run("third check 7: a data table typed over, when a row is put in", DataTableTypedOver);
+        T.Run("a range refused to its formula, when rows, columns and worksheets go and come back", RefusedRangeMoves);
+        // FORMULA_TEST_MORE=n: n times as many; FORMULA_TEST_SKIP=n: leaving out that many worksheets at the start.
+        int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
+        int skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int left) && left > 0 ? left : 0;
+        T.RunLong("crowded worksheets: every calculation ends, and no result is usable that is not one", () => Crowded(1 + skip, skip + 400 * more, 24, 16));
+        // The last lock on a doubt handed round and round (Calculator.SettleDoubt), which nothing here needs with the
+        // sixteen changes it allows: with none allowed the lock is used all the time.
+        T.Run("crowded worksheets with the lock on doubts used at once", () => Crowded(500001 + skip, 500000 + skip + 150 * more, 20, 0));
+    }
+
+    static void Shows(Book b, string at, Value expected, bool usable, string what)
+    {
+        T.True(Same(b.V(at), expected), $"{what}, {at}: expected {Book.Show(expected)}, got {Book.Show(b.V(at))}");
+        T.True(b.Usable(at) == usable, $"{what}, {at} ({Book.Show(b.V(at))}): {(usable ? "expected a result to use" : "it is a result to use")}");
+    }
+
+    static readonly Value NoRoom = Value.Err(ErrorCode.Spill), NotCalculated = Value.Err(ErrorCode.Unsupported);
+    static Value N(double x) => Value.Num(x);
+    static bool Same(in Value a, in Value b) =>
+        a.Kind == b.Kind && (a.Kind == ValueKind.Text ? a.Text == b.Text : a.Kind == ValueKind.Empty || a.Number.Equals(b.Number));
+
+    /// <summary>Works everything out again, as the first calculation of the same cells would.</summary>
+    static void InFull(Workbook book)
+    {
+        book.Calc.MarkEverything();
+        book.Recalculate();
+    }
+
+    static void InTheirOwnWay()
+    {
+        // A file as Excel saves it: the sorted list would reach the first of its own numbers.
+        var b = new Book();
+        b.W.BeginLoad();
+        b.Set("B5", 3).Set("B6", 1).Set("B7", 2).Set("B8", 5).Set("B9", 4);
+        b.Saved("B1", "=SORT(B5:B9)", NoRoom);
+        b.W.EndLoad();
+        T.Same(b.W.VerifySaved().Count, 0, "a file with SORT in its own data's way: differences");
+        for (int round = 0; round < 2; round++)
+        {
+            Shows(b, "B1", NoRoom, usable: false, round == 0 ? "opened" : "worked out in full");
+            InFull(b.W);
+        }
+        // With B5 empty the list has room, and would fill a cell that it reads.
+        b.Clear("B5").Calc();
+        for (int round = 0; round < 2; round++)
+        {
+            Shows(b, "B1", Value.Err(ErrorCode.Circular), usable: false, "the first number is gone");
+            InFull(b.W);
+        }
+        b.Set("B5", 3).Calc();
+        Shows(b, "B1", NoRoom, usable: false, "the first number is back");
+
+        // Opened without saved results: each of two arrays wants the other's cells.
+        b = new Book();
+        b.W.BeginLoad();
+        foreach (var (row, text) in new[] { (0, "=SEQUENCE(6)"), (3, "=B9+1"), (7, "=SEQUENCE(6)"), (10, "=B2+1") })
+            b.S.LoadFormula(row, 1, text, default, hasSaved: false);
+        b.W.EndLoad();
+        b.W.VerifySaved();
+        for (int round = 0; round < 2; round++)
+        {
+            Shows(b, "B1", NoRoom, usable: false, "two arrays, each with a formula in its way");
+            Shows(b, "B4", N(1), usable: false, "what reads the second one's range");
+            Shows(b, "B8", NoRoom, usable: false, "two arrays, each with a formula in its way");
+            Shows(b, "B11", N(1), usable: false, "what reads the first one's range");
+            InFull(b.W);
+        }
+
+        // Typed one after the other.
+        b = new Book();
+        b.F("B1", "=SEQUENCE(6)").Calc();
+        b.F("B3", "=B2+C3").Calc();
+        b.F("A3", "=SEQUENCE(1,4)").Calc();
+        for (int round = 0; round < 2; round++)
+        {
+            Shows(b, "B1", NoRoom, usable: false, "a formula typed into the array's range");
+            Shows(b, "B3", N(0), usable: false, "which reads the ranges of both arrays");
+            Shows(b, "A3", NoRoom, usable: false, "an array across the first one");
+            InFull(b.W);
+        }
+        // They still meet in B3, and one of the two has it.
+        b.Clear("B3").Calc();
+        bool first = Same(b.V("B1"), N(1));
+        for (int round = 0; round < 2; round++)
+        {
+            Shows(b, first ? "B1" : "A3", N(1), usable: true, "the formula between them taken away");
+            Shows(b, first ? "A3" : "B1", NoRoom, usable: false, "the formula between them taken away");
+            Shows(b, "B3", N(first ? 3 : 2), usable: true, "the cell where they meet");
+            InFull(b.W);
+        }
+
+        // Two lists side by side that grow into the shares below them.
+        b = new Book();
+        for (int i = 1; i <= 5; i++) b.Set("A" + (9 + i), i);
+        b.Set("D1", 3).Set("E1", 3);
+        b.F("A1", "=TAKE(A10:A14,D1)").F("B1", "=TAKE(A10:A14,E1)*2").F("A4", "=COUNT(A2:A3)/COUNT(A2:B3)").F("B4", "=COUNT(B2:B3)/COUNT(A2:B3)");
+        b.Calc();
+        Shows(b, "A4", N(0.5), usable: true, "both lists have room"); Shows(b, "B4", N(0.5), usable: true, "both lists have room");
+        b.Set("D1", 5).Calc();
+        Shows(b, "A1", NoRoom, usable: false, "the first list too long"); Shows(b, "A4", N(0), usable: false, "the first list too long");
+        b.Set("E1", 5).Calc();
+        for (int round = 0; round < 2; round++)
+        {
+            Shows(b, "A1", NoRoom, usable: false, "both lists too long"); Shows(b, "B1", NoRoom, usable: false, "both lists too long");
+            Shows(b, "A4", Value.Err(ErrorCode.Div0), usable: false, "both lists too long"); Shows(b, "B4", Value.Err(ErrorCode.Div0), usable: false, "both lists too long");
+            InFull(b.W);
+        }
+        b.Set("D1", 3).Set("E1", 2).Calc();
+        Shows(b, "A4", Value.Num(2.0 / 3), usable: true, "both short enough again"); Shows(b, "B1", N(2), usable: true, "both short enough again");
+    }
+
+    static void LargerThanAnArray()
+    {
+        // A1:A3 are data; B1 fills columns B and C from top to bottom in the file, with a wrong result in B3.
+        foreach (var (text, kind, rows) in new[]
+                 {
+                     ("=A:A*{2,3}", FormulaKind.Dynamic, Sheet.MaxRows), ("=A:A*{2,3}", FormulaKind.Fixed, Sheet.MaxRows),
+                     ("=SEQUENCE(600000,2,A1)*2", FormulaKind.Dynamic, 600000),
+                 })
+        {
+            string what = $"{text} over {rows} rows, {kind}";
+            var b = new Book();
+            b.W.BeginLoad();
+            b.Set("A1", 1).Set("A2", 2).Set("A3", 3).Set("B2", 4).Set("B3", 999);
+            b.S.LoadFormula(0, 1, text, N(2), hasSaved: true, held: false, kind, rows, 2);
+            b.Saved("E1", "=SUM(B2:B3)", N(1003)).Saved("E2", "=B7+1", N(1)).Saved("E3", "=COUNTBLANK(B5:C9)", N(10));
+            b.W.EndLoad();
+            b.W.VerifySaved();
+            for (int round = 0; round < 3; round++)
+            {
+                string when = what + (round == 0 ? ", opened" : round == 1 ? ", A2 changed" : ", worked out in full");
+                foreach (string at in new[] { "B1", "B2", "B3", "E1", "E2", "E3" })
+                    T.True(!b.Usable(at), $"{when}: {at} ({Book.Show(b.V(at))}) is a result to use");
+                if (round == 0) b.Set("A2", 50).Calc(); else InFull(b.W);
+            }
+            T.True(Same(b.V("B1"), NotCalculated), $"{what}: B1 says it is not calculated, not {Book.Show(b.V("B1"))}");
+            // A number typed into the range is the user's own; and with the formula gone the empty cells are blanks like others.
+            b.Set("B2", 7).F("E4", "=B2*2").Calc();
+            Shows(b, "E4", N(14), usable: true, what + ", a number typed into the range");
+            b.Clear("B1").Calc();
+            Shows(b, "E3", N(10), usable: true, what + ", the formula taken away");
+            Shows(b, "E2", N(1), usable: true, what + ", the formula taken away");
+        }
+
+        // Rows put into the range and taken out of it: its empty cells stay in doubt.
+        {
+            var b = new Book();
+            b.W.BeginLoad();
+            b.Set("A1", 1);
+            b.S.LoadFormula(0, 1, "=SEQUENCE(1000001,1,A1)", N(1), hasSaved: true, held: false, FormulaKind.Dynamic, 1000001, 1);
+            b.S.LoadFormula(0, 3, "=B40+1", N(1), hasSaved: true);
+            b.W.EndLoad();
+            b.W.VerifySaved();
+            b.W.InsertRows(b.S, 10, 5);
+            b.Calc(); InFull(b.W);
+            T.True(!b.Usable("D1"), $"rows put into the range: D1 ({Book.Show(b.V("D1"))}, {b.S.GetFormula(0, 3)}) is a result to use");
+            b.W.DeleteRows(b.S, 10, 20);
+            b.Calc(); InFull(b.W);
+            T.True(!b.Usable("D1"), $"rows taken out of the range: D1 ({Book.Show(b.V("D1"))}, {b.S.GetFormula(0, 3)}) is a result to use");
+        }
+    }
+
+    static void ConfirmedNoLonger()
+    {
+        // B1 is confirmed before D1 is found to want D2, which B1 reads: then nothing vouches for B1 or C1 any more.
+        var b = new Book();
+        b.W.BeginLoad();
+        b.Set("D3", 7).Set("C1", 5);
+        b.Saved("D1", "=SEQUENCE(3)", NoRoom);
+        b.S.LoadFormula(0, 1, "=HSTACK(D3,D2+5)", N(7), hasSaved: true, held: false, FormulaKind.Dynamic, 1, 2);
+        b.Saved("E1", "=C1*2", N(10)).Saved("E2", "=SUM(B1:C1)", N(12));
+        b.W.EndLoad();
+        T.Same(b.W.VerifySaved().Count, 0, "differences from the file");
+        for (int round = 0; round < 2; round++)
+        {
+            string when = round == 0 ? "opened" : "worked out in full";
+            Shows(b, "B1", N(7), usable: false, when); Shows(b, "C1", N(5), usable: false, when);
+            Shows(b, "E1", N(10), usable: false, when); Shows(b, "E2", N(12), usable: false, when);
+            InFull(b.W);
+        }
+        b.Clear("D3").Calc();
+        // D1 has its room now, and D2 and D3 are its second and third numbers.
+        Shows(b, "C1", N(7), usable: true, "the array has room"); Shows(b, "E1", N(14), usable: true, "the array has room");
+    }
+
+    static void RoomAgain()
+    {
+        var b = new Book();
+        b.Set("B5", 3).Set("B6", 1).Set("B7", 2).Set("B8", 5).Set("B9", 4);
+        b.F("B1", "=FILTER(B5:B9,B5:B9>0)").F("D1", "=SUM(B1:B4)");
+        b.Calc();
+        Shows(b, "B1", NoRoom, usable: false, "five numbers, and room for four");
+        b.Set("B6", -1).Calc();
+        Shows(b, "B1", N(3), usable: true, "four numbers left"); Shows(b, "B2", N(2), usable: true, "four numbers left");
+        Shows(b, "B3", N(5), usable: true, "four numbers left"); Shows(b, "B4", N(4), usable: true, "four numbers left");
+        Shows(b, "D1", N(14), usable: true, "four numbers left");
+        b.Set("B6", 1).Calc();
+        Shows(b, "B1", NoRoom, usable: false, "five again"); Shows(b, "B2", Value.Empty, usable: false, "five again");
+        b.Set("B8", -5).Calc();
+        Shows(b, "B1", N(3), usable: true, "four again"); Shows(b, "D1", N(10), usable: true, "four again");
+    }
+
+    static void EmptiedCellOfHeldArray()
+    {
+        var b = new Book();
+        b.W.BeginLoad();
+        b.Set("A2", 2).Set("A3", 4);
+        b.S.LoadFormula(0, 0, "=SEQUENCE(3)", N(1), hasSaved: true, held: false, FormulaKind.Dynamic, 3, 1);
+        b.W.EndLoad();
+        T.Same(b.W.VerifySaved().Count, 1, "the file has 4 where the third number is 3");
+        b.F("C1", "=A2+1").F("C2", "=COUNTBLANK(A1:A3)").F("C3", "=COUNTBLANK(A2:A2)").F("C4", "=COUNTA(A2:B2)");
+        b.Calc();
+        Shows(b, "C1", N(3), usable: false, "on hold");
+        b.Clear("A2").Calc();
+        for (int round = 0; round < 2; round++)
+        {
+            foreach (string at in new[] { "A1", "A2", "A3", "C1", "C2", "C3", "C4" })
+                T.True(!b.Usable(at), $"a cell of the array emptied{(round == 0 ? "" : ", worked out in full")}: {at} ({Book.Show(b.V(at))}) is a result to use");
+            InFull(b.W);
+        }
+        b.W.ReleaseHolds();
+        b.Calc();
+        Shows(b, "A2", N(2), usable: true, "the hold released"); Shows(b, "A3", N(3), usable: true, "the hold released");
+        Shows(b, "C1", N(3), usable: true, "the hold released"); Shows(b, "C2", N(0), usable: true, "the hold released");
+        Shows(b, "C3", N(0), usable: true, "the hold released"); Shows(b, "C4", N(1), usable: true, "the hold released");
+    }
+
+    static void OffsetIntoWantedRange()
+    {
+        var b = new Book();
+        b.Set("C5", 9).F("C1", "=SEQUENCE(6)").F("A1", "=SUM(OFFSET(C1,1,0,2,1))").F("A2", "=COUNTBLANK(INDIRECT(\"C2:C4\"))");
+        b.Calc();
+        for (int round = 0; round < 3; round++)
+        {
+            Shows(b, "A1", N(0), usable: false, "round " + round); Shows(b, "A2", N(3), usable: false, "round " + round);
+            InFull(b.W);
+        }
+        b.Clear("C5").Calc();
+        Shows(b, "A1", N(5), usable: true, "the array has room"); Shows(b, "A2", N(0), usable: true, "the array has room");
+        b.Set("C5", 9).Calc();
+        Shows(b, "A1", N(0), usable: false, "none again");
+    }
+
+    static void ReadsFurtherAfterMoves()
+    {
+        // The table's place, the formulas' place, and what is done between them.
+        foreach (string move in new[] { "none", "row between", "rows between out", "row above the formulas", "column between", "renamed", "undone" })
+        {
+            var b = new Book();
+            var table = move is "row above the formulas" or "renamed" ? b.W.AddSheet("Data") : b.S;
+            string at = ReferenceEquals(table, b.S) ? "" : "Data!";
+            for (int r = 1; r <= 4; r++) b.Set("A" + r, 1, table);
+            b.Set("B1", 10, table).Set("B2", 20, table).Set("B3", 31, table).Set("B4", 40, table);
+            string[] cells = ["D10", "D11", "D12", "E10"];
+            b.F("D10", $"=SUMIF({at}A1:A4,1,{at}B1)").F("D11", $"=AVERAGEIF({at}A1:A4,1,{at}B1)").F("D12", $"=LOOKUP(9,{at}A1:A4,{at}B1:B2)").F("E10", "=D10*2");
+            b.Calc();
+            Shows(b, "D10", N(101), usable: true, move + ", before");
+            string? refused = null;
+            switch (move)
+            {
+                case "row between": case "undone": refused = b.W.InsertRows(b.S, 6, 1); cells = ["D11", "D12", "D13", "E11"]; break;
+                case "rows between out": refused = b.W.DeleteRows(b.S, 6, 2); cells = ["D8", "D9", "D10", "E8"]; break;
+                case "row above the formulas": refused = b.W.InsertRows(b.S, 2, 1); cells = ["D11", "D12", "D13", "E11"]; break;
+                case "column between": refused = b.W.InsertColumns(b.S, 2, 1); cells = ["E10", "E11", "E12", "F10"]; break;
+                case "renamed": refused = b.W.RenameSheet(table, "Trial data"); break;
+            }
+            T.True(refused == null, move + ": " + refused);
+            b.Calc();
+            if (move == "undone")
+            {
+                T.True(b.W.UndoStructure(b.S) == null, "the row taken out again by Undo");
+                cells = ["D10", "D11", "D12", "E10"];
+                b.Calc();
+            }
+            Shows(b, cells[0], N(101), usable: true, move);
+            b.Set("B4", 400, table).Calc();
+            Shows(b, cells[0], N(461), usable: true, move + ", then B4 is 400"); Shows(b, cells[1], N(115.25), usable: true, move + ", then B4 is 400");
+            Shows(b, cells[2], N(400), usable: true, move + ", then B4 is 400"); Shows(b, cells[3], N(922), usable: true, move + ", then B4 is 400");
+        }
+    }
+
+    static void RunTimeReadersOfLostRoom()
+    {
+        foreach (bool one in new[] { true, false })
+        {
+            var b = new Book();
+            b.Set("D1", one ? 1 : 3).Set("C5", 9).F("C1", "=SEQUENCE(D1)");
+            b.F("F1", "=SUM(C2:C3)").F("F2", "=SUM(INDIRECT(\"C2:C3\"))").F("F3", "=SUM(OFFSET(C1,1,0,2,1))").F("F4", "=COUNTBLANK(INDIRECT(\"C2:C3\"))");
+            b.Calc();
+            foreach (string at in new[] { "F1", "F2", "F3" }) Shows(b, at, N(one ? 0 : 5), usable: true, "the array has room");
+            Shows(b, "F4", N(one ? 2 : 0), usable: true, "the array has room");
+            b.Set("D1", 6).Calc();
+            for (int round = 0; round < 2; round++)
+            {
+                Shows(b, "C1", NoRoom, usable: false, "six rows and room for four");
+                foreach (string at in new[] { "F1", "F2", "F3" }) Shows(b, at, N(0), usable: false, "six rows and room for four");
+                Shows(b, "F4", N(2), usable: false, "six rows and room for four");
+                InFull(b.W);
+            }
+            b.Set("D1", 2).Calc();
+            foreach (string at in new[] { "F1", "F2", "F3" }) Shows(b, at, N(2), usable: true, "two rows");
+            Shows(b, "F4", N(1), usable: true, "two rows");
+        }
+    }
+
+    static void EmptiedCellOfFixedRange()
+    {
+        foreach (bool table in new[] { false, true })
+        {
+            string what = table ? "a data table" : "an old array formula on hold";
+            var b = new Book();
+            b.W.BeginLoad();
+            b.Set("A2", 2).Set("A3", 4).Set("D9", 5);
+            b.S.LoadFormula(0, 0, table ? "=TABLE(,D9)" : "={1;2;3}", N(1), hasSaved: true, held: false, table ? FormulaKind.NotRead : FormulaKind.Fixed, 3, 1);
+            b.W.EndLoad();
+            b.W.VerifySaved();
+            b.F("C1", "=A2+1").F("C2", "=COUNT(A2)").F("C3", "=COUNTBLANK(A1:A3)").F("C4", "=AVERAGE(A1:A3)").F("C5", "=A5+1");
+            b.Calc();
+            foreach (string at in new[] { "C1", "C2", "C3", "C4" }) T.True(!b.Usable(at), $"{what}: {at} ({Book.Show(b.V(at))}) is a result to use");
+            b.Clear("A2").Calc();
+            for (int round = 0; round < 2; round++)
+            {
+                foreach (string at in new[] { "A2", "C1", "C2", "C3", "C4" }) T.True(!b.Usable(at), $"{what}, a cell of it emptied: {at} ({Book.Show(b.V(at))}) is a result to use");
+                Shows(b, "C5", N(1), usable: true, what + ": the cell below its range");
+                InFull(b.W);
+            }
+            b.Clear("A1").Calc();
+            Shows(b, "C1", N(1), usable: true, what + " taken away"); Shows(b, "C2", N(0), usable: true, what + " taken away");
+        }
+    }
+
+    static void ChainOfLists()
+    {
+        foreach (int lists in new[] { 9, 10, 12, 40 })
+            foreach (bool lastFirst in new[] { true, false })
+            {
+                var b = new Book();
+                b.Set("A1", 1);
+                for (int k = 0; k < lists; k++)
+                {
+                    int i = lastFirst ? lists - 1 - k : k;
+                    // B1 fills down from A1; every other list has one row more than the list to its left has below its first.
+                    b.S.SetFormula(0, 1 + i, i == 0 ? "=SEQUENCE(A1)" : $"=SEQUENCE(COUNT(INDIRECT(\"{Letters(i)}2:{Letters(i)}9\"))+1)");
+                }
+                b.F("AZ1", $"=SUM(INDIRECT(\"{Letters(lists)}1:{Letters(lists)}9\"))");
+                b.Calc();
+                string what = $"{lists} lists, {(lastFirst ? "the last" : "the first")} entered first";
+                Shows(b, "AZ1", N(1), usable: true, what);
+                b.Set("A1", 3).Calc();
+                Shows(b, "AZ1", N(6), usable: true, what + ", three rows");
+                b.Set("A1", 1).Calc();
+                Shows(b, "AZ1", N(1), usable: true, what + ", one row again");
+            }
+        static string Letters(int col) => col < 26 ? ((char)('A' + col)).ToString() : ((char)('A' + col / 26 - 1)).ToString() + (char)('A' + col % 26);
+    }
+
+    static void ManyRooms()
+    {
+        // Each case at two sizes: how many rooms and ranges were looked at for every formula worked out.
+        foreach (string kind in new[]
+        {
+            "a function that is not known", "one that is not known, beside data with a gap", "one that is not known, and other doubts",
+            "arrays that stop each other", "arrays that stop each other, a total over them", "an array on every row",
+        })
+        {
+            bool unknown = kind.Contains("not known", StringComparison.Ordinal), stopped = kind.StartsWith("arrays", StringComparison.Ordinal);
+            double[] share = new double[2];
+            for (int k = 0; k < 2; k++)
+            {
+                int n = k == 0 ? 2000 : 16000;
+                var b = new Book();
+                for (int r = 0; r < n; r++)
+                {
+                    b.S.SetNumber(r, 0, r + 1);
+                    b.S.SetFormula(r, 1, unknown ? $"=MYUDF(A{r + 1})" : stopped ? $"=SEQUENCE(3)*A{r + 1}" : $"=SEQUENCE(1,3)*A{r + 1}");
+                    if (kind.EndsWith("a gap", StringComparison.Ordinal) && r != 40) b.S.SetNumber(r, 3, r % 17);
+                    b.S.SetFormula(r, 5, $"=SUM(C{r + 1}:D{r + 1})");
+                    b.S.SetFormula(r, 6, $"=COUNT(C$1:C{r + 1})");
+                    b.S.SetFormula(r, 7, $"=COUNT(D$1:D{r + 1})");
+                    if (kind.EndsWith("over them", StringComparison.Ordinal)) b.S.SetFormula(r, 8, $"=COUNT(B$1:B{r + 1})");
+                }
+                if (kind.EndsWith("other doubts", StringComparison.Ordinal)) b.F("B7", "=SORT(B7:B8)").F("B9", "=SORT(C6:C7)").F("B11", "=TRANSPOSE(A1:A4)").F("K1", "=SEQUENCE(3)").Set("K2", 1);
+                long done = b.Calc();
+                b.S.SetNumber(n / 2, 0, 7);
+                done += b.Calc();
+                T.Same(b.W.DeleteRows(b.S, n / 2, 1), null, kind + ": one row taken out");
+                done += b.Calc();
+                share[k] = b.W.Calc.SpansLookedAt / (double)done;
+            }
+            T.True(share[1] < 1.5 * share[0] + 8, $"{kind}: {share[0]:0.0} rooms looked at for every formula of 2,000 rows, {share[1]:0.0} of 16,000");
+        }
+    }
+
+    sealed class PlainSpan : CellSpan
+    {
+        public int Last, Right, Of;
+        public override int LastRow => Last;
+        public override int LastCol => Right;
+        public override int Sort => Of;
+        public bool Meets(int row0, int row1, int col0, int col1) => Row <= row1 && Last >= row0 && Col <= col1 && Right >= col0;
+    }
+
+    static void CellIndex()
+    {
+        for (int round = 0; round < 60; round++)
+        {
+            var random = new Random(9000 + round);
+            int rows = (round % 4) switch { 0 => 40, 1 => 3000, 2 => 200_000, _ => Sheet.MaxRows }, cols = (round % 3) switch { 0 => 3, 1 => 12, _ => 400 };
+            var index = new SpanIndex<PlainSpan>();
+            var plain = new List<PlainSpan>();
+            int Length() { int most = 1 << random.Next(21); return random.Next(Math.Min(most, rows)); }
+            for (int step = 0; step < 1200; step++)
+            {
+                if (plain.Count == 0 || random.Next(100) < (step < 700 ? 65 : 30))
+                {
+                    var one = new PlainSpan { Row = random.Next(rows), Col = random.Next(cols), Of = random.Next(6) == 0 ? 1 : 0 };
+                    one.Last = Math.Min(one.Row + Length(), rows - 1);
+                    one.Right = Math.Min(one.Col + (random.Next(3) == 0 ? random.Next(cols) : random.Next(2)), cols - 1);
+                    plain.Add(one);
+                    index.Add(one);
+                }
+                else
+                {
+                    int at = random.Next(plain.Count);
+                    index.Remove(plain[at]);
+                    plain.RemoveAt(at);
+                }
+                T.Same(index.Count, plain.Count, $"round {round}, step {step}: spans in the index");
+                if (step % 4 != 0) continue;
+                int row0 = random.Next(rows), row1 = Math.Min(row0 + (random.Next(3) == 0 ? 0 : Length()), rows - 1);
+                int col0 = random.Next(cols), col1 = Math.Min(col0 + (random.Next(2) == 0 ? 0 : random.Next(cols)), cols - 1);
+                var found = new HashSet<PlainSpan>();
+                foreach (var one in index.Over(row0, row1, col0, col1))
+                    T.True(found.Add(one), "a span found twice");
+                var wanted = plain.FindAll(one => one.Meets(row0, row1, col0, col1));
+                T.True(found.SetEquals(wanted), $"round {round}, step {step}: {found.Count} spans found over R{row0}:{row1}C{col0}:{col1}, {wanted.Count} are there");
+                // One of each group is enough: the rest of the group is passed over, and no other.
+                var groups = new HashSet<SpanGroup>();
+                var search = index.Over(row0, row1, col0, col1);
+                while (search.MoveNext())
+                {
+                    T.True(groups.Add(search.Current.Group!), "a group come back to after it was left");
+                    search.LeaveGroup();
+                }
+                T.Same(groups.Count, new HashSet<(int, int, int)>(wanted.ConvertAll(one => (one.Col, one.Right, one.Of))).Count, $"round {round}, step {step}: groups");
+            }
+        }
+    }
+
+    static void RangeTheFileDoesNotSay()
+    {
+        // B1 gives 5, 6, 7 now; the file's third number is wrong, and nothing in it says that B2 and B3 are the formula's.
+        string[] ranges =
+        [
+            """{"firstRow":0,"firstColumn":1,"lastColumn":1,"arrayKind":"dynamic"}""",
+            """{"firstRow":0,"lastRow":2,"firstColumn":1,"lastColumn":1,"arrayKind":"dynamic"},{"firstRow":0,"lastRow":1,"firstColumn":1,"lastColumn":1,"arrayKind":"dynamic"}""",
+        ];
+        foreach (string range in ranges)
+        {
+            string reply = """
+                {"id":"x","name":"t.xlsx","sheets":[{"name":"S","rows":3,"columns":6,"hidden":false,"cells":[
+                  {"col":0,"row":0,"text":"3","kind":"number","formula":""},
+                  {"col":1,"row":0,"text":"5","kind":"number","formula":"SEQUENCE(A1,1,5)"},
+                  {"col":1,"row":1,"text":"6","kind":"number","formula":""},
+                  {"col":1,"row":2,"text":"99","kind":"number","formula":""},
+                  {"col":3,"row":0,"text":"105","kind":"number","formula":"SUM(B2:B3)"},
+                  {"col":3,"row":1,"text":"1","kind":"number","formula":"B9+1"},
+                  {"col":3,"row":2,"text":"6","kind":"number","formula":"A1*2"}],
+                  "formulaRegions":[RANGE]}],
+                 "calculation":{"mode":"auto","names":[]} }
+                """.Replace("RANGE", range);
+            var session = FormulaSession.FromReaderReply(Encoding.UTF8.GetBytes(reply), out _)!;
+            var s = session.Workbook.Sheets[0];
+            for (int round = 0; round < 2; round++)
+            {
+                foreach (string at in new[] { "B1", "B2", "B3", "D1", "D2" })
+                    T.True(!s.IsUsable(Book.At(at).Row, Book.At(at).Col), $"{range}: {at} ({Book.Show(s.GetValue(Book.At(at).Row, Book.At(at).Col))}) is a result to use{(round == 0 ? "" : ", worked out in full")}");
+                T.True(s.IsUsable(0, 0) && s.GetNumber(0, 0) == 3, range + ": A1, to the left of the formula, is a number that was typed");
+                T.True(s.IsUsable(2, 3) && s.GetNumber(2, 3) == 6, $"{range}: D3 reads nothing of it, and is {Book.Show(s.GetValue(2, 3))}");
+                InFull(session.Workbook);
+            }
+        }
+    }
+
+    static void DataTableTypedOver()
+    {
+        foreach (int row in new[] { 0, 6, 20 })
+        {
+            var b = new Book();
+            b.W.BeginLoad();
+            b.Set("A9", 3).Set("C3", 5).Set("C4", 6);
+            b.S.LoadFormula(1, 2, "=TABLE(,A9)", N(4), hasSaved: true, held: false, FormulaKind.NotRead, 3, 1);
+            b.W.EndLoad();
+            b.W.VerifySaved();
+            b.F("E9", "=AVERAGE(C3:C4)").F("E10", "=C3").Calc();
+            T.True(!b.Usable("E9") && !b.Usable("E10"), "a data table is for viewing only");
+            // The table has no room any more, so its other cell is empty, and no blank to rely on. (Excel refuses the typing.)
+            b.Set("C3", 50).Calc();
+            Shows(b, "C2", NoRoom, usable: false, "a data table with a cell typed over");
+            Shows(b, "E10", N(50), usable: true, "a number typed over one of its cells"); Shows(b, "E9", N(50), usable: false, "with another cell of the table");
+            T.Same(b.W.InsertRows(b.S, row, 1), null, "a row put in at " + row);
+            b.Calc();
+            int moved = row <= 8 ? 1 : 0, table = row <= 1 ? 1 : 0;
+            for (int round = 0; round < 2; round++)
+            {
+                T.True(!b.Usable("E" + (9 + moved)), $"a row put in at {row}: the mean of the typed number and of the table's ({Book.Show(b.V("E" + (9 + moved)))}) is a result to use");
+                T.True(!b.Usable("C" + (4 + table)), $"a row put in at {row}: the table's other cell ({Book.Show(b.V("C" + (4 + table)))}) is a blank to use");
+                InFull(b.W);
+            }
+            // The typed number is taken away: the cells are the table's again.
+            b.Clear("C" + (3 + table)).Calc();
+            foreach (int r in new[] { 2, 3, 4 }) Shows(b, "C" + (r + table), NotCalculated, usable: false, $"a row put in at {row}, the typed number taken away");
+            T.True(!b.Usable("E" + (10 + moved)), $"a row put in at {row}, the typed number taken away: a reader of the table's cell is a result to use");
+        }
+    }
+
+    /// <summary>
+    /// The file gives B2 the range B2:B5 and A3 the range A3:C3. Both hold B3, so neither is its formula's to fill;
+    /// B4 and B5 are empty, and no blanks to rely on for as long as B2's formula stands, wherever it stands.
+    /// </summary>
+    static void RefusedRangeMoves()
+    {
+        const string reply = """
+            {"id":"x","name":"t.xlsx","sheets":[{"name":"S","rows":9,"columns":8,"hidden":false,"cells":[
+              {"col":1,"row":1,"text":"1","kind":"number","formula":"SEQUENCE(4)*G1"},
+              {"col":0,"row":2,"text":"7","kind":"number","formula":"SEQUENCE(1,3)*G1"},
+              {"col":1,"row":2,"text":"8","kind":"number","formula":""},
+              {"col":6,"row":0,"text":"1","kind":"number","formula":""},
+              {"col":7,"row":7,"text":"2","kind":"number","formula":"COUNTBLANK(B4:B5)"},
+              {"col":7,"row":8,"text":"1","kind":"number","formula":"COUNTBLANK(B6)"}],
+              "formulaRegions":[{"firstRow":1,"lastRow":4,"firstColumn":1,"lastColumn":1,"arrayKind":"dynamic"},
+                                {"firstRow":2,"lastRow":2,"firstColumn":0,"lastColumn":2,"arrayKind":"dynamic"}]},
+              {"name":"T","rows":1,"columns":1,"hidden":false,"cells":[{"col":0,"row":0,"text":"2","kind":"number","formula":"COUNTBLANK(S!B4:B5)"}]}],
+             "calculation":{"mode":"auto","names":[]} }
+            """;
+        foreach (string move in new[] { "none", "row above", "row inside", "its row", "its column", "the row below its last", "the first rows", "row inside, then its row" })
+        {
+            var w = FormulaSession.FromReaderReply(Encoding.UTF8.GetBytes(reply), out _)!.Workbook;
+            var s = w.Sheets[0];
+            var other = w.Sheets[1];
+            w.Recalculate();
+            void Reads(int row, int col, int blanks, bool usable, string when)
+            {
+                for (int round = 0; round < 2; round++)
+                {
+                    T.True(s.GetValue(row, col) is { IsNumber: true } v && v.Number == blanks, $"{move}, {when}: {Book.Show(s.GetValue(row, col))} blanks counted, not {blanks}");
+                    T.True(s.IsUsable(row, col) == usable, $"{move}, {when}: the count of blanks is {(usable ? "not " : "")}a result to use{(round == 0 ? "" : ", worked out in full")}");
+                    InFull(w);
+                }
+            }
+            Reads(7, 7, 2, usable: false, "as read");
+            Reads(8, 7, 1, usable: true, "the cell below the range, as read");
+            T.True(!other.IsUsable(0, 0), move + ": the count on the other worksheet");
+            void Do(string? refused, string what) { T.True(refused == null, $"{move}: {what}: {refused}"); w.Recalculate(); }
+            switch (move)
+            {
+                case "row above":
+                    Do(w.InsertRows(s, 0, 1), "a row put in"); Reads(8, 7, 2, usable: false, "a row further down"); Reads(9, 7, 1, usable: true, "the cell below");
+                    Do(w.UndoStructure(s), "taken out again"); break;
+                case "row inside":
+                    Do(w.InsertRows(s, 4, 1), "a row put in"); Reads(8, 7, 3, usable: false, "a row longer"); Reads(9, 7, 1, usable: true, "the cell below");
+                    Do(w.UndoStructure(s), "taken out again"); break;
+                case "its row":
+                    Do(w.DeleteRows(s, 1, 1), "its row taken out"); Reads(6, 7, 2, usable: true, "the formula gone"); Reads(7, 7, 1, usable: true, "the cell below");
+                    Do(w.UndoStructure(s), "put back"); break;
+                case "its column":
+                    Do(w.DeleteColumns(s, 1, 1), "its column taken out"); T.True(s.GetValue(7, 6).IsError, move + ": the reference has gone");
+                    Do(w.UndoStructure(s), "put back"); break;
+                case "the row below its last":
+                    Do(w.DeleteRows(s, 5, 1), "the row below the range taken out"); Reads(6, 7, 2, usable: false, "the range as it was");
+                    Do(w.UndoStructure(s), "put back"); break;
+                case "the first rows":
+                    Do(w.DeleteRows(s, 0, 4), "the first four rows taken out"); Reads(3, 7, 1, usable: true, "the formula gone");
+                    Do(w.UndoStructure(s), "put back"); break;
+                case "row inside, then its row":
+                    Do(w.InsertRows(s, 4, 1), "a row put in"); Do(w.DeleteRows(s, 1, 1), "its row taken out"); Reads(7, 7, 3, usable: true, "the formula gone");
+                    Do(w.UndoStructure(s), "put back"); Reads(8, 7, 3, usable: false, "a row longer"); Reads(9, 7, 1, usable: true, "the cell below");
+                    Do(w.UndoStructure(s), "taken out again"); break;
+            }
+            Reads(7, 7, 2, usable: false, "at the end");
+            Reads(8, 7, 1, usable: true, "the cell below the range, at the end");
+            // The worksheet out and back.
+            Do(w.RenameSheet(s, "Renamed"), "renamed"); Reads(7, 7, 2, usable: false, "renamed");
+            Do(w.TakeOutSheet(s), "the worksheet taken out");
+            Do(w.PutBackSheet(s, 0), "the worksheet put back");
+            Reads(7, 7, 2, usable: false, "the worksheet back"); Reads(8, 7, 1, usable: true, "the cell below, the worksheet back");
+            T.True(!other.IsUsable(0, 0), move + ": the count on the other worksheet, the worksheet back");
+            // The formula goes: the cells are blanks like others.
+            s.SetNumber(1, 1, 5);
+            w.Recalculate();
+            Reads(7, 7, 2, usable: true, "a number typed over the formula");
+        }
+        // Entered by an edit over a range that holds another formula: the same.
+        foreach (var kind in new[] { FormulaKind.Fixed, FormulaKind.NotRead })
+        {
+            var b = new Book();
+            b.F("B3", "=1+1").F("D1", "=COUNTBLANK(B2:B4)").F("D2", "=B3").F("D3", "=COUNTBLANK(B5)");
+            b.Calc();
+            Shows(b, "D1", N(2), usable: true, "before the array formula");
+            b.S.SetFormula(0, 1, "=SEQUENCE(4)", kind, 4, 1);
+            b.Calc();
+            for (int round = 0; round < 2; round++)
+            {
+                Shows(b, "B1", NotCalculated, usable: false, kind + " over another formula"); Shows(b, "D1", N(2), usable: false, kind + " over another formula");
+                Shows(b, "D2", N(2), usable: true, kind + " over another formula: that formula"); Shows(b, "D3", N(1), usable: true, kind + ": the cell below its range");
+                InFull(b.W);
+            }
+            b.Clear("B1").Calc();
+            Shows(b, "D1", N(2), usable: true, kind + " taken away");
+        }
+    }
+
+    // ---- crowded worksheets ----
+
+    const int Rows = 12, Cols = 6;
+
+    /// <summary>What is typed into a cell: a formula when it starts with =, a number, or text.</summary>
+    sealed class Model
+    {
+        public readonly SortedDictionary<(int Row, int Col), string> Cells = [];
+        public readonly List<string> Log = [];
+
+        public Workbook Build()
+        {
+            var book = new Workbook();
+            book.AddSheet("S");
+            foreach (var ((r, c), text) in Cells) Put(book, r, c, text);
+            return book;
+        }
+
+        public static void Put(Workbook book, int r, int c, string text)
+        {
+            var sheet = book.Sheets[0];
+            if (text.StartsWith('=')) sheet.SetFormula(r, c, text);
+            else if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double x)) sheet.SetNumber(r, c, x);
+            else sheet.SetText(r, c, text);
+        }
+
+        public void Type(Workbook book, int r, int c, string? text)
+        {
+            Log.Add($"{At(r, c)} {text ?? "cleared"}");
+            if (text == null) { Cells.Remove((r, c)); book.Sheets[0].Clear(r, c); }
+            else { Cells[(r, c)] = text; Put(book, r, c, text); }
+        }
+    }
+
+    static string At(int r, int c) => (char)('A' + c) + (r + 1).ToString(CultureInfo.InvariantCulture);
+
+    sealed class Dice(ulong seed)
+    {
+        ulong state = seed * 0x9E3779B97F4A7C15UL + 0x9876543;
+        public int Next(int below)
+        {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+            return (int)((state >> 11) % (ulong)below);
+        }
+        public string Cell() => At(Next(Rows), Next(Cols));
+        public string Area()
+        {
+            int r = Next(Rows), c = Next(Cols), down = 1 + Next(5), across = Next(4) == 0 ? 2 : 1;
+            return At(r, c) + ":" + At(Math.Min(r + down, Rows - 1), Math.Min(c + across - 1, Cols - 1));
+        }
+        public string Input() => Next(20) switch { 0 => "x", 1 => "1,5", _ => (Next(9) - 2).ToString(CultureInfo.InvariantCulture) };
+
+        public string Formula()
+        {
+            string a = Area(), b = Area(), c = Cell(), d = Cell();
+            int n = 2 + Next(5);
+            return Next(33) switch
+            {
+                0 or 1 or 2 => $"=SEQUENCE({n})",
+                3 => $"=SEQUENCE(1,{n})",
+                4 => $"=SEQUENCE({2 + Next(3)},2)",
+                5 => $"=SEQUENCE(COUNT({a})+1)",
+                6 => $"=SEQUENCE(ABS({c})+1)",
+                7 or 8 => $"=SORT({a})",
+                9 => $"=FILTER({a},{a}>0,9)",
+                10 => $"=TAKE({a},ABS({c})+1)",
+                11 or 12 => $"={a}*2",
+                13 => $"=TRANSPOSE({a})",
+                14 => $"=UNIQUE({a})",
+                15 => $"=HSTACK({c},{d}+5)",
+                16 => $"=VSTACK({c},{a})",
+                17 => $"=IF(ISERROR({c}),SEQUENCE({n}),1)",
+                18 => $"=IFERROR({c},SEQUENCE({n}))",
+                19 => $"=BESSELJ({c},1)",
+                20 => $"=SEQUENCE({n})+BESSELJ({c},1)",
+                21 => $"={c}+1",
+                22 => $"={c}+{d}",
+                23 => $"=SUM({a})",
+                24 => $"=COUNT({a})/COUNT({b})",
+                25 => $"=COUNTBLANK({a})",
+                26 => $"=SUM({c}#)",
+                27 => $"=ROWS({c}#)",
+                28 => $"=SUM(OFFSET({c},1,0,2,1))",
+                29 => $"=COUNTBLANK(INDIRECT(\"{a}\"))",
+                30 => $"=IF({c}=\"\",\"none\",{c})",
+                31 => $"={c}*2",
+                _ => $"=MAX({a})+ISBLANK({c})",
+            };
+        }
+    }
+
+    /// <summary>
+    /// What must be true of a workbook however it came to hold what it holds: every result it offers for use is what
+    /// its formula gives on the values shown (<see cref="StandsAlone"/>), and no blank it offers for use is one that
+    /// an array formula could still fill (<see cref="BlanksStand"/>). Beside that it is compared with the same cells
+    /// typed into an empty workbook: what both offer must be the same, unless two arrays want the same cells. Then
+    /// the first to come has them, as in Excel, and another order of coming can give another workbook.
+    /// </summary>
+    static void Crowded(int from, int to, int steps, int doubtTurns)
+    {
+        int calculations = 0, contested = 0, reopened = 0;
+        int[] cautious = new int[2], cautiousReopened = new int[2];     // cells the first workbook, then the other, is more cautious about
+        long alone = 0, blanks = 0;
+        void Examine(Workbook b, int seed, Model model, string when)
+        {
+            alone += StandsAlone(b, seed, model, when, locked: doubtTurns == 0);
+            blanks += BlanksStand(b, seed, model, when);
+        }
+        for (int seed = from; seed <= to; seed++)
+        {
+            var dice = new Dice((ulong)seed);
+            var model = new Model();
+            for (int i = 0; i < 14; i++) model.Cells[(dice.Next(Rows), dice.Next(Cols))] = dice.Input();
+            for (int i = 0; i < 6; i++) model.Cells[(dice.Next(Rows), dice.Next(Cols))] = dice.Formula();
+            var book = model.Build();
+            book.Calc.MostDoubtTurns = doubtTurns;
+            Calculate(book, seed, model, "at first");
+            for (int step = 1; step <= steps; step++)
+            {
+                int r = dice.Next(Rows), c = dice.Next(Cols), what = dice.Next(100);
+                if (what < 25 && model.Cells.Count > 0) { var at = model.Cells.Keys.ElementAt(dice.Next(model.Cells.Count)); model.Type(book, at.Row, at.Col, null); }
+                else if (what < 55) model.Type(book, r, c, dice.Input());
+                else model.Type(book, r, c, dice.Formula());
+                Calculate(book, seed, model, "step " + step);
+                calculations++;
+
+                var fresh = model.Build();
+                Calculate(fresh, seed, model, "afresh, step " + step);
+                Examine(book, seed, model, "step " + step);
+                bool rivals = book.Calc.Contested() || fresh.Calc.Contested();
+                if (rivals) contested++;
+                else Compare(book, fresh, seed, model, $"step {step} against the same cells typed afresh", cautious);
+                if (step % 4 == 0)
+                {
+                    InFullEnds(book, seed, model, step);
+                    Examine(book, seed, model, $"step {step} worked out in full");
+                    if (!rivals && !book.Calc.Contested()) Compare(book, fresh, seed, model, $"step {step} worked out in full against the same cells typed afresh", cautious);
+                }
+                if (step % 6 == 0)
+                {
+                    var file = Reopen(book, model);
+                    try { file.VerifySaved(); }
+                    catch (InvalidOperationException e) { throw new Failed(Where(seed, model, $"step {step}, opened as a file") + ": " + e.Message); }
+                    Examine(file, seed, model, $"step {step}, opened as a file");
+                    if (!rivals && !file.Calc.Contested())
+                        Compare(file, fresh, seed, model, $"step {step}, opened as a file against the same cells typed afresh", cautiousReopened);
+                    reopened++;
+                }
+            }
+        }
+        T.Note($"{calculations} edits of crowded worksheets, {contested} of them with arrays that want the same cells; {reopened} opened as files; {alone} results worked out alone, {blanks} blanks in doubt. " +
+               $"Cells one is more cautious about than the other: edited {cautious[0]}, typed afresh {cautious[1]}; opened as a file {cautiousReopened[0]}, typed afresh {cautiousReopened[1]}.");
+    }
+
+    static string Where(int seed, Model model, string when) => $"seed {seed}, {when}, after {string.Join("; ", model.Log.TakeLast(5))}";
+
+    static void Calculate(Workbook book, int seed, Model model, string when)
+    {
+        try { book.Recalculate(); }
+        catch (Exception e) when (e is not Failed) { throw new Failed(Where(seed, model, when) + ": " + e.Message); }
+        T.Checks++;
+    }
+
+    static void InFullEnds(Workbook book, int seed, Model model, int step)
+    {
+        book.Calc.MarkEverything();
+        Calculate(book, seed, model, $"step {step} worked out in full");
+    }
+
+    /// <summary>
+    /// Every result offered for use, worked out again by its formula alone among the values shown, typed in. A cell
+    /// that is not offered for use, an empty one included, holds a value there that no formula can read and be used.
+    /// Locked: a doubt that was fixed covers every blank below the formula and to its right, for others; the formula
+    /// itself reads them as blanks.
+    /// </summary>
+    static int StandsAlone(Workbook book, int seed, Model model, string when, bool locked)
+    {
+        var sheet = book.Sheets[0];
+        int looked = 0;
+        foreach (var ((r, c), text) in model.Cells)
+        {
+            if (!text.StartsWith('=') || !sheet.IsUsable(r, c)) continue;
+            var (down, across) = sheet.GetSpillSize(r, c) ?? (1, 1);
+            var only = Alone(sheet, r, c, text, ownBlanks: locked);
+            var size = only.GetSpillSize(r, c) ?? (1, 1);
+            if (size != (down, across))
+                throw new Failed($"{Where(seed, model, when)}: {At(r, c)} ({text}) fills {down}x{across}; alone it fills {size.Item1}x{size.Item2} and shows {Book.Show(only.GetValue(r, c))}. {Cells(model)}");
+            for (int j = c; j < c + across; j++)
+                for (int i = r; i < r + down; i++)
+                {
+                    // One value of an array need not be a result to use where another is (an error of this engine's in it).
+                    if (!sheet.IsUsable(i, j) || (only.IsUsable(i, j) && Same(sheet.GetValue(i, j), only.GetValue(i, j)))) continue;
+                    throw new Failed($"{Where(seed, model, when)}: {At(i, j)} of {At(r, c)} ({text}) is {Book.Show(sheet.GetValue(i, j))}, to use; alone it is " +
+                                     $"{Book.Show(only.GetValue(i, j))}{(only.IsUsable(i, j) ? "" : ", for viewing")}. {Cells(model)}");
+                }
+            looked++;
+        }
+        T.Checks += looked;
+        return looked;
+    }
+
+    /// <summary>
+    /// A worksheet of the values this one shows, typed in, with one formula worked out among them in the place of one
+    /// that stands there now. OwnBlanks: the blanks right of the formula and below it are blanks, in doubt or not: to
+    /// learn how large an array is that reads the range it wants.
+    /// </summary>
+    static Sheet Alone(Sheet sheet, int r, int c, string text, bool ownBlanks = false)
+    {
+        int rows = Math.Max(sheet.RowCount, Rows) + 6, cols = Math.Max(sheet.ColumnCount, Cols) + 6;
+        var (down, across) = sheet.GetSpillSize(r, c) ?? (1, 1);
+        var alone = new Workbook();
+        var only = alone.AddSheet("S");
+        for (int j = 0; j < cols; j++)
+            for (int i = 0; i < rows; i++)
+            {
+                if (i >= r && i < r + down && j >= c && j < c + across) continue;
+                Value v = sheet.GetValue(i, j);
+                if (ownBlanks && v.IsEmpty && i >= r && j >= c) continue;
+                if (v.IsError ? Doubtful(sheet, i, j) : !sheet.IsUsable(i, j)) only.SetValue(i, j, NotCalculated);
+                else if (!v.IsEmpty) only.SetValue(i, j, v);
+            }
+        // C4# is the range the array of C4 fills.
+        string formula = System.Text.RegularExpressions.Regex.Replace(text, "([A-Z])([0-9]+)#", m =>
+        {
+            int row = int.Parse(m.Groups[2].ValueSpan, CultureInfo.InvariantCulture) - 1, col = m.Groups[1].Value[0] - 'A';
+            if (!sheet.HasFormula(row, col)) return m.Value;
+            var (h, w) = sheet.GetSpillSize(row, col) ?? (1, 1);
+            return At(row, col) + ":" + At(row + h - 1, col + w - 1);
+        });
+        only.SetFormula(r, c, formula);
+        alone.Recalculate();
+        return only;
+    }
+
+    /// <summary>Whether what a formula's cell shows is no result to rely on. An error is no result to use, but what a formula makes of one can be.</summary>
+    static bool Doubtful(Sheet sheet, int r, int c)
+    {
+        var state = sheet.GetState(r, c);
+        return state.Preview || state.Held || sheet.GetValue(r, c) is { IsError: true, Error: ErrorCode.Unsupported or ErrorCode.Circular };
+    }
+
+    /// <summary>
+    /// No blank is offered for use that an array formula could still fill: one whose result is not to be relied on
+    /// could fill everything to the right of it and below up to what stands in its way; one that is known to have no
+    /// room wants the range its size says. Looked at cell by cell, from the values shown alone.
+    /// </summary>
+    static int BlanksStand(Workbook book, int seed, Model model, string when)
+    {
+        var sheet = book.Sheets[0];
+        int found = 0;
+        bool Held(int i, int j) => sheet.HasFormula(i, j) || !sheet.GetValue(i, j).IsEmpty;
+        void MustBeInDoubt(int i, int j, int r, int c, string text)
+        {
+            if (Held(i, j)) return;
+            if (sheet.IsUsable(i, j))
+                throw new Failed($"{Where(seed, model, when)}: the blank {At(i, j)} is offered for use, and {At(r, c)} ({text}, {Book.Show(sheet.GetValue(r, c))}) could fill it. {Cells(model)}");
+            found++;
+        }
+        foreach (var ((r, c), text) in model.Cells)
+        {
+            if (!text.StartsWith('=') || !MayGiveAnArray(text) || !Doubtful(sheet, r, c)) continue;
+            if (sheet.GetValue(r, c) is { IsError: true, Error: ErrorCode.Spill })
+            {
+                var high = Alone(sheet, r, c, $"=ROWS({text[1..]})", ownBlanks: true);
+                var wide = Alone(sheet, r, c, $"=COLUMNS({text[1..]})", ownBlanks: true);
+                if (high.IsUsable(r, c) && wide.IsUsable(r, c) && high.GetValue(r, c).IsNumber && wide.GetValue(r, c).IsNumber)
+                {
+                    for (int j = 0; j < wide.GetValue(r, c).Number; j++)
+                        for (int i = 0; i < high.GetValue(r, c).Number; i++) MustBeInDoubt(r + i, c + j, r, c, text);
+                    continue;
+                }
+            }
+            var (down, across) = sheet.GetSpillSize(r, c) ?? (1, 1);
+            int last = Rows + 12;
+            for (int j = c; j < Cols + 8; j++)
+            {
+                for (int i = r; i <= last; i++)
+                {
+                    bool own = i < r + down && j < c + across;
+                    if (!own && Held(i, j)) { last = i - 1; break; }
+                    MustBeInDoubt(i, j, r, c, text);
+                }
+                if (last < r) break;
+            }
+        }
+        T.Checks++;
+        return found;
+    }
+
+    /// <summary>Of the formulas made here, those whose result may have more than one value.</summary>
+    static bool MayGiveAnArray(string text) =>
+        System.Text.RegularExpressions.Regex.IsMatch(text, @"^=(SEQUENCE|SORT|FILTER|TAKE|TRANSPOSE|UNIQUE|HSTACK|VSTACK|IFERROR|IF\(ISERROR|[A-Z][0-9]+:[A-Z][0-9]+\*)");
+
+    /// <summary>
+    /// What both workbooks offer for use must be the same. A cell that only one of them offers is counted: two array
+    /// formulas without a result that each read a blank the other could fill keep each other in doubt, and whether
+    /// they do depends on which was worked out first.
+    /// </summary>
+    static void Compare(Workbook a, Workbook b, int seed, Model model, string when, int[] cautious)
+    {
+        Sheet x = a.Sheets[0], y = b.Sheets[0];
+        for (int c = 0; c < Math.Max(x.ColumnCount, y.ColumnCount); c++)
+            for (int r = 0; r < Math.Max(x.RowCount, y.RowCount); r++)
+            {
+                bool usable = x.IsUsable(r, c), usableThere = y.IsUsable(r, c);
+                Value v = x.GetValue(r, c), w = y.GetValue(r, c);
+                if (usable != usableThere) cautious[usable ? 1 : 0]++;
+                else if (usable && !Same(v, w))
+                {
+                    RandomTests.Dump(a, b);
+                    throw new Failed($"{Where(seed, model, when)}: {At(r, c)} is {Book.Show(v)}, to use; there {Book.Show(w)}, to use. {Cells(model)}");
+                }
+            }
+        T.Checks++;
+    }
+
+    static string Cells(Model model) => string.Join(" | ", model.Cells.Select(p => At(p.Key.Row, p.Key.Col) + " " + p.Value));
+
+    /// <summary>The workbook as Excel would save it and the app's reader hand it over: typed cells, formulas with their results, and the range of every array.</summary>
+    static Workbook Reopen(Workbook from, Model model)
+    {
+        var book = new Workbook();
+        var sheet = book.AddSheet("S");
+        var old = from.Sheets[0];
+        book.BeginLoad();
+        for (int c = 0; c < old.ColumnCount; c++)
+            for (int r = 0; r < old.RowCount; r++)
+            {
+                if (old.HasFormula(r, c)) continue;
+                Value v = old.GetValue(r, c);
+                // The app's own words for no result are not Excel's: such a cell is saved without one.
+                if (v.IsEmpty || (v.IsError && v.Error == ErrorCode.Unsupported)) continue;
+                if (model.Cells.TryGetValue((r, c), out string? text)) Model.Put(book, r, c, text);
+                else sheet.SetValue(r, c, v);
+            }
+        foreach (var ((r, c), text) in model.Cells)
+        {
+            if (!text.StartsWith('=')) continue;
+            Value v = old.GetValue(r, c);
+            var size = old.GetSpillSize(r, c) ?? (1, 1);
+            bool result = !(v.IsError && v.Error is ErrorCode.Unsupported or ErrorCode.Circular);
+            sheet.LoadFormula(r, c, text, result ? v : default, hasSaved: result, held: false, FormulaKind.Dynamic, size.Item1, size.Item2);
+        }
+        book.EndLoad();
+        return book;
+    }
+}

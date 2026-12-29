@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    StatsDirect's own numerical routines, compiled from their source as it stands in the engine. Nothing is copied:
+    NumericsDir names the folder (FullEngine/Upstream/StatsDirectUI/Numerics once the engine is checked out there).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>StatsDirect.Numerics</AssemblyName>
+    <RootNamespace>StatsDirect.Numerics</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- In the Windows repository this folder sits beside StatsDirectUI; in the Mac one the numerics are under FullEngine/Upstream. -->
+    <NumericsDir Condition="'$(NumericsDir)' == '' And Exists('$(MSBuildThisFileDirectory)../../StatsDirectUI/Numerics')">$(MSBuildThisFileDirectory)../../StatsDirectUI/Numerics</NumericsDir>
+    <NumericsDir Condition="'$(NumericsDir)' == ''">$(MSBuildThisFileDirectory)../../FullEngine/Upstream/StatsDirectUI/Numerics</NumericsDir>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <WarningLevel>0</WarningLevel>
+    <NoWarn>$(NoWarn);CS0168;CS0219;CS0162;CS0164;CS1591;CS8981;CS0414;CS0649;CS1570;CS1572;CS1573;CS1587</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="StatsDirect.Formulas" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Summary.cs and MathDbl.cs need the engine's data classes, which the formula engine does not use. -->
+    <Compile Include="$(NumericsDir)/**/*.cs" Exclude="$(NumericsDir)/Summary.cs;$(NumericsDir)/MathDbl.cs" />
+  </ItemGroup>
+</Project>

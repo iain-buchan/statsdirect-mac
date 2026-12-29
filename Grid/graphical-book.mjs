@@ -115,7 +115,7 @@ export function graphicalSnapshot(workbook, workbookName = workbook.name) {
 // XLSX changes or switch future saves to a format that cannot keep a diagram.
 // Even a scratch workbook has this restriction once a model has been attached.
 export function canSaveTabularDocument(workbook, type) {
-  if (state.has(workbook) || workbook.backed || workbook.formulaCount) return false;
+  if (state.has(workbook) || workbook.backed || workbook.formulaCount || workbook.formulaCells) return false;
   // A data-only copy cannot retain hidden coordinates or pending layout edits.
   if (workbook.sheets.some(sheet => sheet.hidden || sheet.hiddenSpans?.length) || workbook.worksheetEdits(undefined, [], true)?.length) return false;
   if (type === 'rdata') return true;

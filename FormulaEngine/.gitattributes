@@ -1,0 +1,2 @@
+# The same bytes on every platform: the tests read these files, and build.sh is a shell script.
+* text=auto eol=lf

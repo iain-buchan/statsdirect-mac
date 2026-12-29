@@ -130,6 +130,7 @@ function editTabs(workbook,index,command,options) {
   const sheet=workbook.sheets[index],store=sheet.store;
   const {sheets,added,name}=tabChange(workbook,index,command,options);
   if(command==='deleteSheet') {
+    workbook.beforeRewording();
     // An old composite step may point to the removed sheet. It is unsafe to
     // replay any part of it or to allow Undo to resurrect a deleted sheet.
     for(const item of workbook.sheets) {
@@ -137,6 +138,9 @@ function editTabs(workbook,index,command,options) {
     }
     workbook.sheets=sheets;
     workbook.sheetRemoved(sheet.sourceName??sheet.name,sheets);
+    workbook.reworded(null);
+    // The formula session is told that this worksheet is gone for good, not taken out by an Undo.
+    workbook.session?.sheetDeleted(store);
     editHistory.edited=++editHistory.steps;
     const next=sheets.findIndex((s,i)=>i>=index&&!s.hidden);
     return {changed:true,sheetIndex:next<0?sheets.findLastIndex(s=>!s.hidden):next};
@@ -147,7 +151,7 @@ function editTabs(workbook,index,command,options) {
   }
   const previous=sheet.name,renamed=sheet.renamed;
   return {changed:name!==previous && store.change(()=>{sheet.name=name;sheet.renamed=true;},
-    ()=>{sheet.name=previous;sheet.renamed=renamed;},128)};
+    ()=>{sheet.name=previous;sheet.renamed=renamed;},128,undefined,false,undefined,true)};
 }
 export function prepareShift(workbook,index,selection,command,options={}) {
   const sheet=workbook.sheets[index];
@@ -180,15 +184,15 @@ function clearCells(store,selection,options) {
     // Clear has no source cell. Keep the current typing rule, just as for Delete.
     const batch={col:c,rows:[],nums:[],texts:new Map()};
     store.cols[c]?.forEach((r,text)=>{
-      if(r<y || r>=y+height || text==='')return;
+      if(r<y || r>=y+height || text==='' && !store.formula(c,r))return;
       if(++edits>4_000_000)throw new Error('Edit a smaller range at a time.');
       batch.texts.set(batch.rows.length,'');
       batch.rows.push(r);batch.nums.push(NaN);
     });
     if(batch.rows.length)batches.push(batch);
   }
-  // As with the Delete key, a merged cell can be cleared and a formula cell is read-only (GridStore.applyBatches).
-  return {changed:store.applyBatches(batches)};
+  // As with the Delete key, a merged cell can be cleared, and so can a formula that can be changed here (GridStore.applyBatches).
+  return {changed:store.applyBatches(batches,store.rows,store.columns.length,[],null,false,true)};
 }
 // Copies the first selected row down, or the first column to the right: each value with its format, but not its comment. With one row
 // or column selected, the cells above or to the left of it are copied into it, as in Excel and StatsDirect for Windows.
@@ -205,7 +209,7 @@ function fill(store,selection,down,options) {
   }
   if (down?axes.rows.hidden(y):axes.columns.hidden(x))
     throw new Error('The fill source is hidden. Select a visible starting cell.');
-  for (const regions of [store.mergedRegions,store.formulaRegions])
+  for (const regions of [store.mergedRegions,store.calculationRegions ?? store.formulaRegions])
     if(regions.some(m=>m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x))
       throw new Error('This would change merged cells or formula results. Make the change in Excel.');
   if ((right-x)*(bottom-y)>4_000_000)throw new Error('Fill a smaller range at a time.');
@@ -215,8 +219,9 @@ function fill(store,selection,down,options) {
     const batch={col:c,rows:[],nums:[],texts:new Map(),kinds:[]};
     for(let r=down?y+1:y;r<bottom;r++) {
       const from=down?[c,y]:[x,r], key=c+','+r;
-      if(store.readOnly(...from))throw new Error('Fill cannot adjust formulas. Use Excel to fill formulas.');
-      if(store.readOnly(c,r))throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
+      if(store.readOnly(...from))throw new Error(store.formulaAuthoring ? 'Fill copies values, not formulas. For a whole column, type one formula for all its rows, such as =LN(A2:A101).' :
+        'Fill cannot adjust formulas. Use Excel to fill formulas.');
+      if(store.readOnly(c,r) && !store.replaceable(c,r))throw new Error(store.protectedFormula(c,r));
       batch.texts.set(batch.rows.length,store.get(...from));
       batch.rows.push(r);batch.kinds.push(store.kind(...from));batch.nums.push(NaN);
       if (store.stylesOmitted) continue;
@@ -232,7 +237,7 @@ function fill(store,selection,down,options) {
     for (const f of formats) if (f[side]===undefined) store.formats.delete(f.key); else store.formats.set(f.key,f[side]);
   };
   return {changed:store.applyBatches(batches,store.rows,store.columns.length,[],
-    formats.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined),
+    formats.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined,false,true),
     ...(store.stylesOmitted?{message:'Filled values only. Some cell formats of this worksheet are unavailable.'}:{})};
 }
 
@@ -261,11 +266,18 @@ export function worksheetAction(workbook,sheetIndex,selection,command,options={}
     store.version++;
     return {changed:true};
   }
-  if(tabs.includes(command))return editTabs(workbook,sheetIndex,command,options);
+  if(tabs.includes(command)){
+    const result=editTabs(workbook,sheetIndex,command,options);
+    if(workbook.authoringEnabled)workbook.enableFormulaAuthoring();
+    return result;
+  }
   if(shifts.includes(command)) {
     if(store.locked)throw new Error('This worksheet is locked.');
+    // The formula session cannot be told of a formula that names a table, and the ones typed here would lose their results with it.
+    if(workbook.hasAuthoredFormulas && options.filled?.some(f=>!f.below && !f.heading))
+      throw new Error('Save the workbook and open it again before inserting rows in an Excel table that has formulas.');
     const op=shape(selection,command,options),step=shiftStep(store,op,options.filled?.filter(f=>f.sheet===sheetIndex));
-    return {changed:store.change(step.redo,step.undo,step.bytes,undefined,true)};
+    return {changed:store.change(step.redo,step.undo,step.bytes,undefined,true,step.shift)};
   }
   if (store.locked) throw new Error('This worksheet is locked.');
   switch(command) {

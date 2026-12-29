@@ -28,8 +28,12 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
   if (xs.count * ys.count > 250000) throw new Error('This print range is too large. Select a smaller range of cells or columns and choose Print again. No cells have been omitted.');
   const columns = xs.indices(), rows = ys.indices();
   const value=(c,r)=>{
-    if (store.formulaUnavailable(c,r))
-      throw new Error(`Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
+    // A result for viewing only is printed as the worksheet shows it, with its mark.
+    const preview=store.localCalculation && !store.formulasStale ? store.calcPreview?.get(c+','+r) : undefined;
+    if (preview!==undefined) return '≈ '+(typeof preview==='number' ? displayText(String(preview),'number',store.formats?.get(c+','+r)?.numberFormat,date1904) :
+      typeof preview==='boolean' ? String(preview).toUpperCase() : preview);
+    if (store.formulaUnavailable(c,r) && !(store.localCalculation && !store.formulasStale))
+      throw new Error(store.whyUnusable(c,r) || `Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
     return displayText(store.get(c,r),store.kind(c,r),store.formats?.get(c+','+r)?.numberFormat,date1904);
   };
   let html = '';

@@ -100,6 +100,7 @@ cp Info.plist "$APP/Contents/Info.plist"
 # payload when rebuilding an existing output directory; credentials live elsewhere.
 rm -rf "$APP/Contents/Resources/TutorRuntime"
 cp STATSDIRECT-LICENSE.txt STATISTICALHELP-LICENSE.txt DOTNET-LICENSE.txt DOTNET-ThirdPartyNotices.txt "$APP/Contents/Resources/"
+cp FormulaEngine/THIRD-PARTY-NOTICES.txt "$APP/Contents/Resources/FORMULA-ENGINE-ThirdPartyNotices.txt"
 # Replace the content as a unit, as the engine above, so that a file removed or renamed in Content (generated help,
 # a licence notice named for a package version) cannot linger from an earlier build.
 rm -rf "$APP/Contents/Resources/Content"

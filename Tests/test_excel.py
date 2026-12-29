@@ -127,7 +127,7 @@ try:
         print('PASS: a small formula-free workbook keeps the ClosedXML edit path, types and styles')
         formula = next((s, c) for s in imported['sheets'] for c in s['cells'] if c['formula'])
         protected = request(action='save', id=imported['id'], path=str(saved), sheets=[{'name':formula[0]['name'],'cells':[dict(formula[1], text='0',kind='number')]}])
-        assert 'read-only' in protected.get('error','')
+        assert 'a formula could not be saved' in protected.get('error',''), protected
         assert independent_read(saved)['Parametric']['A2'].value == 332
         # Typed columnar snapshots: the grid's open path and its save path never pass cells through JSON.
         snapshot_dir = Path(folder)/'snapshots'
@@ -182,7 +182,7 @@ try:
         assert 'fullCalcOnLoad="1"' in ZipFile(streamed).read('xl/workbook.xml').decode()
         print('PASS: the streaming patch keeps values, types, styles and formula expressions, and marks the workbook for recalculation')
         protected_stream = request(action='save', id=columnar['id'], path=str(streamed), sheets=[{'name':formula[0]['name'],'cells':[dict(formula[1], text='0',kind='number')]}], stream=True)
-        assert 'read-only' in protected_stream.get('error',''), protected_stream
+        assert 'a formula could not be saved' in protected_stream.get('error',''), protected_stream
         assert request(action='close', id=columnar['id']).get('ok')
         for s in columnar['sheets']: Path(s['snapshot']).unlink()
         bad = Path(folder)/'bad.xlsx'; bad.write_text('not a workbook')

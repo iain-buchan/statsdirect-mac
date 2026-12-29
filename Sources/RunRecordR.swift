@@ -198,6 +198,7 @@ enum RunRecordR {
         var obtained: [ReadSpan: [Int: [String: Any]]] = [:]
         for ((span, columns), result) in zip(plan, results) {
             guard let read = result["columns"] as? [[String: Any]], read.count == columns.count else { throw Failure(message: "the worksheet did not return the selected columns") }
+            if let refusal = result["refusal"] as? String, !refusal.isEmpty { throw Failure(message: inSentence(refusal)) }
             if (result["errors"] as? Int ?? 0) > 0 { throw Failure(message: "the selection contains Excel errors") }
             if (result["uncached"] as? Int ?? 0) > 0 { throw Failure(message: "the selection holds formula cells whose results are not saved") }
             if let raw = result["visibleRows"] {
@@ -274,6 +275,11 @@ enum RunRecordR {
     /// those of the record's own texts in its comment lines (a workbook's name on disk may hold anything but a slash).
     static func plain(_ reason: String) -> String {
         String(String.UnicodeScalarView(reason.unicodeScalars.map { $0.value < 0x20 || $0.value == 0x7F ? " " : $0 }))
+    }
+    /// What the worksheet says of a cell that cannot be used (GridStore.whyUnusable), for a place inside a sentence.
+    static func inSentence(_ refusal: String) -> String {
+        let text: String = refusal.hasSuffix(".") ? String(refusal.dropLast()) : refusal
+        return text.prefix(1).lowercased() + text.dropFirst()
     }
     /// An ISO 8601 timestamp as the record's `run` and `source.modified` are written (C# "o": 2026-10-10T22:30:15.1234567+01:00; the
     /// fraction and the offset may be absent), which the writer puts in the script's head as a date, never as the text itself.
@@ -487,9 +493,8 @@ final class EngineWorkbookReader {
         }
     }
     /// The texts and kinds of the frame's columns, row by row within each pointer's rows: a number as the grid shows it, a blank
-    /// cell as nothing, any other kind as its text. A formula cell without a saved result (the file was saved without recalculating,
-    /// as this program's own streaming save leaves formulas) is refused as the grid refuses to analyse one (`checkColumnData`), rather
-    /// than read as a blank that would hash differently and have the script say the column changed.
+    /// cell as nothing, any other kind as its text. Only the open worksheet can certify formula results. A closed workbook
+    /// may have perfectly plausible but incorrect saved results even when the calculation mode is automatic.
     func read(_ frame: RunRecordR.Frame) async throws -> [[String: Any]] {
         var output: [[String: Any]] = []
         var reads: [ReadColumn: (texts: [String], kinds: [String], serials: [Any]?)] = [:]
@@ -538,9 +543,13 @@ final class EngineWorkbookReader {
                 if let cells, let i, kind == 1, cells.nums[i].isFinite { text = Snapshot.jsNumber(cells.nums[i]) }
                 else { text = kind == 0 ? "" : i.flatMap { cells?.texts[$0] } ?? "" }
                 while region < formulaRows.count && formulaRows[region].upperBound < row { region += 1 }
-                if text.isEmpty && (i.flatMap { cells?.formulas[$0] } != nil || region < formulaRows.count && formulaRows[region].contains(row)),
-                   i.flatMap({ cells?.extras[$0] }) != "{\"savedEmpty\":true}" {
-                    throw RunRecordR.Failure(message: "the workbook holds formula cells whose results are not saved")
+                if i.flatMap({ cells?.formulas[$0] }) != nil || region < formulaRows.count && formulaRows[region].contains(row) {
+                    // A saved result can be stale even when it is deliberately blank.
+                    // Closed-file replay has no local worker to verify it.
+                    if text.isEmpty && i.flatMap({ cells?.extras[$0] }) != "{\"savedEmpty\":true}" {
+                        throw RunRecordR.Failure(message: "the workbook holds formula cells whose results are not saved")
+                    }
+                    throw RunRecordR.Failure(message: "open the workbook in StatsDirect to recalculate the formula cells, then try again")
                 }
                 // The number and the label of a date or a time, as an analysis of the open worksheet has them (Grid/analysis-source.mjs).
                 if kind == 3 || kind == 4 {
@@ -580,19 +589,17 @@ final class EngineWorkbookReader {
             let c = pointer.column - 1, cells = held[c]
             if sheet.hiddenSpans.contains(where: { $0.columns && $0.places.contains(c) }) { throw RunRecordR.Failure(message: "a column of the worksheet is hidden") }
             var values = [Any](repeating: NSNull(), count: end)
-            // The rows of formula cells whose result has not been met yet.
-            var formulaRows = Set<Int>()
-            for region in sheet.formulaRegions where region.columns.contains(c) && region.rows.lowerBound < end {
-                formulaRows.formUnion(region.rows.lowerBound...min(region.rows.upperBound, end - 1))
+            if sheet.formulaRegions.contains(where: { $0.columns.contains(c) && $0.rows.lowerBound < end }) {
+                throw RunRecordR.Failure(message: "open the workbook in StatsDirect to recalculate the formula cells, then try again")
             }
             for (i, row) in (cells?.rows ?? []).enumerated() where row < UInt32(end) {
                 guard let cells else { break }
                 let r = Int(row), kind = Int(cells.kinds[i]), text = cells.texts[i] ?? ""
-                if cells.formulas[i] != nil { formulaRows.insert(r) }
+                if cells.formulas[i] != nil {
+                    throw RunRecordR.Failure(message: "open the workbook in StatsDirect to recalculate the formula cells, then try again")
+                }
                 if kind != 0 { values[r] = try PropensityRecordReader.cell(kind: kind, number: cells.nums[i], text: text, date1904: sheet.date1904) }
-                if kind != 0 || cells.extras[i] == "{\"savedEmpty\":true}" { formulaRows.remove(r) }
             }
-            guard formulaRows.isEmpty else { throw RunRecordR.Failure(message: "the workbook holds formula cells whose results are not saved") }
             return ["heading": PropensityRecordReader.heading(values[0]), "values": Array(values.dropFirst())]
         }
     }

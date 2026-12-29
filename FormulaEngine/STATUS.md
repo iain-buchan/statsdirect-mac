@@ -1,0 +1,194 @@
+# The C# formula engine: status, limits and differences from Excel
+
+As of 29 December 2026. Excel is the reference (Excel for Mac 16.118); for the numbers of statistical functions R is,
+or exact arithmetic. Where this engine is stricter or more accurate than Excel, this page says so.
+
+## What may enter an analysis
+
+A result may be used when it was worked out here by functions on the checked list, from typed data or from other
+results that may be used. Everything else is shown for viewing only (≈), and so is every result that reads it:
+
+- a result saved in a file, until it has been worked out here and agrees (to a share of 1E-11, or by rounding alone).
+  The number that then counts is the one worked out here, not the file's;
+- a result on hold, because the file's value and the value worked out here differ;
+- a result of a function for viewing only (below);
+- a formula that is not calculated (`#UNSUPPORTED!`), reads itself (`#CIRCULAR!`) or has no room (`#SPILL!`);
+- a result that rests on an empty cell which an array formula without a result, or without room, could still fill.
+
+An error value is never used either.
+
+## How it agrees with Excel
+
+Excel was given made-up formulas in made-up workbooks and its saved answers are kept as tests. "Alike" is the same to
+fifteen figures, or to a share of 1E-11. Every answer that is for use here and is not Excel's stands in the test with its
+reason, and the reasons are listed further down.
+
+| What was asked | Formulas | Excel's answers | Alike | Not calculated here | For use and not alike |
+| --- | --- | --- | --- | --- | --- |
+| The edges of each function's rules, in ordinary, old array and dynamic formulas | 26,040 | 78,114 | 75,990 | 1,354 | 63 formulas |
+| Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 56,955 | 464 | 14 formulas |
+| Functions inside functions, in all three | 36,543 | 109,584 | 108,708 | 780 | 34 formulas |
+| Odd numbers in every argument | 38,144 | 35,052 | 34,666 | 89 | 292 |
+| Everyday formulas with made-up numbers: loans, securities, dates, rounding, statistics, distributions | 30,449 | 30,449 | 30,312 | 103 | 34 |
+
+The remainder are answers for viewing only, or another error value than Excel's. The everyday formulas are a sample of
+97,000 that were compared once. SUBTOTAL and AGGREGATE were asked apart, with rows hidden by hand and by filters: 11,936
+formulas, all as in Excel. So were 46,148 formulas that compare texts; all of the 39,196 for use are as in Excel.
+
+## What may be typed
+
+Every function that the engine has, with cells, ranges, whole rows and columns, the workbook's worksheets and names, lists
+in `{ }`, `#`, `@`, LET and LAMBDA. The page and the writer of the file both decide this, and they go through the same lists of
+formulas in the tests: of 110,696 formulas that Excel took 110,202 may be typed; the other 494 stand in
+`Tests/entry-refused.txt` with 2,427 that Excel refuses. That matters, because Excel calls a workbook damaged when one formula in
+it is not one it would take. 8,142 formulas, many of them altered by lot, were
+typed, saved by the app's own writer and worked out by Excel. It refused one, `{- 6}`, and further questions found two more
+kinds (SORTBY and AGGREGATE); none of them can be entered now.
+
+- `@` means what it means in Excel. An ordinary formula from a file is shown with `@` where it takes one cell of a range,
+  as Excel shows it. Where `@` could not say what the formula does (`=SUM(FREQUENCY(A1:A9,B1:B3)*{1;10;100;1000})` as an
+  ordinary formula) it stays as it is and cannot be edited.
+- Not taken: references to tables and to other workbooks, unions, a range made of two calls (`A1:INDEX(A1:A9,3)`), optional
+  names in LAMBDA, DATEVALUE, TIMEVALUE, INFO, USDOLLAR, functions that ask a service, links out of the workbook in
+  HYPERLINK, what CELL knows of the computer, numbers of more than fifteen figures and texts of more than 255 characters.
+  A file that holds one of these keeps it.
+
+## Functions
+
+500 names are worked out here. 459 are on the checked list. 41 are for viewing only:
+
+| Functions | Why |
+| --- | --- |
+| RAND, RANDBETWEEN, RANDARRAY, NOW, TODAY | Another answer each time |
+| TEXT, VALUE, FIXED, DOLLAR, NUMBERVALUE, BAHTTEXT | A region's rules decide how text is read or written, and the engine is not told the region |
+| CHAR, CODE, ASC, DBCS, JIS, PHONETIC, LEFTB, RIGHTB, MIDB, LENB, FINDB, SEARCHB, REPLACEB | They turn on the computer's character set |
+| CELL, FORMULATEXT, FILTERXML, ENCODEURL | Rules not confirmed in Excel. The last two need Excel for Windows |
+| GROUPBY, PIVOTBY | New in Excel; confirmed in part |
+| REGEXTEST, REGEXEXTRACT, REGEXREPLACE | Excel was asked 56,858 formulas: 37,952 are the same here, 16,841 are not calculated, 2,065 differ in rare patterns |
+| FORECAST.ETS and its three companions | Excel does not say how it fits the model, and R has no function that does the same |
+| BESSELI, BESSELJ, BESSELK, BESSELY | Excel's own approximations, right to six or seven figures. Still to be decided: Excel's values or accurate ones |
+
+21 are left alone on purpose and never calculated: the seven CUBE functions, RTD, WEBSERVICE, IMAGE, STOCKHISTORY,
+TRANSLATE, DETECTLANGUAGE, CALL, REGISTER.ID, EUROCONVERT, GETPIVOTDATA, DATEVALUE, TIMEVALUE, NUMBERSTRING and INFO.
+
+### Whose statistics
+
+No accuracy was given up for speed anywhere. The differences are the largest that the tests found, as a share of the
+reference value.
+
+| Worksheet functions | Whose code | Largest difference |
+| --- | --- | --- |
+| Tails and inverses: normal, t, F, chi-square, beta, gamma, binomial, the error function | StatsDirect's own numerics, compiled from their source (`Numerics`) | 7.4E-15 against R |
+| GAMMALN, and the logarithm of the gamma function inside others | StatsDirect's `MathSupport.LogGamma`, as its t, F and beta distributions use it. The older `PDF.alogam` and R's `lgamma` lose figures next to 1 and 2 | 1.1E-15 against exact values |
+| Tests of significance | The statistic here, its tail StatsDirect's | 9.5E-14 against R for a z test twenty standard errors out; the rest 4E-15 |
+| Densities, and the chance of one count | Here (`PointProbability.cs`), by Loader's method, which R uses | 5.3E-15 against R |
+| Mean, variance, median, percentiles, ranks, skewness, correlation, slope | Here: one pass over a column, without loss | 1.0E-14 against R |
+| LINEST, LOGEST, TREND, GROWTH, MINVERSE, MDETERM | Here (`Wide.cs`), with 32 figures | 1.3E-14 against R |
+
+## Limits
+
+None of these ends in a wrong number: the formula is not calculated, and the workbook says why.
+
+| Limit | Value | Where to change it |
+| --- | --- | --- |
+| Values in one array | 16 whole columns (16,777,216). `=A:A*2` and `=SUM(A:A*B:B)` are calculated | `RangeArea.MostAsArray` |
+| Cells that one formula fills | One whole column (1,048,576) | `RangeArea.MostToFill` |
+| Memory that one formula's arrays may take | 400 MB | `Workbook.FormulaMemoryLimit` |
+| Time for one formula | 30 seconds. Formulas that are given up share twice that in one calculation | `Workbook.FormulaTimeLimit` |
+| Characters in a text | 32,767, as in Excel | `Value.MostText` |
+| Parts of a formula inside one another | 256 | `Parser.MostNesting` |
+| Names read for one formula | 20,000, and 32 deep | `Workbook.MostNamesInFormula` |
+| Rows of a matrix for MINVERSE and MDETERM | 256 | `Functions.Matrices.cs` |
+| A text pattern | 200 groups inside one another, and half a second for one text | `ExcelPattern.cs` |
+| Memory for answers kept about ranges | 64 MB, or four numbers for each cell in use | `RangeCache.cs` |
+
+What the results of many formulas hold together has no limit of its own. A calculation can be stopped from another
+thread (`Workbook.Stop`); the app does not call it yet.
+
+## How Excel reads a formula, and what is kept of it
+
+The same text means different things in an ordinary formula, an old array formula (Ctrl+Shift+Enter) and a dynamic one.
+All three were put to Excel, and these are the rules that the engine follows:
+
+- **A range where one value belongs** is read at the formula's own row or column in an ordinary formula, and value by
+  value in the others.
+- **A list where one value belongs** (`=SUM(COUNTIF(A1:A9,{1,4}))`, `=SUM(LARGE(A1:A9,{1,2,3}))`) gives an answer for each
+  value. In ordinary formulas, and in old array formulas of one cell, the lookups and INDEX take the first value alone,
+  unless the list went through N, T or a function of the former Analysis ToolPak.
+- **Dates** go by whole days, times by the nearest second. A number that should be whole is cut off after a tolerance of
+  2E-7, as Excel does it, in most places and not in all.
+- **Search texts** of more than 255 characters are refused by MATCH, VLOOKUP, HLOOKUP, LOOKUP, SEARCH, COUNTIF and their
+  kin, and not by XLOOKUP, XMATCH and FIND.
+- **Emoji** count as one character in LEN, MID, FIND, SEARCH and REPLACE, as this year's Excel counts them. Older ones
+  count two, so these results are for viewing only.
+
+## Not calculated, on purpose
+
+- Text that only a region's rules turn into a number or a date (`"1,234"`, `"1/1/2020"`), wherever one is wanted, and a
+  total or a test that such a text could change.
+- A function that would answer once for each of several ranges: `SUBTOTAL(9,OFFSET(A1,{0;1;2},0))`,
+  `SUM(COUNTIF(INDIRECT({"Jan!A:A","Feb!A:A"}),3))`.
+- The union of two ranges, `(A1:A3,C1:C3)`, and the space that asks for the cells two ranges share.
+- `INDIRECT` of text that names another workbook, a table or cells in R1C1 style.
+- A list where Excel's reading is not known: the sizes of TAKE and DROP for a range, some orders of SORT and SORTBY,
+  XLOOKUP with a reference as its answer for "not found".
+- MINVERSE of a matrix without an inverse, LINEST and its kin where one variable follows from the others.
+- BINOM.INV where alpha is exactly the chance of 0; BETA.DIST and WEIBULL.DIST for a density at an end that is not 0,
+  where Excel shows 0.
+- A LAMBDA shown in a cell.
+- Workbooks on the 1904 date system, which are declined as a whole.
+
+## Stricter than Excel, on purpose
+
+- Whatever reads a blocked array, or an empty cell of the range it wants, is for viewing only. So is what reads an
+  empty cell beside an array formula that is not calculated. Two array formulas without a result that each read a
+  blank the other could fill can stay in doubt after the cause has gone; working everything out, or opening the
+  workbook again, clears it.
+- An error that this engine does not know (`#PYTHON!`, `#BUSY!` and Excel's other new ones) leaves its readers not
+  calculated. IFERROR does not turn "not calculated" into a value.
+- An array formula whose range in the file overlaps another's, holds another formula, or is not given, is not read.
+  Where the file gives no range at all, everything to the right of the formula and below it is for viewing only.
+- LCM is `#NUM!` from 2^53, where whole numbers are no longer exact.
+- For viewing only: securities with a date before March 1901, DATEDIF "YD" from before March 1900, the order of text that
+  turns on a hyphen, an apostrophe or an accent written as a character of its own, two texts that are the same but for
+  a soft hyphen or a character of no width, and the capitals of small Greek letters with an accent and of rare alphabets.
+- Rows of height nothing in a file that does not mark them as hidden: StatsDirect's reader takes them as hidden, Excel
+  shows them. Excel itself marks every row it hides, so its own files read alike.
+
+## More accurate than Excel, on purpose
+
+Each was held to exact arithmetic or to R before it was listed.
+
+- AVERAGE, VAR, STDEV and their kin add without loss. Plain SUM adds in Excel's order, as Excel does.
+- PV, FV, PMT, IPMT, CUMIPMT, NPER, EFFECT, NOMINAL and their kin keep their figures at rates close to nothing or to
+  -100 %, and over very many periods.
+- T.INV, F.INV and BETA.INV for very many degrees of freedom; T.INV.2T of a probability above 1, where Excel shows a
+  number and there is none; WEIBULL.DIST, NPV and XNPV of numbers next to nothing.
+- ERF between two limits far out; FISHER, FISHERINV, GAUSS and ASINH next to nothing; CONFIDENCE next to 0 and 1.
+- YIELD, ODDFYIELD, XIRR and RATE where Excel gives its search up or stops a little before the answer.
+- Complex numbers: 937 of 989 answers right to the fifteenth figure here, 883 in Excel.
+- LINEST's r squared, and slopes and correlations of nothing, where Excel shows what its rounding leaves.
+
+## Different from Excel, or not yet known
+
+- Which of two arrays gets cells that both want depends on the order they were entered or worked out in, as in Excel.
+- A formula that reads cells it does not name (SUMIF with a smaller sum range, LOOKUP with a shorter result range) is
+  worked out at every calculation.
+- Taking a worksheet out, or putting it back, works out every formula that uses a name.
+- Names given after formulas exist are not followed by those formulas. The app opens names first.
+- A running window of MEDIAN, LARGE, SMALL, PERCENTILE or PERCENTRANK puts each range in order: 20,000 rows take 8.5 seconds.
+- Random numbers are drawn once for each formula and calculation.
+- TEXTBEFORE and TEXTAFTER say `#N/A` where Excel says `#VALUE!` to an instance beyond the last place where the delimiter
+  could stand. PRICE, DURATION and MDURATION give a number where Excel's powers run over (`#NUM!`): yields of a million per
+  cent, or a bond of centuries.
+- A cell confirmed at opening shows this engine's last digits, not the file's.
+- A formula that adds to a date shows a number: Excel gives the cell the format of a date as well. Dates in a text file are text in
+  StatsDirect, and a formula does not calculate with them (see "Text that only a region's rules turn into a number").
+- Once a formula has been typed, single cells cannot be shifted ("Insert Cells", "Delete Cells") until the workbook has been saved
+  and opened again. Whole rows and columns can.
+
+## Not done yet
+
+- Excel for Windows: every answer here is Excel for Mac's.
+- **A formula goes into one cell at a time.** Fill, Paste and a drag carry values, not formulas. The engine is ready for it (a column
+  with one formula is one formula and a run of rows); the page and the writer are not.

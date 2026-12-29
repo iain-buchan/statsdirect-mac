@@ -123,6 +123,7 @@ CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Ch
               "The large-sample branch recommends", "This branch assumes", "The signed-rank test concerns",
               "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
               "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
+              "for viewing only (≈)", "is on hold, because its result", "shows the error", "holds the error",
               "This card compares two",
               "Menu: ")
 # Windows 5.4.11 (ScriptAIPane.WorksheetAnalysis.cs TwoColumnsOnly and SelectionNotTwoColumns, ChatGPTTutor.Snapshots.cs

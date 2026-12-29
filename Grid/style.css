@@ -129,3 +129,23 @@ footer span:last-child { flex-shrink: 0; }
   .worksheet-comment { flex-wrap:wrap; }
   .worksheet-comment span { flex:1 1 70%; }
 }
+.calculation-review { width:min(620px,95vw); font-size:13px; }
+.calculation-review table { width:100%; table-layout:fixed; border-collapse:collapse; }
+.calculation-review td, .calculation-review th { text-align:left; border-bottom:1px solid #c7d4db; padding:5px; overflow-wrap:anywhere; }
+.calculation-review button.use-calculation { background:#23695f; border-color:#165047; color:white; }
+.formula { position: relative; gap: 6px; }
+.formula:focus-within { border-color:#307764; box-shadow:0 0 0 1px #307764; }
+.formula input:focus { outline:0; }
+.formula button { padding:2px 7px; line-height:18px; }
+.formula .fx { font:italic 600 15px Georgia,serif; color:#19604f; background:#f1f7f5; }
+.formula .accept { color:white; background:#19604f; border-color:#19604f; }
+.formula.editing-formula input { color:#155c4c; }
+.function-suggestions { position:absolute; z-index:100; top:calc(100% + 3px); left:92px; min-width:200px; background:white; border:1px solid #b6cdc7; box-shadow:0 4px 14px #142f362b; border-radius:7px; padding:4px; }
+.function-suggestions button { display:block; width:100%; text-align:left; border:0; font:13px ui-monospace, monospace; }
+.function-suggestions button[aria-selected=true] { color:#124d41; background:#dcede7; }
+.function-suggestions small { display:block; color:#53626d; padding:4px 7px; }
+@media(max-width:760px) { .formula.editing-formula #cell-hint {display:none} }
+.formula:not(.editing-formula) #cell-hint {
+  white-space: normal; overflow-wrap: anywhere; overflow: auto; max-height: 5em;
+  line-height: 1.4; margin-block: 3px;
+}

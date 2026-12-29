@@ -1359,7 +1359,12 @@ extension ReportExportTests {
         try await wait("the formula workbook", timeout:60) { v.documents.contains{$0.kind=="grid" && $0.workbookName=="formulas.xlsx" && $0.pendingWorkbook==nil && $0.workbookSourceURL != nil} }
         let formulaGrid=v.documents.last{$0.kind=="grid" && $0.workbookName=="formulas.xlsx"}!
         try await wait("the formula grid") { (try? await js(formulaGrid,"({ok:!!window.statsDirectGrid&&statsDirectGrid.tutorInfo().sheets[0].lastDataRow===2601})"))?["ok"] as? Bool == true }
-        let formulaCells=try await js(formulaGrid,"statsDirectGrid.columnValues({columns:[1],first:2,last:3})")
+        // (StatsDirect works the formulas out before an analysis may take their results.)
+        var formulaCells:[String:Any]=[:]
+        try await wait("the results of the formula grid") {
+            formulaCells=try await js(formulaGrid,"statsDirectGrid.columnValues({columns:[1],first:2,last:3})")
+            return formulaCells["uncached"] as? Int==0
+        }
         let formulaValues=(formulaCells["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []
         try check(formulaValues.map{"\($0)"}==["200","216.82941969615794"] && formulaCells["uncached"] as? Int==0,"the formula column's saved results: \(formulaCells)")
         let countBefore=report.reportEntries?.count ?? 0

@@ -564,6 +564,102 @@ test('a number that a formula gives is read as the same number of the file, what
 // What Excel for Windows 16.0.20625 shows for a formula that cells share and that passes the last column or row (measured 29 December 2026):
 // it goes on from the first, each corner of a range by itself. Both the reader and the writer have to read it so.
 const reopenedOnce = async p => { const q = page((await p.save()).opened); await q.settled(); return q; };
+// The ranges that a file names for its dynamic array formulas.
+const arrayRanges = opened => opened.sheets[0].formulaRegions.filter(r => r.arrayKind === 'dynamic')
+  .map(r => columnName(r.firstColumn) + (r.firstRow + 1) + ':' + columnName(r.lastColumn) + (r.lastRow + 1)).sort();
+const WANTED = 'want some of the same cells, and which of the two fills them depends on the order in which they were entered. Move or clear one of them.';
+
+test('two arrays that want the same cells: the file says which one has them, and no analysis takes either', async () => {
+  // The array that has the cells, the one that has no room, a cell that both want, what each of them gives it, and the ranges in the file.
+  const down = {B1: '=SEQUENCE(4,1,31)'}, across = {A2: '=SEQUENCE(1,4,51)'}, low = {B4: '=SEQUENCE(2,2,41)'}, left = {A5: '=SEQUENCE(2,2,81)'};
+  for (const [first, second, shared, value, other, ranges] of [[down, across, 'B2', 32, 52, ['A2:A2', 'B1:B4']], [across, down, 'B2', 52, 32, ['A2:D2', 'B1:B1']],
+    [low, left, 'B5', 43, 82, ['A5:A5', 'B4:C5']], [left, low, 'B5', 82, 43, ['A5:B6', 'B4:B4']]]) {
+    const p = page(), [winner] = Object.keys(first), [loser] = Object.keys(second), what = `${winner} before ${loser}`;
+    for (const [address, formula] of Object.entries({...first, ...second, G1: `=${shared}+1`, G2: `=IFERROR(${shared},999)`, G3: '=1+1', F1: '5', F2: '6'})) await p.type(address, formula);
+    const check = (q, when) => {
+      const {store} = q.w.sheets[0], state = q.state(), shown = Object.fromEntries(Object.entries(state).map(([x, text]) => [x.replace(/^.*!/, ''), text])), why = (c, r) => store.whyUnusable(c, r);
+      assert.deepEqual([shown[winner], shown[loser], shown[shared], shown.G1, shown.G2, shown.G3].map(x => x.replace(/^=\S+ /, '')),
+        [`${/,(\d+)\)$/.exec(first[winner])[1]} unchecked`, '#SPILL! error', `(array) ${value} unchecked`, `${value + 1} unchecked`, `${value} unchecked`, '2 ok'], `${what}, ${when}`);
+      const [w, l, s] = [winner, loser, shared].map(x => [x.charCodeAt(0) - 65, x.slice(1) - 1]), names = `The array formulas in ${winner} and ${loser} ${WANTED}`;
+      assert.equal(why(...w), `Cell ${winner} is for viewing only (≈). ${names}`); assert.equal(why(...s), `Cell ${shared} is for viewing only (≈). ${names}`);
+      assert.equal(why(...l), `Cell ${loser} holds an array formula that has no room for its results. ${names}`);
+      assert.match(why(6, 0), /^Cell G1 is for viewing only \(≈\)\. It reads cells that two array formulas want, or /);
+      const read = q.values(6, 1, 3);
+      assert.deepEqual([read.uncached, read.columns[0].values[2]], [2, '2'], `${what}, ${when}: the results that read a cell of the two are refused, the others are not`);
+      assert.throws(() => worksheetRImport(q.w, 0, {range: {x: 6, y: 0, width: 1, height: 3}}, 'selected'), /Cell G1 is for viewing only/);
+      assert.equal(q.values(5, 1, 2).uncached, 0);
+      return state;
+    };
+    const before = check(p, 'typed'), saved = await p.save();
+    assert.deepEqual(arrayRanges(saved.opened), ranges, what);
+    const q = page(saved.opened); await q.settled();
+    assert.deepEqual(check(q, 'opened again'), before);
+    // An edit elsewhere, and once more: nothing about the two has changed. Then one of them goes, and what is left is for use.
+    await q.type('F1', '7'); const again = await q.save(); assert.deepEqual(arrayRanges(again.opened), ranges, what + ', saved again');
+    const r = page(again.opened); await r.settled(); check(r, 'opened after a second save');
+    for (const [x, gone, left] of [[q, loser, value], [r, winner, other]]) {
+      await x.type(gone, ''); await x.settled();
+      assert.deepEqual([x.get(shared), x.get('G1'), x.get('G2')], [left, left + 1, left].map(String), `${what}: ${gone} cleared`);
+      assert.equal(x.values(6, 1, 3).uncached, 0);
+      await x.undo(); await x.settled();
+      assert.equal(x.values(6, 1, 3).uncached, 2, `${what}: ${gone} is back`);
+    }
+  }
+});
+
+test('an array keeps its cells against another one through a file of Excel, and one that is blocked anyway takes nothing from it', async () => {
+  // As Excel saves the two: the ranges say who has the cells.
+  const p = page(await excelWithResults([{name: 'Data', cells: {A2: ['SEQUENCE(1,4,51)', '#SPILL!', 'A2'], B1: ['SEQUENCE(4,1,31)', 31, 'B1:B4'], B2: 32, B3: 33, B4: 34, G1: ['B2+1', 33], G2: ['IFERROR(B2,999)', 32], H8: 1}}]));
+  const shows = (q, when) => assert.deepEqual([q.w.sheets[0].store.calcPreview.get('1,1'), q.get('A2'), q.w.sheets[0].store.calcPreview.get('6,0'), q.values(6, 1, 2).uncached], [32, '#SPILL!', 33, 2], when);
+  await p.settled(); shows(p, 'opened');
+  await p.type('H8', '2'); await p.settled();
+  const saved = await p.save(), q = page(saved.opened); await q.settled(); shows(q, 'saved after an edit elsewhere');
+  assert.deepEqual(arrayRanges(saved.opened), ['A2:A2', 'B1:B4']);
+  // A value typed in the way of the one without room: it could not have had the cells, so the other is for use, before and after a save.
+  await q.type('D2', '9'); await q.settled();
+  const free = (x, when) => assert.deepEqual([x.get('B2'), x.get('A2'), x.values(6, 1, 2).columns[0].values, x.values(1, 1, 4).columns[0].values], ['32', '#SPILL!', ['33', '32'], ['31', '32', '33', '34']], when);
+  free(q, 'D2 is taken');
+  const r = page((await q.save()).opened); await r.settled(); free(r, 'opened again');
+  assert.equal(r.w.sheets[0].store.whyUnusable(2, 1), 'Cell C2 is empty only because the array formula in A2 has no room for its results. Clear the cells in its way.');
+  await r.type('D2', ''); await r.settled(); shows(r, 'D2 is empty again');
+});
+
+test('an array on hold leaves no blank to rely on where the file had results of its own, also when they are no longer saved', async () => {
+  // The file has three results, or one; StatsDirect works out an error, one, two or three. A row put in above has the cells written anew, without results.
+  for (const [size, had] of [[undefined, 3], [1, 3], [2, 3], [3, 1], [3, 2]]) for (const beside of [false, true]) {
+    const cells = {...size && {A9: size}, D2: ['_xlfn.SEQUENCE(A9)', 901, `D2:D${1 + had}`], ...had > 1 && {D3: 902}, ...had > 2 && {D4: 903}, D8: 7, F1: 5,
+      // Beside it one that StatsDirect does not calculate: then the file keeps its hold of all the ranges in the worksheet.
+      ...beside && {B1: ['CUBESET("a",{"b";"c"})', 1, 'B1:B2'], B2: 2}};
+    const p = page(await excelWithResults([{name: 'Data', cells}])), what = `${size ?? 'an error'} for ${had}${beside ? ', beside another array' : ''}`;
+    await p.settled();
+    await p.run('insertRow', 0, 0, 1, 1); await p.settled();
+    const refuses = (q, when) => {
+      for (let row = 3; row <= 6; row++) assert.equal(q.values(3, row, row).uncached, 1, `${what}, ${when}: D${row}`);
+      assert.throws(() => worksheetRImport(q.w, 0, {range: {x: 3, y: 3, width: 1, height: 6}}, 'selected'), /Cell D4 /, `${what}, ${when}`);
+      assert.equal(q.values(3, 9, 9).uncached, 0); assert.equal(q.values(0, 3, 6).uncached, 0, 'the first column is as it was');
+    };
+    refuses(p, 'opened');
+    const q = page((await p.save()).opened); await q.settled(); refuses(q, 'saved');
+    await q.type('F2', '6'); await q.settled(); refuses(q, 'an edit elsewhere');
+    const r = page((await q.save()).opened); await r.settled(); refuses(r, 'saved again');
+  }
+});
+
+test('the arrays of a saved workbook can be changed when it is opened again, whatever they gave', async () => {
+  const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 1, A2: 0, A3: 4}}]));
+  // One that starts with an error, one for viewing only, one of more than 250,000 cells, and a plain one.
+  const typed = {C1: 'A2:A3/A2', E1: 'CHAR(A1:A3+64)', G1: 'SEQUENCE(700,400)', C5: 'A1:A3*2'};
+  for (const [address, formula] of Object.entries(typed)) await p.type(address, '=' + formula);
+  await p.settled();
+  const saved = await p.save(), q = page(saved.opened); await q.settled();
+  assert.deepEqual(arrayRanges(saved.opened), ['C1:C2', 'C5:C7', 'E1:E3', 'G1:OP700']);
+  assert.deepEqual(['C1', 'C2', 'C5', 'C7', 'G1', 'OP700'].map(x => q.get(x)), ['#DIV/0!', '#DIV/0!', '2', '8', '1', '280000']);
+  for (const [address, formula] of [['C1', '=A1:A3*3'], ['E1', '=A1:A2+1'], ['G1', '=SEQUENCE(2)'], ['C5', '']]) await q.type(address, formula);
+  await q.settled();
+  assert.deepEqual(['C1', 'C2', 'C3', 'E2', 'E3', 'G2', 'G3', 'C5', 'C6'].map(x => q.get(x)), ['3', '0', '12', '1', '', '2', '', '', '']);
+  assert.deepEqual(arrayRanges((await q.save()).opened), ['C1:C3', 'E1:E2', 'G1:G2']);
+});
+
 test('a formula that cells share goes round the edge of the worksheet as in Excel, and stays so when another worksheet is renamed', async () => {
   const numbers = {A1: 120, A2: 220, A5: 1, C5: 1000, XFC5: 50, XFD5: 7};
   const p = page(await excelWithResults([{name: 'Data', cells: numbers, shared: {

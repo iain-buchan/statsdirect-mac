@@ -43,6 +43,7 @@ export const at = row => block(0, row);
 const months = 'january february march april may june july august september october november december jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 export const UK = {order: 'dmy', monthFirst: false, separator: '/', decimalSeparator: '.', groupingSeparator: ',', currency: '£', currencyBehind: false, months};
 export const US = {...UK, order: 'mdy', monthFirst: true, currency: '$'}, Germany = {...UK, separator: '.', decimalSeparator: ',', groupingSeparator: '.', currency: '€', currencyBehind: true};
+const columnNumber = letters => [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
 export function page(data, region = UK, steps) {
   const self = {};
   const w = new WorkbookStore(), log = [];
@@ -104,7 +105,48 @@ export function page(data, region = UK, steps) {
       }
       return cells;
     })),
+    // Whether a cell, by its address in `state`, may turn on the order in which things were entered: cells that two arrays want, blanks that an
+    // array without room may fill, a formula that reads itself, and whatever reads one of those. Followed from the formulas as they read here,
+    // apart from the engine.
+    orderly() {
+      const open = w.sheets.map(({store}) => [...store.calculationRooms ?? [], ...(store.calculationAreas ?? []).filter(a => a.rival)].map(a => [a.firstColumn, a.firstRow, a.lastColumn, a.lastRow]));
+      const place = name => w.sheets.findIndex(s => s.name.toUpperCase() === name.toUpperCase()), formulas = [];
+      w.sheets.forEach(({store}, s) => store.cols.forEach((column, c) => { for (const r of column?.formula.keys() ?? []) {
+        const text = store.formulaNow(c, r), a = store.calculationAreas?.find(a => a.firstColumn === c && a.firstRow === r), reads = [];
+        if (!text) continue;
+        if (/^#(SPILL|CIRCULAR)!$/.test(store.calcPreview?.get(c + ',' + r) ?? store.get(c, r))) open[s].push([c, r, c, r]);
+        for (const [, name, x1, y1, x2 = x1, y2 = y1] of text.replace(/"[^"]*"/g, '""').matchAll(/(?:('(?:[^']|'')+'|[^\s'"()+\-*/^&=<>,;{}!%:]+)!)?(?<![\w.])\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?(?![\w.(!])/g)) {
+          const [left, right] = [x1, x2].map(columnNumber).sort((a, b) => a - b), [top, bottom] = [y1, y2].map(Number).sort((a, b) => a - b);
+          reads.push([name ? place(name.replace(/^'|'$/g, '').replaceAll("''", "'")) : s, left - 1, top - 1, right - 1, bottom - 1]);
+        }
+        formulas.push({s, area: a ? [a.firstColumn, a.firstRow, a.lastColumn, a.lastRow] : [c, r, c, r], reads});
+      } }));
+      const meets = (list, [left, top, right, bottom]) => list?.some(a => a[0] <= right && a[2] >= left && a[1] <= bottom && a[3] >= top);
+      for (let more = true; more;) {
+        more = false;
+        for (const f of formulas) if (!f.open && f.reads.some(([s, ...area]) => meets(open[s], area))) { f.open = more = true; open[f.s].push(f.area); }
+      }
+      return id => { const [, name, letters, row] = /^(.*)!([A-Z]+)(\d+)$/.exec(id), c = columnNumber(letters) - 1; return !!meets(open[place(name)], [c, row - 1, c, row - 1]); };
+    },
   });
+}
+// Where two states of a workbook differ, line by line. What was entered is the same in both, and so is every result and whether it is for use.
+// Only for a cell that may turn on the order of the entries (`open`) one of the two may hold the result back, and those held back in both may differ:
+// a result that is for use in one of them is the result in the other, or a ring or an array without room stands there.
+export function differences(actual, expected, spelled = text => text, open = () => false) {
+  const parts = text => /^(=.*|\(array\)) (.*?) (\S+)$/.exec(text ?? '') ?? [], entered = text => parts(text)[1]?.replace('(array)', '') ?? text ?? '', lines = [];
+  const alike = (a, b) => {
+    const [, x, shown, standing] = parts(a), [, y, other, stands] = parts(b);
+    if (!x && !y || spelled(entered(a)) !== spelled(entered(b))) return false;
+    return standing !== 'ok' && stands !== 'ok' || shown === other || standing !== stands && /^#(SPILL|CIRCULAR)!$/.test(standing === 'ok' ? other : shown);
+  };
+  for (const id of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
+    const a = actual[id], b = expected[id];
+    if (a !== undefined && b !== undefined && spelled(a) === spelled(b) || open(id) && alike(a, b)) continue;
+    if (a !== undefined) lines.push(`+ ${id} ${a}`);
+    if (b !== undefined) lines.push(`- ${id} ${b}`);
+  }
+  return lines;
 }
 // A workbook of these worksheets, {name, cells: {A1: value}}, as a text file or an R file gives it; `=` begins a formula.
 export const cellsOf = cells => Object.entries(cells).map(([address, value]) => {
@@ -126,7 +168,6 @@ export const fileFormulas = opened => Object.fromEntries(opened.sheets.flatMap((
 // format: a code, or the number of one of Excel's own. Beside `cells`, `columns` and `rows` give whole columns and rows a format:
 // {columns: {B: 'yyyy-mm-dd'}, rows: {4: '0%'}}. {shared: {'D1:E2': 'A1*2'}} is a formula that the cells share, which the file holds
 // once, as it reads in the first of them; without results.
-const columnNumber = letters => [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
 export async function excelWithResults(sheets) {
   const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',

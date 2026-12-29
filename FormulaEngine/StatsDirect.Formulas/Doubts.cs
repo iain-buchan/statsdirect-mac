@@ -553,6 +553,8 @@ internal sealed partial class Calculator
             if (column.IsNotCalculated(row)) return Doubt.NotCalculated;
         }
         if (column.Flags == null || (column.Flags[row] & Column.TaintMask) == 0) return Doubt.None;
+        // An array that fills cells which another one wants would be of this size, or have no room at all: its own cells are in doubt, and no others.
+        if (contested.Count != 0 && sheet.SpillAnchoredAt(row, col) is { Contested: true, Sure: true }) return Doubt.None;
         if (sized != 0 && column.Kinds[row] == (byte)ValueKind.Error && column.Numbers[row] == (double)ErrorCode.Spill &&
             wantingAt.TryGetValue((sheet, row, col), out var b) && b.Sized && b.Sure) return Doubt.None;
         return Doubt.Viewing;
@@ -771,6 +773,77 @@ internal sealed partial class Calculator
         if (quiet) return;
         if (read) MarkAll();
         else foreach (var d in doubts) SpreadDoubt(d);
+    }
+
+    /// <summary>The arrays that fill cells which another array formula wants too, as the last look found them, and the number of that look.</summary>
+    readonly List<SpillArea> contested = [];
+    int looks;
+
+    /// <summary>
+    /// Two array formulas that want the same cells: the first to be worked out has them, as in Excel, and the other has
+    /// no room. Which was first is not to be seen in the formulas, only in the order in which they were entered, so
+    /// neither result is one to rely on (Codex's second review of 1.4.0, finding 4). The one without room is for
+    /// viewing only already, with the blanks it wants. Here the one that fills the cells becomes so too, and with it
+    /// whatever reads it, until the other has gone, has moved, or wants others. An array that a typed value or a formula
+    /// keeps out as well wants the cells in vain, whoever was first. True when an array's standing has changed: its
+    /// formula is marked, to be stored again as it now stands.
+    /// </summary>
+    bool SettleContests()
+    {
+        if (sized == 0 && contested.Count == 0) return false;
+        int look = ++looks;
+        bool changed = false;
+        foreach (var b in wanting)
+        {
+            if (!b.Sized || b.Refused || b.Sheet.Shelf != null || b.Sheet.Gone || b.Sheet.Spills.Count == 0) continue;
+            bool competes = false;
+            foreach (var area in b.Sheet.Spills.Over(b.Row, b.LastRow, b.Col, b.LastCol))
+            {
+                if (area.LookedAt == look) continue;
+                if (!competes && !(competes = Competes(b))) break;
+                area.LookedAt = look;
+                bool was = area.Contested;
+                area.Rival = b;
+                if (was) continue;
+                contested.Add(area);
+                changed |= MarkArray(area);
+            }
+        }
+        for (int i = contested.Count - 1; i >= 0; i--)
+        {
+            var area = contested[i];
+            if (area.LookedAt == look) continue;
+            contested.RemoveAt(i);
+            area.Rival = null;
+            changed |= MarkArray(area);
+        }
+        return changed;
+
+        bool MarkArray(SpillArea area)
+        {
+            if (!ReferenceEquals(area.Sheet.SpillAnchoredAt(area.Row, area.Col), area) || PlacementAt(area.Sheet, area.Row, area.Col) is not { } p) return false;
+            MarkCell(p, area.Row);
+            return true;
+        }
+    }
+
+    /// <summary>Whether nothing but what other dynamic arrays fill stands in the range that an array formula wants.</summary>
+    bool Competes(Wanting b)
+    {
+        if (b.LastRow >= Sheet.MaxRows || b.LastCol >= Sheet.MaxColumns) return false;
+        for (int c = b.Col; c <= b.LastCol; c++)
+        {
+            var column = b.Sheet.ColOrNull(c);
+            if (column == null) continue;
+            for (int r = b.Row + (c == b.Col ? 1 : 0); r <= b.LastRow; r++)
+            {
+                if ((r = FirstHeld(column, r, b.LastRow)) < 0) break;
+                if (column.HasFormula(r) || column.Flags == null || (column.Flags[r] & (byte)CellFlags.Spilled) == 0 || b.Sheet.SpillAt(r, c) is not { } area ||
+                    PlacementAt(b.Sheet, area.Row, area.Col)?.Definition.Kind != FormulaKind.Dynamic) return false;
+                r = area.LastRow;
+            }
+        }
+        return true;
     }
 
     /// <summary>

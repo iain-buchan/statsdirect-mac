@@ -90,7 +90,8 @@ public static partial class WorkbookIO {
     // [column, row] where it is now. Errors: the file had an error value there that the local calculation has not explained.
     // Results: the local result disagreed with the file's value when the workbook was opened. A save that drops the file's
     // values must carry both, or reopening would show these results as checked.
-    public sealed record SheetHolds(string Name, List<int[]> Errors = null, List<int[]> Results = null);
+    // Arrays: the range that each dynamic array fills now, as [column, row, columns, rows].
+    public sealed record SheetHolds(string Name, List<int[]> Errors = null, List<int[]> Results = null, List<int[]> Arrays = null);
     // What the app found at the name as its save panel closed (Sources/FileReplacement.swift, ChosenName.engineRequest).
     public sealed record ChosenFile(long Size, long Seconds, long Nanoseconds, string Sha256);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
@@ -182,6 +183,8 @@ public static partial class WorkbookIO {
         public readonly List<FormulaRegion> MergedRegions = new();
         public readonly List<FormulaRegion> HyperlinkCells = new();
         public bool HyperlinkSortBlocked;
+        // The ranges that dynamic arrays fill, by the row and column of their formulas (ArrayRanges).
+        public Dictionary<(int row, int col), (int rows, int cols)> ArrayRanges;
         public readonly List<HiddenSpan> HiddenSpans = new();
         public bool Locked, LockProtected, StylesOmitted;
         internal FormatRuns NumberFormats;
@@ -1830,6 +1833,7 @@ public static partial class WorkbookIO {
         if (request.Snapshot != null) { using var stream = File.OpenRead(request.Snapshot); sheets = ReadSnapshot(stream); }
         else sheets = (request.Sheets ?? new()).Select(p => FromCells(p.Name, p.Cells ?? new())).ToList();
         if (sheets.Count == 0) throw new Exception("There are no worksheets to save.");
+        foreach (var sheet in sheets) sheet.ArrayRanges = ArrayRanges(request.Holds, sheet.Name);
         foreach (var sheet in sheets) foreach (var col in sheet.Columns.Values) foreach (var r in col.Rows) {
             if (r < 0 || r >= MaxRows || col.Col < 0 || col.Col >= MaxCols) throw new Exception("Cell is outside Excel's worksheet dimensions.");
         }
@@ -2011,7 +2015,7 @@ public static partial class WorkbookIO {
     }
     // "held": what the page says of the formula that is written here, as in CopyCell. A formula that is written again (typed anew,
     // or the head of an array that has given up a cell) can still be the one whose result the user has to settle.
-    static void WriteCellValue(XmlWriter w, ColumnData col, int i, string existingStyle, bool newWorkbook, bool date1904, bool recalc = false, int held = 0) {
+    static void WriteCellValue(XmlWriter w, ColumnData col, int i, string existingStyle, bool newWorkbook, bool date1904, bool recalc = false, int held = 0, SheetData sheet = null) {
         byte kind = col.Kinds[i]; string text = col.TextAt(i);
         string style = existingStyle;
         if (newWorkbook && kind == 3 && style == null) style = DateStyle.ToString(CultureInfo.InvariantCulture);
@@ -2026,7 +2030,7 @@ public static partial class WorkbookIO {
             w.WriteStartElement("f", MainNs);
             if (spill) {
                 w.WriteAttributeString("t", "array");
-                w.WriteAttributeString("ref", ColumnName(col.Col + 1) + (col.Rows[i] + 1).ToString(CultureInfo.InvariantCulture));
+                w.WriteAttributeString("ref", ArrayReference(sheet, col.Rows[i], col.Col));
             }
             if (recalc) w.WriteAttributeString("ca", "1");
             w.WriteString(formula); w.WriteEndElement(); return;
@@ -2064,7 +2068,7 @@ public static partial class WorkbookIO {
             foreach (var (col, data, i) in cells) {
                 if (!data.HasOutput(i)) continue;
                 w.WriteStartElement("c"); w.WriteAttributeString("r", ColumnName(col + 1) + (row + 1).ToString(CultureInfo.InvariantCulture));
-                WriteCellValue(w, data, i, null, newWorkbook, false); w.WriteEndElement();
+                WriteCellValue(w, data, i, null, newWorkbook, false, sheet: sheet); w.WriteEndElement();
             }
             w.WriteEndElement();
         }
@@ -2374,6 +2378,22 @@ public static partial class WorkbookIO {
         foreach (var h in holds) { Add(h.Errors, 1); Add(h.Results, 2); }
         return cells;
     }
+    // The ranges that the page's dynamic arrays fill, as it sends them with a save. A file whose arrays name ranges that share a cell is one
+    // that Excel does not open: then none is named here, and each array has its own cell alone.
+    static Dictionary<(int row, int col), (int rows, int cols)> ArrayRanges(List<SheetHolds> holds, string name) {
+        var ranges = new Dictionary<(int row, int col), (int rows, int cols)>();
+        var areas = new List<FormulaRegion>();
+        foreach (var a in holds?.Where(h => h?.Name == name).SelectMany(h => h.Arrays ?? new()) ?? Enumerable.Empty<int[]>()) {
+            if (a?.Length != 4 || a[0] < 0 || a[1] < 0 || a[2] < 1 || a[3] < 1 || a[0] > MaxCols - a[2] || a[1] > MaxRows - a[3]) throw new Exception("An array formula's range is outside the worksheet.");
+            if (!ranges.TryAdd((a[1], a[0]), (a[3], a[2]))) return new();
+            areas.Add(new FormulaRegion(a[1], a[1] + a[3] - 1, a[0], a[0] + a[2] - 1, "dynamic"));
+        }
+        return AreApart(areas) ? ranges : new();
+    }
+    static string ArrayReference(SheetData sheet, int row, int col) {
+        string at(int r, int c) => ColumnName(c + 1) + (r + 1).ToString(CultureInfo.InvariantCulture);
+        return sheet?.ArrayRanges?.TryGetValue((row, col), out var size) == true ? at(row, col) + ":" + at(row + size.rows - 1, col + size.cols - 1) : at(row, col);
+    }
     static int PatchStreaming(string sourcePath, string targetPath, List<SheetData> sheets, bool hold = false, bool authoring = false, List<SheetHolds> holds = null) {
         var edits = sheets.ToDictionary(s => s.Name, s => s);
         // With holds from the page a marker follows what the session knows. Without them it follows the source file, as before.
@@ -2449,6 +2469,10 @@ public static partial class WorkbookIO {
                             Dictionary<(int row, int col), int> held = null) {
         var pending = sheet == null ? new List<(int row, List<(int col, ColumnData data, int i)> cells)>() : RowsOf(sheet).ToList();
         CheckArrayOwnership(regions);
+        // The ranges that the page's arrays fill leave the file's other arrays and data tables alone, or none is named (ArrayRanges).
+        if (sheet?.ArrayRanges?.Count > 0 && !AreApart(regions.Where(r => r.ArrayKind != "dynamic")
+                .Concat(sheet.ArrayRanges.Select(a => new FormulaRegion(a.Key.row, a.Key.row + a.Value.rows - 1, a.Key.col, a.Key.col + a.Value.cols - 1, "dynamic"))).ToList()))
+            sheet.ArrayRanges = null;
         var formulaResult = RegionCoverage(regions);
         var released = new HashSet<(int row,int col)>();
         foreach (var (row, cells) in pending) foreach (var (col, data, i) in cells)
@@ -2471,7 +2495,7 @@ public static partial class WorkbookIO {
         void WriteNewCell(int row, int col, ColumnData data, int i) {
             if (!data.HasOutput(i)) return;
             writer.WriteStartElement("c", MainNs); writer.WriteAttributeString("r", ColumnName(col + 1) + (row + 1).ToString(CultureInfo.InvariantCulture));
-            WriteCellValue(writer, data, i, styleFor(data, i, null), false, date1904, held: held?.GetValueOrDefault((row, col)) ?? 0); writer.WriteEndElement();
+            WriteCellValue(writer, data, i, styleFor(data, i, null), false, date1904, held: held?.GetValueOrDefault((row, col)) ?? 0, sheet: sheet); writer.WriteEndElement();
         }
         void WriteNewRow(int row, List<(int col, ColumnData data, int i)> cells) {
             if (cells.All(c => !c.data.HasOutput(c.i))) return;
@@ -2505,7 +2529,7 @@ public static partial class WorkbookIO {
                         var edit = rowEdits != null && editAt < rowEdits.Count && rowEdits[editAt].col + 1 == colNumber ? rowEdits[editAt++] : default;
                         bool result = formulaResult(rowNumber - 1, colNumber - 1);
                         bool spill = result && dynamicResult(rowNumber - 1, colNumber - 1);
-                        CopyCell(reader, writer, rowNumber, colNumber, edit.data, edit.i, styleFor, date1904,
+                        CopyCell(reader, writer, rowNumber, colNumber, sheet, edit.data, edit.i, styleFor, date1904,
                                  result, ref uncachedHere, sheetName, package, spill,
                                  spill && owners.Remove((rowNumber - 1, colNumber - 1)),
                                  spill && failedSpills.Contains((rowNumber - 1, colNumber - 1)),
@@ -2579,7 +2603,7 @@ public static partial class WorkbookIO {
     // Copy one <c> element. With an edit, the value is replaced (style kept). Formula cells
     // lose their cached value. Revalidate the existing formula and its ownership
     // in the source, independently of the formula inventory provided to the UI.
-    static void CopyCell(XmlReader reader, XmlWriter writer, int rowNumber, int colNumber, ColumnData edit, int editIndex,
+    static void CopyCell(XmlReader reader, XmlWriter writer, int rowNumber, int colNumber, SheetData sheet, ColumnData edit, int editIndex,
                          Func<ColumnData, int, string, string> styleFor, bool date1904, bool formulaResult, ref int uncached, string sheetName,
                          Package package, bool dynamicResult, bool dynamicOwner, bool failedChild, int held = -1) {
         bool empty = reader.IsEmptyElement;
@@ -2641,7 +2665,7 @@ public static partial class WorkbookIO {
                 (nameError || richError) && a.name == "vm" || dynamicOwner && a.name == "cm")) continue;
                 else writer.WriteAttributeString(a.prefix, a.name, a.ns, a.value);
             writer.WriteAttributeString("r", address);
-            WriteCellValue(writer, edit, editIndex, styleFor(edit, editIndex, style), false, date1904, recalc, held);
+            WriteCellValue(writer, edit, editIndex, styleFor(edit, editIndex, style), false, date1904, recalc, held, sheet);
             foreach (var c in children) if (c.name != "v" && c.name != "is" && c.name != "f") writer.WriteRaw(c.innerXml);
         } else {
             foreach (var a in attributes) {
@@ -2668,7 +2692,7 @@ public static partial class WorkbookIO {
                     writer.WriteStartElement(c.name, MainNs);
                     foreach (var a in c.attrs)
                         writer.WriteAttributeString(a.prefix, a.name, a.ns,
-                            dynamicOwner && c.name == "f" && a.name == "ref" && a.ns.Length == 0 ? address : a.value);
+                            dynamicOwner && c.name == "f" && a.name == "ref" && a.ns.Length == 0 ? ArrayReference(sheet, rowNumber - 1, colNumber - 1) : a.value);
                     writer.WriteString(c.text); writer.WriteEndElement();
                 }
                 else writer.WriteRaw(c.innerXml);

@@ -2,7 +2,7 @@
 // take their places. The page's own model (Grid) with the app's formula engine, reader and writer (formula-page.mjs).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {page, excelWithResults, loose} from './formula-page.mjs';
+import {page, excelWithResults, loose, differences} from './formula-page.mjs';
 import {spelling} from '../Grid/formula-session.mjs';
 import {columnName} from '../Grid/store.mjs';
 
@@ -301,22 +301,22 @@ async function anew(p) {
   await fresh.settled();
   return fresh;
 }
-// Where arrays compete for the same cells, which of them has room turns on what was there first, as in Excel, and so may a ring through
-// the cells that an array fills: then only what was entered is compared.
-const entered = state => Object.fromEntries(Object.entries(state).filter(([, text]) => !text.startsWith('(array)')).map(([id, text]) => [id, text.startsWith('=') ? text.replace(/ [^ ]* \S+$/, '') : text]));
-function same(what, actual, expected) {
-  if ([actual, expected].some(x => Object.values(x).some(text => /#SPILL!|#CIRCULAR!/.test(text)))) { actual = entered(actual); expected = entered(expected); }
-  const lines = state => Object.entries(state).map(([id, text]) => id + ' ' + text.replace(/^=\S+/, spelling)), [has, wanted] = [lines(actual), lines(expected)];
-  const differ = [...has.filter(x => !wanted.includes(x)).map(x => '+ ' + x), ...wanted.filter(x => !has.includes(x)).map(x => '- ' + x)];
-  if (differ.length) throw Error(`${what}\n${differ.join('\n')}\nwith\n  ${wanted.filter(x => has.includes(x)).join('\n  ')}`);
+// Every cell, its result and whether it is for use. Where two arrays want the same cells, which of them has room turns on what was there first, as in
+// Excel, and so may a ring through the cells that an array fills: there, and there alone, the two may differ as `differences` says.
+function same(what, actual, expected, open) {
+  const differ = differences(actual, expected, text => text.replace(/^=\S+/, spelling), open);
+  if (differ.length) throw Error(`${what}\n${differ.join('\n')}\nwith\n  ${Object.entries(expected).filter(([id, text]) => actual[id] === text).map(x => x.join(' ')).join('\n  ')}`);
 }
-// A workbook that came with results on hold: at opening they show the file's results, and after an Undo those worked out here. What is
-// compared is what was entered, and which results are on hold.
+// A workbook that came with results on hold: at opening they show the file's results, and after an Undo those worked out here. What is compared
+// is what was entered, every result for use, which cells have none, and which results are on hold.
+const withheld = state => Object.fromEntries(Object.entries(state).map(([id, text]) => [id, text.replace(/^(=.*|\(array\)) .*? (?!ok$)\S+$/, '$1 withheld -')]));
+const entered = state => Object.fromEntries(Object.entries(state).filter(([, text]) => !text.startsWith('(array)')).map(([id, text]) => [id, text.replace(/^(=.*) .*? \S+$/, '$1')]));
 const holds = (p, ...which) => Object.fromEntries(which.flatMap(x => p.calc.holds[x]).map(([s, c, r]) => [columnName(c) + (r + 1), 'on hold']));
 async function walked({kind, steps}) {
   const opened = () => kind === 'new' ? NEW() : excelWithResults(FILE(kind === 'held' ? 900 : 0)), p = page(await opened());
   await p.settled();
-  const state = () => kind === 'held' ? {...entered(p.state()), ...Object.fromEntries(Object.keys(holds(p, 'held')).map(cell => ['on hold: ' + cell, '']))} : p.state(), states = [state()];
+  const look = p => ({cells: kind === 'held' ? withheld(p.state()) : p.state(), open: p.orderly(), held: kind === 'held' ? holds(p, 'held') : {}}), states = [look(p)];
+  const alike = (what, a, b) => { same(what, a.cells, b.cells, id => a.open(id) || b.open(id)); same(what + ', on hold', a.held, b.held); };
   let position = 0, settled = 0, released = false;
   for (const {what, at, text, wait} of steps) {
     const store = p.w.sheets[0].store, [c, r] = [letters.indexOf(at[0]), at.slice(1) - 1];
@@ -338,16 +338,16 @@ async function walked({kind, steps}) {
     if (!wait) continue;
     await p.settled();
     if (p.calc.problem) throw Error(p.calc.problem);
-    const now = state(), plain = state => Object.fromEntries(Object.entries(state).map(([id, text]) => [id.replace(/^.*!/, ''),
-      // A range of one cell is written as that cell in the file.
-      text.replace(/\b([A-Z]+\d+):\1\b/g, '$1')]));
-    if (released) same('on hold again', holds(p, 'held'), {});
-    if (states[position]) same('step ' + position, now, states[position]); else states[position] = now;
+    // A range of one cell is written as that cell in the file.
+    const now = look(p), plain = p => { const x = look(p); return {...x, held: {}, cells: Object.fromEntries(Object.entries(x.cells).map(([id, text]) => [id, text.replace(/\b([A-Z]+\d+):\1\b/g, '$1')]))}; };
+    if (released) same('on hold again', now.held, {});
+    if (states[position]) alike('step ' + position, now, states[position]); else states[position] = now;
     if (settled % 6 === 5) {
-      if (kind !== 'held') same('anew', plain((await anew(p)).state()), plain(now));
+      if (kind !== 'held') alike('anew', plain(await anew(p)), plain(p));
       const saved = page((await p.save()).opened);
       await saved.settled();
-      same('saved and opened again', plain(kind === 'held' ? entered(saved.state()) : saved.state()), plain(kind === 'held' ? entered(p.state()) : now));
+      // Results that were released are on hold again when the file is opened, and only what was entered is the same.
+      if (released) same('saved and opened again', entered(plain(saved).cells), entered(plain(p).cells)); else alike('saved and opened again', plain(saved), plain(p));
       if (kind === 'held') same('on hold in the file', holds(saved, 'held'), holds(p, 'held', 'released'));
     }
     // Recovery starts from the file, so what was on hold in it is on hold again.
@@ -355,7 +355,7 @@ async function walked({kind, steps}) {
       const recovered = page(await opened(), undefined, p.steps);
       await recovered.settled();
       if (recovered.calc.problem) throw Error('recovered: ' + recovered.calc.problem);
-      same('recovered', kind === 'held' ? entered(recovered.state()) : recovered.state(), kind === 'held' ? entered(p.state()) : now);
+      if (released) same('recovered', entered(look(recovered).cells), entered(now.cells)); else alike('recovered', {...look(recovered), held: {}}, {...now, held: {}});
     }
     if (p.w.sheets.some(({store}) => store.engineRetired && store.formulaRegions.some(a => a.lastColumn > a.firstColumn || a.lastRow > a.firstRow))) throw Error('an array has the range of the file again');
     settled++;

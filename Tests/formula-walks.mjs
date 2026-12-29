@@ -6,7 +6,7 @@
 // each, SHORTEN=1: a walk that fails is reported by the fewest steps that fail.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {page, loose, excelWithResults, block} from './formula-page.mjs';
+import {page, loose, excelWithResults, block, differences} from './formula-page.mjs';
 import {dateSerial, durationDays} from '../Grid/serial.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 
@@ -30,7 +30,15 @@ function planned(seed) {
     () => `=IF(RAND()>=0,${cell()},0)`, () => `=SUMIFS(${there()}${pick(LETTERS)}1:${pick(LETTERS)}6,A1:A6,">1")`, () => `=COUNT(${there()}${range()})&"n"`, () => `=SUBTOTAL(${pick([9, 109])},${there()}${range()})`, () => `=AGGREGATE(9,5,${there()}${range()})`,
     () => `=IFS(${cell()}>2,${cell()},TRUE,0)`, () => `=COUNTA(${there()}${range()})`, () => `=SORT(${there()}${range()})`, () => `=LOG10(${there()}${cell()}+1)`];
   const often = ['value', 'value', 'formula', 'formula', 'formula', 'undo', 'undo', 'undo', 'redo', 'sort', 'renameSheet'], kind = pick(['new', 'file']), steps = [];
+  // Two arrays that want the same cells, entered in either order, and formulas that read one of those cells.
+  const contest = () => {
+    const sheet = up(3), c = up(3), r = 1 + up(3), [first, second] = pick([['4,1', '1,4'], ['2,2', '2,2']]), size = [5, 5], both = `{${sheet}}!${LETTERS[c + 1]}${r + 1}`;
+    const arrays = [[LETTERS[c + 1] + r, first], [LETTERS[c] + (r + 1), second]].map(([at, shape]) => ({what: 'formula', sheet, at, size, text: `=SEQUENCE(${shape},${number()})`}));
+    const readers = [`=${both}+1`, `=IFERROR(${both},9)&"n"`].map(text => ({what: 'formula', sheet: up(3), at: cell(), size, text}));
+    return [{what: 'clearSelection', sheet, at: LETTERS[c] + r, size}, ...next() < 0.5 ? arrays : arrays.reverse(), ...readers].map(step => ({...step, wait: next() < 0.6}));
+  };
   for (let i = 0; i < STEPS; i++) {
+    if (next() < 0.03) steps.push(...contest());
     const hurry = next() < HURRY ? 1 + up(4) : 0;
     for (let k = 0; k <= hurry; k++) {
       const what = pick([...KINDS.slice(0, -1), ...often, ...next() < 0.3 ? ['deleteSheet'] : []]);
@@ -73,12 +81,11 @@ function spelled(text) {
   const [kind, ...rest] = text.split(' '), value = rest.join(' ').trim();
   return kind === 'number' ? 'number ' + Number(value) : kind === 'datetime' ? 'time ' + dateSerial(value) : kind === 'timespan' ? 'time ' + durationDays(value) : text;
 }
-// Where an array has no room, or a formula reads itself, the results depend on the order of the edits, as in Excel: only what was entered is compared.
-const entered = state => Object.fromEntries(Object.entries(state).filter(([, text]) => !text.startsWith('(array)')).map(([id, text]) => [id, text.startsWith('=') ? text.replace(/ [^ ]* \S+$/, '') : text]));
+// Every cell, its result and whether it is for use. Which of two arrays has the cells that both want depends on the order of the edits, as in
+// Excel, and so does a ring that runs through such cells: there, and there alone, the two may differ as `differences` says.
+const now = p => ({state: p.state(), open: p.orderly()});
 function same(what, actual, expected) {
-  if ([actual, expected].some(x => Object.values(x).some(text => /#SPILL!|#CIRCULAR!/.test(text)))) { actual = entered(actual); expected = entered(expected); }
-  const [has, wanted] = [actual, expected].map(state => new Set(Object.entries(state).map(([id, text]) => id + ' ' + spelled(text))));
-  const differ = [...[...has].filter(x => !wanted.has(x)).map(x => '+ ' + x), ...[...wanted].filter(x => !has.has(x)).map(x => '- ' + x)];
+  const differ = differences(actual.state, expected.state, spelled, id => actual.open(id) || expected.open(id));
   if (differ.length) throw Error(what + '\n' + differ.slice(0, 40).join('\n'));
 }
 
@@ -87,7 +94,7 @@ const named = name => /^[A-Z]\w*$/i.test(name) && !/^([A-Z]{1,3}\d+|R\d*(C\d*)?|
 async function walked({kind, steps}, made) {
   const opened = () => kind === 'new' ? NEW() : excelWithResults(FILE), p = page(await opened()), w = p.w;
   await p.settled();
-  const states = [p.state()];
+  const states = [now(p)];
   let position = 0, settled = 0;
   for (const {what, sheet, at, text, size, key, down, name, from, to, mode, numberFormat, wait} of steps) {
     const i = sheet % w.sheets.length, {store} = w.sheets[i], c = LETTERS.indexOf(at[0]), r = at.slice(1) - 1;
@@ -120,20 +127,20 @@ async function walked({kind, steps}, made) {
     if (!wait) continue;
     await p.settled();
     if (p.calc.problem) throw Error(p.calc.problem);
-    const now = p.state();
-    if (states[position]) same('a step taken back or made again', now, states[position]); else states[position] = now;
+    const here = now(p);
+    if (states[position]) same('a step taken back or made again', here, states[position]); else states[position] = here;
     if (settled % 6 === 5) {
       // SUBTOTAL leaves out hidden rows, which the new workbook does not have.
-      if (!w.sheets.some(s => s.store.hiddenSpans?.length)) same('a new workbook with the same contents', (await anew(p)).state(), now);
+      if (!w.sheets.some(s => s.store.hiddenSpans?.length)) same('a new workbook with the same contents', now(await anew(p)), here);
       const saved = page((await p.save()).opened);
       await saved.settled();
-      same('saved and opened again', saved.state(), now);
+      same('saved and opened again', now(saved), here);
     }
     if (p.steps?.length && settled % 6 === 2) {
       const recovered = page(await opened(), undefined, p.steps);
       await recovered.settled();
       if (recovered.calc.problem) throw Error('recovered: ' + recovered.calc.problem);
-      same('recovered', recovered.state(), now);
+      same('recovered', now(recovered), here);
     }
     settled++;
   }

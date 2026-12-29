@@ -895,7 +895,8 @@ public sealed class FormulaSession
 
     /// <summary>
     /// "arrays": every range that an array formula fills as the workbook stands, each as [sheet, column, row,
-    /// columns, rows] with the cell that holds the formula first; left out when there is none. A page that shows
+    /// columns, rows] with the cell that holds the formula first; left out when there is none. Where another array formula wants
+    /// some of the cells too (Calculator.SettleContests), the column and the row of that formula follow. A page that shows
     /// these results needs the ranges: their cells are the formula's own, take no typing and are not saved as values.
     /// </summary>
     void WriteArrays(Utf8JsonWriter writer)
@@ -911,6 +912,7 @@ public sealed class FormulaSession
                 writer.WriteNumberValue(area.Row);
                 writer.WriteNumberValue(area.Cols);
                 writer.WriteNumberValue(area.Rows);
+                if (area.Rival is { } rival) { writer.WriteNumberValue(rival.Col); writer.WriteNumberValue(rival.Row); }
                 writer.WriteEndArray();
             }
         if (any) writer.WriteEndArray();

@@ -1028,7 +1028,7 @@ static class SessionTests
         T.Same(all.GetProperty("count").GetInt32(), 6, "every formula cell is listed");
         Number(all, DataSheet, 0, 2, 15, "C1 among all");
         T.True(Has(Cell(all, DataSheet, 1, 2), "held"), "C2 is listed as on hold");
-        T.True(!Has(Cell(all, DataSheet, 1, 2), "saved"), "a result on hold is not said to be the file's unconfirmed result");
+        T.True(Has(Cell(all, DataSheet, 1, 2), "saved"), "what a result on hold shows is the file's");
         var opening = new ArrayBufferWriter<byte>();
         using (var w = new Utf8JsonWriter(opening)) session.WriteOpening(w);
         string opened = Encoding.UTF8.GetString(opening.WrittenSpan);

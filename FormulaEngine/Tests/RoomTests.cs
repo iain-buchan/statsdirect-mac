@@ -108,16 +108,21 @@ static class RoomTests
             Shows(b, "A3", NoRoom, usable: false, "an array across the first one");
             InFull(b.W);
         }
-        // They still meet in B3, and one of the two has it.
+        // They still meet in B3, and one of the two has it: nothing but the order says which, so neither is for use.
         b.Clear("B3").Calc();
         bool first = Same(b.V("B1"), N(1));
         for (int round = 0; round < 2; round++)
         {
-            Shows(b, first ? "B1" : "A3", N(1), usable: true, "the formula between them taken away");
+            Shows(b, first ? "B1" : "A3", N(1), usable: false, "the formula between them taken away");
             Shows(b, first ? "A3" : "B1", NoRoom, usable: false, "the formula between them taken away");
-            Shows(b, "B3", N(first ? 3 : 2), usable: true, "the cell where they meet");
+            Shows(b, "B3", N(first ? 3 : 2), usable: false, "the cell where they meet");
             InFull(b.W);
         }
+        // With one of them gone the other is.
+        b.Clear(first ? "A3" : "B1").Calc();
+        Shows(b, first ? "B1" : "A3", N(1), usable: true, "the other array taken away");
+        Shows(b, "B3", N(first ? 3 : 2), usable: true, "the cell where they met");
+        InFull(b.W);
 
         // Two lists side by side that grow into the shares below them.
         b = new Book();
@@ -735,13 +740,13 @@ static class RoomTests
     /// What must be true of a workbook however it came to hold what it holds: every result it offers for use is what
     /// its formula gives on the values shown (<see cref="StandsAlone"/>), and no blank it offers for use is one that
     /// an array formula could still fill (<see cref="BlanksStand"/>). Beside that it is compared with the same cells
-    /// typed into an empty workbook: what both offer must be the same, unless two arrays want the same cells. Then
-    /// the first to come has them, as in Excel, and another order of coming can give another workbook.
+    /// typed into an empty workbook: what both offer must be the same. Where two arrays want the same cells, the first
+    /// to come has them, as in Excel, and another order of coming can show other results; none of those is for use.
     /// </summary>
     static void Crowded(int from, int to, int steps, int doubtTurns)
     {
-        int calculations = 0, contested = 0, reopened = 0;
-        int[] cautious = new int[2], cautiousReopened = new int[2];     // cells the first workbook, then the other, is more cautious about
+        int calculations = 0, contested = 0, reopened = 0, shown = 0;
+        int[] cautious = new int[2], cautiousReopened = new int[2], cautiousRivals = new int[2];     // cells the first workbook, then the other, is more cautious about
         long alone = 0, blanks = 0;
         void Examine(Workbook b, int seed, Model model, string when)
         {
@@ -771,12 +776,12 @@ static class RoomTests
                 Examine(book, seed, model, "step " + step);
                 bool rivals = book.Calc.Contested() || fresh.Calc.Contested();
                 if (rivals) contested++;
-                else Compare(book, fresh, seed, model, $"step {step} against the same cells typed afresh", cautious);
+                Compare(book, fresh, seed, model, $"step {step} against the same cells typed afresh", rivals ? cautiousRivals : cautious);
                 if (step % 4 == 0)
                 {
                     InFullEnds(book, seed, model, step);
                     Examine(book, seed, model, $"step {step} worked out in full");
-                    if (!rivals && !book.Calc.Contested()) Compare(book, fresh, seed, model, $"step {step} worked out in full against the same cells typed afresh", cautious);
+                    Compare(book, fresh, seed, model, $"step {step} worked out in full against the same cells typed afresh", rivals ? cautiousRivals : cautious);
                 }
                 if (step % 6 == 0)
                 {
@@ -784,14 +789,19 @@ static class RoomTests
                     try { file.VerifySaved(); }
                     catch (InvalidOperationException e) { throw new Failed(Where(seed, model, $"step {step}, opened as a file") + ": " + e.Message); }
                     Examine(file, seed, model, $"step {step}, opened as a file");
-                    if (!rivals && !file.Calc.Contested())
-                        Compare(file, fresh, seed, model, $"step {step}, opened as a file against the same cells typed afresh", cautiousReopened);
+                    Compare(file, fresh, seed, model, $"step {step}, opened as a file against the same cells typed afresh", rivals ? cautiousRivals : cautiousReopened);
+                    // As the app itself saves it: the formulas without their results, and the range that each array filled.
+                    var bare = Reopen(book, model, results: false);
+                    Calculate(bare, seed, model, $"step {step}, opened as a file without results");
+                    Examine(bare, seed, model, $"step {step}, opened as a file without results");
+                    Compare(bare, fresh, seed, model, $"step {step}, opened as a file without results against the same cells typed afresh", rivals ? cautiousRivals : cautiousReopened);
+                    if (doubtTurns != 0 && !Rings(book) && !Rings(bare)) { SameShown(bare, book, seed, model, $"step {step}, opened as a file without results"); shown++; }
                     reopened++;
                 }
             }
         }
-        T.Note($"{calculations} edits of crowded worksheets, {contested} of them with arrays that want the same cells; {reopened} opened as files; {alone} results worked out alone, {blanks} blanks in doubt. " +
-               $"Cells one is more cautious about than the other: edited {cautious[0]}, typed afresh {cautious[1]}; opened as a file {cautiousReopened[0]}, typed afresh {cautiousReopened[1]}.");
+        T.Note($"{calculations} edits of crowded worksheets, {contested} of them with arrays that want the same cells; {reopened} opened as files, {shown} of them without results and then showing the same everywhere; {alone} results worked out alone, {blanks} blanks in doubt. " +
+               $"Cells one is more cautious about than the other: edited {cautious[0]}, typed afresh {cautious[1]}; opened as a file {cautiousReopened[0]}, typed afresh {cautiousReopened[1]}; with arrays that want the same cells {cautiousRivals[0]} and {cautiousRivals[1]}.");
     }
 
     static string Where(int seed, Model model, string when) => $"seed {seed}, {when}, after {string.Join("; ", model.Log.TakeLast(5))}";
@@ -901,6 +911,8 @@ static class RoomTests
         foreach (var ((r, c), text) in model.Cells)
         {
             if (!text.StartsWith('=') || !MayGiveAnArray(text) || !Doubtful(sheet, r, c)) continue;
+            // One that fills cells another wants, and would count but for that, has the size it has.
+            if (sheet.SpillAnchoredAt(r, c) is { Contested: true, Sure: true }) continue;
             if (sheet.GetValue(r, c) is { IsError: true, Error: ErrorCode.Spill })
             {
                 var high = Alone(sheet, r, c, $"=ROWS({text[1..]})", ownBlanks: true);
@@ -958,8 +970,35 @@ static class RoomTests
 
     static string Cells(Model model) => string.Join(" | ", model.Cells.Select(p => At(p.Key.Row, p.Key.Col) + " " + p.Value));
 
-    /// <summary>The workbook as Excel would save it and the app's reader hand it over: typed cells, formulas with their results, and the range of every array.</summary>
-    static Workbook Reopen(Workbook from, Model model)
+    static bool Rings(Workbook book)
+    {
+        var sheet = book.Sheets[0];
+        for (int c = 0; c < sheet.ColumnCount; c++)
+            for (int r = 0; r < sheet.RowCount; r++)
+                if (sheet.GetValue(r, c) is { IsError: true, Error: ErrorCode.Circular }) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The ranges in the file say which of two arrays has the cells that both want, so the workbook opened again shows what it
+    /// showed, for use or for viewing. Only a ring depends on where the calculation starts.
+    /// </summary>
+    static void SameShown(Workbook a, Workbook b, int seed, Model model, string when)
+    {
+        Sheet x = a.Sheets[0], y = b.Sheets[0];
+        for (int c = 0; c < Math.Max(x.ColumnCount, y.ColumnCount); c++)
+            for (int r = 0; r < Math.Max(x.RowCount, y.RowCount); r++)
+                if (!Same(x.GetValue(r, c), y.GetValue(r, c)) || x.IsUsable(r, c) != y.IsUsable(r, c))
+                    throw new Failed($"{Where(seed, model, when)}: {At(r, c)} is {Book.Show(x.GetValue(r, c))}, {(x.IsUsable(r, c) ? "to use" : "for viewing")}; before it was " +
+                                     $"{Book.Show(y.GetValue(r, c))}, {(y.IsUsable(r, c) ? "to use" : "for viewing")}. {Cells(model)}");
+        T.Checks++;
+    }
+
+    /// <summary>
+    /// The workbook as Excel would save it and the app's reader hand it over: typed cells, formulas with their results, and the range of
+    /// every array; or as the app saves it, without the results.
+    /// </summary>
+    static Workbook Reopen(Workbook from, Model model, bool results = true)
     {
         var book = new Workbook();
         var sheet = book.AddSheet("S");
@@ -973,14 +1012,14 @@ static class RoomTests
                 // The app's own words for no result are not Excel's: such a cell is saved without one.
                 if (v.IsEmpty || (v.IsError && v.Error == ErrorCode.Unsupported)) continue;
                 if (model.Cells.TryGetValue((r, c), out string? text)) Model.Put(book, r, c, text);
-                else sheet.SetValue(r, c, v);
+                else if (results) sheet.SetValue(r, c, v);
             }
         foreach (var ((r, c), text) in model.Cells)
         {
             if (!text.StartsWith('=')) continue;
             Value v = old.GetValue(r, c);
             var size = old.GetSpillSize(r, c) ?? (1, 1);
-            bool result = !(v.IsError && v.Error is ErrorCode.Unsupported or ErrorCode.Circular);
+            bool result = results && !(v.IsError && v.Error is ErrorCode.Unsupported or ErrorCode.Circular);
             sheet.LoadFormula(r, c, text, result ? v : default, hasSaved: result, held: false, FormulaKind.Dynamic, size.Item1, size.Item2);
         }
         book.EndLoad();

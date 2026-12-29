@@ -26,7 +26,12 @@ internal sealed class SpillArea : CellSpan
     public int Rows, Cols;
     /// <summary>The range is the one a file named, and no result worked out here has replaced it.</summary>
     public bool FromFile;
-    internal int Index;
+    /// <summary>The array formula that wants some of these cells too, and would have them had it come first (Calculator.SettleContests); null when none does.</summary>
+    public CellSpan? Rival;
+    public bool Contested => Rival != null;
+    /// <summary>The result that fills the cells is one to rely on, but for such a contest.</summary>
+    public bool Sure;
+    internal int Index, LookedAt;
     public override int LastRow => Row + Rows - 1;
     public override int LastCol => Col + Cols - 1;
     public bool Contains(int row, int col) => row >= Row && row < Row + Rows && col >= Col && col < Col + Cols;

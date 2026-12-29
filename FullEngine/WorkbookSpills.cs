@@ -135,7 +135,11 @@ public static partial class WorkbookIO {
     // when one of the two anchors is edited. Check spans, not individual cells,
     // so an enormous sparse result does not require an enormous allocation.
     static void CheckArrayOwnership(List<FormulaRegion> regions) {
-        if (regions.Count < 2 || !regions.Any(r => r.ArrayKind == "dynamic")) return;
+        if (regions.Any(r => r.ArrayKind == "dynamic") && !AreApart(regions)) throw InvalidArrayMetadata();
+    }
+    // Whether no two of the ranges share a cell.
+    static bool AreApart(List<FormulaRegion> regions) {
+        if (regions.Count < 2) return true;
         var endRows = new PriorityQueue<(int first, int last),int>();
         var active = new SortedSet<(int first, int last)>();
         foreach (var area in regions.OrderBy(a => a.FirstRow)) {
@@ -146,10 +150,11 @@ public static partial class WorkbookIO {
             // One-based here so default((int,int)) sorts before every interval.
             var span = (first: area.FirstColumn+1, last: area.LastColumn+1);
             var previous = active.GetViewBetween((0,0), (span.last,MaxCols)).Max;
-            if (previous.last >= span.first) throw InvalidArrayMetadata();
+            if (previous.last >= span.first) return false;
             active.Add(span);
             endRows.Enqueue(span, area.LastRow);
         }
+        return true;
     }
 
     static bool DynamicFormula(XmlReader f, int row, int col) {

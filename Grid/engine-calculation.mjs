@@ -7,7 +7,8 @@
 //   a result for viewing only is marked ≈ and held back from every use (calcPreview, calcErrors '#SHEET!'), with the
 //     reason in calcWarnings: 'saved' (the file's own result, which nothing here has confirmed), 'held' (on hold: it
 //     differed from the file, or was on hold when the workbook was saved) or 'unchecked' (worked out here by a
-//     function that is not on the checked list, or from such a result);
+//     function that is not on the checked list, from such a result, or by an array formula that fills cells which
+//     another one wants as well);
 //   an error shows as the error, and a formula that is not calculated here as #UNSUPPORTED!;
 //   the cells an array formula fills are the formula's own: they take no typing and are not saved as values.
 // The page and the session must hold the same workbook, and nothing is shown on trust: each answer is checked against
@@ -117,14 +118,16 @@ function eachResult(sheets, reply, one) {
   }
 }
 
-// The ranges that array formulas fill, as a reply names them ([sheet, column, row, columns, rows]), by worksheet.
+// The ranges that array formulas fill, as a reply names them ([sheet, column, row, columns, rows]), by worksheet. Where another array
+// formula wants some of the same cells, and has no room, its column and row follow.
 function arrayAreas(sheets, reply) {
   const areas = sheets.map(() => []);
   for (const a of reply.arrays ?? []) {
-    const [s, c, r, cols, rows] = a;
-    if (a.length !== 5 || !a.every(Number.isInteger) || !sheets[s] || c < 0 || r < 0 || cols < 1 || rows < 1 || c + cols > COLS || r + rows > ROWS || cols * rows < 2)
+    const [s, c, r, cols, rows, column, row] = a, contested = a.length === 7;
+    if (a.length !== 5 && !contested || !a.every(Number.isInteger) || !sheets[s] || c < 0 || r < 0 || cols < 1 || rows < 1 || c + cols > COLS || r + rows > ROWS || cols * rows < 2 ||
+        contested && !(column >= 0 && column < COLS && row >= 0 && row < ROWS))
       throw new Error('an array formula with a range that is not on a worksheet');
-    areas[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, got: 0});
+    areas[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, got: 0, ...contested && {rival: {column, row}}});
   }
   return areas;
 }
@@ -187,7 +190,7 @@ function filledCells(areas) {
 // caller puts every result on hold. Returns how many results there are, and how many of each standing.
 export function applyAll(sheets, reply, moved = false) {
   const areas = arrayAreas(sheets, reply), tally = {results: 0, formulas: 0, previews: 0, held: 0, errors: 0};
-  const finders = [], headed = [], emptied = [];
+  const finders = [], headed = [], emptied = [], contested = areas.some(list => list.some(a => a.rival));
   sheets.forEach((sheet, s) => {
     const {store} = sheet, list = areas[s];
     // The store drops this list itself, with the cells emptied, before rows or columns move (GridStore.clearSpills):
@@ -230,13 +233,19 @@ export function applyAll(sheets, reply, moved = false) {
     }
     store.calculationSlots = list.length ? filledCells(list) : null;
     store.calculationAreas = list.length ? list : null;
+    store.arraysContested = contested;
+    store.fileArraysAwaited = null;
     store.showAreas();
     store.formulaIndex = null;
     store.localCalculation = true;
   });
   eachResult(sheets, reply, (s, c, r, value, preview, saved, held) => {
     const store = sheets[s].store, col = store.col(c);
-    if (col.formula.has(r)) tally.formulas++;
+    if (col.formula.has(r)) {
+      tally.formulas++;
+      // Neither worked out nor confirmed here: what stands in the cell is the file's (retireSettledArrays).
+      if (store.savedSpills?.length && (saved || value?.e === NOT_CALCULATED)) (store.fileArraysAwaited ??= new Set()).add(c + ',' + r);
+    }
     else {
       const a = finders[s](c, r);
       if (!a) throw new Error('a result for ' + cellName(sheets[s], c, r) + ', which holds no formula in the page');
@@ -289,15 +298,16 @@ export function applyChanged(sheets, reply) {
   return tally;
 }
 
-// The dynamic arrays of a worksheet that came with the file give their cells up to the engine once their results stand
+// The dynamic arrays of a worksheet that came with the file give their cells up to the engine once it has worked them out
 // (GridStore.retireSavedArrays): the formula can then be edited, and the cells an array does not fill can be typed into.
-// All of a worksheet's or none: with one array in doubt the file's ranges stay as they are. True when any worksheet
-// changed, and the results must be written again.
+// All of a worksheet's or none: with one array of which only the file's results are known the file's ranges stay as they are.
+// A result for viewing only is worked out, and so are an error and one on hold of which the file has no value: a workbook saved
+// here holds the ranges of its arrays without their results. True when any worksheet changed, and the results must be written again.
 function retireSettledArrays(sheets) {
   let any = false;
   for (const {store} of sheets) {
     if (!store.formulaAuthoring || !store.savedSpills?.length || store.engineRetired) continue;
-    if (store.savedSpills.some(f => store.calcErrors.has(f.firstColumn + ',' + f.firstRow))) continue;
+    if (store.savedSpills.some(f => store.fileArraysAwaited?.has(f.firstColumn + ',' + f.firstRow))) continue;
     store.engineRetired = true;
     try { store.retireSavedArrays(); any = true; } catch { /* a file that is not as it should be keeps its ranges */ }
   }
@@ -570,9 +580,17 @@ export class EngineCalculation {
   // and those the user released for this session, where they stand now. The host marks them in the file, and they
   // come back on hold when the workbook is opened again. Where they stand is known from the session's last answer;
   // when that is not the workbook as it is now and there were any, every formula is marked: a save never loses a hold.
+  // Beside them go the ranges that the dynamic arrays fill, once the results are in. The file names each array's range, and of two that
+  // want the same cells the one whose range holds them has them when the file is opened again, here and in Excel (measured in Excel for
+  // Windows 16.0.20625, 29 December 2026). A range that is not known to stand is not named: the array has its own cell there alone.
   holdsForSave() {
     if (this.off !== null) return undefined;
-    const {w, session} = this, lists = w.sheets.map(({name}) => ({name, errors: [], results: []}));
+    const {w, session} = this, stand = !this.problem && !this.behind && !w.sheets.some(({store}) => store.formulasStale);
+    const lists = w.sheets.map(({name, store}) => {
+      const arrays = (stand && store.calculationAreas || []).filter(a => a.arrayKind === 'dynamic')
+        .map(a => [a.firstColumn, a.firstRow, a.lastColumn - a.firstColumn + 1, a.lastRow - a.firstRow + 1]);
+      return {name, errors: [], results: [], ...arrays.length && {arrays}};
+    });
     const known = this.holds, none = known ? !this.hadHolds : session.info?.held === 0;
     if (none) return lists;
     if (!known || this.problem || this.behind || this.state.status === 'pending') {

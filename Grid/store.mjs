@@ -386,11 +386,11 @@ export class GridStore {
   // original worksheet rather than allocating cells: column c's rows covered by a result region, as {firstRow, lastRow}
   // spans sorted by row that neither overlap nor touch (shared, so not to be changed). Columns inserted since the file was
   // loaded have none; the others keep their own.
-  formulaResultSpans(c) {
-    const regions=this.calculationRegions ?? this.formulaRegions;
+  formulaResultSpans(c) { return this.regionSpans('formulaIndex', this.calculationRegions ?? this.formulaRegions, c); }
+  regionSpans(kept, regions, c) {
     if (!regions.length) return NO_FORMULA_SPANS;
-    let index = this.formulaIndex;
-    if (index?.regions !== regions) index = this.formulaIndex = regionIndex(regions);
+    let index = this[kept];
+    if (index?.regions !== regions) index = this[kept] = regionIndex(regions);
     let spans = index.byColumn.get(c);
     if (spans) return spans;
     let original = c;
@@ -414,6 +414,13 @@ export class GridStore {
     return i < spans.length && spans[i].firstRow <= last;
   }
   formulaResult(c, r) { return this.formulaResultIn(c, r, r); }
+  // A cell that is the array's by the range that the file names, and of which the formula session, now that it has worked the array out,
+  // fills nothing: the array is one value here, an error, or a smaller one. It is empty, and a blank like any other (blankInDoubt).
+  leftEmpty(c, r) {
+    if (!this.localCalculation || this.formulasStale || this.kind(c, r) !== 'blank' || this.formula(c, r) || !this.formulaResult(c, r)) return false;
+    const spans = this.regionSpans('filledIndex', this.calculationAreas ?? NO_FORMULA_SPANS, c), i = firstIndex(spans.length, k => spans[k].lastRow >= r);
+    return !(i < spans.length && spans[i].firstRow <= r);
+  }
   // A cell Excel calculates, which the grid shows but does not edit: a formula cell, or a cell of an array, spill or
   // What-If Data Table result, whose formula is its anchor's.
   readOnly(c, r) { return !!this.formula(c, r) || this.formulaResult(c, r); }
@@ -425,7 +432,7 @@ export class GridStore {
     const rooms = arrayRooms(this);
     if (!rooms.length || from > to) return -1;
     const spans = roomSpans(rooms, c, known), column = this.cols[c], step = last ? -1 : 1;
-    const blank = r => (column ? column.kindAt(r) : BLANK) === BLANK && !this.readOnly(c, r);
+    const blank = r => (column ? column.kindAt(r) : BLANK) === BLANK && (!this.readOnly(c, r) || this.leftEmpty(c, r));
     let i = firstIndex(spans.length, k => spans[k].lastRow >= from);
     if (last) { const first = i; i = firstIndex(spans.length, k => spans[k].firstRow > to) - 1; if (i < first) return -1; }
     for (let span; (span = spans[i]) && span.firstRow <= to && span.lastRow >= from; i += step)
@@ -442,7 +449,7 @@ export class GridStore {
   // loader's savedEmpty flag) is a blank cell, not a missing result. An empty cell that an array formula
   // may still fill is no blank cell either.
   formulaUnavailable(c, r) {
-    if (!this.readOnly(c, r)) return this.blankInDoubt(c, r);
+    if (!this.readOnly(c, r) || this.leftEmpty(c, r)) return this.blankInDoubt(c, r);
     if (this.localCalculation) return this.formulasStale || this.calcErrors?.has(c+','+r) === true;
     return this.formulasStale || this.get(c, r) === '' && this.cols[c]?.extra.get(r)?.savedEmpty !== true;
   }
@@ -451,21 +458,30 @@ export class GridStore {
   whyUnusable(c, r) {
     if (!this.localCalculation) return '';
     const cell = 'Cell ' + columnName(c) + (r + 1), key = c + ',' + r, error = this.kind(c, r) === 'error' ? this.get(c, r) : '';
-    if (!this.readOnly(c, r))
+    if (!this.readOnly(c, r) || this.leftEmpty(c, r))
       return error ? `${cell} holds the error ${error}. Correct it, or clear the cell if its value is missing.` : this.blankInDoubt(c, r) ? this.whyInDoubt(c, r) : '';
     if (this.formulasStale) return this.formulaHold?.() || CALCULATING(cell);
     if (!this.calcErrors?.has(key)) return '';
-    const reason = {
+    const contest = this.arrayContest(c, r), reason = {
       held: 'is on hold, because its result here differs from the one saved in the file. Choose Review results to compare them.',
       saved: 'shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).',
-      unchecked: 'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.',
+      unchecked: contest ? 'is for viewing only (≈). ' + contest : this.arraysContested ?
+        'is for viewing only (≈). It reads cells that two array formulas want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.' :
+        'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.',
     }[this.calcWarnings?.get(key)] ?? {
       '#UNSUPPORTED!': 'holds a formula that StatsDirect does not calculate. It may read a date without its year, such as 5/6, which means another day each year. ' +
         'Write the year, leave the cell out, or type its value over the formula.',
       '#CIRCULAR!': 'holds a formula that reads its own result. Correct the formula.',
-      '#SPILL!': 'holds an array formula that has no room for its results. Clear the cells in its way.',
+      '#SPILL!': 'holds an array formula that has no room for its results. ' + (contest || 'Clear the cells in its way.'),
     }[error] ?? `shows the error ${error}. Correct its formula or the cells that it reads.`;
     return cell + ' ' + reason;
+  }
+  // Two array formulas that want the same cells: said of the cells that one of them fills and of the formula of the other. '' for any other cell.
+  arrayContest(c, r) {
+    const a = this.arraysContested && this.calculationAreas?.find(({rival, ...a}) => rival && (rival.column === c && rival.row === r ||
+      c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow));
+    return a ? `The array formulas in ${columnName(a.firstColumn)}${a.firstRow + 1} and ${columnName(a.rival.column)}${a.rival.row + 1} want some of the same cells, ` +
+      'and which of the two fills them depends on the order in which they were entered. Move or clear one of them.' : '';
   }
   whyInDoubt(c, r) {
     const cell = 'Cell ' + columnName(c) + (r + 1);
@@ -475,7 +491,7 @@ export class GridStore {
     while (row > room.firstRow && !this.formula(room.column, row)) row--;
     if (!this.formula(room.column, row)) return `${cell} is empty, but an array formula may fill it.`;
     const formula = columnName(room.column) + (row + 1);
-    if (this.get(room.column, row) === '#SPILL!') return `${cell} is empty only because the array formula in ${formula} has no room for its results. Clear the cells in its way.`;
+    if (this.get(room.column, row) === '#SPILL!') return `${cell} is empty only because the array formula in ${formula} has no room for its results. ${this.arrayContest(room.column, row) || 'Clear the cells in its way.'}`;
     return `${cell} is empty, but the array formula in ${formula} may fill it. ${this.whyUnusable(room.column, row)}`.trim();
   }
   // The first formula or formula result cell whose value cannot be used, as [c, r], or null. Only stored cells are read: a
@@ -717,22 +733,21 @@ export class GridStore {
   retireSavedArrays(){
     const drop=this.savedSpills;
     if(!drop?.length || !this.formulaAuthoring)return;
-    const owners=new Set(),slots=[];
-    for(const area of drop){
-      const {firstColumn:x,firstRow:y,lastColumn:right,lastRow:bottom}=area;
-      if(!this.formula(x,y)||right<x||bottom<y||(right-x+1)*(bottom-y+1)>250000)
-        throw Error('Unverified saved array.');
-      for(let c=x;c<=right;c++)for(let r=y;r<=bottom;r++){
-        const k=c+','+r;
-        if(owners.has(k)||owners.size>=250000)throw Error('Unverified saved array.');
-        owners.add(k);
-        if(c===x && r===y)continue;
+    const slots=[],columns=new Map();
+    for(const {firstColumn:x,firstRow:y,lastColumn:right,lastRow:bottom} of drop){
+      if(!this.formula(x,y)||right<x||bottom<y)throw Error('Unverified saved array.');
+      for(let c=x;c<=right;c++){
+        if(!columns.has(c))columns.set(c,[]);
+        columns.get(c).push([y,bottom]);
         const col=this.cols[c];
-        if(!col)continue;
-        if(col.formula.has(r) && col.formula.get(r)!=='=')throw Error('Unexpected formula in a saved array.');
-        slots.push([c,r]);
+        if(col)for(let r=c===x?y+1:y;r<=bottom;r++){
+          if(col.formula.has(r) && col.formula.get(r)!=='=')throw Error('Unexpected formula in a saved array.');
+          if(col.kindAt(r)!==BLANK || col.flagsAt(r) || col.formula.has(r) || col.extra.has(r))slots.push([c,r]);
+        }
       }
     }
+    for(const spans of columns.values())
+      if(spans.sort((a,b)=>a[0]-b[0]).some(([first],i)=>i && first<=spans[i-1][1]))throw Error('Unverified saved array.');
     for(const [c,r] of slots) {
       const col=this.cols[c];
       if(col.flagsAt(r))col.setFlags(r,0);

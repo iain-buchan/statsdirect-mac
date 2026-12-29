@@ -1273,7 +1273,8 @@ function App() {
     draftFormula ? (formulaHelp(value) || 'Click or drag cells to insert a reference. Return applies, Esc cancels.') :
     previewWarning==='saved' ? 'Saved in the file and not checked here. For viewing only: an analysis cannot use it. '+diagnosticValue :
     previewWarning==='held' ? 'On hold: this result differed from the value saved in the file, or was on hold when the workbook was saved. An analysis cannot use it. Choose Review results. '+diagnosticValue :
-    previewWarning==='unchecked' ? 'Worked out by a function that has not been checked here, or from such a result. For viewing only: an analysis cannot use it. '+diagnosticValue :
+    previewWarning==='unchecked' ? (store.arrayContest(...current!) || (store.arraysContested ? 'Worked out from cells that two array formulas want, or by' : 'Worked out by') +
+      ' a function that has not been checked here, or from such a result.') + ' For viewing only: an analysis cannot use it. '+diagnosticValue :
     previewSelected ? '≈ For viewing only: an analysis cannot use it. '+formulaDescription :
     current && formulaDescription && !store.formulasStale && store.calcErrors?.get(current.join(','))==='#UNSUPPORTED!'
     ? 'Not calculated. It may read a date without its year, such as 5/6, which means another day each year. '+formulaDescription : formulaDescription

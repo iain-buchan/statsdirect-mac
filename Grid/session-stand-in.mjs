@@ -67,7 +67,7 @@ export function standIn(sheets) {
       }
       results.push(typeof v === 'object' ? {s, r, c, ...v} : typeof v === 'number' ? {s, r, c, n: v} : {s, r, c, t: v});
     }
-    for (const x of results) Object.assign(x, state.held.has(key(x.s, x.c, x.r)) ? {preview: true, held: true} : state.marks.get(key(x.s, x.c, x.r)));
+    for (const x of results) Object.assign(x, state.held.has(key(x.s, x.c, x.r)) ? {preview: true, held: true, ...state.saved.has(key(x.s, x.c, x.r)) && {saved: true}} : state.marks.get(key(x.s, x.c, x.r)));
     return {results, arrays, formulas: [...content.values()].filter(x => x.formula).length};
   }
   const places = set => [...set].map(place);

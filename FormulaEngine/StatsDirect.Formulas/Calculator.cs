@@ -648,7 +648,7 @@ internal sealed partial class Calculator
     public void LoadSpill(Sheet sheet, int row, int col, int rows, int cols)
     {
         if (rows * (long)cols <= 1) return;
-        sheet.Spills.Add(new SpillArea { Row = row, Col = col, Rows = rows, Cols = cols, FromFile = true });
+        sheet.Spills.Add(new SpillArea { Sheet = sheet, Row = row, Col = col, Rows = rows, Cols = cols, FromFile = true });
         for (int j = 0; j < cols; j++)
         {
             var column = sheet.Col(col + j);
@@ -657,6 +657,9 @@ internal sealed partial class Calculator
             for (int i = j == 0 ? 1 : 0; i < rows; i++) column.SetState(row + i, CellFlags.Spilled | CellFlags.Saved | CellFlags.Unchecked);
         }
         sheet.Extend(row + rows - 1);
+        // A formula that came without a result waits to be worked out, and was marked before its range was known: the cells
+        // of the range wait with it, and so does whatever reads one of them.
+        if (sheet.Columns[col]!.IsDirty(row)) MarkSpillsAnchoredIn(sheet, col, row, row);
     }
 
     /// <summary>
@@ -736,10 +739,16 @@ internal sealed partial class Calculator
                     // calculation ran. A formula that makes its references as it is worked out (INDIRECT, OFFSET) was
                     // not marked by that, for nothing says which cells it reads: such formulas are worked out once
                     // more, until nothing changes (Codex's review of 19080dc2, finding 4; the second review, 1).
-                    if (!shapesChanged || book.Formulas.RunTimeReaders.Count == 0) break;
-                    shapesChanged = false;
-                    foreach (var definition in book.Formulas.RunTimeReaders)
-                        foreach (var p in definition.Placements) MarkRows(p, 0, Sheet.MaxRows - 1);
+                    // Two arrays that want the same cells are looked for in the same place, when all of them are written.
+                    bool more = SettleContests();
+                    if (shapesChanged && book.Formulas.RunTimeReaders.Count != 0)
+                    {
+                        shapesChanged = false;
+                        more = true;
+                        foreach (var definition in book.Formulas.RunTimeReaders)
+                            foreach (var p in definition.Placements) MarkRows(p, 0, Sheet.MaxRows - 1);
+                    }
+                    if (!more) break;
                     Propagate();
                     if (i >= runs.Count) break;
                 }
@@ -1351,9 +1360,10 @@ internal sealed partial class Calculator
             wantCols = Math.Min(definition.FixedCols, Sheet.MaxColumns - col);
         }
         // An array without room has no result yet: #SPILL! is for viewing only, like the empty cells of the range it
-        // wants, so that no formula turns the one or the other into an answer (IFERROR, a count of blanks).
+        // wants, so that no formula turns the one or the other into an answer (IFERROR, a count of blanks). Nor is the
+        // array one to rely on that fills cells which such a one wants (SettleContests).
         bool sure = !ctx.TaintedByInput && !ctx.TaintedByFunction;
-        var now = !sure || wantRows != 0 ? CellFlags.Unchecked : CellFlags.None;
+        var now = !sure || wantRows != 0 || (spill != null && old is { Contested: true }) ? CellFlags.Unchecked : CellFlags.None;
         // A hold that came without a value of the file's stays on the result worked out here: StatsDirect saves no
         // value for a result on hold, so there is nothing to keep but the hold itself. The cells such an array formula
         // fills are for viewing only.
@@ -1371,6 +1381,7 @@ internal sealed partial class Calculator
         {
             WriteSpill(sheet, row, col, spill, old, holdKept ? CellFlags.Unchecked : now);
             if (old != null && !keeps) old.FromFile = false;      // the range is that of a result worked out here now
+            if (sheet.SpillAnchoredAt(row, col) is { } filled) filled.Sure = sure && !holdKept && !keeps;
         }
         else if (old != null) { ClearSpill(sheet, old); Propagate(); }
         if (wanted != null || wantRows != 0) SettleWanting(sheet, row, col, wanted, wantRows, wantCols, sure, definition.Refused);
@@ -1411,6 +1422,7 @@ internal sealed partial class Calculator
             return;
         }
         var old = sheet.Spills.Count == 0 ? null : sheet.SpillAnchoredAt(row, col);
+        if (old != null) old.Sure = false;
         bool noRoom = false;
         if (spill != null && old == null && saved.IsError && saved.Error == ErrorCode.Spill &&
             !CanSpill(sheet, row, col, spill.Rows, spill.Cols, null))
@@ -1468,6 +1480,7 @@ internal sealed partial class Calculator
             return;
         }
         bool confirmed = !unjudged && !noRoom && !ctx.TaintedByInput && (!ctx.TaintedByFunction || book.AgreementCountsAsChecked);
+        if (old != null) old.Sure = confirmed;
         if (!confirmed)
         {
             if (column.State(row) != (CellFlags.Saved | CellFlags.Unchecked))
@@ -1479,7 +1492,9 @@ internal sealed partial class Calculator
             SettleSavedSpill(sheet, row, col);
             return;
         }
-        column.SetState(row, CellFlags.Saved);
+        // An array whose cells another one wants is as the file has it, and is for viewing only all the same (SettleContests).
+        var stands = old is { Contested: true } ? CellFlags.Unchecked : CellFlags.Saved;
+        column.SetState(row, stands);
         column.Touch(row, ++book.Clock);
         TakeLocal(sheet, column, row, col, local);
         if (old == null) return;
@@ -1491,7 +1506,7 @@ internal sealed partial class Calculator
             {
                 int r = old.Row + i;
                 member.ClearDirty(r);
-                member.SetState(r, CellFlags.Spilled | CellFlags.Saved);
+                member.SetState(r, CellFlags.Spilled | stands);
                 Value element = spill!.Get(i * old.Cols + j);
                 TakeLocal(sheet, member, r, old.Col + j, element.IsEmpty ? Value.Num(0) : element);
             }
@@ -1762,7 +1777,7 @@ internal sealed partial class Calculator
             column.TouchRows(row, row + rows - 1, clock);
         }
         sheet.Extend(row + rows - 1);
-        if (old == null) sheet.Spills.Add(new SpillArea { Row = row, Col = col, Rows = rows, Cols = cols });
+        if (old == null) sheet.Spills.Add(new SpillArea { Sheet = sheet, Row = row, Col = col, Rows = rows, Cols = cols });
         else
         {
             if (!sameShape)

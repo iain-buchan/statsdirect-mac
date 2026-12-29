@@ -479,7 +479,7 @@ public static class ReaderJson
         if (column.Flags != null)
         {
             WriteMarked(writer, "preview"u8, column.Flags, (byte)CellFlags.Unchecked, (byte)CellFlags.Unchecked, row0, row1);
-            WriteMarked(writer, "saved"u8, column.Flags, SavedMask, SavedOnly, row0, row1);
+            WriteMarked(writer, "saved"u8, column.Flags, SavedMask, SavedMask, row0, row1);
             WriteMarked(writer, "held"u8, column.Flags, (byte)CellFlags.Held, (byte)CellFlags.Held, row0, row1);
             WriteMarked(writer, "spill"u8, column.Flags, (byte)CellFlags.Spilled, (byte)CellFlags.Spilled, row0, row1);
         }
@@ -517,9 +517,10 @@ public static class ReaderJson
 
     /// <summary>
     /// "saved": for viewing only because the value is the file's and nothing here has confirmed it, as opposed to a
-    /// result worked out here that this engine does not vouch for. A result on hold is not said to be "saved".
+    /// result worked out here that this engine does not vouch for. A result on hold says so too while it is the file's
+    /// that stands there: a file saved by the app holds none, and such a formula shows on hold what was worked out here.
     /// </summary>
-    const byte SavedMask = (byte)(CellFlags.Saved | CellFlags.Unchecked | CellFlags.Held), SavedOnly = (byte)(CellFlags.Saved | CellFlags.Unchecked);
+    const byte SavedMask = (byte)(CellFlags.Saved | CellFlags.Unchecked);
 
     static void WriteMarked(Utf8JsonWriter writer, ReadOnlySpan<byte> name, byte[] flags, byte mask, byte mark, int row0, int row1)
     {
@@ -559,7 +560,7 @@ public static class ReaderJson
         {
             byte flags = column.Flags[row];
             if ((flags & (byte)CellFlags.Unchecked) != 0) writer.WriteBoolean("preview"u8, true);
-            if ((flags & SavedMask) == SavedOnly) writer.WriteBoolean("saved"u8, true);
+            if ((flags & SavedMask) == SavedMask) writer.WriteBoolean("saved"u8, true);
             if ((flags & (byte)CellFlags.Held) != 0) writer.WriteBoolean("held"u8, true);
             if ((flags & (byte)CellFlags.Spilled) != 0) writer.WriteBoolean("spill"u8, true);
         }

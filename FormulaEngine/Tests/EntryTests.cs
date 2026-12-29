@@ -87,6 +87,9 @@ internal static class EntryTests
         return text == "{}" ? "" : text["{\"names\":".Length..^1];
     }
 
+    // The file gets quotation marks round the name of a worksheet that could be read as a cell, as Excel writes it.
+    static string Plain(string formula) => System.Text.RegularExpressions.Regex.Replace(formula, "'(S1|V1|E1|T2)'!", "$1!");
+
     static string WithoutMarks(string file) => file.Replace("_xlfn.", "").Replace("_xlws.", "").Replace("_xlpm.", "").Replace("_xleta.", "");
 
     static void Limits()
@@ -96,9 +99,18 @@ internal static class EntryTests
         foreach (var (typed, file) in new[]
         {
             ("_xlfn.Data!A1+3", "'_xlfn.Data'!A1+3"), ("SUM(_XLFN.data!A1#)", "SUM(_xlfn.ANCHORARRAY('_XLFN.data'!A1))"), ("@_xlpm.x!A1:A3", "'_xlpm.x'!A1:A3"),
-            ("STDEV.S('_xlfn.Data'!A1:A3,_xlpm.x!A1)", "_xlfn.STDEV.S('_xlfn.Data'!A1:A3,'_xlpm.x'!A1)"), ("_xlfn.STDEV.S(A1:A3)", "refused"), ("LET(_xlpm.x,1,_xlpm.x)", "refused"),
+            ("_xlfn.Data!A1+S1!A1", "'_xlfn.Data'!A1+'S1'!A1"), ("STDEV.S('_xlfn.Data'!A1:A3,_xlpm.x!A1)", "_xlfn.STDEV.S('_xlfn.Data'!A1:A3,'_xlpm.x'!A1)"), ("_xlfn.STDEV.S(A1:A3)", "refused"), ("LET(_xlpm.x,1,_xlpm.x)", "refused"),
         }) T.Same(named.ToFile(typed, "S1", false) ?? named.ToFile(typed, "S1", true) ?? "refused", file, "what a file holds of =" + typed);
-        var entry = new FormulaEntry(["S1"]);
+        // A worksheet's name goes into a file as a change of the name would write it there, however it is typed.
+        foreach (string name in new[] { "TRUE", "false", "Q1", "RC", "R1C1", "c", "ABC123", "Data.1", "Année", "_a", "Data", "Results_2", "ABCD1", "x", "R2D2", "a\\b" })
+        {
+            var one = new FormulaEntry(["S1", name]);
+            string wanted = StructureText.BeforeMark(name) + "!A1";
+            T.Same(one.ToFile(name + "!A1", "S1", false), wanted, "what a file holds of =" + name + "!A1");
+            T.Same(one.ToFile(StructureText.Quoted(name) + "!A1", "S1", false), StructureText.Quoted(name) + "!A1", "and in quotation marks");
+            T.Same(StructureText.Renamed("Old!A1", "Old", name), wanted, "after a change of the worksheet's name to " + name);
+        }
+        var entry = new FormulaEntry(["S1", "TRUE"]);
         void Taken(string typed, bool taken, string what) => T.Same(entry.ToFile(typed, "S1", false) != null, taken, what);
         Taken("", false, "nothing");
         Taken(" ", false, "a space");
@@ -115,6 +127,8 @@ internal static class EntryTests
         Taken("A1" + new string(' ', 8190), false, "8,192 characters");
         Taken("STDEV.S(A1:A5" + new string(' ', 8191 - 6 - 14) + ")", true, "8,191 characters with the mark a file puts before the function");
         Taken("STDEV.S(A1:A5" + new string(' ', 8191 - 5 - 14) + ")", false, "8,192 with that mark");
+        Taken("TRUE!A1" + new string(' ', 8191 - 2 - 7), true, "8,191 characters with the quotation marks round a worksheet's name");
+        Taken("TRUE!A1" + new string(' ', 8191 - 1 - 7), false, "8,192 with them");
         Taken(string.Concat(Enumerable.Repeat("ABS(", 64)) + "1" + new string(')', 64), true, "64 functions one inside the other");
         Taken(string.Concat(Enumerable.Repeat("ABS(", 66)) + "1" + new string(')', 66), false, "66 functions one inside the other");
         Taken("SUM(" + string.Join(',', Enumerable.Repeat("A1", 255)) + ")", true, "255 arguments");
@@ -170,7 +184,7 @@ internal static class EntryTests
             taken++;
             if (!entry.Reads(file, "S1", true) || !entry.Reads(older, "S1", false)) T.Same("not read", "read", file);
             string without = WithoutMarks(file);
-            if (without != typed && !typed.Contains('@') && !typed.Contains('#')) T.Same(without, typed, "what a file holds, without its marks");
+            if (without != typed && !typed.Contains('@') && !typed.Contains('#')) T.Same(Plain(without), Plain(typed), "what a file holds, without its marks");
         }
         T.Same(taken + left.Count, formulas.Count, "formulas compared");
         T.Note($"{taken} formulas that Excel took are taken here, {left.Count} are not entered here on purpose; {refused} that it refuses are refused.");

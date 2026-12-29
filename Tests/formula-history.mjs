@@ -195,6 +195,27 @@ test('a result that the user has to settle is on hold again in the file, also wh
   }
 });
 
+test('a formula with another worksheet or another sign is another formula, whatever the quotation marks round the names', async () => {
+  // Of each: the other worksheet, the formula that reads it and one that reads Data, and what they give of 44, 88 and what is changed to 45 and 90.
+  for (const [name, one, other, was, now] of [['-Data', "'-Data'!A1", '-Data!A1', ['88', '90'], ['-44', '-45']], ['1+Data', "'1+Data'!A1", '1+Data!A1', ['88', '90'], ['45', '46']]]) for (const [first, second, before, after] of [[one, other, was, now], [other, one, now, was]]) {
+    const p = page(await excelWithResults([{name: 'Home', cells: {B1: [first, 999], C1: ['B1*2', 1998]}}, {name: 'Data', cells: {A1: 44}}, {name, cells: {A1: 88}}]));
+    const reads = (values, what) => assert.deepEqual([shown(p, 'B1', 'C1'), holds(p, 'held')], [[values, String(2 * values)], {}], first + ' to ' + second + ', ' + what);
+    await p.settled();
+    assert.deepEqual(holds(p, 'held'), {B1: 'on hold'}, first);
+    assert.ok(p.calc.accept(p.calc.state.generation)); await p.settled(); reads(before[0], 'released');
+    await p.type('B1', '=' + second); reads(after[0], 'typed over it');
+    await p.type('A1', '45', 1); await p.type('A1', '90', 2); reads(after[1], 'other numbers');
+    for (let i = 0; i < 3; i++) await p.undo();
+    reads(before[0], 'taken back');
+    for (let i = 0; i < 3; i++) await p.redo();
+    reads(after[1], 'done again');
+    const again = await reopened(p);
+    assert.deepEqual([...shown(again, 'B1', 'C1'), holds(again, 'held')], [after[1], String(2 * after[1]), {}], first + ' to ' + second + ', opened again');
+    // The formula that was there, with or without quotation marks where both are right, is still the one released.
+    if (first === other) { for (let i = 0; i < 3; i++) await p.undo(); await p.type('B1', '=' + second); await p.type('B1', '=' + first.replace('Data', "'data'")); reads(before[0], 'the first one typed again'); }
+  }
+});
+
 test('the array of a file can be edited once it is released, also when an earlier change of rows or columns is taken back', async () => {
   const cells = {A1: 2, A2: 3, B1: ['A1*3', 906], C4: ['_xlfn.SEQUENCE(A2)', 901, 'C4:C6'], C5: 902, C6: 903, A8: ['_xlfn.SEQUENCE(1,A2)', 901, 'A8:C8'], B8: 902, C8: 903};
   for (const [[command, x, y], ...steps] of [[['insertRow', 0, 0], 'release', 'undo'], [['insertRow', 0, 0], 'undo', 'release', 'redo'], [['insertColumn', 0, 0], 'release', 'undo'],

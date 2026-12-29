@@ -513,6 +513,24 @@ test('saved at once after a change, and an engine that stops while the formulas 
   assert.deepEqual(fileFormulas((await p.save()).opened), {C1: 'SUM(A1:A3)'});
 });
 
+test('a file has quotation marks round the name of a worksheet that could be read as something else, however it was typed', async () => {
+  for (const [name, round] of [['TRUE', true], ['false', true], ['Q1', true], ['R1C1', true], ['Data.1', true], ['Data', false]]) {
+    const p = await excel([{name: 'Src', cells: {A1: 1, C5: 1}}, {name, cells: {A1: 66, A2: 4}}]), held = round ? `'${name}'!` : name + '!';
+    await p.settled();
+    await p.type('B1', `=${name}!A1`); await p.type('B2', `=SUM(${name}!A1:A2,TRUE)`); await p.type('B3', `='${name}'!A2`);
+    const reads = when => assert.deepEqual(['B1', 'B2', 'B3'].map(x => p.get(x)), ['66', '71', '4'], name + when);
+    reads('');
+    let saved = await p.save();
+    assert.deepEqual(fileFormulas(saved.opened), {B1: held + 'A1', B2: `SUM(${held}A1:A2,TRUE)`, B3: `'${name}'!A2`}, name);
+    assert.deepEqual(['B1', 'B2', 'B3'].map(x => page(saved.opened).formula(x).replaceAll("'", '')), [`${name}!A1`, `SUM(${name}!A1:A2,TRUE)`, `${name}!A2`]);
+    await p.run('insertRow', 0, 0, 1, 1, {}, 1); reads(', a row put in above');
+    saved = await p.save();
+    assert.deepEqual(fileFormulas(saved.opened), {B1: held + 'A2', B2: `SUM(${held}A2:A3,TRUE)`, B3: `'${name}'!A3`}, name + ', a row put in above');
+    const again = page(saved.opened); await again.settled();
+    assert.deepEqual(['B1', 'B2', 'B3'].map(x => again.get(x)), ['66', '71', '4'], name + ', opened again');
+  }
+});
+
 test('a formula stays with its worksheet when another one takes the old name, whatever the new name looks like', async () => {
   const cells = [{name: 'Data', cells: {A1: 17}}, {name: 'Other', cells: {A1: 1, C5: 1}}, {name: 'Third', cells: {A1: 101}}];
   const names = ['_xlfn.Data', '_xlpm.Data', '_xlfn._xlws.Data', '_xlws.Data', '_xleta.Data', 'Q1', 'R1C1', 'LOG10', 'TRUE', "It's", 'a"b', '"Data"', 'Maß', 'µ', 'data.1', '1 + Data', '#REF', 'DATA#', 'Data)'];

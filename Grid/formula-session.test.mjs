@@ -788,10 +788,10 @@ test('worksheets renamed, added, taken back, made again and deleted are told to 
 
 test('a formula text is spelt alike before it is compared', ()=>{
   assert.equal(spelling('=sum( a1:a5 )'),'SUM( A1:A5 )');
-  assert.equal(spelling("='My Data'!b$3:$E2+'It''s'!A1"),"My Data!B2:$E$3+It's!A1");
-  assert.equal(spelling('Data!$13:2+c:A'),'Data!2:$13+A:C');
+  assert.equal(spelling("='My Data'!b$3:$E2+'It''s'!A1"),"'My Data'!B2:$E$3+'It''s'!A1");
+  assert.equal(spelling('Data!$13:2+c:A'),"'Data'!2:$13+A:C");
   assert.equal(spelling('=IF(A1="a1:b2 \'x\'!",z9:a1,"")'),'IF(A1="a1:b2 \'x\'!",A1:Z9,"")');
-  assert.equal(spelling('=#REF!A5+Sheet1!#REF!'),'#REF!A5+Sheet1!#REF!');
+  assert.equal(spelling('=#REF!A5+Sheet1!#REF!'),"#REF!A5+'Sheet1'!#REF!");
   // As a file has the newer functions and the whole of an array, and as the page writes them.
   assert.equal(spelling("_xlfn._xlws.SORT(_xlfn.ANCHORARRAY('Renamed in trial'!G2),2,-1)"),spelling("SORT('Renamed in trial'!G2#,2,-1)"));
   assert.equal(spelling('(B2-AVERAGE($B$2:$B$15))/_xlfn.STDEV.S($B$2:$B$15)'),'(B2-AVERAGE($B$2:$B$15))/STDEV.S($B$2:$B$15)');
@@ -799,8 +799,10 @@ test('a formula text is spelt alike before it is compared', ()=>{
   assert.notEqual(spelling('SUM(D5#)'),spelling('SUM(D5)'));
   // The name of a worksheet is no function: another name is another worksheet, or its new name.
   for(const [one,other] of [["'_xlfn.Data'!A1+3",'Data!A1+3'],['_xlfn.Data!A1','Data!A1'],["'_xlpm.Data'!A1",'Data!A1'],["'_xlfn._xlws.Data'!A1",'Data!A1'],["'Maß'!A1",'MASS!A1'],["'\u00b5'!A1","'\u03bc'!A1"],['DATA!A1','Data!A1'],
+    ["'-Data'!A1",'-Data!A1'],["'1+Data'!A1",'1+Data!A1'],["'A1:Data'!A1",'A1:Data!A1'],["'Data''!A1'!B1","'Data'!A1'!B1"],
     ["'B2:A1'!C1","'A1:B2'!C1"],["'a\"b'!A1+'c\"d'!A1","'a\"b'!A1+'c\"D'!A1"]]) assert.notEqual(spelling(one),spelling(other),one);
-  assert.equal(spelling("_xlfn.STDEV.S('_xlfn.Data'!b2:a1)"),"STDEV.S('_xlfn.Data'!A1:B2)".replaceAll("'",''));
+  assert.equal(spelling("_xlfn.STDEV.S('_xlfn.Data'!b2:a1)"),"STDEV.S('_xlfn.Data'!A1:B2)");
+  for(const [one,other] of [["'Data'!A1",'Data!a1'],["'TRUE'!A1:B2",'TRUE!B2:A1'],["'Année'!Total",'Année!total']]) assert.equal(spelling(one),spelling(other),one);
   assert.equal(spelling("_xlfn.LET(_xlpm.x,'a\"b'!a1,_xlpm.x*2)"),spelling("let(x,'a\"b'!A1,x*2)"));
 });
 

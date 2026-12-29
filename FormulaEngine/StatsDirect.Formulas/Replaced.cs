@@ -91,9 +91,11 @@ internal sealed class ReplacedFormulas
     }
 
     /// <summary>
-    /// The formula without what may be spelt differently and reads alike: capitals, the quotation marks round a worksheet's
-    /// name, which corners of a range are named, and the marks that a file puts before the names of newer functions. The
-    /// worksheet page knows a formula as the file or the user gave it, until a change makes it read differently.
+    /// The formula without what may be spelt differently and reads alike: capitals, whether a worksheet's name is in
+    /// quotation marks, which corners of a range are named, and the marks that a file puts before the names of newer
+    /// functions. The worksheet page knows a formula as the file or the user gave it, until a change makes it read
+    /// differently. Here every worksheet's name is in quotation marks, so that it stays apart from the signs beside it:
+    /// '-Data'!A1 is a cell of the worksheet -Data, and -Data!A1 the negative of one of Data.
     /// </summary>
     internal static string Reading(ReadOnlySpan<char> formula)
     {
@@ -104,7 +106,7 @@ internal sealed class ReplacedFormulas
         {
             Words(s, formula[copied..found.Start]);
             var r = found.Ref;
-            if (r.HasSheet) { Upper(s, r.SheetQuoted ? Unquoted(formula.Slice(r.SheetStart, r.SheetLength)) : formula.Slice(r.SheetStart, r.SheetLength)); s.Append('!'); }
+            if (r.HasSheet) { SheetName(s, formula.Slice(r.SheetStart, r.SheetLength), r.SheetQuoted); s.Append('!'); }
             StructureText.Encode(s, r);
             if (r.Spill) s.Append('#');
             copied = found.End;
@@ -121,10 +123,11 @@ internal sealed class ReplacedFormulas
                 switch (t.Kind)
                 {
                     case TokenKind.String: s.Append(t.Span); break;
-                    case TokenKind.QuotedName: Upper(s, Unquoted(t.Span)); break;
+                    case TokenKind.QuotedName: SheetName(s, t.Span, quoted: true); break;
+                    case TokenKind.Name when t.Before('!'): SheetName(s, t.Span, quoted: false); break;
                     case TokenKind.Name:
                         var name = t.Span;
-                        while (!t.Before('!') && name.Length > 6 && name[0] == '_' && name[5] == '.' &&
+                        while (name.Length > 6 && name[0] == '_' && name[5] == '.' &&
                                (name.StartsWith("_xlfn", StringComparison.OrdinalIgnoreCase) || name.StartsWith("_xlws", StringComparison.OrdinalIgnoreCase) || name.StartsWith("_xlpm", StringComparison.OrdinalIgnoreCase)))
                             name = name[6..];
                         Upper(s, name);
@@ -134,7 +137,13 @@ internal sealed class ReplacedFormulas
             }
         }
 
-        static ReadOnlySpan<char> Unquoted(ReadOnlySpan<char> name) => name[1..^1].Contains('\'') ? name[1..^1].ToString().Replace("''", "'") : name[1..^1];
+        // An apostrophe in the name is doubled between quotation marks, and cannot stand in one without them.
+        static void SheetName(StringBuilder s, ReadOnlySpan<char> name, bool quoted)
+        {
+            if (!quoted) s.Append('\'');
+            Upper(s, name);
+            if (!quoted) s.Append('\'');
+        }
 
         static void Upper(StringBuilder s, ReadOnlySpan<char> text)
         {

@@ -11,6 +11,9 @@ const LEAST=0, MOST=1, MARK=2, READS=3, ONES=4, GIVES=5, REFERENCES=6;
 const marks=['','_xlfn.','_xlfn._xlws.'];
 // LET and LAMBDA give names and are read apart.
 const named={LET:[2,255], LAMBDA:[1,254]};
+// Whether a file holds a worksheet's name without quotation marks before the ! (StructureText.BeforeMark): not one that could
+// be read as a cell (Q1, RC, R1C1), as TRUE or FALSE, or as the mark of a function (_xlfn.Data).
+export const plainSheetName=name=>/^[A-Za-z]\w*$/.test(name) && !/^(?:[A-Za-z]{1,3}\d+|(?:R\d*)?(?:C\d*)?|TRUE|FALSE)$/i.test(name);
 export const formulaFunctions = Object.freeze(Object.keys(table));
 export const formulaSuggestions = Object.freeze([...formulaFunctions, ...Object.keys(named)].sort());
 
@@ -279,8 +282,7 @@ function read(text,sheets,names,older) {
     const sheet=take(/(?:'((?:[^']|'')+)'|([\p{L}_\\][\p{L}\p{Nd}_.\\?]*))!/uy);
     if(sheet) {
       const name=sheetNamed(sheet[1]?.replaceAll("''","'") ?? sheet[2]);
-      // (The file gets quotation marks round a name such as _xlfn.Data.)
-      if(/^_xl/i.test(sheet[2])) mark("''");
+      if(sheet[2] && !plainSheetName(sheet[2])) mark("''");
       if(body[pos]===' ') fail('Put the cell reference immediately after !.');
       const part=reference() ?? (take(/#REF!/iy) ? {...value, refers:true} : undefined);
       if(part) return part;

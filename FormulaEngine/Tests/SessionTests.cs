@@ -1016,7 +1016,7 @@ static class SessionTests
         foreach (var (one, other, same) in new[]
         {
             ("SUM(Data!B5:$A$1)", "sum('DATA'!$A$1:B5)", true), ("_xlfn._xlws.SORT(A1:A3)", "SORT(A1:A3)", true), ("A1 & \"a1\"", "a1 & \"a1\"", true), ("LET(_xlpm.x,1,x)", "let(X,1,X)", true),
-            ("A1&\"a1\"", "A1&\"A1\"", false), ("_xlfn.Data!A1", "Data!A1", false), ("'_xlfn.Data'!A1", "Data!A1", false), ("SUM(A1:A3 A2:B2)", "SUM(A1:A3,A2:B2)", false), ("$A1", "A1", false), ("5:3", "3:5", true), ("C:$A", "$A:C", true),
+            ("A1&\"a1\"", "A1&\"A1\"", false), ("_xlfn.Data!A1", "Data!A1", false), ("'_xlfn.Data'!A1", "Data!A1", false), ("'-Data'!A1", "-Data!A1", false), ("'1+Data'!A1", "1+Data!A1", false), ("SUM('Data'!Total,'It''s'!A1)", "sum(DATA!total,'it''S'!a1)", true), ("'It''s'!A1", "'Its'!A1", false), ("TRUE!A1", "'true'!A1", true), ("'-Data'!Total", "-Data!Total", false), ("SUM(A1:A3 A2:B2)", "SUM(A1:A3,A2:B2)", false), ("$A1", "A1", false), ("5:3", "3:5", true), ("C:$A", "$A:C", true),
         })
             T.Same(ReplacedFormulas.Reading(one) == ReplacedFormulas.Reading(other), same, $"{one} and {other}: {ReplacedFormulas.Reading(one)}, {ReplacedFormulas.Reading(other)}");
     }

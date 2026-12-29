@@ -31,13 +31,15 @@ for(const [kind,page] of Object.entries({source,bundle})) test(kind+': what may 
       if(other) assert.deepEqual(page.parseNewEntry('='+other,sheets,names),{body:other,dynamic:false},text);
     } else {
       assert.deepEqual(page.parseNewEntry('='+text,sheets,names),{body:text,dynamic:decision==='d'},text);
-      if(decision==='d') assert.equal(page.editableDynamic(other,sheets,names),text);
-      if(!text.includes('@')) assert.equal(page.visibleFormula(other),text);
+      if(decision==='d') assert.equal(bare(page.editableDynamic(other,sheets,names)),bare(text));
+      // A worksheet's name that could be read as something else comes back in quotation marks.
+      if(!text.includes('@')) assert.equal(bare(page.visibleFormula(other)),bare(text));
     }
   }
   assert.ok(Object.values(count).every(n=>n>25),JSON.stringify(count));
 });
 
+const bare=formula=>formula.replace(/'([\p{L}_][\p{L}\p{Nd}_.]*)'!/gu,'$1!');
 for(const [kind,page] of Object.entries({source,bundle})) test(kind+': a worksheet named like a mark of Excel\'s keeps its name',()=>{
   const sheets=['S1','_xlfn.Data','_xlpm.x'];
   for(const text of ['_xlfn.Data!A1+3','SUM(_XLFN.data!A1#)',"STDEV.S('_xlfn.Data'!A1:A3,_xlpm.x!A1)"]) assert.equal(page.parseNewEntry('='+text,sheets).body,text);
@@ -46,6 +48,12 @@ for(const [kind,page] of Object.entries({source,bundle})) test(kind+': a workshe
   // The file gets quotation marks round it, which count.
   const long=length=>'=_xlfn.Data!A1+'+' '.repeat(length-16)+'1';
   assert.ok(page.parseNewEntry(long(8190),sheets));assert.throws(()=>page.parseNewEntry(long(8191),sheets),/function names fit in 8,192 characters/);
+  // So does any other name that could be read as something else, and no other.
+  for(const [name,round] of [['TRUE',2],['false',2],['Q1',2],['R1C1',2],['Data.1',2],['Année',2],['Data',0],['ABCD1',0]]) {
+    const at=length=>'='+name+'!A1+'+' '.repeat(length-name.length-6)+'1', known=['S1',name];
+    assert.equal(at(8192-round).length,8192-round);
+    assert.ok(page.parseNewEntry(at(8192-round),known),name);assert.throws(()=>page.parseNewEntry(at(8193-round),known),/8,192 characters/,name);
+  }
 });
 
 // Every formula of which Excel's answers are recorded is taken here, but for the few in entry-refused.txt (x), and none

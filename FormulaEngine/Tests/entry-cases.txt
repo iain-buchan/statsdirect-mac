@@ -21,19 +21,29 @@ sheet	T2
 sheet	O'Neil's 2
 sheet	My sheet
 sheet	Étude
+sheet	Data_2
+sheet	TRUE
+sheet	false
+sheet	R1C1
+sheet	Data.1
 known	[{"name":"Rate","one":true},{"name":"Weights","cells":"column"},{"name":"Block","cells":"area"},{"name":"Lst"},{"name":"Total","one":true,"worked":true},{"name":"Twice","call":true},{"name":"Low","one":true},{"name":"Pct","one":true,"worked":true},{"name":"Total","sheet":"T2","one":true}]
 o	A1+B$2*$C3	A1+B$2*$C3
 o	SUM( A1:A3 )	SUM( A1:A3 )
 o	sum(a1:a3)	sum(a1:a3)
 o	'My sheet'!A1+'O''Neil''s 2'!B2	'My sheet'!A1+'O''Neil''s 2'!B2
-o	s1!A1*Étude!A1	s1!A1*Étude!A1
+o	s1!A1*Étude!A1	's1'!A1*'Étude'!A1
+o	TRUE!A1	'TRUE'!A1
+o	SUM(True!A1:A3)+IF(TRUE,False!$B$2,FALSE)	SUM('True'!A1:A3)+IF(TRUE,'False'!$B$2,FALSE)
+o	SUM(TRUE!A:A,'TRUE'!1:2,data_2!A1,'Data_2'!A2)	SUM('TRUE'!A:A,'TRUE'!1:2,data_2!A1,'Data_2'!A2)
+o	r1c1!A1+data.1!A1	'r1c1'!A1+'data.1'!A1
+d	TRUE!A1#	_xlfn.ANCHORARRAY('TRUE'!A1)
 o	IF(A1>0,"yes","no")	IF(A1>0,"yes","no")
 o	IFERROR(A1/B1,0)	IFERROR(A1/B1,0)
 o	ROUND(AVERAGE(B2:B6),2)	ROUND(AVERAGE(B2:B6),2)
 o	STDEV.S(A1:A5)/SQRT(COUNT(A1:A5))	_xlfn.STDEV.S(A1:A5)/SQRT(COUNT(A1:A5))
 o	FORECAST.LINEAR(A7,B2:B6,A2:A6)	_xlfn.FORECAST.LINEAR(A7,B2:B6,A2:A6)
 o	T.TEST(A1:A5,B1:B5,2,3)	_xlfn.T.TEST(A1:A5,B1:B5,2,3)
-o	VLOOKUP(A1,T2!$A$2:$C$10,3,FALSE)	VLOOKUP(A1,T2!$A$2:$C$10,3,FALSE)
+o	VLOOKUP(A1,T2!$A$2:$C$10,3,FALSE)	VLOOKUP(A1,'T2'!$A$2:$C$10,3,FALSE)
 o	INDEX(A2:A8,MATCH(B3,B2:B8,0))	INDEX(A2:A8,MATCH(B3,B2:B8,0))
 o	COUNTIFS(A2:A4,1,C2:C4,"<"&D1)	COUNTIFS(A2:A4,1,C2:C4,"<"&D1)
 o	SUMPRODUCT((A1:A5>2)*(B1:B5))	SUMPRODUCT((A1:A5>2)*(B1:B5))
@@ -55,7 +65,7 @@ o	.5+1.+1E3	.5+1.+1E3
 o	#N/A	#N/A
 o	Rate*2	Rate*2
 o	SUM(Weights)	SUM(Weights)
-o	T2!Total+1	T2!Total+1
+o	T2!Total+1	'T2'!Total+1
 o	@A1:A5*2	A1:A5*2
 o	@Weights	Weights
 o	@INDEX(A1:B5,B1,1)	INDEX(A1:B5,B1,1)

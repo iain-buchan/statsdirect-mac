@@ -145,10 +145,12 @@ export function blockNumbers(text, decode = typeof Uint8Array.fromBase64 === 'fu
 export const resultCount = reply => (reply.cells?.length ?? 0) + (reply.blocks ?? []).reduce((n, block) => n + block.n, 0);
 
 // A formula's text without what may be spelt differently and Excel reads alike: the sign it begins with,
-// capitals, the quotation marks round a worksheet's name, which two corners of a range are named, and the marks a
-// file puts before the names of newer functions and of parameters (_xlfn. and the like), with the whole of an array
-// written as the file has it, ANCHORARRAY(D5), or as it is typed, D5#. Text in double quotation marks and the name of
-// a worksheet are left as they are: of two texts that differ only there, one can name another worksheet.
+// capitals, whether a worksheet's name is in quotation marks (here every one is, so that it stays apart from the signs
+// beside it: '-Data'!A1 is a cell of the worksheet -Data, -Data!A1 the negative of one of Data), which two corners of a
+// range are named, and the marks a file puts before the names of newer functions and of parameters (_xlfn. and the like),
+// with the whole of an array written as the file has it, ANCHORARRAY(D5), or as it is typed, D5#. Text in double quotation
+// marks and the name of a worksheet are left as they are: of two texts that differ only there, one can name another
+// worksheet.
 export function spelling(text) {
   const number = letters => [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
   const cells = (_, d1, c1, d2, r1, d3, c2, d4, r2) => {
@@ -158,10 +160,10 @@ export function spelling(text) {
   };
   const rows = (_, d1, r1, d2, r2) => +r1 <= +r2 ? d1 + r1 + ':' + d2 + r2 : d2 + r2 + ':' + d1 + r1;
   const columns = (_, d1, c1, d2, c2) => number(c1) <= number(c2) ? d1 + c1 + ':' + d2 + c2 : d2 + c2 + ':' + d1 + c1;
-  const sheets = [], keep = name => '\u0001' + (sheets.push(name) - 1) + '\u0001!';
+  const sheets = [], keep = name => '\u0001' + (sheets.push("'" + name + "'") - 1) + '\u0001!';
   return String(text).replace(/^=/, '')
-    .replace(/"(?:[^"]|"")*"|'((?:[^']|'')+)'!|(?<![\p{L}\p{Nd}_.\\?])([\p{L}_\\][\p{L}\p{Nd}_.\\?]*)!/gu,
-      (all, quoted, plain) => quoted ? keep(quoted.replace(/''/g, "'")) : plain ? keep(plain) : all)
+    .replace(/"(?:[^"]|"")*"|'((?:[^']|'')+)'!|(?<![\p{L}\p{Nd}_.\\?#])([\p{L}_\\][\p{L}\p{Nd}_.\\?]*)!/gu,
+      (all, quoted, plain) => quoted || plain ? keep(quoted ?? plain) : all)
     .split(/("(?:[^"]|"")*")/).map((part, i) => i % 2 ? part : part
     .toUpperCase()
     .replace(/_XLFN\.(?:_XLWS\.)?(?=[\p{L}\p{Nd}_.]+\()|_XLPM\./gu, '')

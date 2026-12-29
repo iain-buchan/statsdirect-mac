@@ -747,8 +747,10 @@ export class GridStore {
         .filter(a=>a.arrayKind==='dynamic').map(a=>[a.firstColumn+','+a.firstRow,a]))};
     return this.dynamicIndex.byPosition.get(c+','+r);
   }
-  editableExpression(c,r) {
-    if (!this.formulaAuthoring || this.locked) return null;
+  editableExpression(c,r) { return this.locked ? null : this.typedExpression(c,r); }
+  // The formula as it could be typed, or null where it could not. A save asks for it on a locked worksheet too.
+  typedExpression(c,r) {
+    if (!this.formulaAuthoring) return null;
     const dynamic=this.dynamicAnchor(c,r);
     if (this.formulaResult(c,r) && !dynamic) return null;
     const source=this.formulaNow(c,r);

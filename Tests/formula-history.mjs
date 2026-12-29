@@ -149,6 +149,15 @@ test('Undo goes back past the first formula typed here, to rows and columns put 
   assert.deepEqual([p.calc.problem, p.get('B1')], [null, '5']);
 });
 
+test('a locked worksheet is saved with a value in a cell that an array has given up', async () => {
+  const p = page(await excelWithResults([{name: 'Data', cells: {A1: 4, C1: ['_xlfn.SEQUENCE(A1)', 1, 'C1:C4'], C2: 2, C3: 3, C4: 4}}]));
+  await p.settled();
+  await p.type('A1', '2'); await p.type('C3', '53');
+  await p.run('lockSheet', 0, 0, 1, 1);
+  const again = await reopened(p);
+  assert.deepEqual([...shown(again, 'C1', 'C2', 'C3', 'C4'), again.w.sheets[0].store.locked], ['1', '2', '53', '', true]);
+});
+
 test('a result that the user has to settle is on hold again in the file, also when its formula is written again', async () => {
   const sequence = {A1: 4, C1: ['_xlfn.SEQUENCE(A1)', 901, 'C1:C4'], C2: 2, C3: 3, C4: 4};
   for (const approved of [true, false]) {

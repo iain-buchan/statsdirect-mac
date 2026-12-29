@@ -1,5 +1,6 @@
 // formula-walks.mjs DRIVER [ENGINE] : random edits of workbooks with formulas, with what the walks of formula-history.mjs leave out: worksheets
-// that read one another and are renamed, added and deleted, sorting, filling, Replace, hidden rows, cleared blocks, texts, dates and times.
+// that read one another and are renamed, added, deleted and locked, sorting, filling, Replace, the filter, hidden rows and columns, number formats,
+// comments, cleared blocks, texts, dates and times.
 // After each step the worksheets show what they showed at that point before. Now and then they are compared with a new workbook of the same
 // contents, with the workbook as a recovery makes it, and with the saved file. WALK: the first seed, WALKS: how many, STEPS: the steps of
 // each, SHORTEN=1: a walk that fails is reported by the fewest steps that fail.
@@ -12,7 +13,8 @@ import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 const {WALK = 1, WALKS = 48, STEPS = 60, SHORTEN} = process.env, HURRY = 0.25, LETTERS = 'ABCDE';
 const LINES = ['insertRow', 'deleteRow', 'insertColumn', 'deleteColumn'], ENTRIES = ['value', 'same', 'formula'];
 const NAMES = ['Data', 'Other', 'TRUE', "O'Neil", 'Q1', 'Rate 2', 'LOG10', '5a', 'Übung'];
-const KINDS = [...ENTRIES, 'clear', 'delete', 'paste', 'undo', 'redo', ...LINES, 'sort', 'replace', 'fillDown', 'fillRight', 'clearSelection', 'hideRows', 'unhideRows', 'renameSheet', 'insertSheet', 'deleteSheet'];
+const KINDS = [...ENTRIES, 'clear', 'delete', 'paste', 'undo', 'redo', ...LINES, 'sort', 'replace', 'fillDown', 'fillRight', 'clearSelection', 'hideRows', 'unhideRows', 'hideColumns', 'unhideColumns', 'autoFilter', 'clearFilter',
+  'formatCells', 'insertComment', 'deleteComment', 'lockSheet', 'renameSheet', 'insertSheet', 'deleteSheet'];
 const FILE = [{name: 'Data', cells: {A1: 2, A2: 3, A3: 1, A4: 4, B1: ['A1*3', 6], B2: ['SUM(A1:A3)', 6], C1: ['Other!B1+1', 3], C4: ['_xlfn.SEQUENCE(A2)', 1, 'C4:C6'], C5: 2, C6: 3, D2: ['A4*2', 8]}},
   {name: 'Other', cells: {A1: 5, A2: 1, B1: ['Data!A1', 2], B3: ['SUM(Data!A1:A4)', 10], D1: 'text'}}];
 const NEW = () => loose('Untitled', [{name: 'Data', cells: {A1: 2, A2: 3, A3: 1, B1: 'text'}}, {name: 'Other', cells: {A1: 5, A2: 1}}]);
@@ -25,7 +27,7 @@ function planned(seed) {
   // {0}, {1} and {2} stand for the name that a worksheet has when the formula is typed.
   const there = () => next() < 0.45 ? `{${up(3)}}!` : '';
   const formulas = [() => `=${there()}${cell()}*3`, () => `=${there()}${cell()}+1`, () => `=SUM(${there()}${range()})`, () => `=SEQUENCE(${1 + up(3)})`, () => `=SEQUENCE(${there()}${cell()})`, () => `=${there()}${range()}*2`, () => '=1+1',
-    () => `=IF(RAND()>=0,${cell()},0)`, () => `=SUMIFS(${there()}${pick(LETTERS)}1:${pick(LETTERS)}6,A1:A6,">1")`, () => `=COUNT(${there()}${range()})&"n"`, () => `=SUBTOTAL(109,${there()}${range()})`,
+    () => `=IF(RAND()>=0,${cell()},0)`, () => `=SUMIFS(${there()}${pick(LETTERS)}1:${pick(LETTERS)}6,A1:A6,">1")`, () => `=COUNT(${there()}${range()})&"n"`, () => `=SUBTOTAL(${pick([9, 109])},${there()}${range()})`, () => `=AGGREGATE(9,5,${there()}${range()})`,
     () => `=IFS(${cell()}>2,${cell()},TRUE,0)`, () => `=COUNTA(${there()}${range()})`, () => `=SORT(${there()}${range()})`, () => `=LOG10(${there()}${cell()}+1)`];
   const often = ['value', 'value', 'formula', 'formula', 'formula', 'undo', 'undo', 'undo', 'redo', 'sort', 'renameSheet'], kind = pick(['new', 'file']), steps = [];
   for (let i = 0; i < STEPS; i++) {
@@ -33,7 +35,7 @@ function planned(seed) {
     for (let k = 0; k <= hurry; k++) {
       const what = pick([...KINDS.slice(0, -1), ...often, ...next() < 0.3 ? ['deleteSheet'] : []]);
       const text = what === 'formula' ? pick(formulas)() : what === 'value' ? value() : what === 'paste' ? `${value()}\t${value()}\n${value()}\t${value()}` : undefined;
-      steps.push({what, sheet: up(3), at: cell(), text, size: [1 + up(3), 1 + up(4)], key: up(3), down: next() < 0.5, name: pick(NAMES), from: number(), to: value(), wait: k === hurry});
+      steps.push({what, sheet: up(3), at: cell(), text, size: [1 + up(3), 1 + up(4)], key: up(3), down: next() < 0.5, name: pick(NAMES), from: number(), to: value(), mode: pick(['equals', 'contains', 'blank', 'nonblank']), numberFormat: pick(['0.00', '0%', '#,##0']), wait: k === hurry});
     }
   }
   return {kind, steps};
@@ -87,16 +89,23 @@ async function walked({kind, steps}, made) {
   await p.settled();
   const states = [p.state()];
   let position = 0, settled = 0;
-  for (const {what, sheet, at, text, size, key, down, name, from, to, wait} of steps) {
+  for (const {what, sheet, at, text, size, key, down, name, from, to, mode, numberFormat, wait} of steps) {
     const i = sheet % w.sheets.length, {store} = w.sheets[i], c = LETTERS.indexOf(at[0]), r = at.slice(1) - 1;
-    const run = (options, area = block(c, r, ...size)) => worksheetAction(w, i, area, what, options).changed;
+    const run = (options, area = block(c, r, ...size), command = what) => worksheetAction(w, i, area, command, options).changed;
+    // A filter over a hidden heading cannot be saved. A date of the page stays a date under another format, until the file is opened again.
+    if (what === 'autoFilter' && store.hiddenSpans?.some(x => !x.columns)) continue;
+    if (what === 'formatCells' && Array.from({length: size[0] * size[1]}, (_, n) => store.kind(c + n % size[0], r + Math.trunc(n / size[0]))).some(x => /date|time/.test(x))) continue;
+    // Locking is no step of Undo. A locked worksheet is unlocked before its next edit.
+    if (what === 'lockSheet' || store.locked && what !== 'undo' && what !== 'redo') { run({}, block(c, r), 'lockSheet'); made.add('lockSheet'); p.changed(); }
     let changed = false;
     try {
-      changed = what === 'undo' || what === 'redo' ? w[what]() >= 0 :
+      changed = what === 'undo' || what === 'redo' ? w[what]() >= 0 : what === 'lockSheet' ? false :
+        what === 'autoFilter' ? run({column: key, mode, query: from, header: true}, block(0, 0, 3, 6)) : what === 'clearFilter' ? run({clear: true}, block(c, r), 'autoFilter') :
+        what === 'deleteComment' ? run({}, block(...([...store.comments.keys()][0] ?? c + ',' + r).split(',').map(Number))) :
         what === 'clear' ? store.clear([[c, r, ''], [c, r + 1, '']]) : what === 'delete' ? store.type([[c, r, '']]) : what === 'paste' ? store.paste(c, r, text) :
         ENTRIES.includes(what) ? store.type([[c, r, text?.replace(/\{(\d)\}/g, (_, n) => named(w.sheets[n % w.sheets.length].name)) ?? (store.get(c, r) || '0')]]) :
         LINES.includes(what) ? run({}, block(c, r)) : what === 'sort' ? run({keys: [{key, descending: down}], header: false}, block(0, 0, 3, 6)) :
-        run(what === 'replace' ? {query: from, replacement: to, all: true} : what === 'renameSheet' ? {name} : {confirmed: true});
+        run(what === 'replace' ? {query: from, replacement: to, all: true} : what === 'renameSheet' ? {name} : what === 'formatCells' ? {format: {numberFormat}} : what === 'insertComment' ? {text: 'A note'} : {confirmed: true});
     } catch (e) {
       // The worksheet refuses a step in a sentence of its own. Anything else is a fault.
       if (!/^Error: [A-Z“‘]/.test(String(e)) || /Cannot|undefined/.test(e.message)) throw e;
@@ -140,8 +149,8 @@ test('random edits of worksheets that read one another', async () => {
       const steps = plan.steps.toSpliced(i, size), again = steps.length ? await fails({kind: plan.kind, steps}) : null;
       if (again && alike(again) === alike(fault)) { plan.steps = steps; fault = again; } else i += size;
     }
-    faults.push(`WALK=${seed} (${plan.kind}): ${/^[a-z]/.test(fault.message) ? fault.message : fault.stack}\nafter\n` + plan.steps.map(({what, sheet, at, text, size, key, down, name, from, to, wait}) => '  ' +
-      [what, sheet, at, text && JSON.stringify(text), {sort: key + (down ? ' down' : ' up'), renameSheet: name, replace: `${size} ${from}→${to}`}[what] ?? (/fill|Selection|Rows/.test(what) ? size : ''), wait ? '' : '(at once)'].filter(x => x !== '' && x !== undefined).join(' ')).join('\n'));
+    faults.push(`WALK=${seed} (${plan.kind}): ${/^[a-z]/.test(fault.message) ? fault.message : fault.stack}\nafter\n` + plan.steps.map(({what, sheet, at, text, size, key, down, name, from, to, mode, numberFormat, wait}) => '  ' +
+      [what, sheet, at, text && JSON.stringify(text), {sort: key + (down ? ' down' : ' up'), renameSheet: name, replace: `${size} ${from}→${to}`, autoFilter: `${key} ${mode} ${from}`, formatCells: `${size} ${numberFormat}`}[what] ?? (/fill|Selection|Rows|Columns/.test(what) ? size : ''), wait ? '' : '(at once)'].filter(x => x !== '' && x !== undefined).join(' ')).join('\n'));
   }
   assert.equal(faults.join('\n\n'), '');
   if (WALKS >= 24) assert.deepEqual(KINDS.filter(kind => !made.has(kind)), [], 'steps that no walk made');

@@ -355,7 +355,7 @@ export class WorkbookStore {
           const x=a.firstColumn,y=a.firstRow,key=x+','+y;
           if(col<x||row<y||col>a.lastColumn||row>a.lastRow||col===x&&row===y||
               authored.has(key)||repeat.has(key))continue;
-          const body=store.editableExpression(x,y);
+          const body=store.typedExpression(x,y);
           if(!body || !store.dynamicAnchor(x,y))throw Error('Save and reopen the workbook before using this former array cell.');
           repeat.set(key,[x,y,body]);
         }

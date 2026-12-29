@@ -21,6 +21,8 @@ static partial class SoundTests
     {
         T.RunLong("every function: no result is for use that turns on a cell for viewing only", () => { ForUse("excel-lists.txt"); ForUse("excel-edges.txt"); });
         T.Run("every function reads the cells it is given and no others", () => { Elsewhere("excel-lists.txt"); Elsewhere("excel-edges.txt"); });
+        T.Run("what is kept for long ranges changes no answer, whatever else the worksheets hold", () => { Kept("excel-lists.txt"); Kept("excel-edges.txt"); });
+        T.Run("conditional totals are what the cells give one by one, with an index and without", ConditionalTotals);
         T.Run("long columns: no answer is for use that turns on a cell for viewing only", LongColumns);
         T.Run("a count over a long column is the sum of the counts over its parts", Parts);
         T.Run("several tests on worksheets of different length", DifferentLengths);
@@ -78,11 +80,9 @@ static partial class SoundTests
             asked.Add((row, col, formulas[i]));
         }
         book.Recalculate();
-        Value[] others = [Value.Num(123456.5), Value.Num(-3), Value.Num(1), Value.Str("zzz"), Value.Str("12"), Value.Bool(true), Value.Err(ErrorCode.NA)];
-        var before = new Value[asked.Count];
-        var watched = new List<int>();
+        Value[] others = [Value.Num(123456.5), Value.Num(-3), Value.Num(1), Value.Str("zzz"), Value.Str("12"), Value.Str(""), Value.Bool(true), Value.Err(ErrorCode.NA)];
+        var turns = new Turns(asked.Count);
         var wrong = new List<string>();
-        long looked = 0;
         foreach (var (row, col) in cells)
         {
             Value was = sheet.GetValue(row, col);
@@ -90,26 +90,44 @@ static partial class SoundTests
             sheet.SetFormula(row, col, "=IF(BESSELJ(1,0)>0,$" + Name(Given) + "$1,0)");
             book.Recalculate();
             T.True(!sheet.IsUsable(row, col), $"{Name(col)}{row + 1} is for viewing only");
-            watched.Clear();
-            for (int i = 0; i < asked.Count; i++)
-                if (sheet.IsUsable(asked[i].Row, asked[i].Col)) { watched.Add(i); before[i] = sheet.GetValue(asked[i].Row, asked[i].Col); }
-            foreach (var other in others)
+            turns.Begin(was);
+            foreach (var other in (Value[])[was, .. others])
             {
-                sheet.SetValue(0, Given, other);
-                book.Recalculate();
-                foreach (int i in watched)
-                {
-                    looked++;
-                    Value now = sheet.GetValue(asked[i].Row, asked[i].Col);
-                    if (now.Kind == before[i].Kind && (now.IsText ? now.Text == before[i].Text : now.Number.Equals(before[i].Number)) && sheet.IsUsable(asked[i].Row, asked[i].Col)) continue;
-                    wrong.Add($"={asked[i].Formula} gives {Book.Show(before[i])} for use with {Name(col)}{row + 1} for viewing only, and {Book.Show(now)} when that holds {Book.Show(other)}");
-                }
+                if (!ReferenceEquals(other.Text, was.Text) || other.Kind != was.Kind || !other.Number.Equals(was.Number)) { sheet.SetValue(0, Given, other); book.Recalculate(); }
+                for (int i = 0; i < asked.Count; i++)
+                    if (turns.Look(i, other, sheet.GetValue(asked[i].Row, asked[i].Col), sheet.IsUsable(asked[i].Row, asked[i].Col)) is { } fault)
+                        wrong.Add($"={asked[i].Formula} {fault}, with {Name(col)}{row + 1} for viewing only");
             }
             sheet.SetValue(row, col, was);
         }
-        T.Note($"{file}: {asked.Count} formulas, {cells.Count} cells for viewing only in turn, {looked} looks at results that stayed for use; {wrong.Count} turn on such a cell.");
+        T.Note($"{file}: {asked.Count} formulas, {cells.Count} cells for viewing only in turn, {turns.ForUse} results that stayed for use; {wrong.Count} turn on such a cell.");
         if (Environment.GetEnvironmentVariable("SOUND_DIFFERENCES") is { Length: > 0 } to) File.AppendAllLines(to, wrong);
         T.True(wrong.Count == 0, $"{wrong.Count} results: " + string.Join("; ", wrong.Take(8)));
+    }
+
+    /// <summary>
+    /// What each formula gives while a cell for viewing only holds one value after another. Whichever of these values it is that
+    /// leaves the result for use, no other may change it: a cell that is passed over for what it holds (text in a sum) is one the
+    /// result turns on all the same.
+    /// </summary>
+    sealed class Turns(int formulas)
+    {
+        readonly Value[] result = new Value[formulas], held = new Value[formulas];
+        readonly bool[] seen = new bool[formulas], differ = new bool[formulas], used = new bool[formulas];
+        public long ForUse;
+
+        public void Begin(in Value was) => Array.Clear(seen);
+
+        public string? Look(int i, in Value holds, in Value now, bool usable)
+        {
+            if (usable) ForUse++;
+            if (!seen[i]) { (seen[i], differ[i], used[i], result[i], held[i]) = (true, false, usable, now, holds); return null; }
+            bool same = now.Kind == result[i].Kind && (now.IsText ? now.Text == result[i].Text : now.Number.Equals(result[i].Number));
+            bool before = differ[i] && used[i];
+            differ[i] |= !same;
+            used[i] |= usable;
+            return differ[i] && used[i] && !before ? $"gives {Book.Show(result[i])} when a cell holds {Book.Show(held[i])}, and {Book.Show(now)} when it holds {Book.Show(holds)}, and one of its results is for use" : null;
+        }
     }
 
     static string Name(int col)
@@ -194,6 +212,212 @@ static partial class SoundTests
         T.True(wrong.Count == 0, $"{wrong.Count} formulas: " + string.Join("; ", wrong.Take(8)));
     }
 
+    /// <summary>
+    /// Every formula as it is worked out for short ranges, cell by cell, and with an index, an order and kept answers made for
+    /// its ranges, as for long ones. So also with each of its ranges on a worksheet of its own that holds nothing else, where
+    /// rows and columns at the end of a range may never have been used: once with the values of the lists, and once with the
+    /// last column and the last rows of each range left empty, beside the same with a number far from the range.
+    /// </summary>
+    static void Kept(string file)
+    {
+        var (book, sheet, _, formulas) = Load(file);
+        book.Recalculate();
+        const int Column = 900;
+        var asked = new List<(int Row, int Col, string Formula, bool Moves)>();
+        var same = new OwnSheets(book, sheet, "Own", thin: false, far: false);
+        var thin = new OwnSheets(book, sheet, "Thin", thin: true, far: false);
+        var wide = new OwnSheets(book, sheet, "Wide", thin: true, far: true);
+        for (int i = 0; i < formulas.Count; i++)
+        {
+            if (formulas[i].Contains("R:R", StringComparison.Ordinal)) continue;
+            int row = asked.Count % 40, col = Column + asked.Count / 40;
+            sheet.SetFormula(row, col, "=" + formulas[i], FormulaKind.Fixed, 1, 1);
+            bool moves = !Placed().IsMatch(formulas[i]) && !ReadsOn(formulas[i]) && same.Set(row, col, formulas[i]);
+            if (moves) { thin.Set(row, col, formulas[i]); wide.Set(row, col, formulas[i]); }
+            asked.Add((row, col, formulas[i], moves));
+        }
+        book.Recalculate();
+        var before = Answers(sheet);
+        var emptied = Answers(wide.Sheet);
+        var wrong = new List<string>();
+        Look("on a worksheet of their own", same.Sheet, before);
+        Look("partly empty on a worksheet of their own", thin.Sheet, emptied);
+        RangeCache.KeepAlways(true);
+        try
+        {
+            for (int turn = 0; turn < 2; turn++)
+            {
+                book.Recalculate();
+                Look("as if they were long", sheet, before);
+                Look("as if they were long, on a worksheet of their own", same.Sheet, before);
+                Look("as if they were long, partly empty on a worksheet of their own", thin.Sheet, emptied);
+                Look("as if they were long, partly empty", wide.Sheet, emptied);
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
+        T.Note($"{file}: {asked.Count} formulas with what is kept for long ranges, {asked.Count(a => a.Moves)} of them also with each range on one of {same.Count} worksheets; {wrong.Count} give something else.");
+        if (Environment.GetEnvironmentVariable("SOUND_DIFFERENCES") is { Length: > 0 } to) File.AppendAllLines(to, wrong);
+        T.True(wrong.Count == 0, $"{wrong.Count} answers: " + string.Join("; ", wrong.Take(8)));
+
+        List<(Value Value, bool ForUse)> Answers(Sheet at) => asked.ConvertAll(a => (at.GetValue(a.Row, a.Col), at.IsUsable(a.Row, a.Col)));
+        void Look(string how, Sheet at, List<(Value Value, bool ForUse)> expected)
+        {
+            for (int i = 0; i < asked.Count; i++)
+            {
+                if (at != sheet && !asked[i].Moves) continue;
+                var (first, forUse) = expected[i];
+                Value now = at.GetValue(asked[i].Row, asked[i].Col);
+                bool stillForUse = at.IsUsable(asked[i].Row, asked[i].Col);
+                if (first.Kind == now.Kind && (first.IsText ? first.Text == now.Text : Near(first.Number, now.Number)) && forUse == stillForUse) continue;
+                wrong.Add($"={asked[i].Formula}: {Book.Show(first)}{(forUse ? "" : " for viewing only")}; with its ranges {how}: {Book.Show(now)}{(stillForUse ? "" : " for viewing only")}");
+            }
+        }
+        static bool Near(double a, double b) => a.Equals(b) || Math.Abs(a - b) <= 1e-13 * Math.Max(Math.Abs(a), Math.Abs(b));
+    }
+
+    /// <summary>The formulas of a worksheet once more, each of their ranges on a worksheet of its own at the same place.</summary>
+    sealed class OwnSheets(Workbook book, Sheet from, string name, bool thin, bool far)
+    {
+        public readonly Sheet Sheet = book.AddSheet(name);
+        readonly Dictionary<string, string> places = new(StringComparer.Ordinal);
+        public int Count => places.Count;
+
+        /// <summary>False where one of its ranges is too large.</summary>
+        public bool Set(int row, int col, string formula)
+        {
+            string text = References().Replace(formula, Place);
+            if (References().Matches(formula).Any(m => m.Groups["c0"].Success && places[m.Value.Replace("$", "")].Length == 0)) return false;
+            Sheet.SetFormula(row, col, "=" + text, FormulaKind.Fixed, 1, 1);
+            return true;
+        }
+
+        string Place(Match m)
+        {
+            if (!m.Groups["c0"].Success) return m.Value;
+            string key = m.Value.Replace("$", "");
+            if (!places.TryGetValue(key, out string? place))
+            {
+                var (row0, col0) = Book.At(m.Groups["c0"].Value + m.Groups["r0"].Value);
+                var (row1, col1) = m.Groups["c1"].Success ? Book.At(m.Groups["c1"].Value + m.Groups["r1"].Value) : (row0, col0);
+                (row0, row1, col0, col1) = (Math.Min(row0, row1), Math.Max(row0, row1), Math.Min(col0, col1), Math.Max(col0, col1));
+                if (row1 - row0 >= 400 || col1 - col0 >= 60) place = "";
+                else
+                {
+                    var own = book.AddSheet(name + places.Count);
+                    own.SetHiddenRows([], false);
+                    int lastRow = thin ? row1 - (row1 - row0 + 1) / 3 : row1, lastCol = thin && col1 > col0 ? col1 - 1 : col1;
+                    for (int r = row0; r <= lastRow; r++)
+                        for (int c = col0; c <= lastCol; c++)
+                            if (from.GetValue(r, c) is { IsEmpty: false } v) own.SetValue(r, c, v);
+                    if (far) own.SetNumber(row1 + 9, col1 + 9, 999);
+                    place = name + places.Count + "!";
+                }
+                places[key] = place;
+            }
+            return place + m.Value;
+        }
+    }
+
+    /// <summary>
+    /// COUNTIF, SUMIFS and their kin over small ranges of several rows and columns, some of them never used, beside the sum over
+    /// the cells that pass one by one; cell by cell and with everything that is kept for long ranges. (Codex's review of Mac
+    /// 1.4.0, finding 1: a range of two columns, of which the second was empty, was searched by the index of the first.)
+    /// </summary>
+    static void ConditionalTotals()
+    {
+        object?[] held = [1.0, 2.0, 3.0, 1.0, "x", "X", "1", "", "y", true, null, null, null];
+        object?[] added = [10.0, 200.0, 3000.0, 0.5, "n", null, true, 7.0];
+        string[] criteria = ["1", "\"1\"", "\"x\"", "\">1\"", "\"<>x\"", "\"\"", "\"=\"", "\"<>\"", "\"<=2\"", "\"<>1\"", "\"y*\"", "TRUE"];
+        // Whether a cell passes a test, asked of a cell alone.
+        var ask = new Workbook();
+        var one = ask.AddSheet("One");
+        for (int v = 0; v < held.Length; v++)
+        {
+            Put(one, v, 0, held[v]);
+            for (int c = 0; c < criteria.Length; c++) one.SetFormula(v, c + 1, $"=COUNTIF(A{v + 1},{criteria[c]})");
+        }
+        ask.Recalculate();
+        bool Passes(int v, int c) => one.GetValue(v, c + 1).Number == 1;
+
+        var any = new Random(64);
+        int asked = 0, several = 0;
+        for (int round = 0; round < 60; round++)
+        {
+            var book = new Workbook();
+            var raw = book.AddSheet("Raw");
+            var costs = book.AddSheet("Costs");
+            var answers = book.AddSheet("Answers");
+            var tested = new int[9, 5];
+            var values = new int[9, 5];
+            bool[] rawEmpty = [.. Enumerable.Range(0, 5).Select(_ => any.Next(3) == 0)], costEmpty = [.. Enumerable.Range(0, 5).Select(_ => any.Next(5) == 0)];
+            int rawRows = 1 + any.Next(9), costRows = 1 + any.Next(9);
+            for (int r = 0; r < 9; r++)
+                for (int c = 0; c < 5; c++)
+                {
+                    tested[r, c] = r < rawRows && !rawEmpty[c] ? any.Next(held.Length) : held.Length - 1;
+                    values[r, c] = r < costRows && !costEmpty[c] ? any.Next(added.Length) : 5;
+                    Put(raw, r, c, held[tested[r, c]]);
+                    Put(costs, r, c, added[values[r, c]]);
+                }
+            var expected = new List<(string Formula, double? Number)>();
+            for (int k = 0; k < 120; k++)
+            {
+                int rows = 1 + any.Next(6), cols = 1 + any.Next(3), what = any.Next(8), tests = what < 3 ? 1 : 1 + any.Next(3);
+                if (cols > 1) several++;
+                var from = Enumerable.Range(0, tests).Select(_ => (Row: any.Next(9 - rows + 1), Col: any.Next(5 - cols + 1), Test: any.Next(criteria.Length))).ToArray();
+                var (row, col) = (any.Next(9 - rows + 1), any.Next(5 - cols + 1));
+                string Area(string sheet, int r, int c) => $"{sheet}!{Name(c)}{r + 1}:{Name(c + cols - 1)}{r + rows}";
+                string conditions = string.Join(",", from.Select(f => $"{Area("Raw", f.Row, f.Col)},{criteria[f.Test]}"));
+                // The values of SUMIF and AVERAGEIF take the shape of the tests, whatever shape they are given.
+                string first = any.Next(2) == 0 ? Area("Costs", row, col) : $"Costs!{Name(col)}{row + 1}";
+                string formula = what switch
+                {
+                    0 => $"COUNTIF({conditions})", 1 => $"SUMIF({conditions},{first})", 2 => $"AVERAGEIF({conditions},{first})", 3 => $"COUNTIFS({conditions})",
+                    4 => $"SUMIFS({Area("Costs", row, col)},{conditions})", 5 => $"AVERAGEIFS({Area("Costs", row, col)},{conditions})",
+                    6 => $"MINIFS({Area("Costs", row, col)},{conditions})", _ => $"MAXIFS({Area("Costs", row, col)},{conditions})",
+                };
+                int count = 0;
+                var taken = new List<double>();
+                for (int i = 0; i < rows; i++)
+                    for (int j = 0; j < cols; j++)
+                    {
+                        if (!from.All(f => Passes(tested[f.Row + i, f.Col + j], f.Test))) continue;
+                        count++;
+                        if (added[values[row + i, col + j]] is double d) taken.Add(d);
+                    }
+                double? number = what switch
+                {
+                    0 or 3 => count, 1 or 4 => taken.Sum(), 2 or 5 => taken.Count == 0 ? null : taken.Average(), 6 => taken.Count == 0 ? 0 : taken.Min(), _ => taken.Count == 0 ? 0 : taken.Max(),
+                };
+                answers.SetFormula(k, 0, "=" + formula);
+                expected.Add((formula, number));
+            }
+            Look("cell by cell");
+            RangeCache.KeepAlways(true);
+            try { for (int turn = 1; turn <= 3; turn++) Look("with what is kept, time " + turn); }
+            finally { RangeCache.KeepAlways(false); }
+
+            void Look(string how)
+            {
+                book.Recalculate();
+                for (int k = 0; k < expected.Count; k++)
+                {
+                    asked++;
+                    Value v = answers.GetValue(k, 0);
+                    var (formula, number) = expected[k];
+                    T.True(number is double n ? answers.IsUsable(k, 0) && v.IsNumber && Math.Abs(v.Number - n) <= 1e-12 * Math.Abs(n) : v.Error == ErrorCode.Div0,
+                        $"={formula} {how}: {Book.Show(v)}; the cells one by one give {(number?.ToString("R", CultureInfo.InvariantCulture) ?? "#DIV/0!")}");
+                }
+            }
+        }
+        T.Note($"{asked} conditional totals as the cells give them one by one, {several} formulas of them over several columns.");
+
+        static void Put(Sheet sheet, int row, int col, object? o)
+        {
+            if (o is double d) sheet.SetNumber(row, col, d); else if (o is bool l) sheet.SetBoolean(row, col, l); else if (o is string s) sheet.SetText(row, col, s);
+        }
+    }
+
     const int LongRows = 420;
     static readonly string[] Groups = ["x", "y", "x", "z", "xy", "X", "12", "1,234", "", "a b"];
 
@@ -242,39 +466,28 @@ static partial class SoundTests
         T.True(worked > formulas.Length - 12, $"nearly all have a result for use: {worked} of {formulas.Length}: " + string.Join("; ", formulas.Where((_, i) => !b.S.IsUsable(i, 30))));
 
         Value[] others = [Value.Num(3), Value.Num(1e6), Value.Num(-7.5), Value.Str("x"), Value.Str("y"), Value.Str("1,234"), Value.Bool(false), Value.Err(ErrorCode.NA)];
-        var before = new Value[formulas.Length * 3];
-        var usable = new bool[before.Length];
-        int looks = 0, kept = 0;
+        var turns = new Turns(formulas.Length * 3);
         for (int col = 0; col < 5; col++)
             foreach (int row in (int[])[0, 1, 199, 255, 256, LongRows - 1])
             {
                 Value was = b.S.GetValue(row, col);
                 b.S.SetValue(0, 25, was);
                 b.S.SetFormula(row, col, "=IF(BESSELJ(1,0)>0,$Z$1,0)");
-                b.Calc();
-                for (int i = 0; i < before.Length; i++)
-                {
-                    int at = 30 + 2 * (i % 3);
-                    before[i] = b.S.GetValue(i / 3, at);
-                    if (usable[i] = b.S.IsUsable(i / 3, at)) kept++;
-                }
-                foreach (var other in others)
+                turns.Begin(was);
+                foreach (var other in (Value[])[was, .. others])
                 {
                     b.S.SetValue(0, 25, other);
                     b.Calc();
-                    for (int i = 0; i < before.Length; i++)
+                    for (int i = 0; i < formulas.Length * 3; i++)
                     {
-                        if (!usable[i]) continue;
                         int at = 30 + 2 * (i % 3);
-                        Value now = b.S.GetValue(i / 3, at);
-                        looks++;
-                        T.True(now.Kind == before[i].Kind && (now.IsText ? now.Text == before[i].Text : now.Number.Equals(before[i].Number)) && b.S.IsUsable(i / 3, at),
-                            $"={formulas[i / 3]} ({i % 3 + 1}) gives {Book.Show(before[i])} for use with {Name(col)}{row + 1} for viewing only, and {Book.Show(now)} when that holds {Book.Show(other)}");
+                        string? fault = turns.Look(i, other, b.S.GetValue(i / 3, at), b.S.IsUsable(i / 3, at));
+                        T.True(fault == null, $"={formulas[i / 3]} ({i % 3 + 1}) {fault}, with {Name(col)}{row + 1} for viewing only");
                     }
                 }
                 b.S.SetValue(row, col, was);
             }
-        T.Note($"{formulas.Length} formulas over {LongRows} rows, 30 cells for viewing only in turn: {kept} results stayed for use, {looks} looks at them.");
+        T.Note($"{formulas.Length} formulas over {LongRows} rows, 30 cells for viewing only in turn: {turns.ForUse} results stayed for use.");
     }
 
     /// <summary>

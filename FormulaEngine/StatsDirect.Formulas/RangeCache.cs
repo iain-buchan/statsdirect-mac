@@ -559,7 +559,9 @@ internal sealed class RangeStats
 internal sealed partial class RangeCache(Workbook book)
 {
     /// <summary>Ranges with fewer cells than this are read afresh each time; keeping them would cost more than it saves.</summary>
-    public const int KeepFrom = 64;
+    public static int KeepFrom { get; private set; } = 64;
+    /// <summary>For the tests: what is kept for long ranges is kept for every range, from the first look at it on, or again only where it is worth it.</summary>
+    internal static void KeepAlways(bool on) => (KeepFrom, KeepTestedFrom, WorthAnIndex) = on ? (1, 1, 0) : (64, 256, 16);
     const int Most = 4096;
 
     readonly record struct AreaKey(int Sheet, int Row0, int Col0, int Row1, int Col1)

@@ -407,10 +407,11 @@ internal static partial class FunctionTable
             }
         }
         bool clean = large && NoneForViewing(tests) && NoneForViewing(values);
-        // The rows that pass, where the column's index knows them.
+        // The rows that pass, where the column's index knows them. Only for a range written with one column: the tests may
+        // have been cut to one because the others were never used, and the values beside those do not stand in the same rows.
         ReadOnlySpan<int> only = default;
         bool unsureRows = false;
-        var keys = clean && tests.Col0 == tests.Col1 ? tests.Sheet.ColOrNull(tests.Col0) : null;
+        var keys = clean && full.Cols == 1 ? tests.Sheet.ColOrNull(tests.Col0) : null;
         bool known = keys != null && RowsThatPass(ctx, criterion, sure, keys, tests.Row0, tests.Row0 + values.Rows - 1, out only, out unsureRows);
         if (known && what == 0)
         {
@@ -630,7 +631,7 @@ internal static partial class FunctionTable
                     var column = tested[t];
                     int r = areas[t].Row0 + i;
                     var kind = column == null || r >= column.Capacity ? ValueKind.Empty : (ValueKind)column.Kinds[r];
-                    if (kind != ValueKind.Empty && column!.Flags != null && (column.Flags[r] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
+                    if (column != null && r < column.Capacity && column.Flags != null && (column.Flags[r] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
                     string? cellText = kind == ValueKind.Text ? column!.Texts![r] : null;
                     // A row in doubt by one test counts as in doubt only if every other test lets it through.
                     if (watch && criteria[t].Doubt(kind, kind == ValueKind.Empty ? 0 : column!.Numbers[r], cellText)) { inDoubt = true; continue; }
@@ -639,7 +640,10 @@ internal static partial class FunctionTable
                     if (!pass && texts && Value.Unsure != asked) pass = mightPass = true;
                 }
                 int vr = values.Row0 + i;
-                if (!pass || (what != 0 && (vc == null || vr >= vc.Capacity || vc.Kinds[vr] is not ((byte)ValueKind.Number or (byte)ValueKind.Error))))
+                bool held = what != 0 && vc != null && vr < vc.Capacity;
+                // A cell for viewing only makes the answer one, also where it is passed over for what it holds.
+                if (pass && held && vc!.Flags != null && (vc.Flags[vr] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
+                if (!pass || (what != 0 && (!held || vc!.Kinds[vr] is not ((byte)ValueKind.Number or (byte)ValueKind.Error))))
                 {
                     if (texts) Value.Unsure = before;
                     if (pass && inDoubt) doubt = true;
@@ -649,8 +653,7 @@ internal static partial class FunctionTable
                 if (mightPass) continue;
                 if (inDoubt) { doubt = true; continue; }
                 if (what == 0) { n++; continue; }
-                if (vc!.Flags != null && (vc.Flags[vr] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
-                if (vc.Kinds[vr] == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)vc.Numbers[vr]);
+                if (vc!.Kinds[vr] == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)vc.Numbers[vr]);
                 total.Add(vc.Numbers[vr]);
                 n++;
             }

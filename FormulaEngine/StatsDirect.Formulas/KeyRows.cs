@@ -194,10 +194,10 @@ internal readonly struct Tested : IEquatable<Tested>
 internal sealed partial class RangeCache
 {
     /// <summary>An index of a column is made when the cells looked at one by one since the column last changed are so many times the column.</summary>
-    const int WorthAnIndex = 16;
+    static int WorthAnIndex = 16;
     /// <summary>The most answers of COUNTIFS and its kin that are kept, and from how many cells to look at one is.</summary>
     const int MostTested = 4096;
-    public const int KeepTestedFrom = 256;
+    public static int KeepTestedFrom { get; private set; } = 256;
 
     readonly Dictionary<Column, KeyRows> columns = [];
     readonly Dictionary<Tested, (Value Answer, long Stamp)> tested = [];

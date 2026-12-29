@@ -561,6 +561,29 @@ test('a number that a formula gives is read as the same number of the file, what
   const again = page((await p.save()).opened); await again.settled(); alike(again.w.sheets[0].store, 1, 'opened again');
 });
 
+// What Excel for Windows 16.0.20625 shows for a formula that cells share and that passes the last column or row (measured 29 December 2026):
+// it goes on from the first, each corner of a range by itself. Both the reader and the writer have to read it so.
+const reopenedOnce = async p => { const q = page((await p.save()).opened); await q.settled(); return q; };
+test('a formula that cells share goes round the edge of the worksheet as in Excel, and stays so when another worksheet is renamed', async () => {
+  const numbers = {A1: 120, A2: 220, A5: 1, C5: 1000, XFC5: 50, XFD5: 7};
+  const p = page(await excelWithResults([{name: 'Data', cells: numbers, shared: {
+    'D1:E2': 'IFERROR(XFD1,999)', 'G1:G2': 'IFERROR(A1048576,999)', 'L8:M8': 'SUM(XFD:XFD)', 'D9:F9': 'SUM(XFC5:XFD5)', 'D10:F10': 'SUM($XFC5:XFD5)', 'D11:F11': 'COLUMNS(XFC:XFD)',
+    'G9:G11': 'SUM(C1048575:C1048576)', 'H9:H11': 'ROWS(1048575:1048576)', 'J1:K1': 'SUM(XFC1:XFD1)',
+  }}, {name: 'Other', cells: {A1: 'x'}}]));
+  const wanted = {D1: 0, E1: 120, D2: 0, E2: 220, G1: 0, G2: 120, L8: 7, M8: 120 + 220 + 1, D9: 57, E9: 1058, F9: 1, D10: 57, E10: 1051, F10: 1050, D11: 2, E11: 16384, F11: 2,
+    G9: 0, G10: 1000, G11: 0, H9: 2, H10: 1048576, H11: 2, J1: 0, K1: '#CIRCULAR!'};
+  const check = (q, when) => { for (const [cell, value] of Object.entries(wanted)) assert.equal(q.get(cell), String(value), `${when}: ${cell} ${q.formula(cell)}`); };
+  await p.settled(); check(p, 'opened');
+  const read = Object.fromEntries(Object.keys(wanted).map(cell => [cell, p.formula(cell)]));
+  assert.deepEqual([read.E1, read.G2, read.M8, read.E9, read.E10, read.E11, read.G10, read.H10], ['IFERROR(A1,999)', 'IFERROR(A1,999)', 'SUM(A:A)', 'SUM(XFD5:A5)', 'SUM($XFC5:A5)', 'COLUMNS(XFD:A)', 'SUM(C1048576:C1)', 'ROWS(1048576:1)']);
+  await p.run('renameSheet', 0, 0, 1, 1, {name: 'Info'}, 1); await p.settled(); check(p, 'renamed');
+  const q = await reopenedOnce(p); check(q, 'saved');
+  // Written one by one now, and again with a change of their own worksheet.
+  await q.run('insertRow', 0, 0, 1, 1, {}, 1); await q.type('C5', '2000'); await q.settled();
+  Object.assign(wanted, {E9: 2058, F9: 1, E10: 2051, F10: 2050, G10: 2000});
+  check(q, 'changed'); check(await reopenedOnce(q), 'changed and saved');
+});
+
 test('an @ stays in the file where the formula would mean something else without it, and what follows from it stays the same', async () => {
   const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 3, A2: 8}}]));
   // Beside the range and below it: the formula, and what it gives.

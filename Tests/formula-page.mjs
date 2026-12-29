@@ -124,15 +124,25 @@ export const fileFormulas = opened => Object.fromEntries(opened.sheets.flatMap((
 // An Excel workbook with what Excel saved for its formulas, right or wrong, as Excel itself writes it: {A1: 2, B1: ['A1*3', 901],
 // C1: ['SEQUENCE(A1)', 901, 'C1:C4'], C2: 2}. The third part is the range of a dynamic array formula. A fourth one is the cell's number
 // format: a code, or the number of one of Excel's own. Beside `cells`, `columns` and `rows` give whole columns and rows a format:
-// {columns: {B: 'yyyy-mm-dd'}, rows: {4: '0%'}}.
+// {columns: {B: 'yyyy-mm-dd'}, rows: {4: '0%'}}. {shared: {'D1:E2': 'A1*2'}} is a formula that the cells share, which the file holds
+// once, as it reads in the first of them; without results.
+const columnNumber = letters => [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
 export async function excelWithResults(sheets) {
   const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
     types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
   const value = v => typeof v === 'number' ? ['', `<v>${v}</v>`] : v === undefined ? ['', ''] : /^#/.test(v) ? [' t="e"', `<v>${escape(v)}</v>`] : [' t="str"', `<v>${escape(v)}</v>`];
   const formats = new Map([[0, 0]]), styled = format => { if (!formats.has(format)) formats.set(format, formats.size); return ` s="${formats.get(format)}"`; };
-  const part = ({cells, columns = {}, rows: whole = {}}) => {
+  const part = ({cells, columns = {}, rows: whole = {}, shared = {}}) => {
     const rows = new Map(Object.keys(whole).map(row => [+row, []]));
+    Object.entries(shared).forEach(([range, formula], si) => {
+      const [, left, top, right, bottom] = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(range);
+      for (let row = +top; row <= +bottom; row++) for (let c = columnNumber(left); c <= columnNumber(right); c++) {
+        if (!rows.has(row)) rows.set(row, []);
+        const letters = columnName(c - 1), first = letters + row === left + top;
+        rows.get(row).push([letters.padStart(3), `<c r="${letters}${row}"><f t="shared"${first ? ` ref="${range}"` : ''} si="${si}">${first ? escape(formula) : ''}</f></c>`]);
+      }
+    });
     for (const [address, content] of Object.entries(cells)) {
       const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(address), [formula, saved, range, format] = Array.isArray(content) ? content : [undefined, content];
       const [kind, result] = value(saved), f = formula === undefined ? '' : `<f${range ? ` t="array" ref="${range}"` : ''}>${escape(formula)}</f>`;
@@ -140,7 +150,7 @@ export async function excelWithResults(sheets) {
       rows.get(+row).push([letters.padStart(3), `<c r="${address}"${format ? styled(format) : ''}${kind}${range ? ' cm="1"' : ''}>${f}${result}</c>`]);
     }
     const cols = Object.entries(columns).map(([letters, format]) => {
-      const at = [...letters].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
+      const at = columnNumber(letters);
       return `<col min="${at}" max="${at}" width="10" style="${/\d+/.exec(styled(format))[0]}"/>`;
     }).join('');
     return head + `<worksheet xmlns="${main}">${cols && `<cols>${cols}</cols>`}<sheetData>` + [...rows].sort((a, b) => a[0] - b[0]).map(([row, list]) =>

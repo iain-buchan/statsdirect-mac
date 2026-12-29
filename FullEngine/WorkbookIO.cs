@@ -1786,12 +1786,14 @@ public static partial class WorkbookIO {
         int digits = i - first;
         return i == word.Length && letters <= 3 && digits <= 7 && (digits == 0 ? letters > 0 && !heldRow : row is > 0 and <= MaxRows) && col <= MaxCols;
     }
-    // The address moved: null when the word is none, #REF! when it leaves the worksheet.
+    // The address moved: null when the word is none. Past the last column or row it goes on from the first, as Excel reads the formulas
+    // that cells share (measured in Excel for Windows 16.0.20625, 29 December 2026) and as Relocation writes them (WorkbookRuleSplit.cs).
+    // Each corner of a range goes round by itself: XFC1:XFD1 one column on is XFD1:A1, the whole row.
     static string ShiftCell(ReadOnlySpan<char> word, int dRow, int dCol) {
         if (!ReadAddress(word, out bool heldCol, out int col, out bool heldRow, out int row) || col == 0 || row == 0) return null;
-        if (!heldCol) col += dCol;
-        if (!heldRow) row += dRow;
-        return col is < 1 or > MaxCols || row is < 1 or > MaxRows ? "#REF!" : (heldCol ? "$" : "") + ColumnName(col) + (heldRow ? "$" : "") + row.ToString(CultureInfo.InvariantCulture);
+        if (!heldCol) col = Relocation.On(col + dCol, MaxCols);
+        if (!heldRow) row = Relocation.On(row + dRow, MaxRows);
+        return (heldCol ? "$" : "") + ColumnName(col) + (heldRow ? "$" : "") + row.ToString(CultureInfo.InvariantCulture);
     }
     // Whole columns (A:C) or whole rows (1:3) moved: null when the two words are not such a range.
     static string ShiftLines(ReadOnlySpan<char> from, ReadOnlySpan<char> to, int dRow, int dCol) {
@@ -1799,10 +1801,10 @@ public static partial class WorkbookIO {
         bool columns = row1 == 0 && row2 == 0;
         if (!columns && (col1 != 0 || col2 != 0)) return null;
         string Line(bool held, int n) {
-            if (!held) n += columns ? dCol : dRow;
-            return n < 1 || n > (columns ? MaxCols : MaxRows) ? null : (held ? "$" : "") + (columns ? ColumnName(n) : n.ToString(CultureInfo.InvariantCulture));
+            if (!held) n = columns ? Relocation.On(n + dCol, MaxCols) : Relocation.On(n + dRow, MaxRows);
+            return (held ? "$" : "") + (columns ? ColumnName(n) : n.ToString(CultureInfo.InvariantCulture));
         }
-        return Line(columns ? heldCol1 : heldRow1, columns ? col1 : row1) is string a && Line(columns ? heldCol2 : heldRow2, columns ? col2 : row2) is string b ? a + ":" + b : "#REF!";
+        return Line(columns ? heldCol1 : heldRow1, columns ? col1 : row1) + ":" + Line(columns ? heldCol2 : heldRow2, columns ? col2 : row2);
     }
 
     // ---- Save ------------------------------------------------------------------------

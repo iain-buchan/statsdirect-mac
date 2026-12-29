@@ -63,7 +63,7 @@ public static partial class WorkbookIO {
     // The formula of a rule, or one that cells share, as another cell reads it. A relative reference that passes the last row or
     // column goes on from the first, as in Excel: A1<>A1048576 on all of column A compares each row with the one above.
     sealed class Relocation(int rows, int cols) : FormulaCopy {
-        static int On(int n, int edge) => ((n-1) % edge + edge) % edge + 1;
+        internal static int On(int n, int edge) => ((n-1) % edge + edge) % edge + 1;
         RowCol At(RowCol c) => new(c.RowType, c.RowType == ReferenceAxisType.Relative ? On(c.RowValue+rows,MaxRows) : c.RowValue,
             c.ColumnType, c.ColumnType == ReferenceAxisType.Relative ? On(c.ColumnValue+cols,MaxCols) : c.ColumnValue, c.Style);
         ReferenceArea At(ReferenceArea area) => new(At(area.First),At(area.Second));

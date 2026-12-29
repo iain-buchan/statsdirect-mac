@@ -357,6 +357,10 @@ export class GridStore {
     if (this.authoredFormulas.has(key)) return this.staleTexts.has(key) ? null : text;
     return this.calcRewrites?.get(key) ?? (this.formulaTextsUnknown || text === '=' ? null : text);
   }
+  // Whether the formula session is still to say how a formula reads now: the formula can be changed once the worksheet has been calculated.
+  textAwaited(c, r) {
+    return !!this.localCalculation && this.formulasStale && this.formulaNow(c, r) === null && !this.formulaHold?.();
+  }
   // The formulas typed here, each with the text given for it: how it reads after a change, or as it did before one that is undone.
   retype(formulas) {
     this.authoredFormulas = formulas;
@@ -740,9 +744,9 @@ export class GridStore {
         c<0 || c>=this.columns.length || r<0 || r>=this.rows || c>=MAX_COLS || r>=MAX_ROWS)
       throw Error('Select a writable worksheet cell.');
     const reads=this.formulaNow(c,r);
-    if (reads===null && !/^=?\s*$/.test(text)) throw Error(this.localCalculation && this.formulasStale ?
-      'Wait until the worksheet has been calculated, then change this formula.' :
-      'Rows, columns or worksheets have changed since this formula was read. Save the workbook and open it again to edit the formula.');
+    if (this.textAwaited(c,r)) throw Error('Wait until the worksheet has been calculated, then change this formula.');
+    if (reads===null && !/^=?\s*$/.test(text))
+      throw Error('Rows, columns or worksheets have changed since this formula was read. Save the workbook and open it again to edit the formula.');
     if (reads!==null && this.readOnly(c,r) && this.editableExpression(c,r)===null)
       throw Error(this.protectedFormula(c,r));
     if (this.mergedRegions.some(m=>c>=m.firstColumn && c<=m.lastColumn && r>=m.firstRow && r<=m.lastRow))
@@ -827,6 +831,7 @@ export class GridStore {
         col.formula.delete(x.r);
         col.calculationKinds?.delete(x.r);
         this.authoredFormulas.set(x.key,'~C~');
+        this.staleTexts.delete(x.key);
       }),
       undo:each((x,col)=>{
         col.formula.set(x.r,x.source);
@@ -994,7 +999,7 @@ export class GridStore {
             const owner=this.calculationRegions?.find(a=>a.arrayKind==='dynamic' &&
               before>=a.firstColumn && before<=a.lastColumn && r>=a.firstRow && r<=a.lastRow);
             if (owner) throw new Error('Spill result. Edit '+columnName(owner.firstColumn)+(owner.firstRow+1)+' to change this array.');
-            if (this.formula(before,r) && this.staleTexts.has(before+','+r))
+            if (this.textAwaited(before,r))
               throw new Error('Wait until the worksheet has been calculated, then change this formula.');
             if (this.editableExpression(before,r)!==null)
               throw new Error('Cell '+columnName(before)+(r+1)+' holds a formula. Clear the cell first.');

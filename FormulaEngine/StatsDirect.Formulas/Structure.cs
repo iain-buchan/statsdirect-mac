@@ -53,6 +53,17 @@ internal sealed class Attic
     public readonly List<(int Col, Column Column)> Columns = [];
     public List<FormulaPiece> Formulas = [];
     public readonly List<SpillArea> Areas = [];
+
+    /// <summary>The user has chosen the results worked out here (Calculator.ReleaseHolds). The formulas in here are worked out again when they come back.</summary>
+    public void Release()
+    {
+        foreach (var cells in Cells)
+            for (int i = 0; i < cells.Flags?.Length; i++)
+                if ((cells.Flags[i] & (byte)CellFlags.Held) != 0) cells.Flags[i] = (byte)((cells.Flags[i] & ~(int)CellFlags.State) | (int)CellFlags.Released);
+        foreach (var (_, column) in Columns)
+            for (int r = 0; r < column.Flags?.Length; r++)
+                if ((column.Flags[r] & (byte)CellFlags.Held) != 0) { column.SetState(r, CellFlags.None); column.Flags[r] |= (byte)CellFlags.Released; }
+    }
 }
 
 /// <summary>
@@ -130,6 +141,7 @@ public sealed partial class Workbook
         if (why != null) return why;
         sheet.StructureDone.RemoveAt(sheet.StructureDone.Count - 1);
         sheet.StructureUndone.Add(record);
+        Replaced.End(record);
         return null;
     }
 
@@ -142,6 +154,7 @@ public sealed partial class Workbook
         if (why != null) return why;
         sheet.StructureUndone.RemoveAt(sheet.StructureUndone.Count - 1);
         sheet.StructureDone.Add(record);
+        Replaced.Begin(record);
         return null;
     }
 
@@ -162,6 +175,7 @@ public sealed partial class Workbook
         if (why != null) return why;
         sheet.StructureDone.Add(record);
         sheet.StructureUndone.Clear();
+        Replaced.Begin(record);
         return null;
     }
 

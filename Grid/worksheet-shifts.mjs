@@ -345,6 +345,8 @@ export function shiftStep(store,op,filled=[]) {
   for(const {heading} of headings)bytes+=48+2*heading.length;
   function update(forward) {
     const direction=forward?d:dimensions(invert(op));
+    // Made again, it takes along the formulas typed here as they read now: the session may have said since how they read (applyFormulaTexts).
+    if(forward && next.authoredFormulas)next.authoredFormulas=moveMap(store.authoredFormulas,d);
     moveColumns(store,direction,forward?undefined:removed);
     if(forward)for(const {col,row,count,formulas} of filled) {
       store.col(col);

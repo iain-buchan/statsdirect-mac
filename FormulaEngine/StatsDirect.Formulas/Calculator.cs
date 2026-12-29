@@ -911,10 +911,10 @@ internal sealed partial class Calculator
                         MarkCell(p, r);
                     }
             }
-        // The choice is for every result that was in question, those whose formula has been overwritten since too.
+        // The choice is for every result in question, those whose formula has been replaced or taken out with its rows or columns too.
+        book.Replaced.Release();
         foreach (var sheet in book.Sheets)
-            if (sheet.InQuestion != null)
-                foreach (var (cell, was) in sheet.InQuestion.ToArray()) sheet.InQuestion[cell] = was with { Mark = CellFlags.Released };
+            foreach (var change in sheet.StructureDone) change.Attic?.Release();
     }
 
     public IEnumerable<(Sheet Sheet, int Row, int Col)> Holds(CellFlags mark = CellFlags.Held)

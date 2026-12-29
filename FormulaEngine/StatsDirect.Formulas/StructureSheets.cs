@@ -139,6 +139,7 @@ public sealed partial class Workbook
         CircularCells -= CircularOn(sheet);
         WithoutFormulas(sheet);
         foreach (var other in sheets) ForgetStructureHistory(other);
+        Replaced.Clear();
         foreach (var other in shelved) other.Gone = true;
         shelved.Clear();
         Finish(pieces, readAnew: null, gone: sheet);

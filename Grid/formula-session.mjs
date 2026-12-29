@@ -209,6 +209,9 @@ export class FormulaSession {
     this.entries = new Map(); this.nextKey = 0; this.sheets = null; this.deleted = new Set(); this.filteredInFile = new Set();
     // What has happened since the session was last told: cells touched, by worksheet, and whole rows or columns moved.
     this.pending = new Map(); this.moves = [];
+    // The steps that moved rows or columns and that this session was told of, and whether an Undo has gone back past the
+    // beginning of the session: it has no such change to take back, and a new one begins with the worksheets as they are.
+    this.known = new WeakSet(); this.outrun = false;
     this.queue = Promise.resolve(); this.timings = new Map();
     this.answered = -1;
     // What was still to be sent to an earlier session is not for this one.
@@ -339,8 +342,9 @@ export class FormulaSession {
       // What a change takes out, the session keeps for the change's Undo as the session knows it.
       if (moved.lost && forward && !put) return this.stop('cells were changed and then taken out with their rows or columns before the session heard of the change');
       cells = moved.cells;
-      this.moves.push({entry, ...line, how: !forward ? 'undo' : step.order ? 'redo' : 'new'});
+      this.moves.push({entry, ...line, how: !forward ? 'undo' : this.known.has(step) ? 'redo' : 'new'});
     }
+    if (lines.length && !this.known.has(step)) { if (forward) this.known.add(step); else this.outrun = true; }
     if (forward) {
       touch();
       for (const [c, r] of shift?.fills ?? []) cells.add(c * ROWS + r);

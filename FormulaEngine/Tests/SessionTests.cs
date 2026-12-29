@@ -22,6 +22,7 @@ static class SessionTests
         T.Run("a session: requests it cannot read change nothing", BadRequests);
         T.Run("a session: reading back, and releasing holds", ReadingBack);
         T.Run("a session: a hold comes back with the formula it lay on", HoldsComeBack);
+        T.Run("a session: a formula that comes back is all that it was", FormulasComeBack);
         T.Run("a session from the reader's JSON", FromJson);
         T.Run("a session: empty text in a file, and a saved empty result", EmptyText);
         T.Run("a session: rows and columns put in and taken out, taken back and made again", Lines);
@@ -915,6 +916,108 @@ static class SessionTests
             Ask(session, $$"""{"action":"edit","cells":[[1,6,1,{{back}}]]}""");
             T.True(data.GetState(1, 6).Usable, "the same formula elsewhere");
         }
+    }
+
+    /// <summary>
+    /// What a formula's text does not say comes back with it when what took its place is taken back: what it remembers
+    /// of deleted rows and columns, and whether its result is in question (the review of 1.4.0, findings 2 and 11).
+    /// </summary>
+    static void FormulasComeBack()
+    {
+        string Lines(string of, int at, string how) => $$"""{"action":"lines","sheet":1,"of":"{{of}}","put":false,"at":{{at}},"count":1,"how":"{{how}}"}""";
+        void Done(FormulaSession session, string request) { var reply = Ask(session, request); T.True(Has(reply, "ok"), request + ": " + reply.GetRawText()); }
+        void Put(FormulaSession session, int sheet, int row, int col, string content) => Done(session, $$"""{"action":"edit","cells":[[{{sheet}},{{col}},{{row}},{{content}}]]}""");
+        string Formula(string text) => $"0,null,null,{JsonSerializer.Serialize("=" + text)},\"o\"";
+
+        // Values, deleted lines and edits over the formulas, taken back in the opposite order, twice.
+        (int Sheet, int Row, int Col, string Text)[] formulas =
+        [
+            (1, 0, 3, "SUM(A2:A4)"), (1, 0, 4, "D1+1"), (1, 0, 5, "A2*10"), (1, 0, 6, "SUM('data'!$b$3:a2)&\"a2\""), (1, 3, 3, "SUM(A1:A4,B2)"),
+            (0, 0, 0, "SUM(Data!A2:A3)"), (0, 1, 0, "Data!B2"),
+        ];
+        foreach (var (of, at) in new[] { ("rows", 1), ("columns", 0) })
+        {
+            var builder = new FormulaSession.Builder();
+            var sheets = new[] { builder.AddSheet("Summary"), builder.AddSheet("Data") };
+            for (int i = 0; i < 4; i++) { builder.AddCell(sheets[1], i, 0, 1, i + 1, null, null); builder.AddCell(sheets[1], i, 1, 1, 10 * i, null, null); }
+            foreach (var f in formulas) builder.AddCell(sheets[f.Sheet], f.Row, f.Col, 0, double.NaN, null, f.Text);
+            var session = builder.Finish();
+            string Now() => string.Join("; ", session.Workbook.Sheets.SelectMany(s => Enumerable.Range(0, 4).SelectMany(r => Enumerable.Range(0, 8).Select(c => $"{Read(s.GetFormulaKept(r, c))} {s.GetValue(r, c)}"))));
+            static string? Read(string? kept) => kept == null || Memo.In(kept) ? kept : ReplacedFormulas.Reading(kept);
+            string before = Now();
+            T.Same(session.Workbook.Sheets[1].GetNumber(0, 3), 9.0, "SUM(A2:A4)");
+            int differ = 0;
+            foreach (string how in new[] { "new", "redo" })
+            {
+                Done(session, Lines(of, at, how));
+                foreach (var f in formulas)
+                {
+                    int row = f.Sheet == 1 && of == "rows" && f.Row > at ? f.Row - 1 : f.Row, col = f.Sheet == 1 && of == "columns" ? f.Col - 1 : f.Col;
+                    string text = session.Workbook.Sheets[f.Sheet].GetFormula(row, col)!;
+                    if (text != f.Text) differ++;
+                    Put(session, f.Sheet, row, col, "1,77");
+                    Put(session, f.Sheet, row, col, Formula("1+1"));
+                    Put(session, f.Sheet, row, col, "1,77");
+                    // The page may spell it as the file did: capitals, quotation marks and corners are no difference.
+                    Put(session, f.Sheet, row, col, Formula(how == "new" ? text : text.Replace("SUM", "sum").Replace("Data!", "'data'!")));
+                }
+                Done(session, Lines(of, at, "undo"));
+                T.Same(Now(), before, $"{of} taken out, edits over the formulas, all taken back, {how}");
+            }
+            T.True(differ >= 10, $"{differ} formulas read differently after the deletion");
+        }
+
+        // Two results on hold that stand in one cell, one after the other: each has its own question.
+        {
+            var builder = new FormulaSession.Builder();
+            builder.AddSheet("First");
+            var data = builder.AddSheet("Data");
+            builder.AddCell(data, 0, 0, 1, 2, null, null);
+            builder.AddCell(data, 1, 0, 1, 3, null, null);
+            builder.AddCell(data, 0, 1, 1, 901, null, "A1*3");
+            builder.AddCell(data, 1, 1, 1, 902, null, "A2*5");
+            var session = builder.Finish();
+            string Held() => Ask(session, """{"action":"holds"}""").GetProperty("held").GetRawText();
+            T.Same(Held(), "[[1,1,0],[1,1,1]]", "both are on hold at opening");
+            Put(session, 1, 0, 1, "1,65");
+            Done(session, Lines("rows", 0, "new"));
+            Put(session, 1, 0, 1, "1,66");
+            T.Same(Held(), "[]", "both are away");
+            Put(session, 1, 0, 1, Formula("A1*5"));
+            T.Same(Held(), "[[1,1,0]]", "the second is back");
+            Done(session, Lines("rows", 0, "undo"));
+            Put(session, 1, 0, 1, Formula("A1*3"));
+            T.Same(Held(), "[[1,1,1],[1,1,0]]", "and the first");
+            Put(session, 1, 0, 1, "1,65");
+            Put(session, 1, 0, 1, Formula("A1*4"));
+            T.Same(Held(), "[[1,1,1]]", "another formula in its place was never in question");
+            Put(session, 1, 0, 1, Formula("A1*3"));
+            T.Same(Held(), "[[1,1,1],[1,1,0]]", "after another formula");
+        }
+
+        // Released while the formula was out with its row or column, or replaced before that: released when it is back, and worked out here.
+        foreach (string of in new[] { "rows", "columns" })
+        {
+            var session = Small();
+            var data = session.Workbook.Sheets[DataSheet];
+            string Held(string which) => Ask(session, """{"action":"holds"}""").GetProperty(which).GetRawText();
+            T.Same(Held("held"), $"[[{DataSheet},2,1]]", "C2 is on hold at opening");
+            string back = data.GetFormula(1, 2)!;
+            Done(session, Lines(of, of == "rows" ? 1 : 2, "new"));
+            T.Same(Held("held"), "[]", $"{of} taken out: nothing is in question");
+            Done(session, """{"action":"release"}""");
+            Done(session, Lines(of, of == "rows" ? 1 : 2, "undo"));
+            T.Same(data.GetFormula(1, 2), back, "the formula is back");
+            T.Same(Held("held") + Held("released"), $"[][[{DataSheet},2,1]]", $"released while it was out with its {of}");
+            T.True(data.GetState(1, 2).Usable && data.GetNumber(1, 2) == 2.0, "for use, as worked out here");
+        }
+
+        foreach (var (one, other, same) in new[]
+        {
+            ("SUM(Data!B5:$A$1)", "sum('DATA'!$A$1:B5)", true), ("_xlfn._xlws.SORT(A1:A3)", "SORT(A1:A3)", true), ("A1 & \"a1\"", "a1 & \"a1\"", true), ("LET(_xlpm.x,1,x)", "let(X,1,X)", true),
+            ("A1&\"a1\"", "A1&\"A1\"", false), ("_xlfn.Data!A1", "Data!A1", false), ("'_xlfn.Data'!A1", "Data!A1", false), ("SUM(A1:A3 A2:B2)", "SUM(A1:A3,A2:B2)", false), ("$A1", "A1", false), ("5:3", "3:5", true), ("C:$A", "$A:C", true),
+        })
+            T.Same(ReplacedFormulas.Reading(one) == ReplacedFormulas.Reading(other), same, $"{one} and {other}: {ReplacedFormulas.Reading(one)}, {ReplacedFormulas.Reading(other)}");
     }
 
     static void ReadingBack()

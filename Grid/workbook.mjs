@@ -177,11 +177,12 @@ export class WorkbookStore {
   }
   // Whether the formula session can be opened with the worksheets as they stand (FormulaSession.begin). It can while the page has every
   // formula as the user typed it: in a workbook that came without formulas and has no session yet, or whose session could not follow a
-  // change. A workbook that came with formulas or defined names has its session from the file that they are in.
+  // change. A workbook that came with formulas or defined names has its session from the file that they are in. No other knows which of
+  // the file's results are on hold, also of a formula that something has taken the place of and that Undo brings back.
   get canBegin(){
     const {session,calculator}=this;
-    if(!session?.open || !calculator || calculator.off===null && !calculator.problem || this.textsAwaited)return false;
-    if(this.backed && (session.declined!==null || this.formulaNames) || this.sheets.some(s=>s.date1904))return false;
+    if(!session?.open || !calculator || calculator.off===null && !calculator.problem && !session.outrun || this.textsAwaited)return false;
+    if(this.backed && (session.declined!==null || this.formulaNames || this.formulaCount) || this.sheets.some(s=>s.date1904))return false;
     return this.sheets.every(({store})=>store.cols.every((col,c)=>{
       for(const r of col.formula.keys())if(!store.authoredFormulas.has(c+','+r))return false;
       return true;
@@ -286,8 +287,9 @@ export class WorkbookStore {
   changed() {
     this.revision++;
     this.edited = true;
-    // The first formula that is typed in a workbook without a formula session opens one.
-    if (this.hasAuthoredFormulas && this.canBegin) { this.session.begin(); this.calculator.begin(); }
+    // The first formula that is typed in a workbook without a formula session opens one, and so does an Undo that goes back past the
+    // beginning of the session.
+    if ((this.hasAuthoredFormulas || this.session?.outrun) && this.canBegin) { this.session.begin(); this.calculator.begin(); }
     this.session?.changed();
     // The calculator marks every formula stale at once, on Undo too, until the session has answered.
     if (this.calculator) this.calculator.calculate();

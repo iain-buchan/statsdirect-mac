@@ -604,13 +604,6 @@ public sealed class Sheet
 
     internal Column?[] Columns = new Column?[8];
     internal readonly SpillAreas Spills = new();
-    /// <summary>
-    /// The formulas that were on hold, or released from a hold, when something else was put into their cells, and how
-    /// each stood. Whether the file or this engine is right about one is still the user's to settle when Undo puts it
-    /// there again. A cell is named by where it stood then. Rows and columns may have moved since, but no formula comes
-    /// back before they have moved back.
-    /// </summary>
-    internal Dictionary<(int Row, int Col), (string Text, FormulaKind Kind, CellFlags Mark)>? InQuestion;
     /// <summary>The empty cells in doubt beside array formulas without a result (Calculator.SettleDoubt), and the ranges of those without room. Null when there are none.</summary>
     internal SpanIndex<DoubtRoom>? Rooms;
     internal SpanIndex<Calculator.Wanting>? Wanted;
@@ -861,6 +854,10 @@ public sealed class Sheet
         // (StatsDirect saves none): the cells are the formula's own until it has been worked out, and stay so, saying
         // not calculated, if it cannot be.
         fills &= !refused && (kind == FormulaKind.Fixed || kind == FormulaKind.NotRead || (kind == FormulaKind.Dynamic && (hasSaved || Workbook.Loading)));
+        // The very formula that stood in this cell before something else was put there: Undo brought it back, and it is
+        // again all that it was.
+        var mark = CellFlags.None;
+        if (!Workbook.Loading && Workbook.Replaced.Find(this, row, col, text, kind, out string kept, out mark)) text = kept;
         var definition = Workbook.Formulas.Intern(text, this, row, col, kind, rows, cols, refused);
         column.Formulas![row] = definition.Id + 1;
         column.FormulaCount++;
@@ -869,14 +866,7 @@ public sealed class Sheet
         placement.Rows.Add(row);
         Workbook.Calc.RowAdded(placement, row);
         Extend(row);
-        // The very formula that was in question in this cell before something else was put there: Undo brought it back.
-        bool released = false;
-        if (!Workbook.Loading && InQuestion != null && InQuestion.TryGetValue((row, col), out var before) && before.Kind == kind && before.Text == GetFormula(row, col))
-        {
-            held |= (before.Mark & CellFlags.Held) != 0;
-            released = (before.Mark & CellFlags.Released) != 0;
-        }
-        var state = held ? CellFlags.Held : CellFlags.None;
+        var state = held ? CellFlags.Held : mark & CellFlags.Held;
         if (hasSaved)
         {
             column.Write(row, saved);
@@ -885,7 +875,7 @@ public sealed class Sheet
         }
         else column.Write(row, Value.Empty);
         column.SetState(row, state);
-        if (released) column.Flags![row] |= (byte)CellFlags.Released;
+        if ((mark & CellFlags.Released) != 0) column.Flags![row] |= (byte)CellFlags.Released;
         column.Touch(row, ++Workbook.Clock);
         if (!hasSaved) Workbook.Calc.MarkCell(placement, row);
         else
@@ -1027,8 +1017,8 @@ public sealed class Sheet
         if (column.Flags == null) return;
         if (column.HasFormula(row))
         {
-            var question = (CellFlags)(column.Flags[row] & (byte)(CellFlags.Held | CellFlags.Released));
-            if (question != 0) (InQuestion ??= [])[(row, col)] = (GetFormula(row, col)!, GetFormulaKind(row, col)!.Value, question);
+            if (!Workbook.Loading)
+                Workbook.Replaced.Add(this, row, col, Workbook.Formulas.Definition(column.Formulas![row] - 1), (CellFlags)column.Flags[row] & (CellFlags.Held | CellFlags.Released));
             Workbook.Calc.FormulaRemoved(this, column, row, col);
         }
         else if ((column.Flags[row] & (byte)CellFlags.Spilled) != 0) Workbook.Calc.SpillMemberOverwritten(this, row, col);
@@ -1095,6 +1085,8 @@ public sealed partial class Workbook
     internal bool Loading;
     internal readonly FormulaTable Formulas;
     internal readonly Calculator Calc;
+    /// <summary>What an Undo may bring back.</summary>
+    internal readonly ReplacedFormulas Replaced = new();
     /// <summary>The names of the whole workbook. A name that belongs to one worksheet is kept by the worksheet (Sheet.Names).</summary>
     internal readonly Dictionary<string, string> Names = new(StringComparer.OrdinalIgnoreCase);
 

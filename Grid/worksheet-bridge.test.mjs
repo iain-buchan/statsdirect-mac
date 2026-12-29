@@ -577,6 +577,27 @@ test('a toolbar paste token cannot approve a hidden destination',()=>{
   assert.ok(dialog);assert.equal(w.text()[1][1],'');
   dialog.finish(true);w.render();assert.equal(w.text()[1][1],'B');
 });
+test('a paste of formulas says that it brought the values, from the menu, the toolbar and a right-click, and after the question about hidden cells',()=>{
+  const w=worksheet({hiddenRow:false}), status=()=>w.textOf(({props})=>props.role==='status');
+  w.api().applyWorkbook({name:'Example',sheets:[{name:'Data',rows:100,columns:4,headerRow:true,hiddenSpans:[{columns:true,first:1,last:1}],
+    cells:[{row:0,col:0,kind:'number',text:'4'},{row:0,col:2,kind:'number',text:'12',formula:'A1*3'},{row:1,col:2,kind:'number',text:'24',formula:'A1*6'}]}]});
+  w.render();w.select(2,0,1,2);w.api().editCommand('copy');
+  const copy=w.messages.at(-1), said=/^Pasted the values, not the formulas\./;
+  assert.equal(copy.action,'copy');assert.equal(copy.text,'12\n24');assert.deepEqual(copy.textCells,{formulas:true});
+  w.select(3,9);w.api().editCommand('paste',copy.text,copy.textCells);w.render();
+  assert.equal(w.text()[10][3],'24');assert.match(status(),said);
+  const token=clipboardRequest(w,'paste');
+  w.api().gridContextCommand(token,'paste',copy.text,copy.textCells);w.render();assert.match(status(),said);
+  // The page itself knows the last copy of its workbook.
+  w.select(3,14);w.api().editCommand('paste',copy.text);w.render();assert.match(status(),said);
+  // Column B is hidden: the answer to the question must not lose what is known.
+  w.select(0,19);w.api().editCommand('paste','12\t24',{formulas:true});w.render();
+  const question=w.find(({type})=>type?.name==='HiddenPasteDialog');
+  assert.ok(question);question.finish(true);w.render();assert.equal(w.text()[19][0],'12');assert.match(status(),said);
+  // Cells without a formula are pasted as before.
+  w.select(0,0);w.api().editCommand('copy');const plain=w.messages.at(-1);assert.equal(plain.textCells,undefined);
+  w.select(3,29);w.api().editCommand('paste',plain.text);w.render();assert.match(status(),/^Pasted data · Undo/);
+});
 test('cells copied in Excel arrive whole from the menu, the toolbar and a right-click, and after the question about hidden cells',()=>{
   // The app hands over what Excel shows and, beside it, the cells that the engine read from Excel's own copy.
   const shown='3.14\t5-Jun\r\n', cells=(column,kind,value,format)=>({column,rows:[0],kinds:[kind],values:[value],formats:[format]});

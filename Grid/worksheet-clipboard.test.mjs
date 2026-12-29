@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
 import {worksheetView,visibleCells} from './worksheet-view.mjs';
 import {delimitedText,MAX_ROWS} from './store.mjs';
-import {WorksheetClipboard,clipboardCells,copiedTextCells,knownCells,pasteBlock,pastedNote} from './worksheet-clipboard.mjs';
+import {WorksheetClipboard,clipboardCells,copiedTextCells,knownCells,pasteBlock,pastedMessage,pastedNote} from './worksheet-clipboard.mjs';
 
 function example(hiddenSpans=[]) {
   const w = new WorkbookStore();
@@ -306,4 +306,34 @@ test('Copy preserves an explicit trailing blank and repeated paste clears only t
     assert.ok(store.undo());
     assert.deepEqual([2,3,4,5,6].map(r=>store.get(3,r)),Array(5).fill('old'));
   }
+});
+test('A paste that leaves formulas out says so, in the workbook of the copy and in another',()=>{
+  const sheet=cells=>{const w=new WorkbookStore();w.load({name:'Study',sheets:[{name:'Data',rows:20,columns:8,headerRow:false,cells}]});return w.sheets[0].store;};
+  const from=sheet([{col:0,row:0,text:'4',kind:'number'},{col:1,row:0,text:'12',kind:'number',formula:'A1*3'},{col:2,row:0,text:'1-2',kind:'text'}]);
+  const copied=(columns,clipboard=new WorksheetClipboard())=>{const text=clipboard.capture(from,[0],columns,'copy');return {text,known:clipboard.textCells(text),clipboard};};
+  // The app keeps what the page says of a copy as JSON, and gives it to the page that pastes.
+  const sent=known=>known && JSON.parse(JSON.stringify(known));
+  const values='Pasted the values, not the formulas.', way=' For a whole column, type one formula for all its rows, such as =LN(A2:A101).';
+  assert.equal(copied([0]).known,undefined);
+  assert.deepEqual(copied([0,1]).known,{formulas:true});
+  assert.deepEqual(copied([1,2]).known,{columns:2,cells:'01',formulas:true});
+  assert.deepEqual(copied([0,2]).known,{columns:2,cells:'01'});
+  for (const authoring of [true,false]) {
+    const to=sheet([]);to.formulaAuthoring=authoring;
+    const {text,known}=copied([1,2]), cells=knownCells(text,sent(known));
+    assert.ok(pasteBlock(to,0,0,text,undefined,cells));
+    assert.deepEqual([0,1].map(c=>[to.get(c,0),to.kind(c,0),to.formula(c,0)]),[['12','number',''],['1-2','text','']]);
+    assert.equal(pastedMessage(to,0,0,text,cells),values+(authoring?way:''));
+    // Only a formula: there is nothing to say of the text.
+    const one=copied([1]), alone=knownCells(one.text,sent(one.known));
+    assert.ok(pasteBlock(to,0,2,one.text,undefined,alone));assert.equal(pastedMessage(to,0,2,one.text,alone),values+(authoring?way:''));
+    // Without a formula the worksheet says what it said before.
+    const plain=copied([0,2]);assert.equal(pastedMessage(to,0,0,plain.text,knownCells(plain.text,sent(plain.known))),'Pasted data · Undo restores the previous cells');
+    assert.equal(pastedMessage(to,0,0,'4',knownCells('4',undefined)),'Pasted data · Undo restores the previous cells');
+  }
+  // Paste Special: the choice of values says it by its name; as plain text in another workbook, the worksheet says it.
+  const {text,known}=copied([0,1]), special=mode=>{const to=sheet([]);return new WorksheetClipboard().paste(to,worksheetView(to).pasteAt(0,0),{mode,text,changeCount:3,textCells:sent(known)});};
+  assert.equal(special('values').message,'Pasted values');
+  assert.equal(special('all').message,'Pasted plain text. The formulas are not copied.');
+  assert.equal(special('formulas').message,'Pasted plain text. The formulas are not copied.');
 });

@@ -38,7 +38,7 @@ import { worksheetView, visibleCells, hiddenPasteAddress } from './worksheet-vie
 import { FrozenRows } from './FrozenRows';
 import { freezeLayout } from './worksheet-freeze.mjs';
 import { worksheetRenderers } from './worksheet-markers';
-import { WorksheetClipboard, clipboardCells, knownCells, pasteBlock, pastedNote } from './worksheet-clipboard.mjs';
+import { WorksheetClipboard, clipboardCells, knownCells, pasteBlock, pastedMessage } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
 import { hiddenBeside, sortBlock, sortBlocked } from './worksheet-edits.mjs';
 import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, fittedWidths, fontFamily,
@@ -505,7 +505,7 @@ function App() {
     const {rows,cols} = copiedCells();
     return delimitedText(store, rows, cols);
   };
-  // The app gives what it knows of the copied cells beyond their text: those that were text, for a copy made in StatsDirect, or Excel's own
+  // The app gives what it knows of the copied cells beyond their text: which were text or held a formula, for a copy made in StatsDirect, or Excel's own
   // cells (knownCells in worksheet-clipboard.mjs).
   const paste = (text: string, confirmedToken?:string, textCells:any=worksheetClipboard.textCells(text)) => {
     if (modalOpen && (!confirmedToken || pendingPaste?.token!==confirmedToken)) return;
@@ -530,8 +530,7 @@ function App() {
       const copied=knownCells(text,textCells);
       if (pasteBlock(store,area.x,area.y,text,destination,copied)) {
         changed();
-        const note=pastedNote(store,area.x,area.y,text,copied);
-        setMessage(note ? 'Pasted data. '+note : 'Pasted data · Undo restores the previous cells');
+        setMessage(pastedMessage(store,area.x,area.y,text,copied));
       }
     });
   };

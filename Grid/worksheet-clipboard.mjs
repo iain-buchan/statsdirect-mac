@@ -4,11 +4,11 @@ import {NUMERIC, readEntry, readingNote} from './typed-entry.mjs';
 import {pasteFootprint} from './worksheet-view.mjs';
 export {clipboardCells} from './worksheet-view.mjs';
 
-// What the app knows of copied cells beyond their text: which of them were text, for a copy made in StatsDirect (copiedTextCells), or the
-// cells as Excel holds them, for one made in Excel. The options of a paste, with what the worksheet says where Excel's cells cannot be used.
+// What the app knows of copied cells beyond their text: which of them were text and whether any held a formula, for a copy made in StatsDirect
+// (copiedTextCells), or the cells as Excel holds them, for one made in Excel. The options of a paste, with what the worksheet says where Excel's cells cannot be used.
 export function knownCells(text,known) {
   if (!known) return {};
-  if (!('excel' in known)) return {wasText:(c,r)=>known.cells[r*known.columns+c]==='1'};
+  if (!('excel' in known)) return {...(known.cells && {wasText:(c,r)=>known.cells[r*known.columns+c]==='1'}),...(known.formulas && {formulas:true})};
   const cell=excelCells(text,known.excel);
   return cell ? {cell} : {note:shownOnly(text,known)};
 }
@@ -24,16 +24,23 @@ export function pasteBlock(store,x,y,text,range,copied) {
   }
   return cells.done();
 }
-// Which of the copied cells are text, if a paste would read any of them as a value, such as 1-2 as a date. The clipboard has text only,
-// so the app keeps this and gives it back when it pastes the same copy, in this workbook or another.
+// Which of the copied cells are text, if a paste would read any of them as a value, such as 1-2 as a date, and whether any holds a formula.
+// The clipboard has text only, so the app keeps this and gives it back when it pastes the same copy, in this workbook or another.
 export function copiedTextCells(store,rows,columns) {
-  let cells='', matters=false;
+  let cells='', matters=false, formulas=false;
   for (const r of rows) for (const c of columns) {
     const isText=store.kind(c,r)==='text';
     cells+=isText?'1':'0';
+    formulas||=!!store.formula(c,r);
     if (isText && !matters) { const text=store.get(c,r); matters=NUMERIC.test(text.trim()) || !!readEntry(text); }
   }
-  return matters ? {columns:columns.length,cells} : undefined;
+  return matters || formulas ? {...(matters && {columns:columns.length,cells}),...(formulas && {formulas})} : undefined;
+}
+// An ordinary paste puts in what the copied cells show. Where that leaves formulas out, the worksheet says so, with the way to fill a column.
+export function pastedMessage(store,x,y,text,copied={}) {
+  const note=pastedNote(store,x,y,text,copied);
+  if (copied.formulas) return 'Pasted the values, not the formulas.'+(store.formulaAuthoring ? ' For a whole column, type one formula for all its rows, such as =LN(A2:A101).' : '')+(note && ' '+note);
+  return note ? 'Pasted data. '+note : 'Pasted data · Undo restores the previous cells';
 }
 // Short entries such as 1-2 or 1:40 may be labels, so after a paste that made dates or times of them the worksheet says so.
 export function pastedNote(store,x,y,text,{cell,note:lost=''}={}) {
@@ -61,7 +68,7 @@ export function copiedFormat(store,key,source) {
 }
 
 // Only plain text crosses the app clipboard, and the app keeps which of its cells
-// were text. Rich cell data is local to the originating workbook until the macOS
+// were text and whether any held a formula. Rich cell data is local to the originating workbook until the macOS
 // general pasteboard changes.
 export class WorksheetClipboard {
   #snapshot;
@@ -94,7 +101,7 @@ export class WorksheetClipboard {
       const x = destination.col(0), y = destination.row(0), copied = knownCells(text,textCells);
       const changed = pasteBlock(store,x,y,text,destination.range,{...copied,keepFormats:mode==='values'}), note = changed && pastedNote(store,x,y,text,copied);
       const message = mode === 'values' ? 'Pasted values' : copied.cell ? 'Pasted values and number formats from Excel. Its formulas are not copied.' :
-        'Pasted plain text' + (/(?:^|[\t\r\n])"?=/.test(text) ? '. A pasted formula stays text: type it to calculate.' : '');
+        'Pasted plain text' + (copied.formulas ? '. The formulas are not copied.' : /(?:^|[\t\r\n])"?=/.test(text) ? '. A pasted formula stays text: type it to calculate.' : '');
       return {changed,message:note ? `${mode === 'values' ? 'Pasted values.' : message} ${note}` : message};
     }
     if ((mode==='formats' || mode==='all') && (snapshot.stylesOmitted || store.stylesOmitted))

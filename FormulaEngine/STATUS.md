@@ -176,6 +176,8 @@ Each was held to exact arithmetic or to R before it was listed.
   -100 %, and over very many periods.
 - T.INV, F.INV and BETA.INV for very many degrees of freedom; T.INV.2T of a probability above 1, where Excel shows a
   number and there is none; WEIBULL.DIST, NPV and XNPV of numbers next to nothing.
+- CHISQ.INV.RT and CHIINV of very small chances. For 1E-15 and one degree of freedom the answer is 64.43046352012366,
+  and Excel for Windows gives 64.43203896936353. From 5E-17 down it gives #NUM!; here 1E-300 is still right.
 - ERF between two limits far out; FISHER, FISHERINV, GAUSS and ASINH next to nothing; CONFIDENCE next to 0 and 1.
 - YIELD, ODDFYIELD, XIRR and RATE where Excel gives its search up or stops a little before the answer.
 - Complex numbers: 937 of 989 answers right to the fifteenth figure here, 883 in Excel.

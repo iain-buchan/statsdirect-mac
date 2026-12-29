@@ -3,7 +3,7 @@
 // A form used to receive every cell of the sheet as JSON. It now receives metadata (column
 // titles, the extent of each column, the selection) and asks for the chosen columns when the
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
-import { MAX_COLS, MAX_ROWS, columnName } from './store.mjs';
+import { MAX_COLS, MAX_ROWS, CALCULATING, columnName } from './store.mjs';
 import { hiddenAxes, physicalRows, unavailableRow } from './analysis-visibility.mjs';
 import { dateSerial, durationDays } from './serial.mjs';
 import { worksheetSelection } from './operation-data.mjs';
@@ -14,8 +14,8 @@ const INLINE_SCREEN_CELLS = 65536;
 
 // Last 1-based row of a column that holds a value, or a formula or an array, spill or data-table result whose value
 // cannot be used (0 for an empty column), so that a whole column takes in such a trailing cell, as the R import does,
-// and the analysis refuses it rather than leaving it out. A trailing result saved as empty text is a blank cell, which
-// a whole column does not reach for.
+// and the analysis refuses it rather than leaving it out. So is a cell that an array formula wants and has no room to fill.
+// A trailing result saved as empty text is a blank cell, which a whole column does not reach for.
 export function columnEnd(store, c, axes = hiddenAxes(store)) {
   if (axes.columns.hidden(c)) return 0;
   let end = store.columnUsedRows(c);
@@ -29,7 +29,7 @@ export function columnEnd(store, c, axes = hiddenAxes(store)) {
           if (kind[r-base]) { end = r + 1; break outer; }
       }
     }
-    return Math.max(end, unavailableRow(store,c,axes.rows,end,MAX_ROWS-1,true) + 1);
+    return Math.max(end, unavailableRow(store,c,axes.rows,end,MAX_ROWS-1,true,end-1) + 1);
   }
   const col = store.cols[c];
   if (col) for (const r of col.formula.keys()) if (r + 1 > end && store.formulaUnavailable(c, r)) end = r + 1;
@@ -39,7 +39,7 @@ export function columnEnd(store, c, axes = hiddenAxes(store)) {
     const r = store.unavailableResultRow(c, Math.max(end, spans[i].firstRow), spans[i].lastRow, true);
     if (r >= 0) { end = r + 1; break; }
   }
-  return end;
+  return Math.max(end, store.doubtfulRow(c, end, MAX_ROWS-1, true, true) + 1);
 }
 
 // A column without a title goes by its letter in an analysis and in its report, as on Windows (IGetCells.GetColumnTitle).
@@ -67,6 +67,8 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
   chosen.selection = chosen.selection.filter(shown);
   const none = requested && !(slices?.length || chosen.selection.length);
   const columnEnds = store.columns.map((_, c) => columnEnd(store, c, axes));
+  // Results that are on their way may move the ends of these columns. The read that relies on them looks again (columnValues).
+  const unsettled = columnEnds.flatMap((end, c) => shown(c) && store.arraysAwaited([c], end) ? [c] : []);
   const used = store.usedColumns().filter(c=>shown(c) && columnEnds[c]>0);
   // The workbook and sheet names, the sheet index and whether row 1 holds the titles travel with
   // every worksheet answer (operation-data.mjs worksheetInputFrom), so the run record kept with a
@@ -84,6 +86,7 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
     rows: Math.max(firstRow, columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
     formulasStale: store.formulasStale,
     columnEnds,
+    ...(unsettled.length ? {unsettled} : {}),
     ...(forRangePicker ? {pickedRevision: revision} : {}),
     ...(cursorOnly ? {cursorOnly} : {}),
     width: used.length ? used[used.length - 1] + 1 : 0,
@@ -168,6 +171,7 @@ export function pickedGroupRanges(workbook, sheetIndex, selection) {
   const ranges = (areas.length ? worksheetSlices(areas, store.columns.length) :
     selection.columns.map(column=>({column, firstRow:1, lastRow:columnEnd(store,column,axes)})))
     .filter(s=>!axes.columns.hidden(s.column));
+  if (!areas.length && ranges.some(s=>store.arraysAwaited([s.column],s.lastRow))) throw new Error(CALCULATING('The worksheet'));
   if (!ranges.length || ranges.some(r=>r.lastRow < r.firstRow)) throw new Error('Select a range containing data.');
   return ranges.map(r=>({...describeSlice(store,r,axes), sheetIndex, sheetName:sheet.name, revision:selection.revision}));
 }
@@ -316,12 +320,14 @@ export function columnValues(workbook, sheetIndex, request, axes) {
     }
     return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {}), ...(store.date1904 ? {date1904: true} : {})};
   });
+  for (const [c, end] of request.unsettled ?? []) {
+    const awaited = store.arraysAwaited([c], end);
+    if (!awaited && columnEnd(store, c, axes) === end) continue;
+    uncached ||= 1;
+    refusal ||= awaited ? CALCULATING('The worksheet') : 'The worksheet was still being calculated when its data were looked up. Press Refresh worksheet, then try again.';
+  }
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.
-  if (store.projectionPending && !uncached) {
-    uncached=1;
-    refusal ||= store.formulaHold?.() || 'The worksheet is still being calculated. Try again in a moment.';
-  }
   return {name: workbook.name + ' / ' + sheet.name, columns: out, errors, uncached, ...(refusal ? {refusal} : {}), first, last, ...(visibleRows ? {visibleRows} : {}), revision: readRevision(workbook, sheet)};
 }
 // The revision of a read and the sheet it read, which a later write or copy relying on the read must find unchanged.

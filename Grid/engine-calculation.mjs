@@ -146,6 +146,19 @@ function arrayAreas(sheets, reply) {
 // The same ranges as one text: two replies that give the same text leave every array where it was.
 const arraysText = reply => JSON.stringify(reply.arrays ?? []);
 
+// The ranges whose empty cells an array formula may still fill, as a reply names them ([sheet, column, row, columns, rows, column of the
+// formula, size known]), into the stores (array-rooms.mjs).
+function takeRooms(sheets, reply) {
+  const rooms = sheets.map(() => []);
+  for (const a of reply.rooms ?? []) {
+    const [s, c, r, cols, rows, column, known] = a;
+    if (a.length !== 7 || !a.every(Number.isInteger) || !sheets[s] || c < 0 || r < 0 || cols < 1 || rows < 1 || c + cols > COLS || r + rows > ROWS || column < 0 || column > c)
+      throw new Error('an array formula with a range that is not on a worksheet');
+    rooms[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, column, known: known === 1});
+  }
+  sheets.forEach(({store}, s) => { store.calculationRooms = rooms[s].length ? rooms[s] : null; });
+}
+
 // Finds the range a cell lies in. Ranges of one worksheet never share a cell; two that do are an error.
 function areaFinder(areas) {
   const byColumn = new Map();
@@ -234,7 +247,6 @@ export function applyAll(sheets, reply, moved = false) {
     store.calculationAreas = list.length ? list : null;
     store.showAreas();
     store.formulaIndex = null;
-    if (list.length) store.mayProject = true;
     store.localCalculation = true;
   });
   eachResult(sheets, reply, (s, c, r, value, preview, saved, held) => {
@@ -267,6 +279,7 @@ export function applyAll(sheets, reply, moved = false) {
         throw new Error('the session holds no range for the array formula at ' + cellName(sheet, f.firstColumn, f.firstRow));
     }
   });
+  takeRooms(sheets, reply);
   return tally;
 }
 
@@ -287,6 +300,7 @@ export function applyChanged(sheets, reply) {
       throw new Error('the session holds ' + shownValue(value) + ' in ' + cellName(sheets[s], c, r) + ', which is not what the page holds');
     tally.inputs++;
   });
+  takeRooms(sheets, reply);
   return tally;
 }
 

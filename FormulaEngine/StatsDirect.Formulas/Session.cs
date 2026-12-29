@@ -275,10 +275,11 @@ public sealed class FormulaSession
     ///     {"ok":true,"calculated":n,"cells":[...],"blocks":[...],"ms":{"apply","calculate","write"}}, with one object
     ///     in "cells" for a result (ReaderJson.WriteCell) and one in "blocks" for eight or more results that stand one
     ///     below another in a column (ReaderJson.WriteBlock: numbers as their bytes, the rest as text). Every result is
-    ///     listed once. "arrays" follows: every range an array formula fills now (WriteArrays), and "formulas", how
+    ///     listed once. "arrays" follows: every range an array formula fills now (WriteArrays), "rooms": every range whose
+    ///     empty cells an array formula may yet fill (WriteRooms), and "formulas", how
     ///     many formula cells the workbook holds now, by which a page can tell that it holds the same workbook.
     ///   {"action":"all"}: every formula cell and every cell an array formula fills, with its value and marks, in the
-    ///     same two lists, then "arrays", "formulas", and "count", how many results there are.
+    ///     same two lists, then "arrays", "rooms", "formulas", and "count", how many results there are.
     ///   {"action":"window","sheet":s,"row":r,"col":c,"rows":n,"cols":m}: the cells of one rectangle (ReaderJson.WriteWindow).
     ///   {"action":"release"}: takes every result off hold and works it out here; replies as "edit" does. The formulas
     ///     are remembered as released (CellFlags.Released).
@@ -842,6 +843,7 @@ public sealed class FormulaSession
         writer.WriteNumber("calculated"u8, calculated);
         ReaderJson.WriteChanged(Workbook, writer);
         WriteArrays(writer);
+        WriteRooms(writer);
         writer.WriteNumber("formulas"u8, Workbook.FormulaCellCount);
         writer.WriteStartObject("ms"u8);
         writer.WriteNumber("apply"u8, Math.Round(applyMilliseconds, 4));
@@ -884,6 +886,7 @@ public sealed class FormulaSession
             writer.WriteEndArray();
         }
         WriteArrays(writer);
+        WriteRooms(writer);
         writer.WriteNumber("formulas"u8, Workbook.FormulaCellCount);
         writer.WriteNumber("count"u8, cells);
         writer.WriteNumber("ms"u8, Math.Round(Since(started), 4));
@@ -911,6 +914,33 @@ public sealed class FormulaSession
                 writer.WriteEndArray();
             }
         if (any) writer.WriteEndArray();
+    }
+
+    /// <summary>
+    /// "rooms": every range whose empty cells are no blanks to rely on, because an array formula may fill them: one that has
+    /// no room, or has no result to rely on (Calculator.DoubtfulRanges). Each is [sheet, column, row, columns, rows, column of
+    /// the formula, known], where known is 1 for the very range that an array without room wants and 0 for all that an array of
+    /// unknown size could reach. Left out when there is none. The formulas that read such a cell are marked already; an
+    /// analysis reads the cells themselves.
+    /// </summary>
+    void WriteRooms(Utf8JsonWriter writer)
+    {
+        var rooms = Workbook.Calc.DoubtfulRanges();
+        if (rooms.Count == 0) return;
+        writer.WriteStartArray("rooms"u8);
+        foreach (var room in rooms)
+        {
+            writer.WriteStartArray();
+            writer.WriteNumberValue(room.Sheet.Index);
+            writer.WriteNumberValue(room.Col);
+            writer.WriteNumberValue(room.Row);
+            writer.WriteNumberValue(room.ColEnd - room.Col + 1);
+            writer.WriteNumberValue(room.RowEnd - room.Row + 1);
+            writer.WriteNumberValue(room.Column);
+            writer.WriteNumberValue(room.Known ? 1 : 0);
+            writer.WriteEndArray();
+        }
+        writer.WriteEndArray();
     }
 
     /// <summary>Whether the cell holds a formula or was filled by an array formula.</summary>

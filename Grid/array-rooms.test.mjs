@@ -1,0 +1,67 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {WorkbookStore} from './workbook.mjs';
+import {unavailableRow, hiddenAxes} from './analysis-visibility.mjs';
+
+// While results are awaited, the cells that the dynamic arrays could fill are found from what the worksheet holds. Here they are
+// compared, on random worksheets, with the rule applied cell by cell: from the formula to the right while its row is empty, and in
+// each of these columns down to the next cell in use, never further than in the column before.
+const COLUMNS = 9, ROWS = 30;
+function worksheet(random) {
+  const at = n => Math.floor(random() * n), cells = new Map(), regions = [], filled = [];
+  for (let i = at(25); i > 0; i--) { const c = at(COLUMNS), r = at(ROWS); cells.set(c + ',' + r, {col: c, row: r, text: String(i), kind: 'number'}); }
+  for (let i = 1 + at(4); i > 0; i--) {
+    const c = at(COLUMNS), r = at(ROWS), dynamic = random() < 0.8;
+    if (filled.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow)) continue;
+    const area = {firstColumn: c, lastColumn: Math.min(COLUMNS - 1, c + at(3)), firstRow: r, lastRow: Math.min(ROWS - 1, r + at(5)), arrayKind: dynamic ? 'dynamic' : 'legacy'};
+    if (filled.some(a => area.firstColumn <= a.lastColumn && a.firstColumn <= area.lastColumn && area.firstRow <= a.lastRow && a.firstRow <= area.lastRow)) continue;
+    for (let x = c; x <= area.lastColumn; x++) for (let y = r; y <= area.lastRow; y++)
+      if (random() < 0.8) cells.set(x + ',' + y, {col: x, row: y, text: '1', kind: 'number'}); else cells.delete(x + ',' + y);
+    cells.set(c + ',' + r, {col: c, row: r, text: '1', kind: 'number', formula: 'SEQUENCE(2)'});
+    regions.push(area); filled.push(area);
+  }
+  const w = new WorkbookStore();
+  w.load({name: 'Arrays.xlsx', id: 'x', formulaCount: regions.length, sheets: [{name: 'Data', columns: COLUMNS, rows: ROWS, headerRow: false, cells: [...cells.values()], formulaRegions: regions}]});
+  const {store} = w.sheets[0], dynamic = regions.filter(a => a.arrayKind === 'dynamic');
+  const inUse = (c, r) => dynamic.some(a => c === a.firstColumn && r === a.firstRow) || cells.has(c + ',' + r) && !dynamic.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow);
+  const doubtful = new Set();
+  for (const {firstColumn, firstRow} of dynamic) {
+    let limit = 2 * ROWS;
+    for (let c = firstColumn; c < COLUMNS && (c === firstColumn || !inUse(c, firstRow)); c++) {
+      let r = firstRow + 1;
+      while (r <= limit && !inUse(c, r)) r++;
+      limit = Math.min(limit, r - 1);
+      for (let y = firstRow; y <= limit; y++) if (!cells.has(c + ',' + y) && !regions.some(a => c >= a.firstColumn && c <= a.lastColumn && y >= a.firstRow && y <= a.lastRow)) doubtful.add(c + ',' + y);
+    }
+  }
+  return {store, doubtful};
+}
+
+test('the cells that arrays could fill while results are awaited are those that the rule gives cell by cell', () => {
+  let seed = 20261229, met = 0;
+  const random = () => (seed = seed * 48271 % 2147483647) / 2147483647, at = n => Math.floor(random() * n);
+  for (let round = 0; round < 3000; round++) {
+    const {store, doubtful} = worksheet(random);
+    for (let c = 0; c < COLUMNS; c++) for (let r = 0; r < ROWS; r++) assert.equal(store.blankInDoubt(c, r), false, 'nothing is awaited yet');
+    store.formulasStale = true;
+    for (let c = 0; c < COLUMNS; c++) for (let r = 0; r < 2 * ROWS; r++) assert.equal(store.blankInDoubt(c, r), doubtful.has(c + ',' + r), `round ${round}, column ${c}, row ${r}`);
+    const c = at(COLUMNS), from = at(ROWS), to = from + at(ROWS), rows = Array.from({length: to - from + 1}, (_, i) => from + i).filter(r => doubtful.has(c + ',' + r));
+    assert.deepEqual([store.doubtfulRow(c, from, to), store.doubtfulRow(c, from, to, true), store.doubtfulRow(c, from, to, false, true)], [rows[0] ?? -1, rows.at(-1) ?? -1, -1], `round ${round}`);
+    met += rows.length;
+  }
+  assert.ok(met > 10000);
+});
+
+test('rooms named with the results: of a known size beyond the data too, others among the data alone, and hidden rows left out', () => {
+  const w = new WorkbookStore();
+  w.load({name: 'Rooms.xlsx', id: 'x', formulaCount: 1, sheets: [{name: 'Data', columns: 4, rows: 20, headerRow: false, cells: [{col: 0, row: 4, text: '5', kind: 'number'}, {col: 1, row: 4, text: '5', kind: 'number'}], formulaRegions: []}]});
+  const {store} = w.sheets[0];
+  store.localCalculation = true;
+  store.calculationRooms = [{firstColumn: 0, lastColumn: 0, firstRow: 1, lastRow: 9, column: 0, known: true}, {firstColumn: 1, lastColumn: 16383, firstRow: 1, lastRow: 1048575, column: 1, known: false}];
+  const rows = (first, last) => [0, 1, 2, 3].map(c => unavailableRow(store, c, hiddenAxes(store).rows, 0, 1048575, last, store.columnUsedRows(c) - 1));
+  assert.deepEqual([rows(), rows(0, true)], [[1, 1, -1, -1], [9, 3, -1, -1]]);
+  store.hiddenSpans = [{columns: false, first: 1, last: 2}, {columns: false, first: 7, last: 9}];
+  assert.deepEqual([rows(), rows(0, true)], [[3, 3, -1, -1], [6, 3, -1, -1]]);
+  store.hiddenSpans = [{columns: false, first: 1, last: 9}];
+  assert.deepEqual(rows(), [-1, -1, -1, -1]);
+});

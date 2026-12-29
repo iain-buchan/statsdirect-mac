@@ -36,6 +36,8 @@ form, so `1.50`, `0012` and `1e21` keep their text. The kind rules are unchanged
 - `formulaUnavailable(c, r)` is true for a formula cell whose value cannot be used: the workbook has been edited
   since it was opened (`formulasStale`), or the cell has no saved result. A formula whose saved result is empty
   text carries the loader extra `savedEmpty: true`; it is a blank cell, not an unavailable one.
+  An empty cell that an array formula may still fill is unavailable too (`blankInDoubt`, `doubtfulRow`, `array-rooms.mjs`): the
+  array has no room for its results, or none to rely on, or is still being worked out. An analysis would take it for a missing value.
 - Loaders call `setLoaded(cells)` (the existing per-cell JSON) or `setLoadedBatches(batches,
   kindOf)` (per-column `{col, rows, nums, texts}` as the CSV loader now produces).
 - Undo steps are per-column typed patches with a 50-step, 256 MB budget.

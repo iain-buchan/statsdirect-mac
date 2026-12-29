@@ -1,5 +1,5 @@
 import {identifierHeading,identifierWarning} from './tutor-privacy.mjs';
-import {columnName} from './store.mjs';
+import {MAX_ROWS,columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {hasData,populatedBounds} from './worksheet-r.mjs';
@@ -167,7 +167,7 @@ export function localSummaryData(workbook, index, selection = {}) {
   if (area.blocked) return area;
   const store = sheet.store, headings = store.headerRow && area.firstRow === 1;
   const firstRow = headings ? 2 : area.firstRow, lastRow = area.lastRow, rowCount = lastRow-firstRow+1;
-  let hasErrors = false, hasStaleFormulas = store.projectionPending;
+  let hasErrors = false, hasStaleFormulas = store.arraysAwaited([...store.columns.keys()], firstRow-1);
   const columns = area.columns.map(c => {
     let unit, text = false;
     const values = Array.from({length:rowCount}, (_,i) => {
@@ -333,10 +333,15 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     // A formula result that may be out of date or was never saved reads as empty text: every requested cell, and every row
     // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
     // row. A saved empty text result, like a cell with nothing in it, is a blank. The first such cell is named
-    // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable).
-    for(const c of columns){const r=unavailableRow(store,c,axes.rows,firstRow-1,Math.min(requestedLast,store.rows)-1);if(r>=0){unavailable=[c,r];break;}}
+    // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable). So is an empty cell that an array
+    // formula may still fill, down to the last value of these columns, and further while results are on their way.
+    const dataEnd=Math.max(...columns.map(c=>store.columnUsedRows(c)))-1,bottom=(options.lastRow??selected.range?.last??MAX_ROWS)-1;
+    for(const c of columns){
+      const r=store.arraysAwaited([c],firstRow-1,bottom)?store.doubtfulRow(c,firstRow-1,bottom):unavailableRow(store,c,axes.rows,firstRow-1,Math.min(requestedLast,store.rows)-1,false,dataEnd);
+      if(r>=0){unavailable=[c,r];break;}
+    }
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
-    while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));
+    while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!(store.readOnly(c,lastRow-1)&&store.formulaUnavailable(c,lastRow-1)))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));
   }
   if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
   const hiddenRows=axes.rows.gaps(firstRow-1,lastRow-1),rowCount=axes.rows.count(firstRow-1,lastRow-1);
@@ -362,7 +367,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const columnLabel=columns.map(c=>columnName(c)).join(', '),without=hiddenRows.length?hiddenRowNames(hiddenRows):'';
   const usedLast=Math.min(requestedLast,bounds.lastRow),names=hiddenSubject(axes.rows.gaps(requestedFirst-1,usedLast-1),hiddenColumns);
   const headingsHidden=store.headerRow&&axes.rows.hidden(0);
-  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow&&!headingsHidden,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}${without?` (without hidden ${without})`:''}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable || store.projectionPending,
+  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow&&!headingsHidden,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}${without?` (without hidden ${without})`:''}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable,
     ...(unavailable?{unavailableCell:columnName(unavailable[0])+(unavailable[1]+1),
       ...(store.whyUnusable(...unavailable)?{unavailableReason:store.whyUnusable(...unavailable)}:{})}:{}),
     ...(names?{hiddenLeftOut:`${names} hidden in the worksheet and left out, as in StatsDirect's analyses.`}:{}),

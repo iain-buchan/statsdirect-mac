@@ -352,6 +352,74 @@ internal sealed partial class Calculator
         return found;
     }
 
+    /// <summary>
+    /// A range whose empty cells are no blanks to rely on (InRoom), for the page. Column is that of the formula, which stands
+    /// in the first row of the range, or, where the rooms of several formulas were joined, in the nearest row above a cell
+    /// that holds one. Known: an array formula wants this range and no other, and cannot fill it.
+    /// </summary>
+    internal readonly record struct DoubtfulRange(Sheet Sheet, int Column, int Col, int ColEnd, int Row, int RowEnd, bool Known);
+
+    /// <summary>
+    /// Every such range. The page keeps them, because an analysis that reads an empty cell takes it for a missing value
+    /// (review of 1.4.0, finding 10). Rooms that lie one below another in the same columns, with their formulas in one
+    /// column, are joined: a column of lookups has as many as it has rows. More than <paramref name="most"/> on one
+    /// worksheet are given as the one range round them all, which is the safe side.
+    /// </summary>
+    internal List<DoubtfulRange> DoubtfulRanges(int most = 2000)
+    {
+        var ranges = new List<DoubtfulRange>();
+        foreach (var b in wanting)
+            if (b.Sized && b.Sheet.Shelf == null && !b.Sheet.Gone)
+                ranges.Add(new(b.Sheet, b.Col, b.Col, Math.Min(b.LastCol, Sheet.MaxColumns - 1), b.Row, Math.Min(b.LastRow, Sheet.MaxRows - 1), true));
+        foreach (var d in doubts)
+        {
+            if (d.Sheet.Shelf != null || d.Sheet.Gone) continue;
+            for (int i = 0; i < d.StepCols.Length; i++)
+            {
+                int end = i + 1 < d.StepCols.Length ? d.StepCols[i + 1] - 1 : d.ColEnd;
+                // Nothing but the cell of the formula itself.
+                if (d.StepRows[i] == d.Row && end == d.Col) continue;
+                ranges.Add(new(d.Sheet, d.Col, d.StepCols[i], end, d.Row, d.StepRows[i], false));
+            }
+        }
+        if (ranges.Count < 2) return ranges;
+        ranges.Sort(static (a, b) =>
+        {
+            int order = a.Sheet.Index.CompareTo(b.Sheet.Index);
+            if (order == 0) order = a.Column.CompareTo(b.Column);
+            if (order == 0) order = a.Known.CompareTo(b.Known);
+            if (order == 0) order = a.Col.CompareTo(b.Col);
+            if (order == 0) order = a.ColEnd.CompareTo(b.ColEnd);
+            return order == 0 ? a.Row.CompareTo(b.Row) : order;
+        });
+        var joined = new List<DoubtfulRange>();
+        for (int i = 0; i < ranges.Count;)
+        {
+            var sheet = ranges[i].Sheet;
+            int first = joined.Count;
+            for (; i < ranges.Count && ReferenceEquals(ranges[i].Sheet, sheet); i++)
+            {
+                var range = ranges[i];
+                if (joined.Count > first && joined[^1] is var last && !range.Known && !last.Known && range.Column == last.Column &&
+                    range.Col == last.Col && range.ColEnd == last.ColEnd && range.Row <= last.RowEnd + 1)
+                    joined[^1] = last with { RowEnd = Math.Max(last.RowEnd, range.RowEnd) };
+                else joined.Add(range);
+            }
+            if (joined.Count - first <= most) continue;
+            var round = joined[first];
+            for (int k = first + 1; k < joined.Count; k++)
+                round = round with
+                {
+                    ColEnd = Math.Max(round.ColEnd, joined[k].ColEnd),
+                    Row = Math.Min(round.Row, joined[k].Row), RowEnd = Math.Max(round.RowEnd, joined[k].RowEnd), Known = false,
+                };
+            joined.RemoveRange(first, joined.Count - first);
+            // The first of them begins in the column furthest to the left.
+            joined.Add(round);
+        }
+        return joined;
+    }
+
     /// <summary>Whether a range holds an empty cell.</summary>
     static bool HoldsBlank(in RangeArea area)
     {

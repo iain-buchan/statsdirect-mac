@@ -1,4 +1,4 @@
-import {columnName, firstIndex, kindIndex} from './store.mjs';
+import {CALCULATING, columnName, firstIndex, kindIndex} from './store.mjs';
 
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {hiddenSubject} from './hidden-names.mjs';
@@ -532,7 +532,8 @@ function firstUnavailable(store, c, span, plan) {
   return -1;
 }
 // The rows of column c that a list reads, in sheet order: those holding a value or a formula, and the first formula result
-// cell it cannot use. Every other row of the plan is blank, so missing, and a list leaves it out (rule 5.3): a list reads
+// cell it cannot use, or the first empty cell above the column's last value that an array formula may still fill.
+// Every other row of the plan is blank, so missing, and a list leaves it out (rule 5.3): a list reads
 // only stored values, formulas and the selected rows in result spans, however large its area.
 function listRows(store, plan, c, selected) {
   const top = rowAt(plan, 0), bottom = rowAt(plan, rowCount(plan) - 1), column = store.cols[c], found = [];
@@ -542,12 +543,19 @@ function listRows(store, plan, c, selected) {
     const r = firstUnavailable(store, c, spans[i], plan);
     if (r >= 0) found.push(r);
   }
+  for (const [known, last] of [[false, Math.min(bottom, store.columnUsedRows(c) - 1)], [true, bottom]])
+    for (let r = top - 1; (r = store.doubtfulRow(c, r + 1, last, false, known)) >= 0;) if (!selected || selected[r - top]) { found.push(r); break; }
   const sorted = Int32Array.from(found).sort();   // numeric order; a formula row may also hold a value
   let n = 0;
   for (let i = 0; i < sorted.length; i++) if (i === 0 || sorted[i] !== sorted[i - 1]) sorted[n++] = sorted[i];
   return sorted.subarray(0, n);
 }
 
+function awaited(store, selection) {
+  const {range, columns = [...store.columns.keys()], rows = []} = clipped(store, selection);
+  if (range) return store.arraysAwaited(span(range.x, range.x + range.width - 1), range.y, range.y + range.height - 1);
+  return store.arraysAwaited(columns, rows.length ? rows.reduce((a, b) => Math.min(a, b)) : 0, rows.length ? rows.reduce((a, b) => Math.max(a, b)) : undefined);
+}
 // Without a scope: the prompt's preview, {sheet, entire, selected, selectedReason}. With "entire"
 // or "selected": the data, {sheet, range, rangeAll, rowCount, columnCount, names, columns, dates}.
 // options.headings takes the names from the first row (rule 4); rowCount still counts that row.
@@ -564,9 +572,10 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
     const entire = entirePlan(store, axes), selected = selectedPlan(store, selection, axes), reason = typeof selected === 'string' ? selected : null;
     return {sheet: sheet.name, entire: entire && summary(store, entire, axes), selected: reason ? null : summary(store, selected, axes), selectedReason: reason};
   }
-  if (store.projectionPending) throw new Error(store.formulaHold?.() || 'The worksheet is still being calculated. Try again in a moment.');
   if (!['entire', 'selected'].includes(scope)) throw new Error('Choose the entire worksheet or selected cells.');
   const plan = scope === 'entire' ? entirePlan(store, axes) : selectedPlan(store, selection, axes);
+  // Results that are on their way may fill cells of the selected rows and columns, and make them longer.
+  if (awaited(store, scope === 'entire' ? {} : selection)) throw new Error(CALCULATING('The worksheet'));
   if (!plan || typeof plan === 'string') throw new Error(scope === 'entire' ? 'The worksheet contains no data.' : 'Select worksheet cells, columns or rows to import.');
   const rows = rowCount(plan), headings = options?.headings === true && rows > 1, list = options?.list === true;
   if (tooLarge(store, plan, headings ? 1 : 0, list, maximumBytes)) throw new Error(TOO_LARGE);

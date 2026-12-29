@@ -23,6 +23,7 @@ static class SessionTests
         T.Run("a session: reading back, and releasing holds", ReadingBack);
         T.Run("a session: a hold comes back with the formula it lay on", HoldsComeBack);
         T.Run("a session: a formula that comes back is all that it was", FormulasComeBack);
+        T.Run("a session: the empty cells that an array formula may yet fill", RoomsForThePage);
         T.Run("a session from the reader's JSON", FromJson);
         T.Run("a session: empty text in a file, and a saved empty result", EmptyText);
         T.Run("a session: rows and columns put in and taken out, taken back and made again", Lines);
@@ -1072,6 +1073,50 @@ static class SessionTests
         // A formula entered anew is no longer the one that was in question.
         Ask(session, $$"""{"action":"edit","cells":[[{{DataSheet}},2,1,0,null,null,"=A2*2","o"]]}""");
         T.Same(Ask(session, """{"action":"holds"}""").GetProperty("released").GetRawText(), "[]", "a formula entered anew is not carried as a hold");
+    }
+
+    /// <summary>
+    /// The page reads the cells for its analyses, and must not take for missing values those that an array formula may yet
+    /// fill: every answer names them ("rooms": sheet, column, row, columns, rows, column of the formula, size known).
+    /// </summary>
+    static void RoomsForThePage()
+    {
+        static string Rooms(JsonElement reply) => reply.TryGetProperty("rooms", out var rooms) ? rooms.GetRawText() : "none";
+        const int rows = Sheet.MaxRows, cols = Sheet.MaxColumns;
+        var builder = new FormulaSession.Builder();
+        var data = builder.AddSheet("Data");
+        var more = builder.AddSheet("More");
+        builder.AddCell(data, 0, 0, 1, 1, null, null);
+        for (int r = 5; r < 8; r++) builder.AddCell(data, r, 1, 1, r, null, null);
+        builder.AddCell(more, 0, 0, 1, 1, null, null);
+        var session = builder.Finish();
+        JsonElement Put(int sheet, int row, int col, string content) => Ask(session, $$"""{"action":"edit","cells":[[{{sheet}},{{col}},{{row}},{{content}}]]}""");
+        void All(string expected, string what) => T.Same(Rooms(Ask(session, """{"action":"all"}""")), expected, what + ", all");
+
+        // An array without room wants a range of a certain size, whatever stands in it.
+        T.Same(Rooms(Put(0, 0, 1, "0,null,null,\"=SEQUENCE(A1)\",\"d\"")), "none", "an array of one cell");
+        T.Same(Rooms(Put(0, 0, 0, "1,5")), "none", "an array that has room");
+        T.Same(Rooms(Put(0, 0, 0, "1,7")), "[[0,1,0,1,7,1,1]]", "an array of seven in the way of which three numbers stand");
+        All("[[0,1,0,1,7,1,1]]", "an array without room");
+        T.Same(Rooms(Put(0, 0, 0, "1,2")), "none", "an array that has room again");
+
+        // One for viewing only could be of any size: along its row and down to the next cell in use, never further than in the column before.
+        Put(0, 3, 3, "1,4");
+        Put(1, 0, 0, "1,0");
+        const string viewing = "0,null,null,\"=SEQUENCE(1)+GETPIVOTDATA(\\\"x\\\",A1)\",\"d\"";
+        T.Same(Rooms(Put(0, 1, 2, viewing)), $"[[0,2,1,1,{rows - 1},2,0],[0,3,1,{cols - 3},2,2,0]]", "an array that is not calculated");
+        T.Same(Rooms(Put(0, 1, 3, "1,3")), $"[[0,2,1,1,{rows - 1},2,0]]", "with a value beside it");
+        T.Same(Rooms(Put(0, 2, 2, "1,3")), "none", "and one below it");
+        Put(0, 2, 2, "0");
+
+        // Many of them, one below another, are one range, and a worksheet taken out has none.
+        var cells = Enumerable.Range(3, 40).Select(r => $"[0,2,{r},{viewing}]");
+        T.Same(Rooms(Ask(session, "{\"action\":\"edit\",\"cells\":[" + string.Join(",", cells) + "]}")),
+            $"[[0,2,1,1,{rows - 1},2,0],[0,2,4,{cols - 2},{rows - 4},2,0]]".Replace($"[0,2,1,1,{rows - 1},2,0]", "[0,2,1,1,2,2,0]"), "forty below it");
+        T.Same(Rooms(Ask(session, """{"action":"lines","sheet":0,"of":"rows","put":true,"at":0,"count":3,"how":"new"}""")),
+            $"[[0,2,4,1,2,2,0],[0,2,7,{cols - 2},{rows - 7},2,0]]", "three rows further down");
+        T.Same(Rooms(Ask(session, """{"action":"sheets","list":[[1,"More"]]}""")), "none", "their worksheet taken out");
+        T.Same(Rooms(Ask(session, """{"action":"sheets","list":[[1,"More"],[0,"Data"]]}""")).Contains("[1,2,4,1,2,2,0]"), true, "and put back behind the other");
     }
 
     static void FromJson()

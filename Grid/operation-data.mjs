@@ -66,7 +66,9 @@ export function worksheetInput(source, selected, first, last, layout) {
     throw new Error('Select visible worksheet columns and rows.');
   const revision=source.pickedRevision??source.visibilityRevision;
   selected.forEach(col=>{ if (!source.columns[col]) throw new Error('That column is no longer available. Refresh the worksheet.'); });
-  if (source.lazy) return {lazy:true, ...(axes.rows.any ? {hiddenSpans:source.hiddenSpans} : {}), request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last, ...(revision ? {revision} : {})}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
+  // Where the form was told that these columns end while results were on their way: the reader checks it (analysis-source.mjs, columnValues).
+  const unsettled=source.unsettled?.filter(c=>selected.includes(c)).map(c=>[c,source.columnEnds[c]]);
+  if (source.lazy) return {lazy:true, ...(axes.rows.any ? {hiddenSpans:source.hiddenSpans} : {}), request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last, ...(revision ? {revision} : {}), ...(unsettled?.length ? {unsettled} : {})}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
   if (layout) throw new Error('Groups by identifier need an open worksheet.');
   const visibleRows=physicalRows(axes.rows,first,last);
   const indices = new Set(selected), cells = source.cells.filter(c=>indices.has(c.col) && !axes.rows.hidden(c.row) && c.row >= first-1 && c.row < last);

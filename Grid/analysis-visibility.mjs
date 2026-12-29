@@ -94,7 +94,9 @@ export function matchesVisibleRows(rows,first,last,map) {
 
 // A formula cell with a missing or stale cached value still sets the end of the data.
 // Ignore its hidden rows without iterating the intervening blank cells of a sparse sheet.
-export function unavailableRow(store,c,rows,first,last,backwards=false) {
+// An empty cell that an array formula may still fill (GridStore.doubtfulRow) is one of them down to row `data`, that of the last
+// value read, and wherever the array wants this very cell. Where the data reach is not for a formula of unknown size to say.
+export function unavailableRow(store,c,rows,first,last,backwards=false,data=last) {
   let found=-1;
   const earlier = r => found < 0 || (backwards ? r>found : r<found);
   for (const r of store.cols[c]?.formula.keys() ?? [])
@@ -105,6 +107,13 @@ export function unavailableRow(store,c,rows,first,last,backwards=false) {
     for (const [a,b] of rows.visible(Math.max(first,span.firstRow),Math.min(last,span.lastRow))) {
       if (!earlier(backwards?b:a)) continue;
       const r=store.unavailableResultRow(c,a,b,backwards);
+      if (r>=0 && earlier(r)) found=r;
+    }
+  }
+  for (const [from,to,known] of [[first,Math.min(data,last),false],[Math.max(first,data+1),last,true]]) {
+    if (store.doubtfulRow(c,from,to,backwards,known)<0) continue;
+    for (const [a,b] of rows.visible(from,to)) {
+      const r=store.doubtfulRow(c,a,b,backwards,known);
       if (r>=0 && earlier(r)) found=r;
     }
   }

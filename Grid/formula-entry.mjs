@@ -65,7 +65,8 @@ function kindOfCall(key,gives,parts,maybe) {
     case 'HYPERLINK': return isMany(second) ? 'worked' : 'one';
     case 'INDEX': {
       const sure=parts.slice(1,3).every(part=>part.whole);
-      return first==='one' || sure && (parts.length>2 || first==='range') ? 'one' : first==='range' ? 'range' : 'open';
+      const cells=first==='range' || first==='spill';
+      return first==='one' || sure && (parts.length>2 || cells) ? 'one' : first==='range' ? 'range' : 'open';
     }
     case 'OFFSET':
       return (parts.length===3 ? first==='one' : parts.length===4 ? first==='one' && parts[3].single : parts[3].single && parts[4].single) ? 'one' : 'range';

@@ -128,11 +128,15 @@ internal sealed class SpillRefNode(Node anchor) : Node
 /// <summary>
 /// @A1:A10: the one cell of the range that shares the formula's row or column. Of anything else @ gives one value as
 /// Excel does: of a range that a function gave back, again the cell in the formula's row or column; of an array, its
-/// first value. What stands under the @ is worked out as it would be without it: @SUM(A1:A10*2) adds ten products.
+/// first value. What stands under the @ is worked out as it would be without it: @SUM(A1:A10*2) adds ten products. Of a list of references it
+/// takes the first, with all its cells: for viewing only here (Shape.OneCell).
 /// </summary>
 internal sealed class SingleNode(Node inner) : Node
 {
     public readonly Node Inner = inner;
+    bool? ofReferences;
+    /// <summary>There may be a list of references under it (Shape.MayListReferences).</summary>
+    public bool OfReferences => ofReferences ??= Shape.MayListReferences(Inner);
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
@@ -154,6 +158,7 @@ internal sealed class SingleNode(Node inner) : Node
                 // own row. The same formula from a file is a dynamic one and gives the first cell.
                 if (ctx.OfCells && ctx.Kind != FormulaKind.Fixed && (Inner is ValueOnlyNode only ? only.Inner : Inner) is FuncNode { Def.Name: "IFERROR" or "IFNA" })
                     return ctx.Decline("an @ before IFERROR or IFNA that hands on cells");
+                if (OfReferences) ctx.TaintedByFunction = true;
                 return v.AsArray.Count > 0 ? v.AsArray.Get(0) : Value.Empty;
             }
             if (v.Kind != ValueKind.Range || ctx.Blocked) return v;
@@ -371,6 +376,8 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
     public Handing Hands;
     /// <summary>The arguments that may turn out to be a list where the function takes one value; null until they are looked for (FunctionTable.ForEach).</summary>
     public int[]? Open;
+    /// <summary>The same where the formula is no dynamic array formula.</summary>
+    public int[]? OpenToRows;
     /// <summary>The same call for the rows in use, where it works on whole columns; null until that has been looked for (WholeColumns.Of).</summary>
     public WholeColumns? Whole;
 
@@ -506,6 +513,10 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public Zone OnesZone;
     /// <summary>The function being worked out stands where an ordinary formula takes one value of a range.</summary>
     public bool OneWanted => OuterZone is Zone.Value or Zone.Row or Zone.Top;
+    /// <summary>
+    /// ROW() and ROW(A2) give a list of one number there: in an old array formula, and in an ordinary formula where a function works through arrays.
+    /// </summary>
+    public bool RowsAreLists => Kind == FormulaKind.Fixed || Ordinary && !OneWanted;
     /// <summary>What IFERROR or IFNA gave last came from cells: a range in the place of an error, or a list that begins with an empty cell (SingleNode).</summary>
     public bool OfCells;
     /// <summary>A name in an ordinary formula has handed on cells of IFERROR or IFNA (Handing.Cells).</summary>

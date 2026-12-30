@@ -53,6 +53,7 @@ o	SUM(2:3)	SUM(2:3)
 o	MAXIFS(B1:B5,A1:A5,">1")	_xlfn.MAXIFS(B1:B5,A1:A5,">1")
 o	TEXTJOIN(", ",TRUE,A1:A5)	_xlfn.TEXTJOIN(", ",TRUE,A1:A5)
 o	XLOOKUP(A1,A1:A5,B1:B5,"none")	_xlfn.XLOOKUP(A1,A1:A5,B1:B5,"none")
+o	INDEX(XLOOKUP(50,B1:B6,A1:A6,A1:A6),1)	INDEX(_xlfn.XLOOKUP(50,B1:B6,A1:A6,A1:A6),1)
 o	SUM(A1#)	SUM(_xlfn.ANCHORARRAY(A1))
 o	#REF!A1*2	#REF!*2
 o	SUM(#REF!$A1:A$4,A1)	SUM(#REF!,A1)
@@ -290,6 +291,7 @@ shown	Weights*2	@Weights*2
 shown	LOOKUP(2,1/(A1:A5<>""),A1:A5)	LOOKUP(2,1/(A1:A5<>""),A1:A5)
 shown	_xlfn.STDEV.S(A1:A5)	STDEV.S(A1:A5)
 shown	_xlfn.XLOOKUP(A1,A1:A5,B1:B5)	XLOOKUP(A1,A1:A5,B1:B5)
+shown	INDEX(_xlfn.XLOOKUP(50,B1:B6,A1:A6,A1:A6),1)	INDEX(XLOOKUP(50,B1:B6,A1:A6,A1:A6),1)
 shown	_xlfn.LET(_xlpm.x,A1,_xlpm.x+1)	LET(x,A1,x+1)
 shown	TREND(B1:B5,A1:A5,A7)	@TREND(B1:B5,A1:A5,A7)
 shown	Total	@Total

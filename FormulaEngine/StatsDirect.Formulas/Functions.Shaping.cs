@@ -449,13 +449,12 @@ internal static partial class FunctionTable
         {
             var args = call.Args;
             Use use = ctx.Use;
-            double rows = 3, cols = 3;
-            Value e = default;
+            double rows, cols;
+            Value e;
             if (TrimsInstead(ctx, call)) return Value.Empty;
             // Left out between commas a way keeps its default, both ends, as in Excel: COLUMNS(TRIMRANGE(A1:P5,,))
             // is without an empty column P, and ROWS(TRIMRANGE(D1:D10,,2)) without the empty rows.
-            if (args.Length > 1 && args[1] is not MissingNode && !Num(ctx, args[1], out rows, out e)) return e;
-            if (args.Length > 2 && args[2] is not MissingNode && !Num(ctx, args[2], out cols, out e)) return e;
+            if (!NumberItself(ctx, call, 1, 3, out rows, out e) || !NumberItself(ctx, call, 2, 3, out cols, out e)) return e;
             if (ctx.Blocked) return Value.Empty;
             bool reference = ctx.AreaOf(args[0], out var area, out Value x);
             if (ctx.Blocked) return Value.Empty;

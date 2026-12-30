@@ -85,7 +85,7 @@ internal static partial class FunctionTable
     /// </summary>
     static Fn ForEach(Fn fn, int each, Lists lists = Lists.Every, int reference = 0, int own = -1) => (ctx, call) =>
     {
-        int[] open = call.Open ??= OpenTo(call, each);
+        int[] open = ctx.Dynamic ? call.Open ??= OpenTo(call, each, rows: false) : call.OpenToRows ??= OpenTo(call, each, rows: true);
         if (open.Length == 0) return fn(ctx, call);
         Use use = ctx.Use;
         bool every = lists == Lists.Every || ctx.Dynamic || ctx.OverCells;
@@ -160,12 +160,15 @@ internal static partial class FunctionTable
         return Value.Arr(result);
     };
 
-    /// <summary>Which of these arguments may turn out to be a list. That never changes for a call, and is looked at once.</summary>
-    static int[] OpenTo(FuncNode call, int each)
+    /// <summary>
+    /// Which of these arguments may turn out to be a list. That never changes for a call, and is looked at once: for dynamic array formulas, and
+    /// for the others, in which <paramref name="rows"/> what ROW and COLUMN give may be a list of one.
+    /// </summary>
+    static int[] OpenTo(FuncNode call, int each, bool rows)
     {
         List<int>? open = null;
         for (int i = 0; i < call.Args.Length; i++)
-            if ((each >> BitOf(i) & 1) != 0 && call.Args[i] is not ElementNode && !Shape.OneValue(call.Args[i])) (open ??= []).Add(i);
+            if ((each >> BitOf(i) & 1) != 0 && call.Args[i] is not ElementNode && (!Shape.OneValue(call.Args[i]) || Shape.CountsARow(call.Args[i], rows))) (open ??= []).Add(i);
         return open == null ? [] : [.. open];
     }
 
@@ -254,7 +257,7 @@ internal static partial class FunctionTable
                 Fn spread = ForEach(def.Call, each, lists, reference, own);
                 if (ofSingleValues.Contains(def.Call)) ofSingleValues.Add(spread);
                 table[name] = def.With(spread);
-                table[name].OfEach = each;
+                table[name].OfEach = table[name].Lifts = each;
                 table[name].Spreads = lists == Lists.Every;
             }
         }
@@ -289,6 +292,91 @@ internal static partial class FunctionTable
         // Those of the former Analysis ToolPak look at what they are given before a list is gone through: their ToolPak
         // rule stands round ForEach, where each is registered.
         foreach (var (names, each) in ((string, int)[])[("NETWORKDAYS WORKDAY", 3), ("NETWORKDAYS.INTL WORKDAY.INTL SERIESSUM", 7), ("XNPV FVSCHEDULE", 1), ("XIRR", 4)])
-            foreach (string name in names.Split(' ')) table[name].OfEach = each;
+            foreach (string name in names.Split(' ')) table[name].OfEach = table[name].Lifts = each;
+    }
+
+    /// <summary>
+    /// The functions that answer for each value of a list in more arguments than MarkLists names: not calculated for one there (the numbers of
+    /// OFFSET, the ways of SORT and UNIQUE), or going through it themselves (the places of AGGREGATE). An error in another argument, met
+    /// first, is the answer for each of those values too.
+    /// </summary>
+    static void MarkErrors()
+    {
+        static void Mark(string names, int each, bool alone = true)
+        {
+            foreach (string name in names.Split(' '))
+            {
+                var def = table[name];
+                Fn ruled = ErrorForEach(def.Call, alone);
+                table[name] = def.With(ruled);
+                table[name].Lifts = def.Lifts | each;
+            }
+        }
+
+        Mark("AGGREGATE", 1 << 3);
+        Mark("DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP DSUM DVAR DVARP", 1 << 1 | 1 << 2);
+        Mark("XMATCH", 0);
+        Mark("OFFSET", 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4);
+        Mark("INDIRECT", 1 << 0 | 1 << 1);
+        Mark("TRIMRANGE", 1 << 1 | 1 << 2);
+        Mark("TEXTSPLIT", 1 << 3 | 1 << 4);
+        Mark("FORECAST.ETS", 1 << 0 | 1 << 3 | 1 << 4 | 1 << 5);
+        Mark("FORECAST.ETS.CONFINT", 1 << 0 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6);
+        Mark("FORECAST.ETS.SEASONALITY", 1 << 2 | 1 << 3);
+        Mark("FORECAST.ETS.STAT", 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5);
+        // Of a list there an ordinary formula, and an old array formula in one cell, take the first value alone.
+        Mark("INDEX", 1 << 3, alone: false);
+        Mark("SORT", 1 << 3, alone: false);
+        Mark("UNIQUE", 1 << 1 | 1 << 2, alone: false);
+    }
+
+    /// <summary>
+    /// The function, and where its answer is an error, or holds nothing but errors, that answer once for each value of its lists:
+    /// =OFFSET(A1,#N/A,{1,2,3}) fills three cells. With <paramref name="alone"/> also in an ordinary formula, and in an old array formula
+    /// in one cell.
+    /// </summary>
+    static Fn ErrorForEach(Fn fn, bool alone) => (ctx, call) =>
+    {
+        Value v = fn(ctx, call);
+        if (ctx.Blocked || !(alone || ctx.Dynamic || ctx.OverCells)) return v;
+        bool nothingElse = v.Kind == ValueKind.Array ? OnlyErrors(v.AsArray) : v.IsError && v.Error != ErrorCode.Unsupported;
+        return nothingElse ? OncePerValue(ctx, call, call.Def.Lifts, v) : v;
+    };
+
+    static bool OnlyErrors(ArrayValue array)
+    {
+        for (int i = 0; i < array.Count; i++)
+            if (array.Get(i) is not { IsError: true, Error: not ErrorCode.Unsupported }) return false;
+        return array.Count > 0;
+    }
+
+    /// <summary>
+    /// An answer that is an error, or holds nothing else, once for each value of the lists that stand in the arguments <paramref name="each"/>:
+    /// for viewing only where that makes it larger, since Excel may give another error for some of the values.
+    /// </summary>
+    static Value OncePerValue(EvalContext ctx, FuncNode call, int each, in Value answer, int but = -1)
+    {
+        int rows = 1, cols = 1;
+        for (int i = 0; i < call.Args.Length; i++)
+        {
+            var arg = call.Args[i];
+            if (i == but || (each >> BitOf(i) & 1) == 0 || Shape.OneValue(arg)) continue;
+            Value v = Listed(ctx, arg);
+            if (ctx.Blocked) return Value.Empty;
+            // The database functions refuse cells there, however many, and AGGREGATE takes the first of them for the place.
+            if (v.Kind < ValueKind.Range || v.Kind == ValueKind.Range && (IsOfDatabase(call.Def) || i == 3 && call.Def.Name == "AGGREGATE")) continue;
+            var values = ctx.ToArray(v);
+            if (ctx.Blocked) return Value.Empty;
+            rows = Math.Max(rows, values.Rows);
+            cols = Math.Max(cols, values.Cols);
+        }
+        var had = answer.Kind == ValueKind.Array ? answer.AsArray : null;
+        if (rows <= (had?.Rows ?? 1) && cols <= (had?.Cols ?? 1)) return answer;
+        ctx.TaintedByFunction = true;
+        if ((long)rows * cols > RangeArea.MostAsArray) return ctx.Decline(TooLarge);
+        var errors = new ArrayValue(rows, cols);
+        for (int r = 0, k = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++, k++) errors.Set(k, Pick(had, answer, r, c));
+        return Value.Arr(errors);
     }
 }

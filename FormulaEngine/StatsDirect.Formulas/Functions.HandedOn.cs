@@ -214,27 +214,8 @@ internal static partial class FunctionTable
     /// #VALUE! in the place of an array that is left empty, and for each value where a list stands in an argument that the function answers
     /// for each value of: =AGGREGATE(14,6,,{1,2,3}) fills three cells, for viewing only.
     /// </summary>
-    static Value WithoutArray(EvalContext ctx, FuncNode call, int place)
-    {
-        int each = call.Def.Name == "AGGREGATE" ? 1 << 0 | 1 << 1 | 1 << 3 : call.Def.Spreads ? call.Def.OfEach : 0, rows = 1, cols = 1;
-        for (int i = 0; i < call.Args.Length; i++)
-        {
-            var arg = call.Args[i];
-            if (i == place || (each >> BitOf(i) & 1) == 0 || Shape.OneValue(arg)) continue;
-            Value v = ctx.OneOf(arg);
-            if (ctx.Blocked) return Value.Empty;
-            if (v.Kind < ValueKind.Range) continue;
-            var values = ctx.ToArray(v);
-            if (ctx.Blocked) return Value.Empty;
-            rows = Math.Max(rows, values.Rows);
-            cols = Math.Max(cols, values.Cols);
-        }
-        if (rows == 1 && cols == 1) return VALUE;
-        ctx.TaintedByFunction = true;
-        var errors = new ArrayValue(rows, cols);
-        for (int i = 0; i < errors.Count; i++) errors.Set(i, VALUE);
-        return Value.Arr(errors);
-    }
+    static Value WithoutArray(EvalContext ctx, FuncNode call, int place) =>
+        OncePerValue(ctx, call, call.Def.Spreads || ctx.Dynamic || ctx.OverCells ? call.Def.Lifts : 0, VALUE, place);
 
     /// <summary>In an ordinary formula Excel takes all three values of =TRIMRANGE(IFERROR(1/0,A1:A3)), where IFERROR gives one here: not calculated.</summary>
     static bool TrimsInstead(EvalContext ctx, FuncNode call)

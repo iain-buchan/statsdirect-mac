@@ -128,8 +128,8 @@ internal sealed class FormulaDefinition
     public string Text = "";
     public int HomeRow, HomeCol;
     public Node Root = null!;
-    Node? sizedAs;
-    bool sizeIsCertain;
+    Node? sizedAs, filledAs;
+    bool sizeIsCertain, fillsOneCell;
     /// <summary>The size of the array that the formula gives turns on its text alone (Shape.CertainSize).</summary>
     public bool SizeIsCertain
     {
@@ -137,6 +137,15 @@ internal sealed class FormulaDefinition
         {
             if (!ReferenceEquals(sizedAs, Root)) (sizedAs, sizeIsCertain) = (Root, Shape.CertainSize(Root));
             return sizeIsCertain;
+        }
+    }
+    /// <summary>The formula fills one cell, whatever the others hold (Shape.OneCell).</summary>
+    public bool FillsOneCell
+    {
+        get
+        {
+            if (!ReferenceEquals(filledAs, Root)) (filledAs, fillsOneCell) = (Root, Shape.OneCell(Root));
+            return fillsOneCell;
         }
     }
     public RefTemplate[] Refs = [];

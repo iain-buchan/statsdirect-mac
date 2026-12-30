@@ -20,11 +20,16 @@ static class StoredAsTests
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));
         T.RunLong("INDEX of cells, single values and lists, with the subscripts 0, 1 and none", () => Asked("excel-index.txt", fewestForUse: 4019, mostOtherwise: 432));
         T.RunLong("COUNTIF and others that need cells, given a list", () => Asked("excel-cells-of-lists.txt", fewestForUse: 797, mostOtherwise: 912));
+        T.RunLong("an error in one place and a list, or three cells, in another", () => Asked("excel-errors-and-lists.txt", fewestForUse: 144, mostOtherwise: 227));
+        T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4360, mostOtherwise: 793));
+        T.RunLong("ROW and COLUMN inside functions that work through arrays, and in old array formulas", () => Asked("excel-row-in-arrays.txt", fewestForUse: 1844, mostOtherwise: 233, asArrays: false));
+        T.RunLong("a list of one value in every place of every function", () => Asked("excel-list-of-one.txt", fewestForUse: 3051, mostOtherwise: 46, asArrays: false));
+        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 3171, mostOtherwise: 680, asArrays: false));
         T.Run("nothing for use where Excel for Windows and Excel for Mac have two answers", TwoAnswers);
     }
 
     /// <summary>Answers for use that are not Excel's, by their reason.</summary>
-    static readonly Dictionary<string, string> Differ = new()
+    internal static readonly Dictionary<string, string> Differ = new()
     {
         ["FV(0.0000000001,@AY1:AY9,-100,-500,1)"] = "Excel loses figures to a rate close to nothing",
         ["FV(0.0000000001,10,@AY1:AY9,-500,1)"] = "Excel loses figures to a rate close to nothing",
@@ -32,15 +37,32 @@ static class StoredAsTests
         ["YIELD(DATE(2011,1,25),DATE(2011,11,15),0.0575,95.04287,@AY1:AY9,2,0)"] = "a yield that loses more than all of the price: Excel shows no answer",
         ["LINEST(A1:A5,L1:L5,@AY1:AY9,FALSE)"] = "a slope of nothing: Excel shows what the rounding leaves",
         ["LINEST(A1:A5,L1:L5,@AY1:AY9,TRUE)"] = "a slope of nothing: Excel shows what the rounding leaves",
+        // A list of one value in every place (excel-list-of-one.txt).
+        ["STDEV.S({0.1},0.1,0.1)"] = "the spread of numbers that are the same: Excel shows what the rounding leaves",
+        ["STDEV.S(0.1,{0.1},0.1)"] = "the spread of numbers that are the same: Excel shows what the rounding leaves",
+        ["STDEV.S(0.1,0.1,{0.1})"] = "the spread of numbers that are the same: Excel shows what the rounding leaves",
+        // The damaged formulas (excel-damaged.txt).
+        ["EFFECT(0.05,1000000000)"] = "Excel loses figures over very many periods",
+        ["EFFECT(0.0+5,10000000000)"] = "Excel loses figures over very many periods",
+        ["DDB(2400,300,1000000,50000)"] = "Excel loses figures over very many periods",
+        ["PV(0.00000001,10,-100,1000)"] = "Excel loses figures to a rate close to nothing",
+        ["NPER(0.12/12,-101000,IF(TRUE,,5),1)"] = "a millionth part of a period: Excel keeps nine figures of it",
+        ["IPMT(0.1,1,3,00,1)"] = "no interest on nothing: Excel shows what the rounding leaves",
+        ["""IMSUM("0.1+0.2i","0.3-0.7i",".4+0.5i")"""] = "the numbers cancel out as they are written: Excel shows what the binary fractions nearest to them leave",
+        ["""CONCAT(IMPOWER("1+i",{2,3}))"""] = "a whole power is multiplied out: Excel goes by the angle, and shows what the rounding leaves",
+        ["""CONCAT(IMCSC({"1+i","i"}))"""] = "the last of fifteen figures",
+        ["""IMSEC("1.5707963267907963267949")"""] = "next to a quarter turn: Excel keeps eight figures of the cosine",
+        ["-COS(PI()/2)"] = "next to a quarter turn: Excel keeps two figures of the cosine",
+        ["XIRR({-70000,12000,80000},{448,39508,39751},INDEX(A1:B3,{1,2},1))"] = "a rate found by a search: Excel ends it earlier",
         // Where the formula stood.
         ["COLUMN()"] = "the column of another cell",
     };
 
     /// <summary>
     /// The formulas of one file. The counts are as they are now: the fewest answers for use, and the most answers for viewing only, or
-    /// not calculated, where Excel has another.
+    /// not calculated, where Excel has another. For some files Excel was not asked what the ordinary formulas give as array formulas.
     /// </summary>
-    static void Asked(string file, int fewestForUse, int mostOtherwise)
+    static void Asked(string file, int fewestForUse, int mostOtherwise, bool asArrays = true)
     {
         int formulas = 0, usable = 0, viewed = 0, otherwise = 0;
         var wrong = new ConcurrentBag<string>();
@@ -55,9 +77,9 @@ static class StoredAsTests
                 for (int i = range.Item1; i < range.Item2; i++)
                 {
                     string[] parts = cases[i];
-                    bool ordinary = parts[0] == "ordinary";
-                    One(parts[1], ordinary ? FormulaKind.Ordinary : FormulaKind.Dynamic, parts[2], "");
-                    if (ordinary && parts[^1] != "-") One(parts[1], FormulaKind.Dynamic, parts[^1], " (as an array formula)");
+                    bool ordinary = parts[0] == "ordinary", old = parts[0] == "old";
+                    One(parts[1], ordinary ? FormulaKind.Ordinary : old ? FormulaKind.Fixed : FormulaKind.Dynamic, parts[2], old ? " (as an old array formula)" : "");
+                    if (asArrays && ordinary && parts[^1] != "-") One(parts[1], FormulaKind.Dynamic, parts[^1], " (as an array formula)");
                 }
 
                 void One(string formula, FormulaKind kind, string there, string called)
@@ -69,7 +91,7 @@ static class StoredAsTests
                     {
                         string what = $"={formula}{called}: Excel {there}, here {HandedOnTests.Shown(sheet)}";
                         lines.Add((forUse ? "use\t" : "view\t") + what);
-                        if (forUse && !Differ.ContainsKey(formula)) wrong.Add(what);
+                        if (forUse && !Differ.ContainsKey(Inside(formula))) wrong.Add(what);
                     }
                     HandedOnTests.TakeOut(book, sheet);
                 }
@@ -81,6 +103,10 @@ static class StoredAsTests
         T.True(otherwise <= mostOtherwise, $"{otherwise} answers that are not for use are not Excel's either, where there were {mostOtherwise}");
         T.True(usable >= fewestForUse, $"{usable} answers are for use, where there were {fewestForUse}");
     }
+
+    /// <summary>What =SUM(IFERROR(formula,1)) was asked about.</summary>
+    internal static string Inside(string formula) =>
+        formula.StartsWith("SUM(IFERROR(", StringComparison.Ordinal) && formula.EndsWith(",1))", StringComparison.Ordinal) ? formula["SUM(IFERROR(".Length..^",1))".Length] : formula;
 
     static void TwoAnswers()
     {

@@ -33,6 +33,7 @@ static class RoomTests
         T.Run("an array that one of unknown size could reach is for viewing only, whichever of the two was entered first", ReachedInAnyOrder);
         T.Run("arrays that read each other's cells: no doubt stays that rests on nothing but itself", NoDoubtOfItsOwn);
         T.Run("an array whose size its ranges alone decide puts no cell beside it in doubt", CertainSizes);
+        T.Run("an @ takes the first of a list of references, with all its cells", FirstOfReferences);
         T.Run("the cells such an array fills carry its own marks, and not another array's", FilledCellsOnTheWay);
         T.Run("two arrays that want the same cells, and INDIRECT and OFFSET", RunTimeReadersOfRivals);
         T.Run("of two arrays that want the same cells the one that had them has them again when a change is taken back", CellsBack);
@@ -923,6 +924,41 @@ static class RoomTests
             Shows(b, "D1", N(1), usable: true, "after the check"); Shows(b, "D3", N(3), usable: true, "after the check");
             Shows(b, "B1", N(3), usable: true, "after the check"); Shows(b, "B3", N(1), usable: true, "after the check");
         }
+    }
+
+    /// <summary>
+    /// Excel for Windows fills three cells with each of the first formulas, as many as the first of the references has (30 December 2026). Here
+    /// they are not calculated, or give one value: that is for viewing only, and so are the blanks below. (The app's own saved workbooks,
+    /// opened in Excel, showed it.)
+    /// </summary>
+    static void FirstOfReferences()
+    {
+        static Book Start(string formula)
+        {
+            var b = new Book();
+            double[] first = [3, 8, 1, 9, 4, 5];
+            for (int i = 0; i < 6; i++) b.Set("A" + (i + 1), first[i]).Set("B" + (i + 1), 10 * i + 10);
+            b.F("D2", formula).F("K1", "=ISBLANK(D3)").F("K2", "=COUNTBLANK(D4:D9)").Calc();
+            return b;
+        }
+        const string Several = "OFFSET(A1,1,0,A1:A3,1)";
+        foreach (string made in new[] { "SORT(#)", "UNIQUE(#)", "SORTBY(#,B1:B3)", "EXPAND(#,10)", "WRAPCOLS(#,2)", "WRAPROWS(#,2)", "#", "LET(x,#,SORT(x))", "LAMBDA(x,SORT(x))(#)", "INDEX(A1:B6,0,{1,2})", "XLOOKUP({3,8},A1:A6,A1:B6)" })
+            foreach (string round in new[] { "=@#", "=LEN(@#)", "=1+@#", "=LEN(@@#)" })
+            {
+                string formula = round.Replace("#", made.Replace("#", Several));
+                var b = Start(formula);
+                foreach (string at in new[] { "D2", "D3", "D4", "K1", "K2" }) T.True(!b.Usable(at), $"{formula}: {at} is offered for use");
+            }
+        // The first of these is one cell, or one value, and nothing below is in doubt.
+        foreach (string formula in new[] { "=@INDEX(A1:B6,{1,2},1)", "=@INDEX(A1:B6,{1,2},{1,2})", "=LEN(@IF({TRUE,FALSE},A1:A6,B1:B6))", "=@CHOOSE({1,2},A1:A6,B1:B6)", "=@SORT(A1:A6)", "=@OFFSET(A1,1,0,3,1)", "=@LET(x,A1:A6,x+x)" })
+        {
+            var b = Start(formula);
+            foreach (string at in new[] { "D2", "D3", "K1", "K2" }) T.True(b.Usable(at), $"{formula}: {at} is not offered for use");
+        }
+        // One value however many it adds, and a name of LET that is used over and over.
+        Book one = Start("=SUM(@" + Several + ")"), many = Start("=@LET(a,A1:A6," + string.Concat(Enumerable.Range('b', 20).Select(c => $"{(char)c},{(char)(c - 1)}+{(char)(c - 1)},")) + "u*0+1)");
+        T.True(!one.Usable("D2") && one.Usable("D3") && one.Usable("K1"), "the blanks below a total");
+        Shows(many, "D2", N(1), many.Usable("D2"), "a name used over and over");
     }
 
     /// <summary>

@@ -263,7 +263,7 @@ internal static partial class FunctionTable
         return read is Region.Reading.Number or Region.Reading.Date ? 1 : -1;
     }
 
-    /// <summary>The same for a part that may begin with spaces and a sign of its own.</summary>
+    /// <summary>The same for a part that may begin with spaces and a sign of its own: one, for "-+2-3i" is no complex number.</summary>
     static int FirstNumber(ReadOnlySpan<char> t, out double n)
     {
         t = t.TrimStart(' ');
@@ -272,6 +272,7 @@ internal static partial class FunctionTable
         {
             negative = t[0] == '-';
             t = t[1..];
+            if (t.Length > 0 && t[0] is '+' or '-') { n = 0; return 0; }
         }
         int kind = PartNumber(t, out n);
         if (kind == 1 && negative) n = -n;
@@ -281,7 +282,7 @@ internal static partial class FunctionTable
     /// <summary>
     /// An argument as a complex number. A number is real, an empty cell 0, a logical value #VALUE!. Text is a real
     /// number, or complex text as Excel reads it: a, bi, a+bi or a-bi with i or j (i alone is 1i), spaces around it;
-    /// anything else is #NUM!.
+    /// anything else is #NUM!. In a+-bi b has a sign of its own, but a+-i is none: "1++i" and "1-+i" are #NUM!.
     /// </summary>
     internal static bool ToComplex(in Value v, out Cx z, out Value error)
     {
@@ -320,8 +321,8 @@ internal static partial class FunctionTable
             first = at < 0 ? 1 : FirstNumber(body[..at], out re);
             var coefficient = at < 0 ? body : body[(at + 1)..];
             double sign = at >= 0 && body[at] == '-' ? -1 : 1;
-            if (coefficient.Length == 0 || coefficient is "+") im = 1;
-            else if (coefficient is "-") im = -1;
+            if (coefficient.Length == 0 || at < 0 && coefficient is "+") im = 1;
+            else if (at < 0 && coefficient is "-") im = -1;
             else second = at < 0 ? FirstNumber(coefficient, out im) : PartNumber(coefficient, out im);
             im *= sign;
         }

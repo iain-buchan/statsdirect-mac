@@ -622,6 +622,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Refused = false;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
         ReadBeyond = false; Lost = false;
+        OfCells = false; AsItIs = false; Takes = Handing.Values;
         Locals = null;
         CallDepth = 0;
         Depth = 0;

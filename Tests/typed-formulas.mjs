@@ -569,7 +569,8 @@ test('rows, columns and worksheets change after a formula was typed: it follows,
       if (deleted) assert.ok(now.includes('Sheet 1!E2 =#REF!A1+D2 #REF!'), 'what named the deleted worksheet: ' + now);
       const again = page((await p.save()).opened);
       await again.settled();
-      assert.deepEqual(reading(again), now, kind + ', saved and opened again');
+      // Excel reads #REF! in a file only without the cells of the worksheet that is gone.
+      assert.deepEqual(reading(again), now.map(x => x.replaceAll('#REF!A1', '#REF!')), kind + ', saved and opened again');
       assert.equal(again.calc.state.held, undefined);
     }
   }
@@ -1542,9 +1543,9 @@ test('a formula that has lost its worksheet or its cells can be edited, replaced
     await p.settled();
     const at = lost === 'sheet' ? 0 : 1, shows = ['#REF!', '#REF!', '#REF!', '0', '7', '#REF!'], cells = Object.keys(reads);
     const {opened} = await p.save(), written = fileFormulas(opened);
-    // In a file the sign # is a function.
-    for (const formula of Object.values(written)) assert.ok(!/#(?!REF!|N\/A|NAME\?)/.test(formula), `${what}: ${formula}`);
-    assert.match(written[(at ? 'Other!' : '') + 'B3'], /^SUM\(_xlfn\.ANCHORARRAY\((?:Data!)?#REF!(?:D2)?\)\)$/, what);
+    // In a file the sign # is a function, and #REF! stands without the cells that were lost.
+    for (const formula of Object.values(written)) assert.ok(!/#(?!REF!|N\/A|NAME\?)|#REF![$\w#]/.test(formula), `${what}: ${formula}`);
+    assert.match(written[(at ? 'Other!' : '') + 'B3'], /^SUM\(_xlfn\.ANCHORARRAY\((?:Data!)?#REF!\)\)$/, what);
     for (const [when, make] of [['live', () => p], ['opened again', () => page(opened)]]) {
       const q = make(), {store} = q.w.sheets[at], told = `${what}, ${when}`; await q.settled();
       assert.deepEqual(cells.map(x => q.get(x, at)), shows, told);

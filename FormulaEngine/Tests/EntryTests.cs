@@ -23,6 +23,7 @@ internal static class EntryTests
         T.Run("every formula that Excel took may be typed, and none that it refuses", Recorded);
         T.Run("a formula with @ gives from the file what it gave where it was typed", Meaning);
         T.Run("a file holds the @ that Excel's file holds", Signs);
+        T.Run("the IRR of several ranges at once is found in a formula of a file", SeveralRates);
     }
 
     /// <summary>FORMULA_TEST_TYPED: what becomes of each line of a file. Names stand first: name, a tab, the name, a tab, what it refers to.</summary>
@@ -123,6 +124,43 @@ internal static class EntryTests
             cases++;
         }
         T.True(cases > 150, "cases in the file");
+    }
+
+    /// <summary>
+    /// Excel for Mac 16.118 closes when it works out =SUM(IRR(OFFSET(A1:A9,{0,1},0))). The page does not take such a formula (Grid/formula-entry.test.mjs
+    /// asks it for the same ones), and a save names the cell of one that the file brought (FullEngine/WorkbookTabs.cs).
+    /// </summary>
+    static void SeveralRates()
+    {
+        (string, string, string?)[] names = [("Payments", "Data!$A$1:$A$9", null), ("Several", "OFFSET(Data!$A$1:$A$3,{0,1},0)", null), ("Again", "Several", null),
+            ("Both", "IRR(OFFSET(Data!$A$1:$A$3,0,{0,1}))", null), ("Moved", "LAMBDA(k,IRR(OFFSET(Data!$A$1:$A$3,k,0)))", null), ("Same", "Moved", null),
+            ("Used", "OFFSET(Data!$A$1,0,0,INDEX(Data!$B:$B,Data!$C$1))", null)];
+        var entry = new FormulaEntry(["Data", "More"], names);
+        string[] several = ["OFFSET(A1:A3,{0,1},0)", "OFFSET(A1,0,0,A1:A3,1)", "OFFSET(A1:A3,ROW(A1:A2)-1,0)", "OFFSET(A1:A3,-{0,1},0)", "OFFSET(A1:A3,INT({0,1}),0)", "OFFSET(A1:A3,_xlfn.SEQUENCE(2),0)",
+            "OFFSET(A1:A3,TRANSPOSE(B1:B3),0)", "OFFSET(A1:A3,_xlfn.ANCHORARRAY(B1),0)", "INDIRECT({\"A1:A3\",\"B1:B3\"})", "INDIRECT(\"A\"&ROW(1:3))", "IF(TRUE,OFFSET(A1:A3,{0,1},0))",
+            "CHOOSE(2,A1:A3,OFFSET(A1:A3,{0,1},0))", "OFFSET(OFFSET(A1:A3,{0,1},0),0,0)", "_xlfn.LET(_xlpm.k,{0,1},OFFSET(A1:A3,_xlpm.k,0))", "Several", "Again", "IF(TRUE,Several)"];
+        foreach (var given in several)
+            foreach (var formula in new[] { $"IRR({given})", $"IRR({given},0.1)", $"SUM(IRR({given}))", $"IF(A1>0,IRR({given}),0)", $"_xlfn.LET(_xlpm.p,{given},IRR(_xlpm.p))" })
+                T.True(entry.SeveralRates(formula, "Data"), "=" + formula + " is one");
+        foreach (var formula in new[] { "Both", "SUM(Both)+1", "Moved({0,1})", "Same({0,1})", "Moved(A1:A2)", "_xlfn.LET(_xlpm.f,Moved,_xlpm.f({0,1}))", "_xlfn.LAMBDA(_xlpm.k,Moved(_xlpm.k))({0,1})",
+            "_xlfn.LAMBDA(_xlpm.k,IRR(OFFSET(A1:A3,_xlpm.k,0)))({0,1})", "_xlfn.LAMBDA(_xlpm.k,_xlfn.LAMBDA(_xlpm.j,IRR(OFFSET(A1:A3,_xlpm.k+_xlpm.j,0)))(1))({0,1})", "_xlfn.BYROW(A1:B2,Moved)",
+            "_xlfn.BYROW({1,2},Moved)", "_xlfn.BYCOL(A1:B2,_xlfn.LET(_xlpm.f,Moved,_xlpm.f))", "_xlfn.BYROW(A1:B2,_xlfn.LAMBDA(_xlpm.r,IRR(OFFSET(A1:A3,_xlpm.r,0))))",
+            "_xlfn.REDUCE({0,1},A1:A2,_xlfn.LAMBDA(_xlpm.a,_xlpm.v,IRR(OFFSET(A1:A3,_xlpm.a,0))))", "_xlfn.SCAN(A1:A2,A1:A2,Moved)" })
+            T.True(entry.SeveralRates(formula, "More"), "=" + formula + " is one");
+        foreach (var formula in new[] { "IRR(A1:A9)", "IRR(Payments)", "IRR(Used)", "IRR(OFFSET(A1,0,0,B1))", "IRR(OFFSET(A1,0,0,COUNT(A:A),1))", "IRR(OFFSET(A1,0,0,INDEX(B:B,C1)))",
+            "IRR(OFFSET(A1,0,0,VLOOKUP(3,B1:C9,2,0)))", "IRR(OFFSET(A1,MAX(ROW(A1:A3)),0,5))", "IRR(OFFSET(A1:A3,_xlfn.SINGLE(B1:B3),0))", "IRR(INDIRECT(\"A1:A\"&B1))", "IRR(IF(B1=1,A1:A5,C1:C5))",
+            "NPV(IRR(A1:A3),OFFSET(A1:A3,{0,1},0))", "SUMPRODUCT(SUBTOTAL(9,Several))", "Moved(1)", "Same(SUM({0,1}))", "Moved(B1)+Moved(B2)", "_xlfn.LAMBDA(_xlpm.k,Moved(_xlpm.k))(1)",
+            "_xlfn.MAP({0,1},Moved)", "_xlfn.MAP({0,1},_xlfn.LAMBDA(_xlpm.k,Moved(_xlpm.k)))", "_xlfn.BYROW(A1:A2,Moved)", "_xlfn.BYCOL(A1:B1,Moved)", "_xlfn.BYROW(A1:B2,_xlfn.LAMBDA(_xlpm.r,Moved(SUM(_xlpm.r))))",
+            "_xlfn.REDUCE(0,{0,1},_xlfn.LAMBDA(_xlpm.a,_xlpm.v,_xlpm.a+IRR(OFFSET(A1:A3,_xlpm.v,0))))", "_xlfn.SCAN(0,{0,1},_xlfn.LAMBDA(_xlpm.a,_xlpm.v,_xlpm.a+Moved(_xlpm.v)))", "Moved", "1+", "" })
+            T.True(!entry.SeveralRates(formula, "Data"), "=" + formula + " is none");
+        string told = Told(entry);
+        foreach (var (name, says) in new[] { ("Payments", ""), ("Several", "ranges"), ("Again", "ranges"), ("Both", "rates"), ("Moved", "ratesOf"), ("Same", "ratesOf"), ("Used", "") })
+        {
+            string mine = Regex.Match(told, "\\{\"name\":\"" + name + "\"[^}]*\\}").Value;
+            T.True(mine.Length > 0, name + " is told of");
+            foreach (var word in new[] { "ranges", "rates", "ratesOf" })
+                T.Same(mine.Contains($"\"{word}\":true"), word == says, $"{name}: {word}");
+        }
     }
 
     /// <summary>What the session tells the page of a workbook's names, in the order of the list.</summary>

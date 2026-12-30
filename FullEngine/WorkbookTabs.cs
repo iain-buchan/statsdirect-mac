@@ -71,8 +71,8 @@ public static partial class WorkbookIO {
         var calculation = new CalculationInfo();
         var package = new Package(zip, true, null, calculation);
         var entry = new FormulaEntry(package.Sheets.Select(s => s.Name), calculation.Names.Select(n => (n.Name, n.Formula, n.Sheet)));
-        // A formula with none of them in its own text may use a name that has one.
-        bool ofNames = calculation.Names.Any(n => entry.SeveralRates(n.Formula, n.Sheet ?? package.Sheets[0].Name));
+        // A formula with none of them in its own text may use a name that has one, or call one that is a function with one.
+        bool ofNames = calculation.Names.Any(n => n.Formula.Contains("IRR", StringComparison.OrdinalIgnoreCase));
         foreach (var sheet in package.Sheets) {
             using var stream = Entry(zip, sheet.Entry).Open();
             using var reader = XmlReader.Create(stream);

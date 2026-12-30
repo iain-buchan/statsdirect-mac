@@ -54,6 +54,8 @@ internal ref struct Parser
     public bool ComplexText;
     /// <summary>The formula takes the IRR of several ranges at once, as far as its text tells (Shape.ListsReferences).</summary>
     public bool SeveralRates;
+    /// <summary>The LAMBDA that is read has an IRR that would do so where a parameter is several values.</summary>
+    bool ratesOfGiven;
     /// <summary>The formula uses a workbook name, or a name the workbook does not define: it must be read again when names change.</summary>
     public bool UsesNames;
     /// <summary>The formula asks where cells are (ROW, COLUMN): its result may change when rows or columns move, though no cell it reads does.</summary>
@@ -413,7 +415,7 @@ internal ref struct Parser
             NoSpaceHere();
             if (Marks != null && !FunctionPlaces.MayYield(node)) throw new FormulaSyntaxException("What is called is not a function.");
             t.Next();
-            node = new CallNode(node, CallArguments());
+            node = Call(node, CallArguments());
             brackets = false;
         }
         if (t.IsOp('#') && node is CellRefNode)
@@ -910,7 +912,11 @@ internal ref struct Parser
         Zone outer = zone;
         zone = Top;
         inLambda++;
+        bool ratesOutside = ratesOfGiven;
+        ratesOfGiven = false;
         Node body = Comparison();
+        bool ratesInside = ratesOfGiven;
+        ratesOfGiven |= ratesOutside;
         inLambda--;
         zone = outer;
         visible?.RemoveRange(seen, visible.Count - seen);
@@ -922,7 +928,18 @@ internal ref struct Parser
         if (body is NameNode) body = FunctionTable.AsWhole(body, Handing.Neither);
         else if (chooses && !ReferenceEquals(body, ofName) && body is FuncNode { Hands: Handing.Plain }) body = FunctionTable.AsWhole(body, Handing.OfLambda);
         else if (!ReferenceEquals(body, bracketed) && body is FuncNode { Def.Name: "ISFORMULA" }) body = FunctionTable.AsWhole(body, Handing.OfLambda);
-        return new LambdaNode(scope, body, ofName: nameDepth > 0, chooses);
+        return new LambdaNode(scope, body, ofName: nameDepth > 0, chooses) { RatesOfGiven = ratesInside };
+    }
+
+    /// <summary>A call of what LET, a LAMBDA or a name of the workbook gives.</summary>
+    CallNode Call(Node callee, Node[] args)
+    {
+        if (Shape.TakesRatesOf(callee))
+        {
+            SeveralRates |= Array.Exists(args, given => Shape.IsSeveral(given));
+            ratesOfGiven |= Array.Exists(args, given => Shape.IsSeveral(given, given: true));
+        }
+        return new CallNode(callee, args);
     }
 
     /// <summary>What stands between a call's brackets, after the opening one: an empty place is an argument left out.</summary>
@@ -1140,7 +1157,7 @@ internal ref struct Parser
         {
             var held = Local(name);
             var given = CallArguments();
-            if (held != null) return new CallNode(held, given);
+            if (held != null) return Call(held, given);
             Why("a call of " + name.ToString() + ", which no LET or LAMBDA gives");
             return Unsupported();
         }
@@ -1161,7 +1178,7 @@ internal ref struct Parser
                 callee = Defined(name);
             }
             if (Marks != null && (callee == null || !FunctionPlaces.MayYield(callee))) throw new FormulaSyntaxException("What is called is not a function.");
-            if (callee != null) return new CallNode(callee, CallArguments());
+            if (callee != null) return Call(callee, CallArguments());
         }
         // What stands inside the brackets is read as the function reads it. SINGLE is the @ sign as files write it, and
         // ANCHORARRAY the # sign: neither changes how what stands inside is read.
@@ -1181,7 +1198,19 @@ internal ref struct Parser
         }
         if (Marks != null && !Enters(def, args)) throw new FormulaSyntaxException("Not what Excel lets a user enter.");
         NoteFunction(def);
-        SeveralRates |= def.Name == "IRR" && args.Exists(given => Shape.ListsReferences(given));
+        if (def.Name == "IRR")
+        {
+            SeveralRates |= args.Exists(given => Shape.ListsReferences(given));
+            ratesOfGiven |= args.Exists(given => Shape.ListsReferences(given, given: true));
+        }
+        // A row or a column is several values, and so may be what REDUCE and SCAN begin with. MAP and MAKEARRAY give one at a time.
+        else if (def.Name is "BYROW" or "BYCOL" or "REDUCE" or "SCAN" && Shape.TakesRatesOf(args[^1]))
+            SeveralRates |= def.Name switch
+            {
+                "BYROW" => args[0] is not AreaRefNode row || !Shape.OneColumn(row.Ref),
+                "BYCOL" => args[0] is not AreaRefNode column || !Shape.OneRow(column.Ref),
+                _ => Shape.IsSeveral(args[0])
+            };
         asksAboutCells |= FunctionTable.AsksAboutCells(def);
         if (args.Count > 0 && args[^1] is CallNode last && !ReferenceEquals(last, ofName) && !ReferenceEquals(last, bracketed)) last.Takes = FunctionTable.AsLast(def);
         int lazy = FunctionTable.ArgumentsReadAsNeeded(def.Name);

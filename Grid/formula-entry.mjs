@@ -81,7 +81,7 @@ const severalRanges=({by,args=[],named,ranges})=>{
   if(named) return !!named.parts?.some(severalRanges);
   switch(by) {
     case 'OFFSET': return args.slice(1).some(severalValues) || severalRanges(args[0]);
-    case 'INDIRECT': return args.some(severalValues);
+    case 'INDIRECT': case 'given': return args.some(severalValues);
     case '@': case 'IF': case 'CHOOSE': case 'IFS': case 'SWITCH': return args.some(severalRanges);
     case 'let': return severalRanges(args.at(-1));
     case 'call': return args[0]?.by==='lambda' && severalRanges(args[0].args[0]);
@@ -250,7 +250,7 @@ function columnNumber(letters) {
 const area={kind:'range', refers:true};
 const sizes={cell:{rows:false, columns:false}, column:{rows:true, columns:false}, row:{rows:false, columns:true}, area:{rows:true, columns:true}};
 // A name of the workbook as the engine describes it (FormulaEntry.WriteNames).
-const describe=({call,one,cells,whole,leads,ranges})=>({...cells ? {...area, size:sizes[cells]} : {kind:one ? 'one' : 'open', refers:true}, call, whole, leads:sizes[leads], ranges});
+const describe=({call,one,cells,whole,leads,ranges,ratesOf})=>({...cells ? {...area, size:sizes[cells]} : {kind:one ? 'one' : 'open', refers:true}, call, whole, leads:sizes[leads], ranges, ratesOf});
 
 function numberAllowed(written) {
   const [digits,power='0']=written.split(/[Ee]/), figures=digits.replace('.','').replace(/^0+|0+$/g,''), number=Number(written);
@@ -393,8 +393,16 @@ function read(text,sheets,names,older) {
     around=PLAIN;
     const {parts}=givenArguments();
     around=within;
-    made?.given?.forEach((entry,i)=>{if(parts[i]) (entry.parts??=[]).push(parts[i]);});
+    if(made) handOver(made,parts);
     return {kind:'open', refers:true, call:true, closed:true, by:'call', args:made ? [made,...parts] : parts};
+  }
+  // What a function that was made in the formula is called with stands for its parameters. Of a name's function the engine says whether an IRR in it takes
+  // several ranges where it is given several values.
+  function handOver(made,parts) {
+    if(made.by==='let') handOver(made.args.at(-1),parts);
+    else if(made.named) made.named.parts?.forEach(part=>handOver(part,parts));
+    else if(made.ratesOf) rates.push({by:'given', args:parts});
+    else made.given?.forEach((entry,i)=>{ if(parts[i]) (entry.parts??=[]).push(parts[i]); });
   }
   // What stands between a call's brackets, after the opening one: an empty place is an argument left out.
   // (maybe: a place for arrays holds what is too much outside one.)
@@ -553,7 +561,7 @@ function read(text,sheets,names,older) {
         'StatsDirect does not calculate '+name.slice(0,40).toUpperCase()+'. Check the spelling or use another function.');
       if(own) mark('_xlpm.');
       const result=callOf();
-      own?.parts?.forEach(({given})=>given?.forEach((entry,i)=>{if(result.args[i]) (entry.parts??=[]).push(result.args[i]);}));
+      handOver(own ? {named:own} : known,result.args);
       return result;
     }
     mark(marks[def[MARK]]);
@@ -571,6 +579,11 @@ function read(text,sheets,names,older) {
       throw new Error('Use a link within this worksheet, such as "#A1", in HYPERLINK.');
     if(key==='SORTBY' && parts.length!==2 && parts.length%2===0) throw new Error('Give each range in SORTBY an order: 1 or -1.');
     if(key==='AGGREGATE' && parts.length!==4 && parts[0].number>=14) throw new Error('Give AGGREGATE a range and one number for functions 14 to 19.');
+    // A row or a column is several values, and so may be what REDUCE and SCAN begin with. MAP and MAKEARRAY give one at a time.
+    if(key==='BYROW' || key==='BYCOL') {
+      const [{kind,size}]=parts;
+      handOver(parts.at(-1),[kind==='one' || size?.[key==='BYROW' ? 'columns' : 'rows']===false ? value : {kind:'list'}]);
+    } else if(key==='REDUCE' || key==='SCAN') handOver(parts.at(-1),[parts[0]]);
     const gives=def[PLACES][0];
     // (CELL and FILTERXML by themselves.)
     if(gives==='w' && (around===PLAIN || around===ONCE)) fills=true;

@@ -123,7 +123,7 @@ test('a refusal says what to do',()=>{
 
 // Excel for Mac 16.118 closes on =IRR(OFFSET(A1:A3,{0,1},0)) as an array formula, and on =SUM(IRR(…)) as an ordinary one (30 December 2026).
 test('IRR takes one range of payments: several, made by OFFSET or INDIRECT, are refused, and one is not',()=>{
-  const names=name=>({Payments:{}, Several:{ranges:true}, Rate:{call:true}})[name];
+  const names=name=>({Payments:{}, Several:{ranges:true}, Rate:{call:true}, Moved:{call:true, ratesOf:true}, Both:{rates:true}})[name];
   const offset='OFFSET(A1:A3,{0,1},0)';
   for(const several of [offset, 'OFFSET(A1,{0,1},0)', 'OFFSET(A1,0,0,A1:A3,1)', 'OFFSET(A1:A3,ROW(A1:A2)-1,0)', 'OFFSET(A1:A3,-{0,1},0)', 'OFFSET(A1:A3,@{0,1},0)', '@OFFSET(A1:A3,{0,1},0)', 'LET(k,{0,1},OFFSET(A1:A3,@k,0))', 'OFFSET(A1:A3,INT({0,1}),0)', 'OFFSET(A1:A3,SEQUENCE(2),0)', 'OFFSET(A1:A3,(B1:B3),0)',
     'OFFSET(A1:A3,TRANSPOSE(B1:B3),0)', 'OFFSET(A1:A3,B1#,0)', 'OFFSET(A1:A3,IFERROR({0,1},0),0)', 'INDIRECT({"A1:A3","B1:B3"})', 'INDIRECT("A"&ROW(1:3))', `IF(TRUE,${offset})`, `CHOOSE(1,${offset})`, `CHOOSE(2,A1:A3,${offset})`, `OFFSET(${offset},0,0)`,
@@ -131,13 +131,16 @@ test('IRR takes one range of payments: several, made by OFFSET or INDIRECT, are 
     for(const formula of [`IRR(${several})`, `IRR(${several},0.1)`, `IRR({-100,230,-132},${several})`, `SUM(IRR(${several}))`, `IF(A1>0,IRR(${several}),0)`, `LET(r,IRR(${several}),r)`, `LET(p,${several},IRR(p))`, `LAMBDA(p,IRR(p))(${several})`,
       `LET(f,LAMBDA(p,IRR(p)),f(${several}))`, `LET(f,LAMBDA(p,IRR(p)),f(A1:A3)+f(${several}))`])
       assert.throws(()=>source.parseNewEntry('='+formula,['Data'],names),/^Error: IRR takes one range of payments, not several\. Give each range an IRR of its own\.$/,formula);
-  for(const formula of ['LAMBDA(k,IRR(OFFSET(A1:A3,k,0)))({0,1})', 'LET(f,LAMBDA(k,IRR(OFFSET(A1:A3,k,0))),f({0,1}))', 'LET(k,{0,1},IRR(OFFSET(A1:A3,k,0)))'])
-    assert.throws(()=>source.parseNewEntry('='+formula),/IRR takes one range of payments/,formula);
+  for(const formula of ['LAMBDA(k,IRR(OFFSET(A1:A3,k,0)))({0,1})', 'LET(f,LAMBDA(k,IRR(OFFSET(A1:A3,k,0))),f({0,1}))', 'LET(k,{0,1},IRR(OFFSET(A1:A3,k,0)))', 'Both', 'SUM(Both)+1',
+    'Moved({0,1})', 'Moved(A1:A2)', 'LET(f,Moved,f({0,1}))', 'LAMBDA(k,Moved(k))({0,1})', 'LAMBDA(k,LAMBDA(j,IRR(OFFSET(A1:A3,k+j,0)))(1))({0,1})', 'BYROW(A1:B2,Moved)', 'BYROW({1,2},Moved)', 'BYCOL(A1:B2,LET(f,Moved,f))',
+    'BYROW(A1:B2,LAMBDA(r,IRR(OFFSET(A1:A3,r,0))))', 'REDUCE({0,1},A1:A2,LAMBDA(a,v,IRR(OFFSET(A1:A3,a,0))))', 'SCAN(A1:A2,A1:A2,Moved)'])
+    assert.throws(()=>source.parseNewEntry('='+formula,['Data'],names),/IRR takes one range of payments/,formula);
   for(const one of ['A1:A9', 'OFFSET(A1,0,0,B1)', 'OFFSET(A1,0,0,COUNT(A:A),1)', 'OFFSET(A1,0,0,MATCH(9E9,A:A))', 'OFFSET(A1,0,0,INDEX(B:B,C1))', 'OFFSET(A1,0,0,IFERROR(INDEX(B:B,C1),12))', 'OFFSET(A1,0,0,VLOOKUP(3,B1:C9,2,0))', 'OFFSET(A1,0,0,ROWS(A1:A9))',
     'OFFSET(A1,MAX(ROW(A1:A3)),0,5)', 'OFFSET(A1,0,0,SUMPRODUCT(--(A1:A9>3)))', 'OFFSET(A1,0,0,XMATCH(9,A1:A9))', 'OFFSET(A1:A3,SUM({0,1}),0)', 'OFFSET(A1:A3,@B1:B3,0)', '@OFFSET(A1,1,0,@A1:A3,1)', 'LET(k,B1:B3,OFFSET(A1:A3,@k,0))', 'INDIRECT("A1:A"&B1)', 'INDIRECT("A1:A"&COUNT(A:A))', 'Payments', 'OFFSET(Payments,1,0)',
     'IF(B1=1,A1:A5,C1:C5)', 'CHOOSE(B1,A1:A5,C1:C5)', 'INDEX(A1:C9,0,B1)', 'LET(n,COUNT(A:A),OFFSET(A1,0,0,n))'])
     for(const formula of [`IRR(${one})`, `SUM(IRR(${one}))`, `LET(p,${one},IRR(p))`, `LAMBDA(p,IRR(p))(${one})`, `NPV(IRR(${one}),${offset})`]) source.parseNewEntry('='+formula,['Data'],names);
-  for(const formula of ['MAP(B1:B3,LAMBDA(n,IRR(OFFSET(A1,0,0,n))))', 'BYROW(A1:C3,LAMBDA(r,IRR(r)))', 'LET(f,LAMBDA(k,IRR(OFFSET(A1:A3,k,0))),f(0)+f(1))', 'LET(k,{0,1},SUM(k)+IRR(A1:A3))', `SUMPRODUCT(SUBTOTAL(9,${offset}))`]) source.parseNewEntry('='+formula,['Data'],names);
+  for(const formula of ['Moved(1)', 'Moved(SUM({0,1}))', 'Moved(B1)+Moved(B2)', 'LAMBDA(k,Moved(k))(1)', 'MAP({0,1},Moved)', 'MAP({0,1},LAMBDA(k,Moved(k)))', 'BYROW(A1:A2,Moved)', 'BYCOL(A1:B1,Moved)', 'BYROW(A1:B2,LAMBDA(r,Moved(SUM(r))))',
+    'REDUCE(0,{0,1},LAMBDA(a,v,a+IRR(OFFSET(A1:A3,v,0))))', 'SCAN(0,{0,1},LAMBDA(a,v,a+Moved(v)))', 'MAP(B1:B3,LAMBDA(n,IRR(OFFSET(A1,0,0,n))))', 'BYROW(A1:C3,LAMBDA(r,IRR(r)))', 'LET(f,LAMBDA(k,IRR(OFFSET(A1:A3,k,0))),f(0)+f(1))', 'LET(k,{0,1},SUM(k)+IRR(A1:A3))', `SUMPRODUCT(SUBTOTAL(9,${offset}))`]) source.parseNewEntry('='+formula,['Data'],names);
   // One that a file brought is shown for editing, so that it can be changed.
   assert.equal(source.editableFormula(`IRR(${offset})`),'IRR(OFFSET(A1:A3,@{0,1},0))'); assert.equal(source.editableDynamic(`IRR(${offset})`),`IRR(${offset})`);
 });

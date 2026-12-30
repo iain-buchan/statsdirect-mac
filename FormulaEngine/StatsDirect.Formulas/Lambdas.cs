@@ -186,6 +186,8 @@ internal sealed class LambdaNode(Scope scope, Node body, bool ofName, bool choos
     public Node Body => body;
     /// <summary>The whole calculation is IF, CHOOSE, IFERROR or IFNA, with no brackets round it (CallNode.First).</summary>
     public bool Chooses => chooses;
+    /// <summary>An IRR in it takes several ranges where a parameter is several values (Shape.TakesRatesOf).</summary>
+    public bool RatesOfGiven;
     // Its calculation is read as that of a dynamic array formula, in an old array formula too:
     // =SUM(LAMBDA(k,INDEX(A1:A9,k))({1,2})) takes two values there, and =SUM(INDEX(A1:A9,{1,2})) one. In an ordinary
     // formula it stays ordinary, unless it stands in a name.

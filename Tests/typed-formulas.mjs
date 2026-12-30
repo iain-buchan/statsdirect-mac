@@ -1494,7 +1494,43 @@ test('IRR over several ranges is not typed, also where a name stands for them, a
   await through.settled();
   for (const formula of ['=Both', '=MAX(Both)', '=Sum+1']) await assert.rejects(through.type('H1', formula), /^Error: IRR takes one range of payments, not several/, formula);
   await through.type('H1', '=One'); assert.equal((await through.save()).severalRates, 'Data!E1');
+  // Through a function that is a name: it is one where it is given several values, a row among them.
+  const moved = {Moved: '_xlfn.LAMBDA(_xlpm.k,IRR(OFFSET(Data!$A$1:$A$3,_xlpm.k,0)))', Same: 'Moved'};
+  const given = page(await excelWithResults([{name: 'Data', cells: {A1: -100, A2: 30, A3: 80, A4: 5, B1: 1, B2: 0, H9: 1, E1: ['Moved(B1)', 0.1], E2: ['SUM(Same({0,1}))', 0.1]}}], moved));
+  await given.settled();
+  for (const formula of ['=Moved({0,1})', '=SUM(Same(B1:B2))', '=LET(f,Moved,f({0,1}))', '=BYROW(A1:B2,Moved)', '=LAMBDA(k,Moved(k))({0,1})']) await assert.rejects(given.type('H1', formula), /^Error: IRR takes one range of payments, not several/, formula);
+  for (const formula of ['=Moved(B2)', '=MAP(B1:B2,Moved)', '=BYROW(B1:B2,Same)']) await given.type('H1', formula);
+  assert.equal((await given.save()).severalRates, 'Data!E2');
+  await given.act(() => given.w.sheets[0].store.clear([[4, 1, '']])); assert.equal((await given.save()).severalRates, null);
   assert.ok(first.E1 && first.F1); assert.deepEqual(saved.sheets[0].formulaRegions, data.sheets[0].formulaRegions); assert.equal(data.sheets[0].formulaRegions.length, 1);
+});
+
+test('a range that a changed cell turns into several takes its IRR, and all that reads it, out of use, also once the results of StatsDirect are chosen', async () => {
+  // INDEX(B:B,C1) is one cell, and the whole column once C1 is 0 or empty. The file brings a result for each.
+  const cells = {A1: -100, A2: 30, A3: 80, B1: 3, B2: 2, C1: 1, H9: 1, E1: ['IRR(OFFSET(A1,0,0,INDEX(B1:B2,C1)))', 0.0564], E2: ['E1*2', 0.1128], E3: ['SUM(IRR(OFFSET(A1,0,0,INDEX(B1:B2,C1))),1)', 1.0564], E4: ['IFERROR(E1,5)+1', 1.0564], F1: ['SUM(A1:A3)', 10]};
+  for (const [what, changed] of [['0', '0'], ['empty', '']]) {
+    const p = page(await excelWithResults([{name: 'Data', cells}])), store = () => p.w.sheets[0].store;
+    await p.settled(); p.calc.accept(p.calc.state.generation); await p.settled();
+    const usable = () => ['E1', 'E2', 'E3', 'E4', 'F1'].filter(at => !store().formulaUnavailable(at.charCodeAt(0) - 65, at[1] - 1)).join(' ');
+    assert.equal(usable(), 'E1 E2 E3 E4 F1');
+    await p.act(() => changed ? store().type([[2, 0, changed]]) : store().clear([[2, 0, '']]));
+    for (const when of ['changed', 'chosen', 'saved']) {
+      if (when === 'chosen') { p.calc.accept(p.calc.state.generation); await p.settled(); }
+      const q = when === 'saved' ? page((await p.save()).opened) : p;
+      await q.settled(); if (when === 'saved') { q.calc.accept(q.calc.state.generation); await q.settled(); }
+      const free = ['E1', 'E2', 'E3', 'E4'].filter(at => !q.w.sheets[0].store.formulaUnavailable(at.charCodeAt(0) - 65, at[1] - 1));
+      assert.deepEqual(free, [], `C1 ${what}, ${when}`);
+      assert.throws(() => q.w.sheets[0].store.csvFile(), /^Error: Cell E1 /, `C1 ${what}, ${when}: a CSV file`);
+      for (const row of [0, 1, 2, 3]) {
+        const {cells, ...found} = readings(q, {range: {x: 4, y: row, width: 1, height: 1}});
+        assert.ok(Object.keys(found).length > 3); for (const [name, answer] of Object.entries(found)) assert.equal(typeof answer, 'string', `C1 ${what}, ${when}: E${row + 1} for ${name}: ${answer}`);
+      }
+    }
+    assert.equal(usable(), 'F1');
+    // One cell again: the rate is there again.
+    await p.type('C1', '1'); p.calc.accept(p.calc.state.generation); await p.settled();
+    assert.equal(usable(), 'E1 E2 E3 E4 F1', `C1 1 after ${what}`);
+  }
 });
 
 test('two worksheets that either Excel takes for one are neither named nor saved, and all others are', async () => {

@@ -2171,507 +2171,507 @@ name F_Dte	LAMBDA(v,DATE(2024,v,1))
 ordinary	SUM(FindRow({1,2}))	5	9
 ordinary	COUNTA(FindRow({1,2}))	1	2
 ordinary	SUMPRODUCT(FindRow({1,2}))	5	9
-ordinary	FindRow({1,2})	5	{5,4}
+array	FindRow({1,2})	{5,4}
 ordinary	MAX(FindRow({1,2}))	5
 ordinary	TEXTJOIN("|",FALSE,FindRow({1,2}))	"5"	"5|4"
-ordinary	IF(TRUE,FindRow({1,2}))	5	{5,4}
+array	IF(TRUE,FindRow({1,2}))	{5,4}
 ordinary	SUM(FindRow(A1:A3))	5	12
 ordinary	COUNTA(FindRow(A1:A3))	1	3
 ordinary	SUMPRODUCT(FindRow(A1:A3))	5	12
-ordinary	FindRow(A1:A3)	5	{5;4;3}
+array	FindRow(A1:A3)	{5;4;3}
 ordinary	MAX(FindRow(A1:A3))	5
 ordinary	TEXTJOIN("|",FALSE,FindRow(A1:A3))	"5"	"5|4|3"
-ordinary	IF(TRUE,FindRow(A1:A3))	5	{5;4;3}
+array	IF(TRUE,FindRow(A1:A3))	{5;4;3}
 ordinary	SUM(FindRow({2}))	4
 ordinary	COUNTA(FindRow({2}))	1
 ordinary	SUMPRODUCT(FindRow({2}))	4
-ordinary	FindRow({2})	4
+array	FindRow({2})	4
 ordinary	MAX(FindRow({2}))	4
 ordinary	TEXTJOIN("|",FALSE,FindRow({2}))	"4"
-ordinary	IF(TRUE,FindRow({2}))	4
+array	IF(TRUE,FindRow({2}))	4
 ordinary	SUM(FindRow(2))	4
 ordinary	COUNTA(FindRow(2))	1
 ordinary	SUMPRODUCT(FindRow(2))	4
-ordinary	FindRow(2)	4
+array	FindRow(2)	4
 ordinary	MAX(FindRow(2))	4
 ordinary	TEXTJOIN("|",FALSE,FindRow(2))	"4"
-ordinary	IF(TRUE,FindRow(2))	4
+array	IF(TRUE,FindRow(2))	4
 ordinary	SUM(FindX({1,2}))	5	9
 ordinary	COUNTA(FindX({1,2}))	1	2
 ordinary	SUMPRODUCT(FindX({1,2}))	5	9
-ordinary	FindX({1,2})	5	{5,4}
+array	FindX({1,2})	{5,4}
 ordinary	MAX(FindX({1,2}))	5
 ordinary	TEXTJOIN("|",FALSE,FindX({1,2}))	"5"	"5|4"
-ordinary	IF(TRUE,FindX({1,2}))	5	{5,4}
+array	IF(TRUE,FindX({1,2}))	{5,4}
 ordinary	SUM(FindX(A1:A3))	5	12
 ordinary	COUNTA(FindX(A1:A3))	1	3
 ordinary	SUMPRODUCT(FindX(A1:A3))	5	12
-ordinary	FindX(A1:A3)	5	{5;4;3}
+array	FindX(A1:A3)	{5;4;3}
 ordinary	MAX(FindX(A1:A3))	5
 ordinary	TEXTJOIN("|",FALSE,FindX(A1:A3))	"5"	"5|4|3"
-ordinary	IF(TRUE,FindX(A1:A3))	5	{5;4;3}
+array	IF(TRUE,FindX(A1:A3))	{5;4;3}
 ordinary	SUM(FindX({2}))	4
 ordinary	COUNTA(FindX({2}))	1
 ordinary	SUMPRODUCT(FindX({2}))	4
-ordinary	FindX({2})	4
+array	FindX({2})	4
 ordinary	MAX(FindX({2}))	4
 ordinary	TEXTJOIN("|",FALSE,FindX({2}))	"4"
-ordinary	IF(TRUE,FindX({2}))	4
+array	IF(TRUE,FindX({2}))	4
 ordinary	SUM(FindX(2))	4
 ordinary	COUNTA(FindX(2))	1
 ordinary	SUMPRODUCT(FindX(2))	4
-ordinary	FindX(2)	4
+array	FindX(2)	4
 ordinary	MAX(FindX(2))	4
 ordinary	TEXTJOIN("|",FALSE,FindX(2))	"4"
-ordinary	IF(TRUE,FindX(2))	4
+array	IF(TRUE,FindX(2))	4
 ordinary	SUM(FindI({1,2}))	5	9
 ordinary	COUNTA(FindI({1,2}))	1	2
 ordinary	SUMPRODUCT(FindI({1,2}))	5	9
-ordinary	FindI({1,2})	5	{5,4}
+array	FindI({1,2})	{5,4}
 ordinary	MAX(FindI({1,2}))	5
 ordinary	TEXTJOIN("|",FALSE,FindI({1,2}))	"5"	"5|4"
-ordinary	IF(TRUE,FindI({1,2}))	5	{5,4}
+array	IF(TRUE,FindI({1,2}))	{5,4}
 ordinary	SUM(FindI(A1:A3))	5	12
 ordinary	COUNTA(FindI(A1:A3))	1	3
 ordinary	SUMPRODUCT(FindI(A1:A3))	5	12
-ordinary	FindI(A1:A3)	5	{5;4;3}
+array	FindI(A1:A3)	{5;4;3}
 ordinary	MAX(FindI(A1:A3))	5
 ordinary	TEXTJOIN("|",FALSE,FindI(A1:A3))	"5"	"5|4|3"
-ordinary	IF(TRUE,FindI(A1:A3))	5	{5;4;3}
+array	IF(TRUE,FindI(A1:A3))	{5;4;3}
 ordinary	SUM(FindI({2}))	4
 ordinary	COUNTA(FindI({2}))	1
 ordinary	SUMPRODUCT(FindI({2}))	4
-ordinary	FindI({2})	4
+array	FindI({2})	4
 ordinary	MAX(FindI({2}))	4
 ordinary	TEXTJOIN("|",FALSE,FindI({2}))	"4"
-ordinary	IF(TRUE,FindI({2}))	4
+array	IF(TRUE,FindI({2}))	4
 ordinary	SUM(FindI(2))	4
 ordinary	COUNTA(FindI(2))	1
 ordinary	SUMPRODUCT(FindI(2))	4
-ordinary	FindI(2)	4
+array	FindI(2)	4
 ordinary	MAX(FindI(2))	4
 ordinary	TEXTJOIN("|",FALSE,FindI(2))	"4"
-ordinary	IF(TRUE,FindI(2))	4
+array	IF(TRUE,FindI(2))	4
 ordinary	SUM(FindH({1,2}))	2	#N/A
 ordinary	COUNTA(FindH({1,2}))	1	2
 ordinary	SUMPRODUCT(FindH({1,2}))	2	#N/A
-ordinary	FindH({1,2})	2	{2,#N/A}
+array	FindH({1,2})	{2,#N/A}
 ordinary	MAX(FindH({1,2}))	2	#N/A
 ordinary	TEXTJOIN("|",FALSE,FindH({1,2}))	"2"	#N/A
-ordinary	IF(TRUE,FindH({1,2}))	2	{2,#N/A}
+array	IF(TRUE,FindH({1,2}))	{2,#N/A}
 ordinary	SUM(FindH(A1:A3))	2	#N/A
 ordinary	COUNTA(FindH(A1:A3))	1	3
 ordinary	SUMPRODUCT(FindH(A1:A3))	2	#N/A
-ordinary	FindH(A1:A3)	2	{2;#N/A;#N/A}
+array	FindH(A1:A3)	{2;#N/A;#N/A}
 ordinary	MAX(FindH(A1:A3))	2	#N/A
 ordinary	TEXTJOIN("|",FALSE,FindH(A1:A3))	"2"	#N/A
-ordinary	IF(TRUE,FindH(A1:A3))	2	{2;#N/A;#N/A}
+array	IF(TRUE,FindH(A1:A3))	{2;#N/A;#N/A}
 ordinary	SUM(FindH({2}))	#N/A
 ordinary	COUNTA(FindH({2}))	1
 ordinary	SUMPRODUCT(FindH({2}))	#N/A
-ordinary	FindH({2})	#N/A
+array	FindH({2})	#N/A
 ordinary	MAX(FindH({2}))	#N/A
 ordinary	TEXTJOIN("|",FALSE,FindH({2}))	#N/A
-ordinary	IF(TRUE,FindH({2}))	#N/A
+array	IF(TRUE,FindH({2}))	#N/A
 ordinary	SUM(FindH(2))	#N/A
 ordinary	COUNTA(FindH(2))	1
 ordinary	SUMPRODUCT(FindH(2))	#N/A
-ordinary	FindH(2)	#N/A
+array	FindH(2)	#N/A
 ordinary	MAX(FindH(2))	#N/A
 ordinary	TEXTJOIN("|",FALSE,FindH(2))	#N/A
-ordinary	IF(TRUE,FindH(2))	#N/A
+array	IF(TRUE,FindH(2))	#N/A
 ordinary	SUM(FindM({1,2}))	3
 ordinary	COUNTA(FindM({1,2}))	2
 ordinary	SUMPRODUCT(FindM({1,2}))	3
-ordinary	FindM({1,2})	1	{1,2}
+array	FindM({1,2})	{1,2}
 ordinary	MAX(FindM({1,2}))	2
 ordinary	TEXTJOIN("|",FALSE,FindM({1,2}))	"1|2"
-ordinary	IF(TRUE,FindM({1,2}))	1	{1,2}
+array	IF(TRUE,FindM({1,2}))	{1,2}
 ordinary	SUM(FindM(A1:A3))	6
 ordinary	COUNTA(FindM(A1:A3))	3
 ordinary	SUMPRODUCT(FindM(A1:A3))	6
-ordinary	FindM(A1:A3)	1	{1;2;3}
+array	FindM(A1:A3)	{1;2;3}
 ordinary	MAX(FindM(A1:A3))	3
 ordinary	TEXTJOIN("|",FALSE,FindM(A1:A3))	"1|2|3"
-ordinary	IF(TRUE,FindM(A1:A3))	1	{1;2;3}
+array	IF(TRUE,FindM(A1:A3))	{1;2;3}
 ordinary	SUM(FindM({2}))	2
 ordinary	COUNTA(FindM({2}))	1
 ordinary	SUMPRODUCT(FindM({2}))	2
-ordinary	FindM({2})	2
+array	FindM({2})	2
 ordinary	MAX(FindM({2}))	2
 ordinary	TEXTJOIN("|",FALSE,FindM({2}))	"2"
-ordinary	IF(TRUE,FindM({2}))	2
+array	IF(TRUE,FindM({2}))	2
 ordinary	SUM(FindM(2))	2
 ordinary	COUNTA(FindM(2))	1
 ordinary	SUMPRODUCT(FindM(2))	2
-ordinary	FindM(2)	2
+array	FindM(2)	2
 ordinary	MAX(FindM(2))	2
 ordinary	TEXTJOIN("|",FALSE,FindM(2))	"2"
-ordinary	IF(TRUE,FindM(2))	2
+array	IF(TRUE,FindM(2))	2
 ordinary	SUM(FindL({1,2}))	9
 ordinary	COUNTA(FindL({1,2}))	2
 ordinary	SUMPRODUCT(FindL({1,2}))	9
-ordinary	FindL({1,2})	5	{5,4}
+array	FindL({1,2})	{5,4}
 ordinary	MAX(FindL({1,2}))	5
 ordinary	TEXTJOIN("|",FALSE,FindL({1,2}))	"5|4"
-ordinary	IF(TRUE,FindL({1,2}))	5	{5,4}
+array	IF(TRUE,FindL({1,2}))	{5,4}
 ordinary	SUM(FindL(A1:A3))	12
 ordinary	COUNTA(FindL(A1:A3))	3
 ordinary	SUMPRODUCT(FindL(A1:A3))	12
-ordinary	FindL(A1:A3)	5	{5;4;3}
+array	FindL(A1:A3)	{5;4;3}
 ordinary	MAX(FindL(A1:A3))	5
 ordinary	TEXTJOIN("|",FALSE,FindL(A1:A3))	"5|4|3"
-ordinary	IF(TRUE,FindL(A1:A3))	5	{5;4;3}
+array	IF(TRUE,FindL(A1:A3))	{5;4;3}
 ordinary	SUM(FindL({2}))	4
 ordinary	COUNTA(FindL({2}))	1
 ordinary	SUMPRODUCT(FindL({2}))	4
-ordinary	FindL({2})	4
+array	FindL({2})	4
 ordinary	MAX(FindL({2}))	4
 ordinary	TEXTJOIN("|",FALSE,FindL({2}))	"4"
-ordinary	IF(TRUE,FindL({2}))	4
+array	IF(TRUE,FindL({2}))	4
 ordinary	SUM(FindL(2))	4
 ordinary	COUNTA(FindL(2))	1
 ordinary	SUMPRODUCT(FindL(2))	4
-ordinary	FindL(2)	4
+array	FindL(2)	4
 ordinary	MAX(FindL(2))	4
 ordinary	TEXTJOIN("|",FALSE,FindL(2))	"4"
-ordinary	IF(TRUE,FindL(2))	4
+array	IF(TRUE,FindL(2))	4
 ordinary	SUM(Absol({1,2}))	3
 ordinary	COUNTA(Absol({1,2}))	2
 ordinary	SUMPRODUCT(Absol({1,2}))	3
-ordinary	Absol({1,2})	1	{1,2}
+array	Absol({1,2})	{1,2}
 ordinary	MAX(Absol({1,2}))	2
 ordinary	TEXTJOIN("|",FALSE,Absol({1,2}))	"1|2"
-ordinary	IF(TRUE,Absol({1,2}))	1	{1,2}
+array	IF(TRUE,Absol({1,2}))	{1,2}
 ordinary	SUM(Absol(A1:A3))	6
 ordinary	COUNTA(Absol(A1:A3))	3
 ordinary	SUMPRODUCT(Absol(A1:A3))	6
-ordinary	Absol(A1:A3)	1	{1;2;3}
+array	Absol(A1:A3)	{1;2;3}
 ordinary	MAX(Absol(A1:A3))	3
 ordinary	TEXTJOIN("|",FALSE,Absol(A1:A3))	"1|2|3"
-ordinary	IF(TRUE,Absol(A1:A3))	1	{1;2;3}
+array	IF(TRUE,Absol(A1:A3))	{1;2;3}
 ordinary	SUM(Absol({2}))	2
 ordinary	COUNTA(Absol({2}))	1
 ordinary	SUMPRODUCT(Absol({2}))	2
-ordinary	Absol({2})	2
+array	Absol({2})	2
 ordinary	MAX(Absol({2}))	2
 ordinary	TEXTJOIN("|",FALSE,Absol({2}))	"2"
-ordinary	IF(TRUE,Absol({2}))	2
+array	IF(TRUE,Absol({2}))	2
 ordinary	SUM(Absol(2))	2
 ordinary	COUNTA(Absol(2))	1
 ordinary	SUMPRODUCT(Absol(2))	2
-ordinary	Absol(2)	2
+array	Absol(2)	2
 ordinary	MAX(Absol(2))	2
 ordinary	TEXTJOIN("|",FALSE,Absol(2))	"2"
-ordinary	IF(TRUE,Absol(2))	2
+array	IF(TRUE,Absol(2))	2
 ordinary	SUM(F_Rnd({1,2}))	3
 ordinary	COUNTA(F_Rnd({1,2}))	2
 ordinary	SUMPRODUCT(F_Rnd({1,2}))	3
-ordinary	F_Rnd({1,2})	1	{1,2}
+array	F_Rnd({1,2})	{1,2}
 ordinary	MAX(F_Rnd({1,2}))	2
 ordinary	TEXTJOIN("|",FALSE,F_Rnd({1,2}))	"1|2"
-ordinary	IF(TRUE,F_Rnd({1,2}))	1	{1,2}
+array	IF(TRUE,F_Rnd({1,2}))	{1,2}
 ordinary	SUM(F_Rnd(A1:A3))	6
 ordinary	COUNTA(F_Rnd(A1:A3))	3
 ordinary	SUMPRODUCT(F_Rnd(A1:A3))	6
-ordinary	F_Rnd(A1:A3)	1	{1;2;3}
+array	F_Rnd(A1:A3)	{1;2;3}
 ordinary	MAX(F_Rnd(A1:A3))	3
 ordinary	TEXTJOIN("|",FALSE,F_Rnd(A1:A3))	"1|2|3"
-ordinary	IF(TRUE,F_Rnd(A1:A3))	1	{1;2;3}
+array	IF(TRUE,F_Rnd(A1:A3))	{1;2;3}
 ordinary	SUM(F_Rnd({2}))	2
 ordinary	COUNTA(F_Rnd({2}))	1
 ordinary	SUMPRODUCT(F_Rnd({2}))	2
-ordinary	F_Rnd({2})	2
+array	F_Rnd({2})	2
 ordinary	MAX(F_Rnd({2}))	2
 ordinary	TEXTJOIN("|",FALSE,F_Rnd({2}))	"2"
-ordinary	IF(TRUE,F_Rnd({2}))	2
+array	IF(TRUE,F_Rnd({2}))	2
 ordinary	SUM(F_Rnd(2))	2
 ordinary	COUNTA(F_Rnd(2))	1
 ordinary	SUMPRODUCT(F_Rnd(2))	2
-ordinary	F_Rnd(2)	2
+array	F_Rnd(2)	2
 ordinary	MAX(F_Rnd(2))	2
 ordinary	TEXTJOIN("|",FALSE,F_Rnd(2))	"2"
-ordinary	IF(TRUE,F_Rnd(2))	2
+array	IF(TRUE,F_Rnd(2))	2
 ordinary	SUM(Ctif({1,2}))	2
 ordinary	COUNTA(Ctif({1,2}))	2
 ordinary	SUMPRODUCT(Ctif({1,2}))	2
-ordinary	Ctif({1,2})	1	{1,1}
+array	Ctif({1,2})	{1,1}
 ordinary	MAX(Ctif({1,2}))	1
 ordinary	TEXTJOIN("|",FALSE,Ctif({1,2}))	"1|1"
-ordinary	IF(TRUE,Ctif({1,2}))	1	{1,1}
+array	IF(TRUE,Ctif({1,2}))	{1,1}
 ordinary	SUM(Ctif(A1:A3))	3
 ordinary	COUNTA(Ctif(A1:A3))	3
 ordinary	SUMPRODUCT(Ctif(A1:A3))	3
-ordinary	Ctif(A1:A3)	1	{1;1;1}
+array	Ctif(A1:A3)	{1;1;1}
 ordinary	MAX(Ctif(A1:A3))	1
 ordinary	TEXTJOIN("|",FALSE,Ctif(A1:A3))	"1|1|1"
-ordinary	IF(TRUE,Ctif(A1:A3))	1	{1;1;1}
+array	IF(TRUE,Ctif(A1:A3))	{1;1;1}
 ordinary	SUM(Ctif({2}))	1
 ordinary	COUNTA(Ctif({2}))	1
 ordinary	SUMPRODUCT(Ctif({2}))	1
-ordinary	Ctif({2})	1
+array	Ctif({2})	1
 ordinary	MAX(Ctif({2}))	1
 ordinary	TEXTJOIN("|",FALSE,Ctif({2}))	"1"
-ordinary	IF(TRUE,Ctif({2}))	1
+array	IF(TRUE,Ctif({2}))	1
 ordinary	SUM(Ctif(2))	1
 ordinary	COUNTA(Ctif(2))	1
 ordinary	SUMPRODUCT(Ctif(2))	1
-ordinary	Ctif(2)	1
+array	Ctif(2)	1
 ordinary	MAX(Ctif(2))	1
 ordinary	TEXTJOIN("|",FALSE,Ctif(2))	"1"
-ordinary	IF(TRUE,Ctif(2))	1
+array	IF(TRUE,Ctif(2))	1
 ordinary	SUM(Smif({1,2}))	9
 ordinary	COUNTA(Smif({1,2}))	2
 ordinary	SUMPRODUCT(Smif({1,2}))	9
-ordinary	Smif({1,2})	5	{5,4}
+array	Smif({1,2})	{5,4}
 ordinary	MAX(Smif({1,2}))	5
 ordinary	TEXTJOIN("|",FALSE,Smif({1,2}))	"5|4"
-ordinary	IF(TRUE,Smif({1,2}))	5	{5,4}
+array	IF(TRUE,Smif({1,2}))	{5,4}
 ordinary	SUM(Smif(A1:A3))	12
 ordinary	COUNTA(Smif(A1:A3))	3
 ordinary	SUMPRODUCT(Smif(A1:A3))	12
-ordinary	Smif(A1:A3)	5	{5;4;3}
+array	Smif(A1:A3)	{5;4;3}
 ordinary	MAX(Smif(A1:A3))	5
 ordinary	TEXTJOIN("|",FALSE,Smif(A1:A3))	"5|4|3"
-ordinary	IF(TRUE,Smif(A1:A3))	5	{5;4;3}
+array	IF(TRUE,Smif(A1:A3))	{5;4;3}
 ordinary	SUM(Smif({2}))	4
 ordinary	COUNTA(Smif({2}))	1
 ordinary	SUMPRODUCT(Smif({2}))	4
-ordinary	Smif({2})	4
+array	Smif({2})	4
 ordinary	MAX(Smif({2}))	4
 ordinary	TEXTJOIN("|",FALSE,Smif({2}))	"4"
-ordinary	IF(TRUE,Smif({2}))	4
+array	IF(TRUE,Smif({2}))	4
 ordinary	SUM(Smif(2))	4
 ordinary	COUNTA(Smif(2))	1
 ordinary	SUMPRODUCT(Smif(2))	4
-ordinary	Smif(2)	4
+array	Smif(2)	4
 ordinary	MAX(Smif(2))	4
 ordinary	TEXTJOIN("|",FALSE,Smif(2))	"4"
-ordinary	IF(TRUE,Smif(2))	4
+array	IF(TRUE,Smif(2))	4
 ordinary	SUM(F_Lrg({1,2}))	9
 ordinary	COUNTA(F_Lrg({1,2}))	2
 ordinary	SUMPRODUCT(F_Lrg({1,2}))	9
-ordinary	F_Lrg({1,2})	5	{5,4}
+array	F_Lrg({1,2})	{5,4}
 ordinary	MAX(F_Lrg({1,2}))	5
 ordinary	TEXTJOIN("|",FALSE,F_Lrg({1,2}))	"5|4"
-ordinary	IF(TRUE,F_Lrg({1,2}))	5	{5,4}
+array	IF(TRUE,F_Lrg({1,2}))	{5,4}
 ordinary	SUM(F_Lrg(A1:A3))	12
 ordinary	COUNTA(F_Lrg(A1:A3))	3
 ordinary	SUMPRODUCT(F_Lrg(A1:A3))	12
-ordinary	F_Lrg(A1:A3)	5	{5;4;3}
+array	F_Lrg(A1:A3)	{5;4;3}
 ordinary	MAX(F_Lrg(A1:A3))	5
 ordinary	TEXTJOIN("|",FALSE,F_Lrg(A1:A3))	"5|4|3"
-ordinary	IF(TRUE,F_Lrg(A1:A3))	5	{5;4;3}
+array	IF(TRUE,F_Lrg(A1:A3))	{5;4;3}
 ordinary	SUM(F_Lrg({2}))	4
 ordinary	COUNTA(F_Lrg({2}))	1
 ordinary	SUMPRODUCT(F_Lrg({2}))	4
-ordinary	F_Lrg({2})	4
+array	F_Lrg({2})	4
 ordinary	MAX(F_Lrg({2}))	4
 ordinary	TEXTJOIN("|",FALSE,F_Lrg({2}))	"4"
-ordinary	IF(TRUE,F_Lrg({2}))	4
+array	IF(TRUE,F_Lrg({2}))	4
 ordinary	SUM(F_Lrg(2))	4
 ordinary	COUNTA(F_Lrg(2))	1
 ordinary	SUMPRODUCT(F_Lrg(2))	4
-ordinary	F_Lrg(2)	4
+array	F_Lrg(2)	4
 ordinary	MAX(F_Lrg(2))	4
 ordinary	TEXTJOIN("|",FALSE,F_Lrg(2))	"4"
-ordinary	IF(TRUE,F_Lrg(2))	4
+array	IF(TRUE,F_Lrg(2))	4
 ordinary	SUM(F_Mid({1,2}))	0
 ordinary	COUNTA(F_Mid({1,2}))	2
 ordinary	SUMPRODUCT(F_Mid({1,2}))	0
-ordinary	F_Mid({1,2})	"a"	{"a","b"}
+array	F_Mid({1,2})	{"a","b"}
 ordinary	MAX(F_Mid({1,2}))	0
 ordinary	TEXTJOIN("|",FALSE,F_Mid({1,2}))	"a|b"
-ordinary	IF(TRUE,F_Mid({1,2}))	"a"	{"a","b"}
+array	IF(TRUE,F_Mid({1,2}))	{"a","b"}
 ordinary	SUM(F_Mid(A1:A3))	0
 ordinary	COUNTA(F_Mid(A1:A3))	3
 ordinary	SUMPRODUCT(F_Mid(A1:A3))	0
-ordinary	F_Mid(A1:A3)	"a"	{"a";"b";"c"}
+array	F_Mid(A1:A3)	{"a";"b";"c"}
 ordinary	MAX(F_Mid(A1:A3))	0
 ordinary	TEXTJOIN("|",FALSE,F_Mid(A1:A3))	"a|b|c"
-ordinary	IF(TRUE,F_Mid(A1:A3))	"a"	{"a";"b";"c"}
+array	IF(TRUE,F_Mid(A1:A3))	{"a";"b";"c"}
 ordinary	SUM(F_Mid({2}))	0
 ordinary	COUNTA(F_Mid({2}))	1
 ordinary	SUMPRODUCT(F_Mid({2}))	0
-ordinary	F_Mid({2})	"b"
+array	F_Mid({2})	"b"
 ordinary	MAX(F_Mid({2}))	0
 ordinary	TEXTJOIN("|",FALSE,F_Mid({2}))	"b"
-ordinary	IF(TRUE,F_Mid({2}))	"b"
+array	IF(TRUE,F_Mid({2}))	"b"
 ordinary	SUM(F_Mid(2))	#VALUE!
 ordinary	COUNTA(F_Mid(2))	1
 ordinary	SUMPRODUCT(F_Mid(2))	0
-ordinary	F_Mid(2)	"b"
+array	F_Mid(2)	"b"
 ordinary	MAX(F_Mid(2))	#VALUE!
 ordinary	TEXTJOIN("|",FALSE,F_Mid(2))	"b"
-ordinary	IF(TRUE,F_Mid(2))	"b"
+array	IF(TRUE,F_Mid(2))	"b"
 ordinary	SUM(F_Chs({1,2}))	15
 ordinary	COUNTA(F_Chs({1,2}))	2
 ordinary	SUMPRODUCT(F_Chs({1,2}))	15
-ordinary	F_Chs({1,2})	7	{7,8}
+array	F_Chs({1,2})	{7,8}
 ordinary	MAX(F_Chs({1,2}))	8
 ordinary	TEXTJOIN("|",FALSE,F_Chs({1,2}))	"7|8"
-ordinary	IF(TRUE,F_Chs({1,2}))	7	{7,8}
+array	IF(TRUE,F_Chs({1,2}))	{7,8}
 ordinary	SUM(F_Chs(A1:A3))	24
 ordinary	COUNTA(F_Chs(A1:A3))	3
 ordinary	SUMPRODUCT(F_Chs(A1:A3))	24
-ordinary	F_Chs(A1:A3)	7	{7;8;9}
+array	F_Chs(A1:A3)	{7;8;9}
 ordinary	MAX(F_Chs(A1:A3))	9
 ordinary	TEXTJOIN("|",FALSE,F_Chs(A1:A3))	"7|8|9"
-ordinary	IF(TRUE,F_Chs(A1:A3))	7	{7;8;9}
+array	IF(TRUE,F_Chs(A1:A3))	{7;8;9}
 ordinary	SUM(F_Chs({2}))	8
 ordinary	COUNTA(F_Chs({2}))	1
 ordinary	SUMPRODUCT(F_Chs({2}))	8
-ordinary	F_Chs({2})	8
+array	F_Chs({2})	8
 ordinary	MAX(F_Chs({2}))	8
 ordinary	TEXTJOIN("|",FALSE,F_Chs({2}))	"8"
-ordinary	IF(TRUE,F_Chs({2}))	8
+array	IF(TRUE,F_Chs({2}))	8
 ordinary	SUM(F_Chs(2))	8
 ordinary	COUNTA(F_Chs(2))	1
 ordinary	SUMPRODUCT(F_Chs(2))	8
-ordinary	F_Chs(2)	8
+array	F_Chs(2)	8
 ordinary	MAX(F_Chs(2))	8
 ordinary	TEXTJOIN("|",FALSE,F_Chs(2))	"8"
-ordinary	IF(TRUE,F_Chs(2))	8
+array	IF(TRUE,F_Chs(2))	8
 ordinary	SUM(F_Ifv({1,2}))	2
 ordinary	COUNTA(F_Ifv({1,2}))	2
 ordinary	SUMPRODUCT(F_Ifv({1,2}))	2
-ordinary	F_Ifv({1,2})	0	{0,2}
+array	F_Ifv({1,2})	{0,2}
 ordinary	MAX(F_Ifv({1,2}))	2
 ordinary	TEXTJOIN("|",FALSE,F_Ifv({1,2}))	"0|2"
-ordinary	IF(TRUE,F_Ifv({1,2}))	0	{0,2}
+array	IF(TRUE,F_Ifv({1,2}))	{0,2}
 ordinary	SUM(F_Ifv(A1:A3))	5
 ordinary	COUNTA(F_Ifv(A1:A3))	3
 ordinary	SUMPRODUCT(F_Ifv(A1:A3))	5
-ordinary	F_Ifv(A1:A3)	0	{0;2;3}
+array	F_Ifv(A1:A3)	{0;2;3}
 ordinary	MAX(F_Ifv(A1:A3))	3
 ordinary	TEXTJOIN("|",FALSE,F_Ifv(A1:A3))	"0|2|3"
-ordinary	IF(TRUE,F_Ifv(A1:A3))	0	{0;2;3}
+array	IF(TRUE,F_Ifv(A1:A3))	{0;2;3}
 ordinary	SUM(F_Ifv({2}))	2
 ordinary	COUNTA(F_Ifv({2}))	1
 ordinary	SUMPRODUCT(F_Ifv({2}))	2
-ordinary	F_Ifv({2})	2
+array	F_Ifv({2})	2
 ordinary	MAX(F_Ifv({2}))	2
 ordinary	TEXTJOIN("|",FALSE,F_Ifv({2}))	"2"
-ordinary	IF(TRUE,F_Ifv({2}))	2
+array	IF(TRUE,F_Ifv({2}))	2
 ordinary	SUM(F_Ifv(2))	2
 ordinary	COUNTA(F_Ifv(2))	1
 ordinary	SUMPRODUCT(F_Ifv(2))	2
-ordinary	F_Ifv(2)	2
+array	F_Ifv(2)	2
 ordinary	MAX(F_Ifv(2))	2
 ordinary	TEXTJOIN("|",FALSE,F_Ifv(2))	"2"
-ordinary	IF(TRUE,F_Ifv(2))	2
+array	IF(TRUE,F_Ifv(2))	2
 ordinary	SUM(F_VlM({1,2}))	5	9
 ordinary	COUNTA(F_VlM({1,2}))	1	2
 ordinary	SUMPRODUCT(F_VlM({1,2}))	5	9
-ordinary	F_VlM({1,2})	5	{5,4}
+array	F_VlM({1,2})	{5,4}
 ordinary	MAX(F_VlM({1,2}))	5
 ordinary	TEXTJOIN("|",FALSE,F_VlM({1,2}))	"5"	"5|4"
-ordinary	IF(TRUE,F_VlM({1,2}))	5	{5,4}
+array	IF(TRUE,F_VlM({1,2}))	{5,4}
 ordinary	SUM(F_VlM(A1:A3))	5	12
 ordinary	COUNTA(F_VlM(A1:A3))	1	3
 ordinary	SUMPRODUCT(F_VlM(A1:A3))	5	12
-ordinary	F_VlM(A1:A3)	5	{5;4;3}
+array	F_VlM(A1:A3)	{5;4;3}
 ordinary	MAX(F_VlM(A1:A3))	5
 ordinary	TEXTJOIN("|",FALSE,F_VlM(A1:A3))	"5"	"5|4|3"
-ordinary	IF(TRUE,F_VlM(A1:A3))	5	{5;4;3}
+array	IF(TRUE,F_VlM(A1:A3))	{5;4;3}
 ordinary	SUM(F_VlM({2}))	4
 ordinary	COUNTA(F_VlM({2}))	1
 ordinary	SUMPRODUCT(F_VlM({2}))	4
-ordinary	F_VlM({2})	4
+array	F_VlM({2})	4
 ordinary	MAX(F_VlM({2}))	4
 ordinary	TEXTJOIN("|",FALSE,F_VlM({2}))	"4"
-ordinary	IF(TRUE,F_VlM({2}))	4
+array	IF(TRUE,F_VlM({2}))	4
 ordinary	SUM(F_VlM(2))	4
 ordinary	COUNTA(F_VlM(2))	1
 ordinary	SUMPRODUCT(F_VlM(2))	4
-ordinary	F_VlM(2)	4
+array	F_VlM(2)	4
 ordinary	MAX(F_VlM(2))	4
 ordinary	TEXTJOIN("|",FALSE,F_VlM(2))	"4"
-ordinary	IF(TRUE,F_VlM(2))	4
+array	IF(TRUE,F_VlM(2))	4
 ordinary	SUM(F_VlC({1,2}))	2
 ordinary	COUNTA(F_VlC({1,2}))	1
 ordinary	SUMPRODUCT(F_VlC({1,2}))	6
-ordinary	F_VlC({1,2})	2	{2,4}
+array	F_VlC({1,2})	{2,4}
 ordinary	MAX(F_VlC({1,2}))	2
 ordinary	TEXTJOIN("|",FALSE,F_VlC({1,2}))	"2"
-ordinary	IF(TRUE,F_VlC({1,2}))	2	{2,4}
+array	IF(TRUE,F_VlC({1,2}))	{2,4}
 ordinary	SUM(F_VlC(A1:A3))	2
 ordinary	COUNTA(F_VlC(A1:A3))	1
 ordinary	SUMPRODUCT(F_VlC(A1:A3))	#REF!
-ordinary	F_VlC(A1:A3)	#REF!
+array	F_VlC(A1:A3)	#REF!
 ordinary	MAX(F_VlC(A1:A3))	2
 ordinary	TEXTJOIN("|",FALSE,F_VlC(A1:A3))	"2"
-ordinary	IF(TRUE,F_VlC(A1:A3))	#REF!
+array	IF(TRUE,F_VlC(A1:A3))	#REF!
 ordinary	SUM(F_VlC({2}))	4
 ordinary	COUNTA(F_VlC({2}))	1
 ordinary	SUMPRODUCT(F_VlC({2}))	4
-ordinary	F_VlC({2})	4
+array	F_VlC({2})	4
 ordinary	MAX(F_VlC({2}))	4
 ordinary	TEXTJOIN("|",FALSE,F_VlC({2}))	"4"
-ordinary	IF(TRUE,F_VlC({2}))	4
+array	IF(TRUE,F_VlC({2}))	4
 ordinary	SUM(F_VlC(2))	4
 ordinary	COUNTA(F_VlC(2))	1
 ordinary	SUMPRODUCT(F_VlC(2))	4
-ordinary	F_VlC(2)	4
+array	F_VlC(2)	4
 ordinary	MAX(F_VlC(2))	4
 ordinary	TEXTJOIN("|",FALSE,F_VlC(2))	"4"
-ordinary	IF(TRUE,F_VlC(2))	4
+array	IF(TRUE,F_VlC(2))	4
 ordinary	SUM(F_Off({1,2}))	4	7
 ordinary	COUNTA(F_Off({1,2}))	1	2
 ordinary	SUMPRODUCT(F_Off({1,2}))	4	0
-ordinary	F_Off({1,2})	4	{#VALUE!,#VALUE!}
+array	F_Off({1,2})	{#VALUE!,#VALUE!}
 ordinary	MAX(F_Off({1,2}))	4
 ordinary	TEXTJOIN("|",FALSE,F_Off({1,2}))	"4"	#VALUE!
-ordinary	IF(TRUE,F_Off({1,2}))	4	{#VALUE!,#VALUE!}
+array	IF(TRUE,F_Off({1,2}))	{#VALUE!,#VALUE!}
 ordinary	SUM(F_Off(A1:A3))	4	9
 ordinary	COUNTA(F_Off(A1:A3))	1	3
 ordinary	SUMPRODUCT(F_Off(A1:A3))	4	0
-ordinary	F_Off(A1:A3)	4	{#VALUE!;#VALUE!;#VALUE!}
+array	F_Off(A1:A3)	{#VALUE!;#VALUE!;#VALUE!}
 ordinary	MAX(F_Off(A1:A3))	4
 ordinary	TEXTJOIN("|",FALSE,F_Off(A1:A3))	"4"	#VALUE!
-ordinary	IF(TRUE,F_Off(A1:A3))	4	{#VALUE!;#VALUE!;#VALUE!}
+array	IF(TRUE,F_Off(A1:A3))	{#VALUE!;#VALUE!;#VALUE!}
 ordinary	SUM(F_Off({2}))	3
 ordinary	COUNTA(F_Off({2}))	1
 ordinary	SUMPRODUCT(F_Off({2}))	3	0
-ordinary	F_Off({2})	3	#VALUE!
+array	F_Off({2})	#VALUE!
 ordinary	MAX(F_Off({2}))	3
 ordinary	TEXTJOIN("|",FALSE,F_Off({2}))	"3"	#VALUE!
-ordinary	IF(TRUE,F_Off({2}))	3	#VALUE!
+array	IF(TRUE,F_Off({2}))	#VALUE!
 ordinary	SUM(F_Off(2))	3
 ordinary	COUNTA(F_Off(2))	1
 ordinary	SUMPRODUCT(F_Off(2))	3
-ordinary	F_Off(2)	3
+array	F_Off(2)	3
 ordinary	MAX(F_Off(2))	3
 ordinary	TEXTJOIN("|",FALSE,F_Off(2))	"3"
-ordinary	IF(TRUE,F_Off(2))	3
+array	IF(TRUE,F_Off(2))	3
 ordinary	SUM(F_Dte({1,2}))	90615
 ordinary	COUNTA(F_Dte({1,2}))	2
 ordinary	SUMPRODUCT(F_Dte({1,2}))	90615
-ordinary	F_Dte({1,2})	45292	{45292,45323}
+array	F_Dte({1,2})	{45292,45323}
 ordinary	MAX(F_Dte({1,2}))	45323
 ordinary	TEXTJOIN("|",FALSE,F_Dte({1,2}))	"45292|45323"
-ordinary	IF(TRUE,F_Dte({1,2}))	45292	{45292,45323}
+array	IF(TRUE,F_Dte({1,2}))	{45292,45323}
 ordinary	SUM(F_Dte(A1:A3))	135967
 ordinary	COUNTA(F_Dte(A1:A3))	3
 ordinary	SUMPRODUCT(F_Dte(A1:A3))	135967
-ordinary	F_Dte(A1:A3)	45292	{45292;45323;45352}
+array	F_Dte(A1:A3)	{45292;45323;45352}
 ordinary	MAX(F_Dte(A1:A3))	45352
 ordinary	TEXTJOIN("|",FALSE,F_Dte(A1:A3))	"45292|45323|45352"
-ordinary	IF(TRUE,F_Dte(A1:A3))	45292	{45292;45323;45352}
+array	IF(TRUE,F_Dte(A1:A3))	{45292;45323;45352}
 ordinary	SUM(F_Dte({2}))	45323
 ordinary	COUNTA(F_Dte({2}))	1
 ordinary	SUMPRODUCT(F_Dte({2}))	45323
-ordinary	F_Dte({2})	45323
+array	F_Dte({2})	45323
 ordinary	MAX(F_Dte({2}))	45323
 ordinary	TEXTJOIN("|",FALSE,F_Dte({2}))	"45323"
-ordinary	IF(TRUE,F_Dte({2}))	45323
+array	IF(TRUE,F_Dte({2}))	45323
 ordinary	SUM(F_Dte(2))	45323
 ordinary	COUNTA(F_Dte(2))	1
 ordinary	SUMPRODUCT(F_Dte(2))	45323
-ordinary	F_Dte(2)	45323
+array	F_Dte(2)	45323
 ordinary	MAX(F_Dte(2))	45323
 ordinary	TEXTJOIN("|",FALSE,F_Dte(2))	"45323"
-ordinary	IF(TRUE,F_Dte(2))	45323
+array	IF(TRUE,F_Dte(2))	45323
 #
 # Several columns: who calls the LAMBDA and what stands round the call
 cell A1	1

@@ -115,7 +115,7 @@ test('a formula is stored in the form in which Excel stores it, and what Excel d
   const count = {array: 0, ordinary: 0, refused: 0}, wrong = [], taken = [];
   let safe = 0;
   for (const list of ['excel-stored-as.txt', 'excel-stored-places.txt', 'excel-shown.txt', 'excel-shown-5.txt', 'excel-shown-6.txt', 'excel-at.txt',
-    'excel-errors-and-lists.txt', 'excel-inside-others.txt', 'excel-row-in-arrays.txt', 'excel-list-of-one.txt', 'excel-lambda-forms.txt', 'excel-named-lookups.txt'])
+    'excel-errors-and-lists.txt', 'excel-inside-others.txt', 'excel-row-in-arrays.txt', 'excel-list-of-one.txt', 'excel-lambda-forms.txt', 'excel-named-lookups.txt', 'excel-near-whole.txt'])
     for (const {names, asked, placed} of recorded(list)) {
       if (placed) continue;
       const known = await told(names);

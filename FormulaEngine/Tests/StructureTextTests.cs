@@ -108,7 +108,9 @@ static class StructureTextTests
         Is("[1]Sheet1!A5+A5", true, rowsIn, "[1]Sheet1!A5+A7");
         Is("Sheet1:Data!A5+A5", true, rowsIn, "Sheet1:Data!A5+A7");
         Is("Data:Sheet1!A5+2024:Sheet1!A5+'Q1:Sheet1'!A5+A5", true, rowsIn, "Data:Sheet1!A5+2024:Sheet1!A5+'Q1:Sheet1'!A5+A7");
+        Is("SUM('Q1':Sheet1!A5)+SUM(XFE1:Sheet1!A5)+SUM(R1C1:Sheet1!A5)+SUM(A1048577:Sheet1!A5)", true, rowsIn, "SUM('Q1':Sheet1!A5)+SUM(XFE1:Sheet1!A5)+SUM(R1C1:Sheet1!A5)+SUM(A1048577:Sheet1!A5)");
         // A range that begins with a cell or a function and ends at a cell with its worksheet's name is none of these.
+        Is("SUM(Q5:Sheet1!A5)+SUM($Q$5:'Sheet1'!A5:B6)+SUM(FY2023:FY2024!A5)", true, rowsIn, "SUM(Q7:Sheet1!A7)+SUM($Q$7:'Sheet1'!A7:B8)+SUM(FY2025:FY2024!A5)");
         Is("SUM(A5:Sheet1!B9)+SUM(A5:Data!B9)", true, rowsIn, "SUM(A7:Sheet1!B11)+SUM(A7:Data!B9)");
         Is("SUM(A5:Sheet1!B9,INDEX(A5:A9,1):Sheet1!B9)", true, RowsOut(4, 1), "SUM(#REF!:Sheet1!B8,INDEX(A5:A8,1):Sheet1!B8)");
         Is("LOG10(A5)+A5B(1)+N5.5", true, rowsIn, "LOG10(A7)+A5B(1)+N5.5");

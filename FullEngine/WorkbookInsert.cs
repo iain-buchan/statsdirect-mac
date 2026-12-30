@@ -149,13 +149,9 @@ public static partial class WorkbookIO {
         }
         public string Formula(string text, string sheet, int row = 1, int col = 1) {
             if (string.IsNullOrWhiteSpace(text)) return text;
-            try {
-                string named = WithSheetRanges(text), now = Rewrite(named, sheet ?? "", row, col, this);
-                return now == named ? text : now;
-            }
+            try { return Rewrite(text, sheet ?? "", row, col, this); }
             catch (ParsingException) { throw Unreadable(sheet); }
         }
-        public string WithSheetRanges(string text) => SheetRanges(text, s => sheetOrder.Contains(s, StringComparer.OrdinalIgnoreCase));
         public static Exception Unreadable(string sheet) =>
             new($"A formula or named range in '{sheet ?? "workbook names"}' cannot be safely adjusted. Write the results in a new worksheet, or update that formula in Excel first.");
         // Leaves out the ranges whose cells are deleted: empty when none is left.
@@ -695,7 +691,7 @@ public static partial class WorkbookIO {
         if (type == "shared") {
             string id = (string)f.Attribute("si");
             if (id == null || !shared.TryGetValue(id,out var master)) throw new Exception("A shared formula has no master expression.");
-            try { f.Value = Relocate(refs.WithSheetRanges(master.text),master.row,master.col,rowNumber,col); }
+            try { f.Value = Relocate(master.text,master.row,master.col,rowNumber,col); }
             catch (ParsingException) { throw ColumnReferences.Unreadable(sheet); }
             f.Attribute("t")?.Remove(); f.Attribute("si")?.Remove(); f.Attribute("ref")?.Remove();
         }

@@ -95,9 +95,10 @@ internal ref struct ReferenceReader
     /// <summary>
     /// The last token was a closing square bracket, or the colon after a worksheet's name (Jan:Mar!B2), not after cells
     /// (A1:Data!B2) or a function: a worksheet's name that follows is not a reference to a worksheet of this workbook.
+    /// The first name decides, as in Excel: Q1:Q3!A1 begins at the cell Q1, also where a worksheet is called Q1.
     /// </summary>
     bool joined;
-    /// <summary>The last token was a word, or a number as in 2024:2026!B2, that is no part of a reference.</summary>
+    /// <summary>The last token was a word, also one in apostrophes, or a number as in 2024:2026!B2, that is no part of a reference.</summary>
     bool word;
     /// <summary>Where the last #REF! ended. Cells that follow at once are those of a deleted worksheet (#REF!A5), and no reference.</summary>
     int lostEnd;
@@ -146,7 +147,7 @@ internal ref struct ReferenceReader
                 }
             }
             joined = word && t.IsOp(':');
-            word = t.Kind is TokenKind.Name or TokenKind.Number;
+            word = t.Kind is TokenKind.Name or TokenKind.QuotedName or TokenKind.Number;
             if (t.Kind == TokenKind.Error && t.ErrorValue == ErrorCode.Ref) lostEnd = t.Start + t.Length;
             t.Next();
         }

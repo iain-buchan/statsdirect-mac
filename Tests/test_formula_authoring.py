@@ -193,7 +193,7 @@ class WorkbookFormulaTest(unittest.TestCase):
                     self.assertEqual(book.find(f'.//{NS}definedName[@name="Twice"]').text, '_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)')
 
     def test_shared_ranges_of_worksheets_and_a_table_called_as_a_function(self):
-        """Q1:Q3!A1 are three worksheets where there is one called Q1; A1:Main!B2 and Q1:'Q3'!A1 begin at a cell. A name of a table is no function."""
+        """Q1:Q3!A1 begins at the cell Q1, also where there is a worksheet Q1, as in Excel, and 'Q1:Q3'!A1 are three worksheets. A name of a table is no function."""
         wb = Workbook()
         s = wb.active
         s.title = 'Main'
@@ -201,8 +201,8 @@ class WorkbookFormulaTest(unittest.TestCase):
             t = wb.create_sheet(name)
             t['A1'], t['A2'], t['A3'] = 'x', 10 * (k + 1), 5
         wb['Q1'].add_table(Table(displayName='MEDIAN', ref='A1:A3'))
-        shared = {'D': ('SUM(Q1:Q3!A1)', "SUM('Q1:Q3'!A1)", "SUM('Q1:Q3'!A2)"), 'E': ('SUM(A1:Main!B2)', 'SUM(A1:Main!B2)', 'SUM(A2:Main!B3)'),
-                  'F': ("SUM(Q1:'Q3'!A1,Q1)", "SUM(Q1:'Q3'!A1,Q1)", "SUM(Q2:'Q3'!A2,Q2)")}
+        shared = {'D': ('SUM(Q1:Q3!A1)', 'SUM(Q1:Q3!A1)', 'SUM(Q2:Q3!A2)'), 'E': ('SUM(A1:Main!B2)', 'SUM(A1:Main!B2)', 'SUM(A2:Main!B3)'),
+                  'F': ("SUM('Q1:Q3'!A1,Jan:Q3!A1,Q1)", "SUM('Q1:Q3'!A1,Jan:Q3!A1,Q1)", "SUM('Q1:Q3'!A2,Jan:Q3!A2,Q2)")}
         for col in shared:
             s[col + '1'] = s[col + '2'] = '=1'
         s['H1'], s['H2'] = '=SUM(BYROW(MEDIAN,SUM))', '=LET(all,Median,SUM(all))'

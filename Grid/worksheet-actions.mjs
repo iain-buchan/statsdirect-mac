@@ -113,9 +113,11 @@ function tabChange(workbook,index,command,options) {
     return {sheets};
   }
   const same=(a,b)=>capitals(a.normalize('NFC'))===capitals(b.normalize('NFC'));
-  // Excel for Mac takes m² and m2 for one name, and changes the formulas of a workbook that has both. The same rule as in FullEngine/WorkbookTabs.cs, CheckTabNames.
+  // Excel takes some names for one, such as m² and m2 on the Mac and æ and ae on Windows, and changes the formulas of a workbook that has both. The same rule as in
+  // FullEngine/WorkbookTabs.cs, CheckTabNames.
   const folded=name=>Array.from(name.normalize('NFKD').replace(/\p{Default_Ignorable_Code_Point}/gu,'').replaceAll('ẞ','ß'),
-    ch=>/[\u3041-\u3096\u309D\u309E]/.test(ch) ? String.fromCharCode(ch.charCodeAt(0)+0x60) : /[ı\u0345]/.test(ch) ? ch : ch.toUpperCase().toLowerCase()).join('');
+    ch=>/[\u3041-\u3096\u309D\u309E]/.test(ch) ? String.fromCharCode(ch.charCodeAt(0)+0x60) : /[ı\u0345]/.test(ch) ? ch : ch.toUpperCase().toLowerCase()).join('')
+    .replaceAll('æ','ae').replaceAll('œ','oe').replaceAll('þ','th');
   const oneName=(a,b)=>folded(a)===folded(b);
   const exists=name=>sheets.find(s=>(same(name,s.name)||oneName(name,s.name))&&(command==='insertSheet'||s!==sheet));
   if(command==='insertSheet') {
@@ -129,7 +131,7 @@ function tabChange(workbook,index,command,options) {
   const name=options.name, other=typeof name==='string'&&exists(name);
   if(typeof name!=='string'||!name.trim()||name.length>31||/[\[\]:*?\/\\\x00-\x1F]|^'|'$/.test(name)||other&&same(name,other.name))
     throw new Error('Use a unique worksheet name of 1 to 31 characters without brackets, colons, asterisks, question marks or slashes.');
-  if(other)throw new Error(`Use another name: Excel for Mac takes ${name} and ${other.name} for the same worksheet name.`);
+  if(other)throw new Error(`Use another name: Excel may take ${name} and ${other.name} for the same worksheet name.`);
   return {sheets,name};
 }
 function editTabs(workbook,index,command,options) {

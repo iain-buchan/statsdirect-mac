@@ -101,7 +101,7 @@ kinds (SORTBY and AGGREGATE); none of them can be entered now.
 - A formula goes into the file in the form in which Excel stores it: as an ordinary one, or as one that may fill cells. Excel goes by the
   text alone, by the kind of each part and by what each place of each function takes, and never by the values. `Tests/excel-places.txt`
   has that rule in words and a table of 505 functions, from 92,000 formulas typed into Excel for Windows, and `Grid/formula-entry.mjs`
-  follows it. Each of the 99,086 recorded formulas that may be typed gets Excel's form, but for 252. In the file of an ordinary formula
+  follows it. Each of the 110,774 recorded formulas that may be typed gets Excel's form, but for 252. In the file of an ordinary formula
   Excel leaves out an `@` before eight functions (ROW, COLUMN, CELL, FORMULATEXT, ISFORMULA, FILTERXML, IFERROR and IFNA), and where
   such a call is the whole calculation of a LAMBDA, as in `=1+LAMBDA(x,@ROW(x))(A5)`, Excel for Windows closes when it opens the file that
   it has saved. Typed here, such a formula goes into the file as an array formula, in which each `@` stays: that is safe and reads the same.
@@ -205,8 +205,14 @@ Excel offers to repair a workbook, and takes formulas out of it, for spellings t
 - the marks of the names in LET and LAMBDA, of newer functions, and of a function that is handed over (`_xlpm.x`, `_xlfn.SORT`,
   `_xleta.SUM`), which other programs leave out.
 
-A workbook with two worksheets whose names are one name to Excel for Mac, such as S and ſ, is not saved: Excel for Mac would rename one
-of them and change the formulas that read it. The app says so and asks for another name.
+Two worksheets whose names are one name to Excel are not given and not saved: Excel would rename one of them, and a formula that reads
+it would read the other. Which these are the two Excels do not agree on: Maße and Masse are one to both, S and ſ, m2 and m² to Excel for
+Mac, æ and ae to Excel for Windows. What either takes for one name is refused, with a message that names both. Both were asked about 65 pairs
+(`Tests/Fixtures/worksheet-names.json`).
+
+A workbook may already hold a formula that takes the IRR of several ranges at once, such as `=SUM(IRR(OFFSET(A1:A9,{0,1},0)))`. Excel for Mac
+16.118 closes when it works that out, and it works out every formula of a file that was changed elsewhere. Such a formula cannot be typed here. One
+that a file brought stays as it is, no result of it is for use, and each save says in which cell it stands.
 
 Typed formulas get this spelling from the engine (`FormulaEntry.cs`), and those that a file brought from
 `FullEngine/WorkbookSpelling.cs`. Each workbook that the tests of the page save is read once more by a checker that shares no code

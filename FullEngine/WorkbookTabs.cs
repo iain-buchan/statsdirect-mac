@@ -28,9 +28,10 @@ public static partial class WorkbookIO {
         return edits.Any(e => e.Name != e.SourceName) || !opened.SequenceEqual(edits.Select(e => e.Name));
     }
 
-    // S and ſ, m2 and m², Maße and Masse, か and カ are one name to Excel for Mac, and two to Excel for Windows and here. Excel for Mac finds a workbook with
-    // two such worksheets in need of repair and renames one, and =ſ!A1 reads S!A1 from then on. The rule below gives its answer for each of the 65 pairs of
-    // names that were tried in version 16.118 on 30 December 2026 (Tests/Fixtures/worksheet-names.json). Every tab counts, a hidden one and a chart too.
+    // Names that differ here may be one to Excel: Maße and Masse are everywhere, S and ſ, m2 and m², か and カ on the Mac, æ and ae, œ and oe, þ and th on
+    // Windows. It finds a workbook with two such worksheets in need of repair and gives the second another name, and a formula that names the second reads the
+    // first from then on, or nothing. What either takes for one name the rule below takes for one, as in each of the 65 pairs that were tried on 30 December 2026
+    // in version 16.118 for Mac and 16.0 (20625) for Windows (Tests/Fixtures/worksheet-names.json). Every tab counts, a hidden one and a chart too.
     static void CheckTabNames(string file) {
         using var zip = ZipFile.OpenRead(file);
         using var stream = Entry(zip, "xl/workbook.xml").Open();
@@ -41,7 +42,7 @@ public static partial class WorkbookIO {
         foreach (var name in names) {
             var key = FoldedName(name);
             if (!seen.TryAdd(key, name))
-                throw new InvalidDataException($"Excel for Mac takes the worksheet names {seen[key]} and {name} for the same name, and would change formulas when it opens this workbook. Rename one of these worksheets, then save again.");
+                throw new InvalidDataException($"Excel may take the worksheet names {seen[key]} and {name} for the same name, and would then change formulas when it opens this workbook. Rename one of these worksheets, then save again.");
         }
     }
 
@@ -50,7 +51,7 @@ public static partial class WorkbookIO {
         foreach (var letter in name.Normalize(NormalizationForm.FormKD).EnumerateRunes())
             if (!IsIgnored(letter.Value))
                 folded.Append(letter.Value switch {
-                    'ß' or 'ẞ' => "ss", 'և' => "եւ",
+                    'ß' or 'ẞ' => "ss", 'æ' or 'Æ' => "ae", 'œ' or 'Œ' => "oe", 'þ' or 'Þ' => "th", 'և' => "եւ",
                     0x345 => "\u0345",                                                                                        // the iota below a Greek letter
                     (>= 0x3041 and <= 0x3096) or 0x309D or 0x309E => ((char)(letter.Value + 0x60)).ToString(),              // Hiragana as Katakana
                     _ => Rune.ToLowerInvariant(Rune.ToUpperInvariant(letter)).ToString()
@@ -80,7 +81,7 @@ public static partial class WorkbookIO {
                 if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
                 if (reader.LocalName == "c") cell = reader.GetAttribute("r");
                 else if (reader.LocalName == "f" && reader.ReadElementContentAsString() is var text && (ofNames || text.Contains("IRR", StringComparison.OrdinalIgnoreCase)) &&
-                    entry.SeveralRates(SheetRanges(PlainSpelling(text), package.Tabs.Contains), sheet.Name)) return sheet.Name + "!" + cell;
+                    entry.SeveralRates(PlainSpelling(text), sheet.Name)) return sheet.Name + "!" + cell;
             }
         }
         return null;

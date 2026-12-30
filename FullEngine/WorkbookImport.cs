@@ -159,10 +159,11 @@ public static partial class WorkbookIO {
     // serial 60 as 1900-02-29, or a number, which a negative or out-of-range value in a date or time format stays. A value
     // that is not a finite number is text, as the xlsx reader keeps it, never a blank number cell.
     static void ClassifyNumber(double serial, byte format, bool date1904, out byte kind, out double num, out string text) {
-        num = double.NaN; text = "";
+        num = double.NaN;
         if (!double.IsFinite(serial)) { kind = 2; text = JsNumber(serial); return; }   // NaN, Infinity, -Infinity
+        num = serial;
         if (format != FormatNumber && TryDateTimeText(serial, format, date1904, out kind, out text)) return;
-        kind = 1; num = serial; text = "";
+        kind = 1; text = "";
     }
     // ExcelDataReader returns a number in what it takes for a date or time format as a DateTime: DateTime.FromOADate, rounded to
     // the millisecond, of the serial plus 1462 in the 1904 system, or plus 1 below 60 in the 1900 system, so that Excel's day

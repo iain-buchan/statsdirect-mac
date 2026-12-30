@@ -225,21 +225,21 @@ function fill(store,selection,down,options) {
         'Fill cannot adjust formulas. Use Excel to fill formulas.');
       if(store.readOnly(c,r) && !store.replaceable(c,r))throw new Error(store.protectedFormula(c,r));
       batch.texts.set(batch.rows.length,store.get(...from));
-      batch.rows.push(r);batch.kinds.push(store.kind(...from));batch.nums.push(NaN);
+      batch.rows.push(r);batch.kinds.push(store.kind(...from));batch.nums.push(store.serialAt(...from));
       if (store.stylesOmitted) continue;
       const previous=store.formats.get(key), value=copiedFormat(store,key,store.formats.get(from.join(',')));
       if (previous===value) continue;
-      formats.push({key,previous,value});
+      formats.push([key,previous,value]);
       bytes+=128+2*JSON.stringify([previous,value]).length;
       if (bytes>256*1024*1024)throw new Error('Fill a smaller range at a time.');
     }
     batches.push(batch);
   }
   const replay=side=>{
-    for (const f of formats) if (f[side]===undefined) store.formats.delete(f.key); else store.formats.set(f.key,f[side]);
+    for (const f of formats) if (f[side]===undefined) store.formats.delete(f[0]); else store.formats.set(f[0],f[side]);
   };
   return {changed:store.applyBatches(batches,store.rows,store.columns.length,[],
-    formats.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined,false,true),
+    formats.length?{redo:()=>replay(2),undo:()=>replay(1),bytes,formats}:undefined,false,true),
     ...(store.stylesOmitted?{message:'Filled values only. Some cell formats of this worksheet are unavailable.'}:{})};
 }
 
@@ -283,7 +283,7 @@ export function worksheetAction(workbook,sheetIndex,selection,command,options={}
   }
   if (store.locked) throw new Error('This worksheet is locked.');
   switch(command) {
-    case 'sort': return sortAction(store,selection,options,sheet.date1904);
+    case 'sort': return sortAction(store,selection,options);
     case 'replace': return replaceAction(store,selection,options);
     case 'hideRows': case 'unhideRows': case 'hideColumns': case 'unhideColumns':
       if (command.endsWith('Rows')) requireFilterAccess(store,true);

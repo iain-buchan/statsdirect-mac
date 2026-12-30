@@ -460,7 +460,7 @@ function App() {
       ? '≈ '+resultText(preview,store.numberFormatAt(c,r),workbook.sheets[sheetIndex].date1904)
       : store.localCalculation && store.formulasStale && !showLast && store.readOnly(c,r)
       ? ((workbook as any).calculator?.state.status==='pending' ? '…' : 'Unavailable')
-      : displayText(raw,kind,format?.numberFormat,workbook.sheets[sheetIndex].date1904);
+      : displayText(raw,kind,format?.numberFormat);
     const appearance = cellAppearance(format,store.settings);
     // Calculated values stay read-only to paste, fill and sort. A supported
     // formula has a separate text editor and never edits the displayed answer.
@@ -703,7 +703,7 @@ function App() {
       if (command === 'autoFitWidth' && !options.widths) {
         const ctx = document.createElement('canvas').getContext('2d');
         if (!ctx) throw new Error('The column widths could not be measured.');
-        options = {widths:fittedWidths(store,selected,view,ctx,workbook.sheets[sheetIndex].date1904)};
+        options = {widths:fittedWidths(store,selected,view,ctx)};
       }
       let target = selected;
       if ((command === 'unhideRows' && !view.rows.count) || (command === 'unhideColumns' && !view.columns.count)) {

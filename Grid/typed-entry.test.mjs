@@ -21,6 +21,7 @@ function check(region, list, cell) {
     if (!read) { assert.equal(Number(entry),value,label); assert.equal(format,undefined,label); continue; }
     const number=read.kind==='datetime' ? dateSerial(read.text) : read.kind==='timespan' ? durationDays(read.text) : Number(read.text);
     assert.ok(Math.abs(number-value)<1e-9,label+' is '+number); assert.equal(read.format,format,label);
+    if (read.number!==undefined) assert.equal(read.number,value,label);
     if (shown!==undefined) assert.equal(displayText(read.text,read.kind,read.format ?? cell),shown,label);
   }
 }
@@ -100,7 +101,7 @@ test('A cell that has a number format keeps it where Excel does',()=>{
   // Of a format with several sections, the one that shows the number counts.
   check(uk,[['43',43,undefined],['45000',45000,'General','45000'],['5/6/2020',43987,undefined,'2020-06-05']],'[>=40000]yyyy-mm-dd;0.000000000');
   check(uk,[['43',43,undefined],['-43',-43,'General','-43']],'0.00;[h]:mm;0');
-  check(uk,[['43',43,undefined,'1900-02-12'],['5/6/2020',43987,undefined,'2020-06-05']],'yyyy-mm-dd');
+  check(uk,[['43',43,undefined,'1900-02-12'],['45000.25',45000.25,undefined,'2023-03-15'],['-5',-5,'General','-5'],['5/6/2020',43987,undefined,'2020-06-05']],'yyyy-mm-dd');
   check(uk,[['7',7],['£7',7,undefined,'£7.00'],['1,234',1234,undefined,'£1,234.00'],['6%',0.06,'0%'],['5/6/2020',43987,date]],currency);
   check(uk,[['5',5],['5/6/2020',43987,date],['6%',0.06,'0%']],scientific);
   check(uk,[['6',0.06,undefined,'6%'],['0.4',0.004],['6%',0.06],['6.5',0.065],['1e3',10],['(5)',-0.05],['1 1/2',0.015],['£5',5,pounds],['5/6/2020',43987,date],['007','007'],['1e400','1e400']],'0%');

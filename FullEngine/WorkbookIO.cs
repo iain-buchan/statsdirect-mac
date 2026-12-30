@@ -38,9 +38,11 @@ public static partial class WorkbookIO {
     }
     static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
     // SavedEmpty marks empty saved text, including an array/spill or data-table result without its own formula element.
+    // Number is the one beneath a date or a time, whose text is to the millisecond.
     public sealed record Cell(int Col, int Row, string Text, string Kind, string Formula = "",
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SavedEmpty = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Percent = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Percent = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Number = null);
     // Formula result regions are inclusive and zero-based. They stay separate from cell formula expressions, and from the
     // sparse snapshot cells, so a missing dependent needs no materialised cell to retain its formula origin.
     public sealed record FormulaRegion(int FirstRow, int LastRow, int FirstColumn, int LastColumn,
@@ -49,8 +51,8 @@ public static partial class WorkbookIO {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> FormulaRegions = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<HiddenSpan> HiddenSpans = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> MergedRegions = null,
-        // Whether the workbook counts its dates from 1904 (true, or absent): the grid holds a date as text, and this is what
-        // turns it back into the number that the file holds.
+        // Whether the workbook counts its dates from 1904 (true, or absent): what its numbers mean as dates, and which number a
+        // date is that was typed as text.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Date1904 = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Locked = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? LockProtected = null,
@@ -161,6 +163,9 @@ public static partial class WorkbookIO {
         internal string AuthoredAt(int i) => Authored?.GetValueOrDefault(i);
         internal bool HasOutput(int i) => Kinds[i] != 0 || AuthoredAt(i)?.Length > 0;
         public readonly List<KeyValuePair<int, string>> Extras = new();
+        // The number that the file has for a date or a time (kinds 3 and 4), whose text is only to the millisecond. NaN where there is
+        // none: a date typed as text, an ISO date, or one that Excel cannot hold.
+        internal bool HasSerial(int i) => Kinds[i] is 3 or 4 && double.IsFinite(Nums[i]);
         public void Add(int row, byte kind, double num, string text, string formula, string extra = "") {
             int ordinal = Rows.Count;
             Rows.Add(row); Kinds.Add(kind); Nums.Add(num);
@@ -272,7 +277,7 @@ public static partial class WorkbookIO {
             for (int i = 0; i < col.Rows.Count; i++) {
                 extras.TryGetValue(i, out var extra);
                 yield return new Cell(col.Col, col.Rows[i], col.TextAt(i), KindNames[col.Kinds[i]], formulas.TryGetValue(i, out var f) ? f : "",
-                    extra == SavedEmptyExtra ? true : null, extra == PercentExtra ? true : null);
+                    extra == SavedEmptyExtra ? true : null, extra == PercentExtra ? true : null, col.HasSerial(i) ? col.Nums[i] : null);
             }
         }
     }
@@ -288,6 +293,7 @@ public static partial class WorkbookIO {
             if (text.Length == 0) kind = 0;
             double num = double.NaN;
             if (kind == 1 && !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out num)) throw new Exception($"'{text}' is not a number.");
+            if (kind is 3 or 4 && cell.Number is double number) num = number;
             sheet.Column(cell.Col).Add(cell.Row, kind, num, text, cell.Formula ?? "");
         }
         return sheet;
@@ -1472,7 +1478,7 @@ public static partial class WorkbookIO {
                     // A number with date/time formatting can exceed that format's
                     // representable range. Keep the numeric value readable instead
                     // of rejecting the whole workbook because of its display style.
-                    if (format != FormatNumber && TryDateTimeText(num, format, package.Date1904, out var timeKind, out var timeText)) { kind = timeKind; cellText = timeText; num = double.NaN; }
+                    if (format != FormatNumber && TryDateTimeText(num, format, package.Date1904, out var timeKind, out var timeText)) { kind = timeKind; cellText = timeText; }
                 }
             }
             if (kind == 0 && !hasFormula && extra.Length == 0) continue;
@@ -2132,6 +2138,7 @@ public static partial class WorkbookIO {
             case 1: w.WriteElementString("v", MainNs, col.Nums[i].ToString("R", CultureInfo.InvariantCulture)); return;
             case 5: w.WriteAttributeString("t", "b"); w.WriteElementString("v", MainNs, string.Equals(text, "TRUE", StringComparison.OrdinalIgnoreCase) ? "1" : "0"); return;
             case 6: w.WriteAttributeString("t", "e"); w.WriteElementString("v", MainNs, Escape(text)); return;
+            case 3 or 4 when col.HasSerial(i): w.WriteElementString("v", MainNs, col.Nums[i].ToString("R", CultureInfo.InvariantCulture)); return;
             // Date and duration text that Excel cannot hold as a number is saved as the text (default).
             case 3 when TryDateSerial(text, date1904, out var serial): w.WriteElementString("v", MainNs, serial.ToString("R", CultureInfo.InvariantCulture)); return;
             case 4 when TryDuration(text, out var span) && !DurationBeyondLastDay(span.TotalDays, date1904): w.WriteElementString("v", MainNs, span.TotalDays.ToString("R", CultureInfo.InvariantCulture)); return;
@@ -2191,6 +2198,7 @@ public static partial class WorkbookIO {
                     "blank" => Blank.Value,
                     "number" => double.Parse(edit.Text, NumberStyles.Float, CultureInfo.InvariantCulture),
                     "boolean" => bool.Parse(edit.Text),
+                    "datetime" or "timespan" when edit.Number is double stored => stored,
                     "datetime" => TryDateSerial(edit.Text, workbook.Use1904DateSystem, out var serial) ? (XLCellValue)serial : edit.Text,
                     "timespan" => TryDuration(edit.Text, out var span) && !DurationBeyondLastDay(span.TotalDays, workbook.Use1904DateSystem) ? (XLCellValue)span : edit.Text,
                     _ => XLCellValue.FromObject(edit.Text ?? "", CultureInfo.InvariantCulture)

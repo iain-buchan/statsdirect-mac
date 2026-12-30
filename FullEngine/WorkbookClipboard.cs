@@ -14,8 +14,9 @@ using ExcelDataReader;
 public static partial class WorkbookIO {
     // Rows and columns are counted from the first copied cell, without the blank cells. A value is a number, or text as the grid holds it for
     // a cell of its kind (KindNames). Format is the place of the cell's number format in Formats, and -1 for General. The hidden rows and
-    // columns, first and last, are there because the text of the copy leaves them out.
-    public sealed record CopiedColumn(int Column, List<int> Rows, List<int> Kinds, List<object> Values, List<int> Formats);
+    // columns, first and last, are there because the text of the copy leaves them out. Numbers has the number beneath each date and time, in a
+    // column that has any.
+    public sealed record CopiedColumn(int Column, List<int> Rows, List<int> Kinds, List<object> Values, List<int> Formats, List<double?> Numbers);
     public sealed record CopiedCells(int Rows, int Columns, List<int[]> HiddenRows, List<int[]> HiddenColumns, List<string> Formats, List<CopiedColumn> Cells);
 
     static CopiedCells ReadCopiedCells(byte[] copy) {
@@ -41,8 +42,10 @@ public static partial class WorkbookIO {
         // The copied worksheet is the one in front, counted among sheets of every kind. A workbook with several windows can have several in front.
         if (range == null || fronts.Distinct().Count() > 1) throw new Exception("The copy does not say which cells it holds.");
         var data = new SheetData { Name = sheets.ElementAtOrDefault(fronts.FirstOrDefault()) };
+        bool date1904;
         if (transitional) {
             var package = new Package(zip);
+            date1904 = package.Date1904;
             int count = 0, formulas = 0, rows = 0, columns = 0;
             ReadSheet(zip, package, package.Sheets.Find(s => s.Name == data.Name) ?? throw new Exception("The copied cells are not on a worksheet."),
                 data, ref count, ref formulas, ref rows, ref columns, true, range);
@@ -52,7 +55,8 @@ public static partial class WorkbookIO {
             int sheet = 0;
             for (; reader.Name != data.Name; sheet++) if (!reader.NextResult()) throw new Exception("The copied cells are not on a worksheet.");
             LegacyNumbers own = null;
-            ReadValues(reader, data, sheet, ReaderDate1904(reader), new(), () => own ??= LegacyNumbers.Read(new MemoryStream(book ?? copy, false), null), range);
+            date1904 = ReaderDate1904(reader);
+            ReadValues(reader, data, sheet, date1904, new(), () => own ??= LegacyNumbers.Read(new MemoryStream(book ?? copy, false), null), range);
         }
 
         var formats = new List<string>();
@@ -61,7 +65,9 @@ public static partial class WorkbookIO {
         foreach (var (column, source) in data.Columns) {
             // The number format of a cell is its extra text (ReadSheet and ReadValues).
             var codes = source.Extras.ToDictionary(e => e.Key, e => e.Value);
-            var copied = new CopiedColumn(column - range.FirstColumn, new(), new(), new(), new());
+            // The days of a workbook that counts from 1904 have other numbers in the worksheet: its dates go by their text.
+            bool Serial(int i) => source.HasSerial(i) && !(date1904 && source.Kinds[i] == 3);
+            var copied = new CopiedColumn(column - range.FirstColumn, new(), new(), new(), new(), Enumerable.Range(0, source.Rows.Count).Any(Serial) ? new() : null);
             for (int i = 0; i < source.Rows.Count; i++) {
                 string code = codes.GetValueOrDefault(i, "");
                 if (!places.TryGetValue(code, out int place)) { places[code] = place = formats.Count; formats.Add(code); }
@@ -69,6 +75,7 @@ public static partial class WorkbookIO {
                 copied.Kinds.Add(source.Kinds[i]);
                 copied.Values.Add(source.Kinds[i] == 1 ? source.Nums[i] : source.TextAt(i));
                 copied.Formats.Add(place);
+                copied.Numbers?.Add(Serial(i) ? source.Nums[i] : null);
             }
             cells.Add(copied);
         }

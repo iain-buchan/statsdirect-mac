@@ -77,7 +77,7 @@ export class WorksheetClipboard {
     const cells = rows.map(r => columns.map(c => {
       const key = c + ',' + r;
       return {
-        text: store.get(c,r), kind: store.kind(c,r), formula: store.formula(c,r),
+        text: store.get(c,r), kind: store.kind(c,r), number: store.serialAt(c,r), formula: store.formula(c,r),
         unavailable: store.formulaUnavailable(c,r) && (store.whyUnusable(c,r) || 'Recalculate and save the workbook in Excel before copying formula results as values.'),
         format: store.formats.get(key), comment: store.comments.get(key)
       };
@@ -118,12 +118,12 @@ export class WorksheetClipboard {
       }
       if (total*repeats>CSV_FILE_LIMIT) throw new Error('The repeated paste is too large. Select a smaller range.');
     }
-    const edits = [], deltas = [];
+    const edits = [], deltas = {formats:[],comments:[]};
     let height = store.rows, width = store.columns.length, bytes = 0, formulas = false;
     function replace(map, key, value) {
       const old = store[map].get(key);
       if (old === value) return;
-      deltas.push({map,key,old,value});
+      deltas[map].push([key,old,value]);
       bytes += 96 + 2 * JSON.stringify([old,value]).length;
     }
     for (let y=0; y<rows; y++) for (let x=0; x<cols; x++) {
@@ -140,21 +140,22 @@ export class WorksheetClipboard {
           edits.push([c,r,literal,'text']);
         } else {
           if (cell.unavailable) throw new Error(cell.unavailable);
-          edits.push([c,r,cell.text,cell.kind]);
+          edits.push([c,r,cell.text,cell.kind,cell.number]);
         }
       }
       if (mode === 'all' || mode === 'formats') replace('formats',key,copiedFormat(store,key,cell.format));
       if (mode === 'all') replace('comments',key,cell.comment);
     }
     function restore(side) {
-      for (const delta of deltas) {
-        const value = delta[side], map = store[delta.map];
-        if (value === undefined) map.delete(delta.key);
-        else map.set(delta.key,value);
+      for (const name in deltas) for (const delta of deltas[name]) {
+        const value = delta[side], map = store[name];
+        if (value === undefined) map.delete(delta[0]);
+        else map.set(delta[0],value);
       }
     }
-    const metadata = deltas.length ? {bytes, undo:()=>restore('old'), redo:()=>restore('value')} : undefined;
-    const changed = store.apply(edits, height, width, [], metadata, false, true);
+    const metadata = deltas.formats.length || deltas.comments.length ? {bytes, undo:()=>restore(1), redo:()=>restore(2), formats:deltas.formats} : undefined;
+    // Formats alone say anew what the numbers beneath them are.
+    const changed = mode === 'formats' && metadata ? store.changeFormats(metadata, height, width) : store.apply(edits, height, width, [], metadata, false, true);
     const message = formulas ? 'Pasted formulas as text. Type a formula to calculate it.' :
       changed ? 'Pasted selection · Undo restores the previous cells' : 'No cells changed';
     return {changed, message};

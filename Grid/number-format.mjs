@@ -113,14 +113,6 @@ function fractionText(value, largest) {
 // A number that its cell shows as a percentage: 0.065 as 6.50%.
 export const percentage = format => !!numberFormat(format).parts?.[0].percent;
 
-function calendarDate(serial, date1904) {
-  const day = Math.floor(serial);
-  if (day < 0 || day > 2958465) return undefined;
-  if (!date1904 && day === 60) return '1900-02-29'; // Excel's retained leap-day convention
-  const epoch = date1904 ? Date.UTC(1904,0,1) : Date.UTC(1899,11,day > 60 ? 30 : 31);
-  const date = new Date(epoch + 86400000 * day);
-  return date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0,10) : undefined;
-}
 // How the workbook reader reads a number in a cell (WorkbookIO.cs: ParseFormat, KindFor, SectionKind and TryDateTimeText), so that a formula's
 // result is read as it will be when the workbook is opened again. A format can have one section for numbers above zero, one for those below
 // and one for zero, or sections with a condition, as in [>=40000]yyyy-mm-dd;0.00: only the one that shows the number says what it is.
@@ -158,11 +150,10 @@ function reading(value, code) {
   }
   return list[value < 0 ? 1 : value === 0 ? 2 : 0] ?? first;
 }
-// Whether a number in a cell of this format is a date ('datetime') or a time ('timespan'). `otherwise`: for a format that shows neither, whatever the number.
-export function timeKind(value, format, otherwise) {
+// Whether a number in a cell of this format is a date ('datetime') or a time ('timespan'); undefined for a number.
+export function timeKind(value, format) {
   const {kind} = reading(value, format);
-  if (kind === 'number') return format && readings.get(format)?.some(section => section.kind !== 'number') ? undefined : otherwise;
-  return kind === 'elapsed' ? 'timespan' : value < 0 ? undefined : kind === 'time' && value < 1 ? 'timespan' : 'datetime';
+  return kind === 'number' ? undefined : kind === 'elapsed' ? 'timespan' : value < 0 ? undefined : kind === 'time' && value < 1 ? 'timespan' : 'datetime';
 }
 // Whether a cell of this format would show this number as a date or a time, one that Excel cannot show, such as -5, included.
 export const shownAsTime = (value, format) => reading(value, format).kind !== 'number';
@@ -178,22 +169,22 @@ export function timeText(value, kind, date1904 = false) {
     return (day === 60 && !date1904 ? '1900-02-29' : iso.slice(0, 10)) + ' ' + iso.slice(11, 23).replace(/\.?0+$/, '');
   }
   const ms = Math.round(Math.abs(value) * 86400000);
-  if (kind !== 'timespan' || !Number.isSafeInteger(ms) || (ms === 0 && value !== 0) || Math.abs(value) > (date1904 ? 2957003 : 2958465)) return null;
-  return (value < 0 ? '-' : '') + durationText(ms);
+  if (kind !== 'timespan' || !Number.isSafeInteger(ms) || Math.abs(value) > (date1904 ? 2957003 : 2958465)) return null;
+  return (value < 0 && ms ? '-' : '') + durationText(ms);
 }
 // Formatting is a presentation choice. Never round the data, formula bar, R or AI reads. Dates keep the ISO form, whatever their
 // format, so that the day cannot be taken for the month.
-export function displayText(text, kind, format, date1904 = false) {
+export function displayText(text, kind, format) {
   if (kind === 'timespan') return shownDuration(text);
   if (!format || text === '') return text;
   if (kind === 'datetime') return numberFormat(format).day ? text.slice(0,10) : text;
   if (kind !== 'number') return text;
   const n = Number(text);
-  return (format === 'yyyy-mm-dd' ? calendarDate(n,date1904) : numberText(n,format)) ?? text;
+  return numberText(n,format) ?? text;
 }
 // A result for viewing only, which is kept beside its cell, as the cell would show it: =TODAY() in a cell of dates is a date.
 export function resultText(value, format, date1904 = false) {
   if (typeof value !== 'number') return typeof value === 'boolean' ? String(value).toUpperCase() : value;
   const kind = timeKind(value,format), text = timeText(value,kind,date1904);
-  return text === null ? displayText(String(value),'number',format,date1904) : displayText(text,kind,format);
+  return text === null ? displayText(String(value),'number',format) : displayText(text,kind,format);
 }

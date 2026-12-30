@@ -5,6 +5,7 @@ import { KINDS, MAX_COLS, MAX_ROWS, columnName, valueFormats, utf8Length } from 
 
 const check = ok => { if (!ok) throw Error('Worksheet recovery could not verify every edit.'); };
 const position = (x, limit) => Number.isInteger(x) && x >= 0 && x < limit;
+const isTime = kind => KINDS[kind] === 'datetime' || KINDS[kind] === 'timespan';
 const limit = 1024 * 1024;
 
 // The host owns the baseline and checks the final count. Including the sequence and
@@ -30,7 +31,7 @@ function encode(index, {name,store}, sequence) {
     if (verb === 'edit') return pack('formula',col,row,previous,formula,store.rows,store.columns.length);
     return pack('formula',col,row,previous,formula);
   }
-  check(!step.metadata || step.metadata.valueEdits || step.taken);
+  check(!step.metadata || step.metadata.valueEdits);
   if (verb !== 'edit') return pack();
   check(step.bytes <= limit && step.patches.length <= 10000 && step.oldRows !== undefined);
   let cells = 0;
@@ -38,10 +39,10 @@ function encode(index, {name,store}, sequence) {
     cells += rows.length;
     check(cells <= 10000);
     return [col, Array.from(rows, (row,i) => {
-      const n = after.num[i];
-      const value = Number.isNaN(n) ? after.text.get(i) ?? '' : n;
-      check(typeof value === 'string' || Number.isFinite(n) && !Object.is(n,-0));
-      return [row,after.kind[i],value,after.input?.[i] ?? null];
+      const n = after.num[i], numeric = !Number.isNaN(n), time = isTime(after.kind[i]);
+      check(!numeric || Number.isFinite(n) && !Object.is(n,-0));
+      // A date or a time is its text, with the number beneath it where that is known.
+      return [row,after.kind[i],numeric && !time ? n : after.text.get(i) ?? '',after.input?.[i] ?? null,...(numeric && time ? [n] : [])];
     })];
   });
   const formats = step.metadata?.valueEdits?.map(([key,,value]) => [key,value.numberFormat]) ?? [];
@@ -84,12 +85,13 @@ function replay(w, payload, sequence) {
       cells += entries.length;
       check(position(col,cols) && cells <= 10000);
       const b = {col,rows:[],nums:[],texts:new Map(),kinds:[],recoveryInputs:[]};
-      for (const [row,kind,value,input] of entries) {
+      for (const [row,kind,value,input,number=NaN] of entries) {
         check(position(row,rows) && position(kind,KINDS.length));
         check(input === null || position(input,KINDS.length+1));
         check(typeof value === 'string' || Number.isFinite(value) && KINDS[kind] === 'number');
+        check(Number.isNaN(number) || Number.isFinite(number) && isTime(kind) && typeof value === 'string');
         if (typeof value === 'string') b.texts.set(b.rows.length,value);
-        b.nums.push(typeof value === 'number' ? value : NaN);
+        b.nums.push(typeof value === 'number' ? value : number);
         b.kinds.push(KINDS[kind]);
         b.rows.push(row);
         b.recoveryInputs.push(input);

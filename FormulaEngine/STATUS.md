@@ -232,6 +232,9 @@ Each was held to exact arithmetic or to R before it was listed.
   could stand. PRICE, DURATION and MDURATION give a number where Excel's powers run over (`#NUM!`): yields of a million per
   cent, or a bond of centuries.
 - A cell confirmed at opening shows this engine's last digits, not the file's.
+- A date or a time is a number, and the number format of its cell alone says how it reads, for values and results alike. A cell that takes
+  another format is read again at once, as it would be in the saved file, and so is whatever R or an analysis takes from it. The number keeps
+  every digit. The worksheet's text of a date or a time, which is what an analysis takes from it, goes to the millisecond.
 - A formula that adds to a date shows a number: Excel gives the cell the format of a date as well.
 - **A decimal point is a decimal point in every region.** StatsDirect writes numbers so, also where Excel would write a comma. In Germany
   Excel reads the text `"1.234"` as 1234 and `"25.12"` as a day; here they are 1.234 and 25.12 (161 of the 19,030 readings asked).

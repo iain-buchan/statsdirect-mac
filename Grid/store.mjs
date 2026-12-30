@@ -1,16 +1,17 @@
 import {parseNewEntry,editableDynamic,editableFormula} from './formula-entry.mjs';
-import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin} from './worksheet-shifts.mjs';
+import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin,formatOrigin} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 import {arrayRooms, roomAt, roomSpans} from './array-rooms.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
-import {numberFormat, percentage} from './number-format.mjs';
+import {numberFormat, percentage, shownAsTime, timeKind, timeText} from './number-format.mjs';
 import {dateSerial, durationDays, shownDuration} from './serial.mjs';
 // Typed columnar worksheet store.
 //
 // Each column keeps its populated rows in 4,096-row chunks: a Float64Array of numeric values
 // (NaN where the cell holds no canonical number), a Uint8Array of cell kinds and a Uint8Array
 // of flags. Text that is not a canonical number lives in a sparse Map per column, formulas in
-// another. A numeric cell therefore costs about ten bytes, so a worksheet of Excel's full
+// another. A date or a time has a text and also a number, the one that Excel stores for it, where a
+// file or a formula gave that. A numeric cell therefore costs about ten bytes, so a worksheet of Excel's full
 // dimensions (1,048,576 rows by 16,384 columns) is bounded only by the data actually in it.
 // The public surface used by the grid, the workbook, CSV, R data and the tutor is kept:
 // get, apply, paste, undo/redo, paired, columnTitle, csv, usedRows, headerRow, excelRows,
@@ -23,7 +24,8 @@ export const CHUNK_BITS = 12,
   MASK = CHUNK - 1;
 export const KINDS = ['blank', 'number', 'text', 'datetime', 'timespan', 'boolean', 'error'];
 const KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
-const BLANK = 0, NUMBER = 1, TEXT = 2, ERROR = 6;
+const BLANK = 0, NUMBER = 1, TEXT = 2, DATE = 3, TIME = 4, ERROR = 6;
+const isTime = kind => kind === DATE || kind === TIME;
 export function kindIndex(name) { return KIND_INDEX.get(name) ?? TEXT; }
 const LOADED = 1, MODIFIED = 2;
 // Sort, Fill and a typed paste can move e.g. a date onto the address of a text cell.
@@ -52,8 +54,10 @@ const DATETIME = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/,
   TIMESPAN = /^-?(?:\d+\.)?\d{2}:\d{2}:\d{2}(?:\.\d+)?$/,
   BOOLEAN = /^(true|false)$/i,
   MIDNIGHT = /[ T]00:00:00$/;
-// The format by which an entry is read in a cell that holds a date or a duration, where the cell's own is not known.
+// The format by which an entry is read in a cell that holds a date or a duration, where the cell's own is not known, and that a cell takes
+// where its own would make something else of such a value.
 const VALUE_FORMAT = {datetime: 'm/d/yy h:mm', timespan: '[h]:mm:ss'};
+const valueFormat = (kind, text) => kind === NUMBER ? 'General' : kind === DATE && !text.replace(MIDNIGHT, '').includes(':') ? 'mm-dd-yy' : VALUE_FORMAT[KINDS[kind]];
 // The formats that cells took with a typed value, and no other formatting (type).
 export const valueFormats = new WeakSet();
 
@@ -172,6 +176,18 @@ export function deriveKind(text, original) {
   const trimmed = text.trim();
   return NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !keepsDigits(trimmed) ? NUMBER : TEXT;
 }
+// The number that this text of a number, a date or a time stands for, and NaN for a cell of another kind or a date that Excel cannot hold.
+function numberOf(kind, text, date1904) {
+  return kind === NUMBER ? Number(text) : (kind === DATE ? dateSerial(text, date1904) : kind === TIME ? durationDays(text) : null) ?? NaN;
+}
+// Several changes of a worksheet's formats or comments as one, of which the later ones may change again what an earlier one did.
+function together(...steps) {
+  steps = steps.filter(Boolean);
+  if (steps.length < 2) return steps[0] ?? null;
+  return {bytes: steps.reduce((n, step) => n + step.bytes, 0), redo: () => { for (const step of steps) step.redo(); },
+    undo: () => { for (const step of [...steps].reverse()) step.undo(); }, formats: steps.flatMap(step => step.formats ?? []),
+    ...(steps.every(step => step.valueEdits) && {valueEdits: steps.flatMap(step => step.valueEdits)})};
+}
 // An array that shrinks can empty hundreds of thousands of cells: no call for each of them.
 function emptyPage(ch) {
   for(let i=0;i<CHUNK;i++)if(ch.kind[i] || ch.flags[i])return false;
@@ -244,7 +260,7 @@ export class Column {
     const n = ch.num[i];
     return k === NUMBER && !Number.isNaN(n) ? String(n) : this.text.get(r) ?? (k===ERROR?'#SHEET!':'');
   }
-  // Write one cell: kind index, numeric value (NaN when text is stored) and text.
+  // Write one cell: kind index, numeric value (NaN when text is stored) and text. A date and a time have a text, and a number where it is known.
   write(r, kind, num, text) {
     const ch = this.chunk(r, true), i = r & MASK, was = ch.kind[i] !== BLANK;
     if (kind === BLANK) {
@@ -253,7 +269,7 @@ export class Column {
       return;
     }
     ch.kind[i] = kind; ch.num[i] = num;
-    if (Number.isNaN(num)) this.text.set(r, text); else this.text.delete(r);
+    if (kind === NUMBER && !Number.isNaN(num)) this.text.delete(r); else this.text.set(r, text);
     if (!was) this.count++;
     if (!this.maxDirty && r > this.max) this.max = r;
   }
@@ -354,6 +370,29 @@ export class GridStore {
   formula(c, r) {
     const col = this.cols[c];
     return col ? col.formula.get(r) ?? '' : '';
+  }
+  // The number of a cell that holds a number, a date or a time, as Excel stores it, and NaN for any other cell. Of a date or a time it is the
+  // number that a file or a formula gave, and otherwise that of the text.
+  numberAt(c, r) {
+    const col = this.cols[c], kind = col ? col.kindAt(r) : BLANK, number = kind === BLANK ? NaN : col.numAt(r);
+    return Number.isNaN(number) ? numberOf(kind, kind === BLANK ? '' : col.get(r), this.date1904) : number;
+  }
+  // The number beneath a date or a time, which goes with the cell where it is copied, moved or saved, and NaN for any other cell.
+  serialAt(c, r) { return isTime(this.cols[c]?.kindAt(r)) ? this.numberAt(c, r) : NaN; }
+  // Whether a date or a time has another number beneath it than this cell of the file had, which its text, to the millisecond, does not show.
+  otherNumber({text, kind, number = NaN}, c, r) {
+    const before = Number.isNaN(number) ? numberOf(KIND_INDEX.get(kind), text, this.date1904) : number;
+    return isTime(KIND_INDEX.get(kind)) && !Object.is(before, this.serialAt(c, r));
+  }
+  // Whether the number of a cell would be something else in this format: a date instead of a number, say.
+  readsOtherwise(c, r, format) {
+    const kind = this.cols[c]?.kindAt(r) ?? BLANK, number = kind === NUMBER || isTime(kind) ? this.numberAt(c, r) : NaN;
+    return !Number.isNaN(number) && this.readNumber(number, format).kind !== kind;
+  }
+  // What a number is in a cell of this format: a number, or a date or a time with its text, as it will be when the workbook is opened again.
+  readNumber(number, format) {
+    const kind = timeKind(number, format), text = kind ? timeText(number, kind, this.date1904) : null;
+    return text === null ? {kind: NUMBER, text: ''} : {kind: KIND_INDEX.get(kind), text};
   }
   // The formula of a cell as it reads now. One typed here is kept as it reads, and one of the file's as the file has it: how that reads
   // after rows, columns or worksheets changed comes from the formula session (calcRewrites). Null where it is not known: the session has
@@ -557,7 +596,8 @@ export class GridStore {
     if (!col || !(col.flagsAt(r) & LOADED)) return undefined;
     const stashed = this.originals.get(`${c},${r}`);
     if (stashed) return stashed;
-    return {col: c, row: r, text: col.get(r), kind: KINDS[col.kindAt(r)], formula: col.formula.get(r) ?? '', ...(col.extra.get(r) ?? {})};
+    const kind = col.kindAt(r), number = col.numAt(r);
+    return {col: c, row: r, text: col.get(r), kind: KINDS[kind], formula: col.formula.get(r) ?? '', ...(isTime(kind) && !Number.isNaN(number) ? {number} : {}), ...(col.extra.get(r) ?? {})};
   }
   // The value that a cell has from the file is kept before the first change to it: a save writes what differs from it (WorkbookStore.exportCells).
   keepLoaded(c, r) {
@@ -598,10 +638,10 @@ export class GridStore {
       if (c < 0 || r < 0 || c >= MAX_COLS || r >= MAX_ROWS) throw new Error('Cell is outside the worksheet.');
       const col = this.col(c), text = cell.text ?? '';
       const kind = text === '' ? BLANK : KIND_INDEX.get(cell.kind) ?? TEXT;
-      col.write(r, kind, kind === NUMBER ? canonical(text) : NaN, text);
+      col.write(r, kind, kind === NUMBER ? canonical(text) : isTime(kind) ? cell.number ?? NaN : NaN, text);
       if (cell.formula) col.formula.set(r, cell.formula);
       if (markLoaded) col.setFlags(r, LOADED);
-      const {col: _c, row: _r, text: _t, kind: _k, formula: _f, ...extra} = cell;
+      const {col: _c, row: _r, text: _t, kind: _k, formula: _f, number: _n, ...extra} = cell;
       if (Object.keys(extra).length) col.extra.set(r, extra);
       if (c + 1 > this.columns.length) this.growColumns(c + 1);
       if (r + 1 > this.rows) this.rows = r + 1;
@@ -644,7 +684,7 @@ export class GridStore {
           else { const text = b.texts.get(i) ?? ''; if (text === '') kind = BLANK; else col.write(r, NUMBER, canonical(text), text); }
         } else if (kind !== BLANK) {
           const text = b.texts.get(i) ?? '';
-          if (text === '') kind = BLANK; else col.write(r, kind, NaN, text);
+          if (text === '') kind = BLANK; else col.write(r, kind, isTime(kind) ? b.nums[i] : NaN, text);
         }
         const formula = b.formulas?.get(i), extra = b.extras?.get(i);
         if (formula) col.formula.set(r, formula);
@@ -714,8 +754,9 @@ export class GridStore {
       if (col) col.forEach((r, text, k) => {
         if (k === BLANK || axes.rows.hidden(r)) return;
         const i = rows.length; rows.push(r + rowOffset); kinds.push(k);
-        const n = k === NUMBER ? col.numAt(r) : NaN;
-        nums.push(n); if (Number.isNaN(n)) texts.set(i, text);
+        // A date's number is one of its own workbook: the copy may count its days from another year.
+        const n = k === NUMBER ? col.numAt(r) : k === DATE && this.date1904 ? NaN : this.serialAt(c, r);
+        nums.push(n); if (k !== NUMBER || Number.isNaN(n)) texts.set(i, text);
       });
       return {col: c, rows, kinds, nums, texts, formulas: new Map()};
     });
@@ -728,8 +769,8 @@ export class GridStore {
       let n = 0;
       col.forEach((r, text, k) => {
         if (k === BLANK || this.readOnly(c, r)) return;
-        rows[n] = r; kinds[n] = k; nums[n] = k === NUMBER ? col.numAt(r) : NaN;
-        if (Number.isNaN(nums[n])) texts.set(n, text);
+        rows[n] = r; kinds[n] = k; nums[n] = k === NUMBER ? col.numAt(r) : this.serialAt(c, r);
+        if (k !== NUMBER || Number.isNaN(nums[n])) texts.set(n, text);
         n++;
       });
       return n ? [{col: c, rows: rows.subarray(0, n), kinds: kinds.subarray(0, n), nums: nums.subarray(0, n), texts, formulas: new Map()}] : [];
@@ -739,9 +780,9 @@ export class GridStore {
     while (this.columns.length < cols) this.columns.push('Variable ' + columnName(this.columns.length));
     this.columns.length = cols;
   }
-  // edits: [[col, row, text, kind?]]. An explicit kind (as the grid names them: number, text,
+  // edits: [[col, row, text, kind?, number?]]. An explicit kind (as the grid names them: number, text,
   // datetime, timespan, boolean, error) is kept, as when cells move; otherwise the kind is derived
-  // from the text. Returns true if anything changed.
+  // from the text. The number is the one beneath a date or a time. Returns true if anything changed.
   // What is typed in the worksheet, or in the line above it.
   // An entry is the value that it stands for, and the cell takes its number format with it in one Undo step. A column's name is text.
   // readOnly still protects computed results from every value-writing channel. Only the two local editors can commit an
@@ -832,11 +873,9 @@ export class GridStore {
     this.beforeFormula?.(formula,c,r);
     const col=this.col(c), before=this.authoredFormulas.get(key), stale=this.staleTexts.has(key);
     const kind=col.kindAt(r), num=col.numAt(r), value=col.get(r);
-    // The first answer may come only after a recovery. The date or time that the cell showed is kept until then.
-    const previousKind=col.calculationKinds?.get(r);
-    const format=numberFormat(this.numberFormatAt(c,r)).kind;
-    const resultKind=previousKind ?? ([3,4].includes(kind) ? kind :
-      format==='date'?kindIndex('datetime'):format==='time'?kindIndex('timespan'):undefined);
+    // Over a date or a time whose cell does not say what it shows, as in a CSV file, the result goes on being one: the cell takes a format for it.
+    const look=formula && isTime(kind) && this.numberFormatAt(c,r)===undefined ?
+      this.changeEntries('formats',[[key,{...this.formats.get(key),numberFormat:valueFormat(kind,value)}]],valueFormats) : null;
     const replay=(source,authored,project,back)=>{
       const col=this.col(c); // rows that moved meanwhile, and moved back, have left another object in its place
       if(was || dynamic) {
@@ -844,9 +883,6 @@ export class GridStore {
         if(project)this.formulaRegions.push({firstColumn:c,lastColumn:c,firstRow:r,lastRow:r,arrayKind:'dynamic'});
         this.formulaIndex=null;
       }
-      const units=source ? resultKind : previousKind;
-      if(units===undefined) col.calculationKinds?.delete(r);
-      else (col.calculationKinds??=new Map()).set(r,units);
       this.keepLoaded(c,r);
       // Undo brings back what the cell held: a value, also one that had taken the place of an earlier formula (~C~), or a formula, whose
       // result is worked out anew.
@@ -864,8 +900,8 @@ export class GridStore {
     };
     // The cells that an array fills are nobody's once its formula goes, by this step or by its Undo.
     const step={patches:[],authoredFormula:{col:c,row:r,formula:wire,previous},frees:!!was!==dynamic && (was?'redo':'undo')};
-    return this.commitStep(step,{redo:()=>replay(formula,wire,dynamic),undo:()=>replay(previous,before,!!was,true),
-        bytes:384+2*(value.length+formula.length+(previous?.length??0))});
+    return this.commitStep(step,{redo:()=>{replay(formula,wire,dynamic);look?.redo();},undo:()=>{look?.undo();replay(previous,before,!!was,true);},
+        bytes:384+2*(value.length+formula.length+(previous?.length??0))+(look?.bytes??0)});
   }
   // Why a formula, or a result of one, cannot be changed: it can be in Excel alone, or not yet, or another cell has the formula of its array.
   protectedFormula(c,r) {
@@ -898,8 +934,7 @@ export class GridStore {
   formulasTaken(cells) {
     const taken=cells.map(([c,r])=>{
       const key=c+','+r, source=this.formula(c,r);
-      return {c,r,key,source,reads:this.formulaNow(c,r),authored:this.authoredFormulas.get(key),dynamic:!!this.dynamicAnchor(c,r),
-        kind:this.cols[c].calculationKinds?.get(r)};
+      return {c,r,key,source,reads:this.formulaNow(c,r),authored:this.authoredFormulas.get(key),dynamic:!!this.dynamicAnchor(c,r)};
     });
     const arrays=taken.some(x=>x.dynamic), keys=new Set(taken.map(x=>x.key));
     const each=what=>()=>{
@@ -916,13 +951,11 @@ export class GridStore {
     return {bytes:taken.reduce((n,x)=>n+320+2*x.source.length,0),
       redo:each((x,col)=>{
         col.formula.delete(x.r);
-        col.calculationKinds?.delete(x.r);
         this.authoredFormulas.set(x.key,'~C~');
         this.staleTexts.delete(x.key);
       }),
       undo:each((x,col)=>{
         col.formula.set(x.r,x.source);
-        if(x.kind!==undefined)(col.calculationKinds??=new Map()).set(x.r,x.kind);
         if(x.authored)this.authoredFormulas.set(x.key,x.authored);else this.authoredFormulas.delete(x.key);
         if(x.dynamic)this.formulaRegions.push({firstColumn:x.c,lastColumn:x.c,firstRow:x.r,lastRow:x.r,arrayKind:'dynamic'});
         if(!x.authored && x.reads && (x.reads!==x.source || this.formulaTextsUnknown))(this.calcRewrites??=new Map()).set(x.key,x.reads);
@@ -947,7 +980,7 @@ export class GridStore {
         continue;
       }
       const read = this.read(c, r, text);
-      values.push(read ? [c, r, read.text, read.kind] : [c, r, text]);
+      values.push(read ? [c, r, read.text, read.kind, read.number] : [c, r, text]);
       if (read?.format) formats.push([c + ',' + r, {...this.formats.get(c + ',' + r), numberFormat: read.format}]);
     }
     const metadata = this.changeEntries('formats', formats, valueFormats);
@@ -957,27 +990,76 @@ export class GridStore {
     const kind = this.kind(c, r), known = this.formats.get(c + ',' + r)?.numberFormat;
     // Text in a cell whose format the loader left out may be in Excel's Text format, which keeps every entry as text.
     if (this.headerRow && r === 0 || !known && kind === 'text' && this.stylesOmitted) return;
-    return readEntry(text, known ?? VALUE_FORMAT[kind], {date1904: this.date1904, pasted});
+    const file = known ? undefined : this.numberFormatAt(c, r), time = ['date', 'time'].includes(numberFormat(file).kind);
+    return readEntry(text, known ?? (time ? file : VALUE_FORMAT[kind]), {date1904: this.date1904, pasted});
   }
   // Changes to the cells' formats or comments, as [key, value] with undefined for none, and how to undo them. Null where nothing changes.
   // Formats that only follow from what was typed are noted, as they are no reason to refuse a CSV file (worksheet-layout.mjs).
   changeEntries(field, changes, note) {
+    const map = this[field];
+    return this.entriesStep(field, (function* () { for (const [key, next] of changes) yield [key, map.get(key), next]; })(), note);
+  }
+  // The same for changes with what each cell had before, [key, previous, next].
+  entriesStep(field, changes, note) {
     const map = this[field], edits = [];
     let bytes = 0;
-    for (const [key, next] of changes) {
-      const previous = map.get(key), before = JSON.stringify(previous), after = JSON.stringify(next);
+    for (const edit of changes) {
+      const [, previous, next] = edit, before = JSON.stringify(previous), after = JSON.stringify(next);
       if (before === after) continue;
       if (note && (!previous || note.has(previous))) note.add(next);
       bytes += 128 + 2 * ((before?.length ?? 0) + (after?.length ?? 0));
-      edits.push([key, previous, next]);
+      edits.push(edit);
     }
     const replay = side => () => {
-      for (const edit of edits) if (edit[side] === undefined) map.delete(edit[0]); else map.set(edit[0], edit[side]);
+      for (const edit of edits) if (edit[side] === undefined) this[field].delete(edit[0]); else this[field].set(edit[0], edit[side]);
     };
     if (!edits.length) return null;
     const metadata = {redo: replay(2), undo: replay(1), bytes};
+    if (field === 'formats') metadata.formats = edits;
     if (this.recoveryEnabled && note === valueFormats && field === 'formats') metadata.valueEdits = edits;
     return metadata;
+  }
+  // Gives cells other formats, as changeEntries says them. Where the number format changes, what the cell holds is read again from the number
+  // beneath it, as it will be when the workbook is opened again: a date in the General format is its serial number. No number changes, so
+  // there is nothing to calculate, and no result goes out of date.
+  changeFormats(metadata, rows = this.rows, cols = this.columns.length) {
+    if (!metadata) return false;
+    const columns = new Map(), turns = [];
+    for (const edit of metadata.formats ?? []) {
+      const [key, previous, next] = edit, [c, r] = key.split(',').map(Number), format = this.numberFormatOf(next, c, r);
+      if (format === this.numberFormatOf(previous, c, r)) continue;
+      turns.push([c, r]);
+      const kind = this.cols[c]?.kindAt(r) ?? BLANK, number = kind === NUMBER || isTime(kind) ? this.numberAt(c, r) : NaN;
+      if (Number.isNaN(number) || this.readOnly(c, r)) continue;
+      const reads = this.readNumber(number, format ?? 'General');
+      if (reads.kind === kind) continue;
+      if (!columns.has(c)) columns.set(c, []);
+      columns.get(c).push([r, reads.kind, number, reads.text]);
+    }
+    let bytes = 0;
+    const patches = [...columns].map(([c, cells]) => {
+      const col = this.cols[c], rows = Uint32Array.from(cells, cell => cell[0]), side = () => ({num: new Float64Array(rows.length), kind: new Uint8Array(rows.length), text: new Map()});
+      const patch = {col: c, rows, before: side(), after: side()};
+      cells.forEach(([r, kind, number, text], i) => {
+        for (const [at, k, n, t] of [[patch.before, col.kindAt(r), col.numAt(r), col.get(r)], [patch.after, kind, number, text]]) {
+          at.kind[i] = k; at.num[i] = n;
+          if (k !== NUMBER || Number.isNaN(n)) { at.text.set(i, t); bytes += 2 * t.length; }
+        }
+      });
+      bytes += 22 * rows.length;
+      return patch;
+    });
+    // The results of formulas are no part of the step: each is read as its cell shows it at the time.
+    const results = () => {
+      for (const [c, r] of turns) {
+        const col = this.cols[c], kind = col?.kindAt(r) ?? BLANK;
+        if (kind !== NUMBER && !isTime(kind) || !this.readOnly(c, r)) continue;
+        const number = this.numberAt(c, r), reads = this.readNumber(number, this.numberFormatAt(c, r));
+        if (reads.kind !== kind && !Number.isNaN(number)) col.write(r, reads.kind, number, reads.text);
+      }
+    };
+    return this.commitStep({patches, looks: true, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes: bytes + 16 * turns.length, inserts: []},
+      {...metadata, redo: () => { metadata.redo(); results(); }, undo: () => { metadata.undo(); results(); }});
   }
   // The text of a cell as a label in an analysis: a date without its midnight, so that 2020-06-05 is one group whether it was typed or
   // read from a file, and a duration in hours.
@@ -1002,13 +1084,16 @@ export class GridStore {
   // The number format of a cell as far as it says what a number in it is. The look of a cell comes without one past the reader's limit for
   // formatted cells and in Excel's own East Asian formats: the reader then gives a code for the cells of dates, times and percentages, by
   // where they stand in the file (WorkbookAppearance.cs, FormatRuns).
-  numberFormatAt(c,r) {
-    const own=this.formats.get(c+','+r);
-    if (own?.numberFormat || own?.reset || !this.fileFormats?.size) return own?.numberFormat;
-    const origin=this.shifts.length ? cellOrigin({store:this},c,r) : {c,r}, runs=origin.insertion ? undefined : this.fileFormats.get(origin.c);
-    let low=0, high=runs?.length ?? 0;
+  numberFormatAt(c,r) { return this.numberFormatOf(this.formats.get(c+','+r),c,r); }
+  // The same for a cell with this look. Undefined where nothing says it: a CSV file has no formats, and an Excel file tells of no cell in the General format.
+  numberFormatOf(own,c,r) {
+    if (own?.numberFormat || own?.reset) return own.numberFormat ?? 'General';
+    if (!this.fileFormats?.size && !this.shifts.length) return undefined;
+    const origin=this.shifts.length ? formatOrigin(this,c,r) : {c,r}, runs=origin?.format ? undefined : this.fileFormats?.get(origin?.c);
+    if (!runs) return origin?.format;
+    let low=0, high=runs.length;
     while (low<high) { const middle=(low+high)>>1; if (runs[middle].last<origin.r) low=middle+1; else high=middle; }
-    return runs?.[low]?.first<=origin.r ? runs[low].code : undefined;
+    return runs[low]?.first<=origin.r ? runs[low].code : undefined;
   }
   // The number format by which an entry is read. A column's name, such as a year, is not a value of the column.
   entryFormat(c, r) { return this.headerRow && r === 0 ? undefined : this.formats.get(c + ',' + r)?.numberFormat; }
@@ -1016,17 +1101,19 @@ export class GridStore {
   clear(edits) { return this.apply(edits, this.rows, this.columns.length, [], null, false, true); }
   apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed) {
     const byColumn = new Map();
-    for (const [c, r, value, kind] of edits) {
+    for (const [c, r, value, kind, number = NaN] of edits) {
       let b = byColumn.get(c);
       if (!b) byColumn.set(c, b = {col: c, rows: [], nums: [], texts: new Map(), kinds: []});
-      const text = String(value), n = kind && kind !== 'number' ? NaN : canonical(text);
+      const text = String(value), n = kind && kind !== 'number' ? number : canonical(text);
       b.rows.push(r); b.nums.push(n); b.kinds.push(typeof kind === 'string' && KIND_INDEX.has(kind) ? kind : undefined);
-      if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
+      if (Number.isNaN(n) || kind && kind !== 'number') b.texts.set(b.rows.length - 1, text);
     }
     return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata, typed, taking);
   }
   // taking: whether the edit may take the place of formulas: what the user types, pastes or clears may, what an analysis writes may not.
   // The recovery of a worksheet names the cells (worksheet-recovery.mjs).
+  // A value stays what it was given as: where the cell's number format would make a date of a number, or something else of a date or a time,
+  // the cell takes a format of the value's own in the same step, as the workbook writer would give it (WorkbookCellStyles.cs).
   applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed) {
     if (this.locked) throw new Error('This worksheet is locked.');
     if (rows > MAX_ROWS || cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
@@ -1040,6 +1127,7 @@ export class GridStore {
       preview.length = Math.min(preview.length, MAX_COLS);
     }
     const merges=projectedMerges(this.mergedRegions,inserts);
+    const styled = metadata?.formats && new Map(metadata.formats.map(([key,, next]) => [key, next])), followed = [];
     const patches = [], taken = new Map();
     if (taking && this.formulaAuthoring && !inserts.length) for (const {col: c, rows: edited} of batches) for (const r of edited) {
       if (!this.cols[c]?.formula.has(r) || taking !== true && !taking.has(c + ',' + r) || !this.replaceable(c, r)) continue;
@@ -1076,7 +1164,7 @@ export class GridStore {
       const beforeInput = moved ? new Uint8Array(index.size) : null, afterInput = moved ? new Uint8Array(index.size) : null;
       let k = 0, changed = 0;
       for (const [r, i] of index) {
-        let num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
+        let num = b.nums[i], text = b.texts.get(i) ?? (Number.isNaN(num) ? '' : String(num));
         const goes = taken.has(c + ',' + r), free = !goes && freed.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow);
         const current = free ? '' : col.get(r);
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
@@ -1093,6 +1181,13 @@ export class GridStore {
         }
         const kind = text === '' ? BLANK : explicit ? KIND_INDEX.get(explicit) : deriveKind(text, original);
         const oldKind = free ? BLANK : col.kindAt(r);
+        num = kind === NUMBER ? (Number.isNaN(num) ? canonical(text) : num) : isTime(kind) ? num : NaN;
+        if ((kind === NUMBER || isTime(kind)) && (styled || this.formats.size || this.fileFormats?.size)) {
+          const key = c + ',' + r, look = styled?.has(key) ? styled.get(key) : before < 0 ? undefined : this.formats.get(before + ',' + r);
+          const shown = before < 0 ? look?.numberFormat : this.numberFormatOf(look, before, r), number = Number.isNaN(num) ? numberOf(kind, text, this.date1904) : num;
+          if (shown !== undefined && (kind === NUMBER ? shownAsTime(number, shown) : !Number.isNaN(number) && this.readNumber(number, shown).kind !== kind))
+            followed.push([key, look, {...look, numberFormat: valueFormat(kind, text)}]);
+        }
         if (!goes && !free && (col.formula.has(r) || results && this.formulaResult(before, r)) && (text !== current || kind !== oldKind)) {
           if (this.formulaAuthoring) {
             if (this.textAwaited(before,r))
@@ -1104,7 +1199,7 @@ export class GridStore {
         }
         // What takes the place of a formula is part of the step also where it is what the formula gave: Redo and the recovery of the
         // worksheet write it into a cell that may show no result yet.
-        if (!goes && text === current && kind === oldKind) continue;
+        if (!goes && text === current && kind === oldKind && (!isTime(kind) || Number.isNaN(num) || num === this.numberAt(before, r))) continue;
         if (text && merged?.some(m=>r>=m.firstRow && r<=m.lastRow && (c!==m.firstColumn || r!==m.firstRow)))
           throw new Error('Only the top left cell of a merged range can hold a value. Unmerge the cells in Excel first.');
         rowsOut[k] = r;
@@ -1114,9 +1209,9 @@ export class GridStore {
           afterInput[k] = b.recoveryInputs?.[i] ?? (explicit ? kind + 1 : input);
         }
         beforeKind[k] = oldKind; beforeNum[k] = free ? NaN : col.numAt(r);
-        if (oldKind !== BLANK && Number.isNaN(beforeNum[k])) beforeText.set(k, current);
-        afterKind[k] = kind; afterNum[k] = kind === NUMBER ? (Number.isNaN(num) ? canonical(text) : num) : NaN;
-        if (kind !== BLANK && Number.isNaN(afterNum[k])) afterText.set(k, text);
+        if (oldKind !== BLANK && (oldKind !== NUMBER || Number.isNaN(beforeNum[k]))) beforeText.set(k, current);
+        afterKind[k] = kind; afterNum[k] = num;
+        if (kind !== BLANK && (kind !== NUMBER || Number.isNaN(num))) afterText.set(k, text);
         rows = Math.max(rows, r + 1);
         k++; changed++;
       }
@@ -1138,13 +1233,14 @@ export class GridStore {
         for (const t of afterText.values()) bytes += t.length * 2;
       }
     }
+    if (followed.length) metadata = together(metadata, this.entriesStep('formats', followed, valueFormats));
     if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length && !metadata && !taken.size) return false;
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
     if (taken.size) {
       const formulas = this.formulasTaken([...taken.values()]), others = metadata;
       step.taken = [...taken.values()];
       step.frees = freed.length > 0;
-      metadata = {...others, bytes: formulas.bytes + (others?.bytes ?? 0),
+      metadata = {...others, valueEdits: others ? others.valueEdits : [], bytes: formulas.bytes + (others?.bytes ?? 0),
         redo: () => { others?.redo(); formulas.redo(); }, undo: () => { formulas.undo(); others?.undo(); }};
     }
     return this.commitStep(step, metadata);
@@ -1254,7 +1350,7 @@ export class GridStore {
       this.recoveryAction = {step,version:this.version,verb:!forward ? 'undo' : step.order ? 'redo' : 'edit'};
     }
     if (this.localCalculation) this.formulasStale=true;
-    if (step.authoredFormula || step.taken || step.patches.length || step.inserts?.length || step.metadata?.movesCells) this.valueSteps += forward ? 1 : -1;
+    if (step.authoredFormula || step.taken || step.patches.length && !step.looks || step.inserts?.length || step.metadata?.movesCells) this.valueSteps += forward ? 1 : -1;
   }
   replayStep(step, forward) {
     const changes=step.inserts??[], applied=[], oldExtent=this.cols.length;
@@ -1359,19 +1455,22 @@ export class GridStore {
       let b = batches.get(col), n = canonical(field), text = field, kind;
       if (!b) batches.set(col, b = {col, rows: [], nums: [], texts: new Map(), kinds: []});
       const known = this.headerRow && row === 0 ? undefined : cell?.(x, y);
+      let number = NaN;
       if (known) {
-        ({text, kind} = known);
+        ({text, kind, number = NaN} = known);
+        // A date's number is one of the workbook that it was copied from, which may count its days from another year.
+        if (kind === 'datetime' && this.date1904) number = NaN;
         const {format = 'General'} = known;
         if (!keepFormats && format !== (this.formats.get(col + ',' + row)?.numberFormat ?? 'General')) setFormat(col, row, format);
       } else if (field && wasText?.(x, y)) kind = 'text';
-      else if (field && !literal && (Number.isNaN(n) || this.formats.size)) {
+      else if (field && !literal && (Number.isNaN(n) || this.formats.size || this.fileFormats?.size)) {
         const read = this.read(col, row, field, true);
-        if (read) ({text, kind} = read);
+        if (read) ({text, kind, number = NaN} = read);
         if (read?.format) setFormat(col, row, read.format);
       }
-      if (kind) n = kind === 'number' ? canonical(text) : NaN;
+      if (kind) n = kind === 'number' ? canonical(text) : number;
       b.rows.push(row); b.nums.push(n); b.kinds.push(kind);
-      if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
+      if (Number.isNaN(n) || kind && kind !== 'number') b.texts.set(b.rows.length - 1, text);
     };
     const done = () => this.applyBatches([...batches.values()], this.rows, this.columns.length, [], this.changeEntries('formats', formats, valueFormats), !literal, true);
     return {put, done};

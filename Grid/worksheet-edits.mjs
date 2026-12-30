@@ -5,39 +5,39 @@ import {visibleActiveCell} from './worksheet-appearance.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
 import {findCell} from './find.mjs';
 import {hasData} from './worksheet-r.mjs';
-import {dateSerial, durationDays} from './serial.mjs';
 
 // Limit temporary storage while planning an undoable edit. A large, sparse
 // selection need not allocate an entry for every coordinate in the block.
 function editsFor(store) {
-  const batches=new Map(), moves=[];
+  const batches=new Map(), moves={formats:[],comments:[],hyperlinks:[]};
   let count=0, bytes=0;
   function check(cost) {
     bytes+=cost;
     if (++count>MAX_ROWS || bytes>256*1024*1024)
       throw new Error('This change is too large to undo. Select a smaller block of cells.');
   }
-  function write(c,r,text,kind) {
+  // number: the one beneath a date or a time.
+  function write(c,r,text,kind,number=NaN) {
     check(128+text.length*2);
     if (!batches.has(c)) batches.set(c,{col:c,rows:[],nums:[],texts:new Map(),kinds:[]});
     const b=batches.get(c);
     b.texts.set(b.rows.length,text);
-    b.rows.push(r);b.nums.push(NaN);b.kinds.push(kind);
+    b.rows.push(r);b.nums.push(number);b.kinds.push(kind);
   }
   function move(field,key,value) {
     const previous=store[field].get(key);
     if (previous===value) return;
     check(128+2*JSON.stringify([previous,value]).length);
-    moves.push({field,key,previous,value});
+    moves[field].push([key,previous,value]);
   }
   function replay(side) {
-    for (const m of moves) {
-      if (m[side]===undefined) store[m.field].delete(m.key);
-      else store[m.field].set(m.key,m[side]);
+    for (const field in moves) for (const m of moves[field]) {
+      if (m[side]===undefined) store[field].delete(m[0]);
+      else store[field].set(m[0],m[side]);
     }
   }
   function apply() {
-    const metadata=moves.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined;
+    const metadata=Object.values(moves).some(list=>list.length)?{redo:()=>replay(2),undo:()=>replay(1),bytes,formats:moves.formats}:undefined;
     return store.applyBatches([...batches.values()],store.rows,store.columns.length,[],metadata);
   }
   return {write,move,apply};
@@ -131,7 +131,7 @@ export function hiddenBeside(store,{x,y,width,height}) {
 // direction. Text goes by the language of this Mac, and by case only where nothing else differs (abc, ABC, Abd).
 const collation=new Intl.Collator(undefined,{usage:'sort'});
 const NUMBERS=0, TEXT=1, BOOLEANS=2, ERRORS=3, BLANKS=4;
-function sortKey(store,{key,descending},rows,date1904) {
+function sortKey(store,{key,descending},rows) {
   const column=store.cols[key], group=new Uint8Array(rows.length), value=new Float64Array(rows.length);
   for (let i=0;i<rows.length;i++) {
     const kind=store.kind(key,rows[i]);
@@ -139,10 +139,8 @@ function sortKey(store,{key,descending},rows,date1904) {
     if (kind==='error') { group[i]=ERRORS; continue; }
     const text=column.get(rows[i]);
     if (kind==='boolean') { group[i]=BOOLEANS; value[i]=text.toUpperCase()==='TRUE'?1:0; continue; }
-    const stored=kind==='number'?column.numAt(rows[i]):NaN;
-    const number=kind==='text'?null:kind==='datetime'?dateSerial(text,date1904):kind==='timespan'?durationDays(text):
-      Number.isNaN(stored)?Number(text):stored;
-    if (number===null || !Number.isFinite(number)) group[i]=TEXT; else value[i]=number;
+    const number=store.numberAt(key,rows[i]);
+    if (!Number.isFinite(number)) group[i]=TEXT; else value[i]=number;
   }
   return {group,value,column,descending};
 }
@@ -159,7 +157,7 @@ function compare(keys,rows,a,b) {
   return a-b; // Equal keys stay in worksheet order.
 }
 
-export function sortAction(store,selection,options,date1904=false) {
+export function sortAction(store,selection,options) {
   if (store.locked) throw new Error('This worksheet is locked.');
   if (store.hyperlinkSortBlocked) throw new Error('This worksheet has hyperlinks that cannot be moved one cell at a time. Sort it in Excel.');
   if (store.stylesOmitted) throw new Error('Some cell formats are unavailable. Sort this worksheet in Excel.');
@@ -200,7 +198,7 @@ export function sortAction(store,selection,options,date1904=false) {
   const targets=new Uint32Array(size);
   let i=0;
   for (const [a,b] of rows.visible(first,last)) for (let r=a;r<=b;r++) targets[i++]=r;
-  const prepared=keys.map(k=>sortKey(store,k,targets,date1904));
+  const prepared=keys.map(k=>sortKey(store,k,targets));
   const sources=Uint32Array.from(targets.keys()).sort((a,b)=>compare(prepared,targets,a,b)).map(i=>targets[i]);
   if (sources.every((r,i)=>r===targets[i])) return {changed:false,message:'The selected cells are already in order.'};
   const plan=editsFor(store);
@@ -209,8 +207,8 @@ export function sortAction(store,selection,options,date1904=false) {
     for (let i=0;i<size;i++) {
       const r=targets[i], from=sources[i];
       if (r===from) continue;
-      const kind=store.kind(c,from), text=store.get(c,from);
-      if (kind!==store.kind(c,r) || text!==store.get(c,r)) plan.write(c,r,text,kind);
+      const kind=store.kind(c,from), text=store.get(c,from), number=store.serialAt(c,from);
+      if (kind!==store.kind(c,r) || text!==store.get(c,r) || !Object.is(number,store.serialAt(c,r))) plan.write(c,r,text,kind,number);
       if (hasStyle) {
         const key=c+','+r, source=c+','+from;
         plan.move('formats',key,copiedFormat(store,key,store.formats.get(source)));

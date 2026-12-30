@@ -12,7 +12,6 @@
 //
 // What the session is not told, it cannot follow, and the module then stops for that workbook and says why: cells moved
 // within their rows or columns, and a formula put back whose text is not known as it reads now (GridStore.formulaNow).
-import {dateSerial, durationDays} from './serial.mjs';
 
 const ROWS = 1048576, COLS = 16384;
 // Whole rows or columns moved by the page (worksheet-shifts.mjs), as the session's "lines" request names them: which
@@ -50,7 +49,7 @@ export function howRead(store, c, r) {
 
 // A cell as the session is told of it: [sheet, column, row, kind, number, text, formula, how it is read...]. A formula
 // goes without a value, and a value with the kind the worksheet holds (0 empty, 1 number, 2 text, 3 date, 4 time,
-// 5 true/false, 6 error).
+// 5 true/false, 6 error). A date or a time goes with its text and with the number that Excel stores for it.
 function content(sheet, store, c, r) {
   const col = store.cols[c];
   if (!col) return [sheet, c, r, 0];
@@ -61,7 +60,8 @@ function content(sheet, store, c, r) {
     const n = col.numAt(r);
     return Number.isFinite(n) ? [sheet, c, r, 1, n] : [sheet, c, r, 1, null, col.text.get(r) ?? ''];
   }
-  return [sheet, c, r, kind, null, col.get(r)];
+  const serial = store.serialAt(c, r);
+  return [sheet, c, r, kind, Number.isNaN(serial) ? null : serial, col.get(r)];
 }
 
 // What the page shows in a cell, and where it stands: 'ok' (may enter an analysis), 'preview' (marked ≈), or 'none'
@@ -76,8 +76,8 @@ export function pageResult(store, c, r) {
     case 0: return {state: 'ok', value: null};
     case 1: { const n = col.numAt(r); return {state: 'ok', value: Number.isNaN(n) ? Number(col.text.get(r)) : n}; }
     case 2: return {state: 'ok', value: col.get(r)};
-    case 3: return {state: 'ok', value: dateSerial(col.get(r), store.date1904), time: true};
-    case 4: return {state: 'ok', value: durationDays(col.get(r)), time: true};
+    // A date that Excel cannot hold as a number is its text.
+    case 3: case 4: { const n = store.serialAt(c, r); return {state: 'ok', value: Number.isNaN(n) ? col.get(r) : n}; }
     case 5: return {state: 'ok', value: /^true$/i.test(col.get(r))};
     default: {
       const text = col.get(r);
@@ -87,11 +87,9 @@ export function pageResult(store, c, r) {
 }
 
 // 'same' (equal, or equal at Excel's fifteen figures), 'close' (within one part in a million million), or 'differ'.
-// A date or time the page holds as text is exact to the millisecond only.
-export function compareValues(engine, page, time = false) {
+export function compareValues(engine, page) {
   if (typeof engine === 'number' && typeof page === 'number') {
     if (engine === page || engine.toPrecision(15) === page.toPrecision(15)) return 'same';
-    if (time && Math.abs(engine - page) <= 0.6 / 86400000) return 'same';
     return Math.abs(engine - page) <= 1e-12 * Math.max(Math.abs(engine), Math.abs(page)) ? 'close' : 'differ';
   }
   const empty = v => v === null || v === undefined || v === '';
@@ -333,6 +331,7 @@ export class FormulaSession {
     for (const ins of step.inserts ?? []) lines.push({of: 'columns', put: true, at: ins.col, count: ins.count});
     let cells = this.pending.get(entry) ?? new Set();
     const touch = () => {
+      if (step.looks) return;                            // other formats give no cell another number (GridStore.changeFormats)
       for (const {col, rows} of step.patches ?? []) for (let i = 0; i < rows.length; i++) cells.add(col * ROWS + rows[i]);
       if (step.authoredFormula) cells.add(step.authoredFormula.col * ROWS + step.authoredFormula.row);
       for (const [c, r] of step.taken ?? []) cells.add(c * ROWS + r);

@@ -639,16 +639,85 @@ test('a result reads as the format of its cell says, the same when the workbook 
   assert.deepEqual([store.kind(1, 4), store.get(1, 4)], ['datetime', '2026-01-05 00:00:00']);
 });
 
-test('more than a day in a cell of hours and minutes keeps its value to the last digit', async () => {
+// A number as the R import writes it: 62, or 0x1.f000p+5 where a decimal would not be exact.
+const rValue = text => { const m = /^0x([\da-f])\.?([\da-f]*)p([+-]\d+)$/i.exec(text); return m ? parseInt(m[1] + m[2], 16) * 2 ** (Number(m[3]) - 4 * m[2].length) : Number(text); };
+test('a format taken off a date, or given to a number, counts at once: R and the analyses get what they get from the opened file', async () => {
+  const typed = async () => {
+    const p = page(loose('Untitled', [{name: 'Data', cells: {A1: 45001, A2: 45002, A3: 45003, A4: 45004}}]));
+    await p.settled(); await p.run('formatCells', 1, 0, 1, 4, {format: {numberFormat: 'yyyy-mm-dd'}});
+    for (let row = 1; row <= 4; row++) await p.type('B' + row, '=A' + row);
+    return p;
+  };
+  const imported = async () => {
+    const cells = Object.fromEntries([1, 2, 3, 4].flatMap(row => [['A' + row, 45000 + row], ['B' + row, ['A' + row, 45000 + row, undefined, 'yyyy-mm-dd']]]));
+    const p = page(await excelWithResults([{name: 'Data', cells}])); p.w.sheets[0].store.headerRow = false; await p.settled();
+    return p;
+  };
+  const days = {type: 'Date', values: [19432, 19433, 19434, 19435]}, numbers = [60, 61, 62, 62.000000001];
+  const inR = p => { const [{type, values}] = worksheetRImport(p.w, 0, {range: {x: 1, y: 0, width: 1, height: 4}}, 'selected').columns; return {type, values: values.map(rValue)}; };
+  const again = async p => { const q = page((await p.save()).opened); q.w.sheets[0].store.headerRow = false; await q.settled(); return q; };
+  // The same for R, for an analysis and for the file that is opened again.
+  const same = async (p, expected, what) => {
+    const q = await again(p);
+    for (const [x, state] of [[p, ' as it stands'], [q, ' opened again']]) {
+      assert.deepEqual(inR(x), expected, what + state);
+      if (expected.type === 'double') assert.deepEqual(x.values(1, 1, 4).columns[0].values.map(Number), expected.values, what + state);
+    }
+    assert.deepEqual(p.values(1, 1, 4).columns, q.values(1, 1, 4).columns, what);
+    assert.deepEqual([p.calc.holds.held, q.calc.holds.held], [[], []], what);
+  };
+  for (const make of [typed, imported]) for (const numberFormat of ['General', '0.00']) {
+    const p = await make(), what = make.name + ', ' + numberFormat;
+    await same(p, days, what + ', as dates');
+    await p.run('formatCells', 1, 0, 1, 4, {format: {numberFormat}});
+    await same(p, {type: 'double', values: [45001, 45002, 45003, 45004]}, what + ', without the date format');
+    for (const [i, number] of numbers.entries()) await p.type('A' + (i + 1), String(number));
+    await same(p, {type: 'double', values: numbers}, what + ', with other numbers');
+    for (let i = 0; i < 4; i++) await p.undo();
+    await same(p, {type: 'double', values: [45001, 45002, 45003, 45004]}, what + ', numbers taken back');
+    await p.undo(); await same(p, days, what + ', format taken back');
+    await p.redo(); await same(p, {type: 'double', values: [45001, 45002, 45003, 45004]}, what + ', format made again');
+    for (let i = 0; i < 4; i++) await p.redo();
+    await same(p, {type: 'double', values: numbers}, what + ', all made again');
+    // The numbers themselves, given the format of a date and relieved of it.
+    await p.run('formatCells', 0, 0, 1, 4, {format: {numberFormat: 'yyyy-mm-dd h:mm'}});
+    const q = await again(p), shown = x => [0, 1, 2, 3].map(r => x.w.sheets[0].store.kind(0, r) + ' ' + x.w.sheets[0].store.get(0, r));
+    assert.deepEqual(shown(p), shown(q), what);
+    assert.deepEqual(shown(p).slice(1), ['datetime 1900-03-01 00:00:00', 'datetime 1900-03-02 00:00:00', 'datetime 1900-03-02 00:00:00'], what);
+    await same(p, {type: 'double', values: numbers}, what + ', beside dates');
+    await p.run('formatCells', 0, 0, 1, 4, {format: {numberFormat}});
+    assert.deepEqual([1, 2, 3, 4].map(row => Number(p.get('A' + row))), numbers, what);
+  }
+});
+
+test('results of dates and times that Excel saved are its own, to the last digit', async () => {
+  // Two clock times of a clinic's worksheet and the time between them: a day has more digits than a text to the millisecond gives back.
+  const cells = {}, rows = 60, minutes = (row, first, step, span) => first + (row * step) % span;
+  for (let row = 1; row <= rows; row++) {
+    const day = 45000 + row, start = day + minutes(row, 480, 37, 300) / 1440, end = day + (minutes(row, 480, 37, 300) + minutes(row, 30, 53, 400)) / 1440;
+    Object.assign(cells, {['A' + row]: [undefined, start, undefined, 'dd/mm/yyyy hh:mm'], ['B' + row]: [undefined, end, undefined, 'dd/mm/yyyy hh:mm'], ['C' + row]: [`B${row}-A${row}`, end - start, undefined, 'h:mm'], ['D' + row]: [`C${row}*1440`, (end - start) * 1440]});
+  }
+  const p = page(await excelWithResults([{name: 'Data', cells}])); await p.settled();
+  assert.deepEqual([p.calc.holds.held, p.calc.state.status], [[], 'ready']);
+  const store = p.w.sheets[0].store;
+  for (let row = 1; row <= rows; row++) assert.equal(store.numberAt(2, row - 1), cells['C' + row][1], 'C' + row);
+  const q = page((await p.save()).opened); await q.settled();
+  assert.deepEqual([q.calc.holds.held, q.state()], [[], p.state()]);
+});
+
+test('more than a day put in a cell of hours and minutes stays that time, to the last digit', async () => {
   let p = page(loose('Untitled', [{name: 'Sheet 1', cells: {C1: 1}}]));
   await p.type('A1', '14:30'); await p.type('B1', '=A1*1');
   const change = (query, replacement) => p.run('replace', 0, 0, 1, 1, {query, replacement, all: true}), again = async () => { p = page((await p.save()).opened); await p.settled(); };
   await change('14:30', '84:30');
   assert.equal(p.get('B1'), String(84.5 / 24));
   await again();
-  assert.deepEqual([p.get('A1'), p.get('B1')], ['1900-01-03 12:30:00', String(84.5 / 24)]);
+  assert.deepEqual([p.get('A1'), p.get('B1')], ['3.12:30:00', String(84.5 / 24)]);
   await change('12:30', '12:31'); await again();
-  assert.deepEqual([p.get('A1'), p.get('B1')], ['1900-01-03 12:31:00', String((84 * 60 + 31) / 1440)]);
+  assert.deepEqual([p.get('A1'), p.get('B1')], ['3.12:31:00', String((84 * 60 + 31) / 1440)]);
+  // Excel shows 12:30 for the same number in a cell of hours and minutes, which is a time on 3 January 1900.
+  p = page(await excelWithResults([{name: 'Data', cells: {A1: [undefined, 84.5 / 24, undefined, 'h:mm'], B1: ['A1*1', 84.5 / 24]}}])); await p.settled();
+  assert.deepEqual([p.get('A1'), p.get('B1')], ['1900-01-03 12:30:00', String(84.5 / 24)]);
 });
 
 test('saved at once after a change, and an engine that stops while the formulas are being read again', async () => {
@@ -666,8 +735,6 @@ test('saved at once after a change, and an engine that stops while the formulas 
   assert.deepEqual(fileFormulas((await p.save()).opened), {C1: 'SUM(A1:A3)'});
 });
 
-// A number as the R import writes it: 62, or 0x1.f000p+5 where a decimal would not be exact.
-const rValue = text => { const m = /^0x([\da-f])\.?([\da-f]*)p([+-]\d+)$/i.exec(text); return m ? parseInt(m[1] + m[2], 16) * 2 ** (Number(m[3]) - 4 * m[2].length) : Number(text); };
 test('a number that a formula gives is read as the same number of the file, whatever the sections of its format', async () => {
   for (const format of ['[>=40000]yyyy-mm-dd;0.000000000', '0.000000000;[Red]yyyy-mm-dd']) {
     const numbers = [60, 61, 62, 62.000000001], cells = Object.fromEntries(numbers.flatMap((v, i) => [['A' + (i + 1), [undefined, v, undefined, format]], ['B' + (i + 1), ['A' + (i + 1), v, undefined, format]]]));

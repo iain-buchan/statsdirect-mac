@@ -48,8 +48,9 @@ public sealed class FormulaSession
     static double Since(long started) => Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
     /// <summary>
-    /// The value of a cell that is not a formula, from its kind, its number and its text. Text that should be a date or
-    /// a time and is not one that Excel can hold (a date before 1900) stays text, as it is in the file.
+    /// The value of a cell that is not a formula, from its kind, its number and its text. A date or a time is the number
+    /// that Excel stores for it; where it came without one, as from a data file, its text says which. Text that should be
+    /// a date or a time and is not one that Excel can hold (a date before 1900) stays text, as it is in the file.
     /// </summary>
     public static Value CellValue(int kind, double number, string? text)
     {
@@ -61,6 +62,7 @@ public sealed class FormulaSession
                 if (double.IsFinite(number)) return Value.Num(number);
                 return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) && double.IsFinite(parsed)
                     ? Value.Num(parsed) : Value.Str(text);
+            case 3 or 4 when double.IsFinite(number): return Value.Num(number);
             case 3: return DateSerial.TryFromSheetText(text, false, out double serial) ? Value.Num(serial) : Value.Str(text);
             case 4: return DateSerial.TryDurationDays(text, out double days) ? Value.Num(days) : Value.Str(text);
             case 5:

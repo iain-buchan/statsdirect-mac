@@ -35,7 +35,7 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
     if (preview!==undefined) return '≈ '+resultText(preview,store.numberFormatAt(c,r),date1904);
     if (store.formulaUnavailable(c,r) && !(store.localCalculation && !store.formulasStale))
       throw new Error(store.whyUnusable(c,r) || `Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
-    return displayText(store.get(c,r),store.kind(c,r),store.formats?.get(c+','+r)?.numberFormat,date1904);
+    return displayText(store.get(c,r),store.kind(c,r),store.formats?.get(c+','+r)?.numberFormat);
   };
   let html = '';
   for(let start=0;start<columns.length;start+=8){

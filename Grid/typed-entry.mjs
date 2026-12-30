@@ -1,7 +1,7 @@
 // What an entry typed in the worksheet stands for. A date, a time, a percentage, an amount of money, a fraction, 1,234.5 or (5) is that
 // value, as in Excel and on Windows, and its cell takes the number format that goes with it, so that it is analysed and saved as a value
 // and not as text. An entry that is not recognised stays as it was typed. Tests/verification.md lists where this differs from Windows.
-import {numberFormat, percentage, shownAsTime} from './number-format.mjs';
+import {numberFormat, percentage, shownAsTime, timeText} from './number-format.mjs';
 import {dateSerial, dateText, durationDays, durationText} from './serial.mjs';
 
 export const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -135,7 +135,8 @@ function takes(cell, format) {
   const {kind} = numberFormat(format);
   return cell === 'general' || cell !== 'number' && cell !== kind && (FIRM.has(kind) || cell === 'date' || cell === 'time');
 }
-// {text, kind, format} of an entry typed in a cell with this number format, `format` only where the cell changes to it. Undefined for a plain
+// {text, kind, format} of an entry typed in a cell with this number format, `format` only where the cell changes to it, and `number` where a
+// number is a date. Undefined for a plain
 // number and for text, which the store reads as before. Text that is pasted is read as if it had been typed, as on Windows, except that a
 // number among percentages is the number itself: only the editor adds the sign.
 export function readEntry(text, cellFormat, {region = currentRegion(), date1904 = false, today = new Date(), pasted = false} = {}) {
@@ -152,8 +153,13 @@ export function readEntry(text, cellFormat, {region = currentRegion(), date1904 
     if (currency) return number(value, money(read));
     if (read.power) return number(value, '0.00E+00');
     if (read.grouped) return number(value, decimals ? '#,##0.00' : '#,##0');
-    // A plain number typed over a date or a time is that number and no date, so the cell no longer shows dates.
-    if (cellFormat !== 'yyyy-mm-dd' && shownAsTime(value, cellFormat)) return {text: read.brackets || read.separated ? String(value) : written, kind: 'number', format: 'General'};
+    // A plain number typed over a date or a time is that number and no date, so the cell no longer shows dates. Among dates of the form
+    // 2026-03-01, as the worksheet writes them, it is the day with that number.
+    if (shownAsTime(value, cellFormat)) {
+      const day = cellFormat === 'yyyy-mm-dd' ? timeText(value, 'datetime', date1904) : null;
+      return day ? {text: day.replace(/ 00:00:00$/, ''), kind: 'datetime', number: value} :
+        {text: read.brackets || read.separated ? String(value) : written, kind: 'number', format: 'General'};
+    }
     return read.brackets || read.separated ? number(value) : undefined;
   }
   // 1/2 alone is a date, except in a cell that shows numbers or percentages.

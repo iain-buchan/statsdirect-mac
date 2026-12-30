@@ -49,7 +49,7 @@ public static partial class WorkbookIO {
                     if (col.Kinds[i] switch {
                         0 => !double.IsNaN(col.Nums[i]) || textOrdinals.Contains(i),
                         1 => !double.IsFinite(col.Nums[i]) || textOrdinals.Contains(i),
-                        >= 2 and <= 6 => !double.IsNaN(col.Nums[i]) || !textOrdinals.Contains(i),
+                        >= 2 and <= 6 => !double.IsNaN(col.Nums[i]) && !col.HasSerial(i) || !textOrdinals.Contains(i),
                         _ => true
                     }) throw new InvalidDataException("Invalid replacement for a cleared formula.");
                     col.Authored.Add(i, "");

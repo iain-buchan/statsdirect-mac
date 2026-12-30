@@ -18,13 +18,11 @@
 // until the workbook is saved and opened again. Where a workbook has no session (the engine declines workbooks that
 // count their dates from 1904, and those whose references need Excel), its formulas are not calculated at all: the
 // file's results stand until something changes.
-import {KINDS, kindIndex, columnName} from './store.mjs';
-import {timeKind, timeText} from './number-format.mjs';
+import {kindIndex, columnName} from './store.mjs';
 import {blockNumbers, spelling, pageResult, compareValues} from './formula-session.mjs';
 
 const ROWS = 1048576, COLS = 16384;
-const BLANK = 0, NUMBER = kindIndex('number'), TEXT = kindIndex('text'), DATETIME = kindIndex('datetime'),
-  TIMESPAN = kindIndex('timespan'), BOOLEAN = kindIndex('boolean'), ERROR = kindIndex('error');
+const BLANK = 0, NUMBER = kindIndex('number'), TEXT = kindIndex('text'), BOOLEAN = kindIndex('boolean'), ERROR = kindIndex('error');
 const NOT_CALCULATED = '#UNSUPPORTED!';
 // The marks of results. calcRewrites (formulas as they read after rows or columns moved) is kept apart: applyFormulaTexts.
 const MARKS = ['calcErrors', 'calcPreview', 'calcWarnings'];
@@ -39,17 +37,15 @@ const formulaCount = sheets => sheets.reduce((total, {store}) => store.cols.redu
 
 // One result into its cell. `value`: a number, a text, true or false, {e: an error's text}, or null for none.
 function put(store, col, c, r, value, preview, saved, held, tally) {
-  const was = col.kindAt(r);
-  // A cell that held a date or a time goes on showing its results as one, whatever stands in it meanwhile.
-  if ((was === DATETIME || was === TIMESPAN) && !col.calculationKinds?.has(r)) (col.calculationKinds ??= new Map()).set(r, was);
   tally.results++;
   const error = value !== null && typeof value === 'object' ? value.e : undefined;
   if (error === undefined && !preview && !held) {
     if (store.calcErrors.size) { const id = c + ',' + r; store.calcErrors.delete(id); store.calcPreview.delete(id); store.calcWarnings.delete(id); }
     if (typeof value === 'number') {
-      const known = KINDS[col.calculationKinds?.get(r)], kind = store.formats.size || store.fileFormats?.size ? timeKind(value, store.numberFormatAt(c, r), known) : known;
-      const text = timeText(value, kind, store.date1904);
-      if (text === null) col.write(r, NUMBER, value, ''); else col.write(r, kindIndex(kind), NaN, text);
+      // The format of its cell alone says whether a number is a date or a time, as when the workbook is opened again.
+      const format = store.formats.size || store.fileFormats?.size ? store.numberFormatAt(c, r) : undefined;
+      const read = format === undefined || format === 'General' ? null : store.readNumber(value, format);
+      if (read) col.write(r, read.kind, value, read.text); else col.write(r, NUMBER, value, '');
     }
     else if (typeof value === 'string') col.write(r, value ? TEXT : BLANK, NaN, value);
     else if (typeof value === 'boolean') col.write(r, BOOLEAN, NaN, value ? 'TRUE' : 'FALSE');
@@ -198,9 +194,6 @@ export function applyAll(sheets, reply, moved = false) {
     const pages = emptied[s] = store.emptySlots(store.calculationSlots ?? []);
     for (const key of MARKS) store[key] = new Map();
     store.calcRewrites ??= new Map();
-    // Which cell showed a date or a time is kept by its row (calculationKinds). Rows that have moved make that wrong:
-    // it is dropped, and a cell that shows a date now is found again when its next result is written.
-    if (moved) for (const col of store.cols) if (col?.calculationKinds) col.calculationKinds = undefined;
     finders[s] = areaFinder(list);
     const heads = headed[s] = new Map(list.map(a => [a.firstColumn * ROWS + a.firstRow, a]));
     const kinds = new Map(store.formulaRegions.map(f => [f.firstColumn * ROWS + f.firstRow, f.arrayKind]));
@@ -292,7 +285,7 @@ export function applyChanged(sheets, reply) {
     const store = sheets[s].store, col = store.cols[c];
     if (col?.formula.has(r) || store.formulaResult(c, r)) return put(store, store.col(c), c, r, value, preview, saved, held, tally);
     const error = value !== null && typeof value === 'object' ? value.e : undefined, page = pageResult(store, c, r);
-    if (preview || held || page.state !== 'ok' || compareValues(error === undefined ? value : {error}, page.value, page.time) === 'differ')
+    if (preview || held || page.state !== 'ok' || compareValues(error === undefined ? value : {error}, page.value) === 'differ')
       throw new Error('the session holds ' + shownValue(value) + ' in ' + cellName(sheets[s], c, r) + ', which is not what the page holds');
     tally.inputs++;
   });

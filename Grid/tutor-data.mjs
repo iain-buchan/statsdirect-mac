@@ -176,7 +176,6 @@ function localBlock(sheet, index, selection) {
 function percentage(store, column, row) {
   const format = store.numberFormatAt(column,row);
   if (format) return shownAsPercentage(Number(store.get(column,row)), format);
-  if (store.formats?.get(column + ',' + row)?.reset) return false;
   return store.cols[column]?.extra.get(row)?.percent === true;
 }
 

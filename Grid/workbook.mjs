@@ -338,7 +338,7 @@ export class WorkbookStore {
   sheetRemoved(name, sheets) {
     if (sheets.some(({store}) => store.someFormula(text => mayReadSheet(text, name)))) this.usedSheetRemoved = true;
   }
-  // Visits the cells a save must write, as (sheetIndex, col, row, text, kind). For a workbook
+  // Visits the cells a save must write, as (sheetIndex, col, row, text, kind, formula, the number beneath a date or a time). For a workbook
   // backed by a file: loaded cells edited since loading (including those now blank), then
   // cells never in the file. Otherwise every populated cell, with a new worksheet's column
   // titles as row 0 and its data shifted down one row.
@@ -356,6 +356,8 @@ export class WorkbookStore {
     this.sheets.forEach(({store}, sheetIndex) => {
       if (!this.imported) store.columns.forEach((text, col) => visit(sheetIndex, col, 0, text, 'text'));
       const authored=allValues ? null : store.authoredFormulas;
+      // A new workbook counts its days from 1900. The dates of one that counts from 1904 go to it by their text.
+      const own=!store.date1904 || this.imported && this.backed && !allValues;
       // A shrink can free a position in the ORIGINAL file rectangle. Let
       // the preserving writer verify its old owner in this same transaction.
       const repeat=new Map();
@@ -374,7 +376,7 @@ export class WorkbookStore {
       const push = (col,row,text) => {
         released(col,row);
         if (!authored?.size || !authored.has(col+','+row))
-          visit(sheetIndex,col,this.imported ? row : row+1,text,store.kind(col,row));
+          visit(sheetIndex,col,this.imported ? row : row+1,text,store.kind(col,row),undefined,own || store.kind(col,row)!=='datetime' ? store.serialAt(col,row) : NaN);
       };
       if (this.imported && this.backed && !allValues) {
         for (const [key, original] of store.originals) {
@@ -385,7 +387,7 @@ export class WorkbookStore {
           if(store.formulaAuthoring && store.formulaResult(col,row)){
             // The user cleared a blocker. Save the deletion, never a projected number.
             if(!authored?.has(key))visit(sheetIndex,col,row,'','blank');
-          }else if (text !== original.text || store.kind(col, row) !== original.kind) push(col, row, text);
+          }else if (text !== original.text || store.kind(col, row) !== original.kind || store.otherNumber(original, col, row)) push(col, row, text);
         }
         store.forEachCell((col, row, text) => {
           if (text !== '' && !store.loaded(col, row) && !store.readOnly(col,row)) push(col, row, text);
@@ -400,7 +402,7 @@ export class WorkbookStore {
         const [col,row]=key.split(',').map(Number);
         released(col,row);
         if(store.formula(col,row)!==body.replace(/^~[CD]~/,''))throw Error('An edited formula moved. Undo the layout change before saving.');
-        if(body==='~C~' && !store.formulaResult(col,row))visit(sheetIndex,col,row,store.get(col,row),store.kind(col,row),'='+body);
+        if(body==='~C~' && !store.formulaResult(col,row))visit(sheetIndex,col,row,store.get(col,row),store.kind(col,row),'='+body,store.serialAt(col,row));
         else visit(sheetIndex,col,row,'','blank','='+body);
       }
       for(const [x,y,body] of repeat.values())visit(sheetIndex,x,y,'','blank',body ? '=~D~'+body : '=~K~');
@@ -416,15 +418,15 @@ export class WorkbookStore {
   // The same cells as typed column records per sheet, for snapshot.mjs encodeSnapshot.
   exportColumns(allValues = false) {
     const sheets = this.sheets.map(({name, store}) => ({name, store, columns: new Map()}));
-    this.exportCells((s, col, row, text, kind, formula) => {
+    this.exportCells((s, col, row, text, kind, formula, number = NaN) => {
       const sheet = sheets[s];
       let b = sheet.columns.get(col);
       if (!b) sheet.columns.set(col, b = {col, rows: [], kinds: [], nums: [], texts: new Map(), formulas: new Map()});
       const i = b.rows.length, k = kindIndex(kind);
       if(formula)b.formulas.set(i,formula);
       b.rows.push(row); b.kinds.push(text === '' ? 0 : k);
-      const n = kind === 'number' ? Number(text) : NaN;
-      b.nums.push(n); if (text !== '' && Number.isNaN(n)) b.texts.set(i, text);
+      const n = kind === 'number' ? Number(text) : number;
+      b.nums.push(n); if (text !== '' && (kind !== 'number' || Number.isNaN(n))) b.texts.set(i, text);
     }, allValues);
     return {sheets: sheets.map(({name, store, columns}) => ({name, columns: [...columns.values()].sort((a, b) => a.col - b.col), inserts: store.inserts.map(i => ({col: i.col, count: i.count}))}))};
   }

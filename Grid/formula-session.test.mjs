@@ -830,19 +830,19 @@ test('values are compared as Excel shows them', ()=>{
   assert.equal(compareValues(true,1),'differ');
   assert.equal(compareValues({error:'#N/A'},{error:'#N/A'}),'same');
   assert.equal(compareValues({error:'#N/A'},{error:'#DIV/0!'}),'differ');
-  assert.equal(compareValues(46000.5,46000.5+0.4/86400000,true),'same');   // a date and time held to the millisecond
-  assert.equal(compareValues(46000.5,46000.5+2/86400000,true),'close');    // two milliseconds
-  assert.equal(compareValues(46000.5,46000.5+1/86400,true),'differ');      // a second
+  assert.equal(compareValues(46000.5,46000.5+0.4/86400000),'close');  // dates and times are compared by their numbers, not by their texts
+  assert.equal(compareValues(46000.5,46000.5+1/86400),'differ');      // a second
 });
 
 test('what the page shows for a result is read with its standing', ()=>{
-  const store={date1904:false,calcErrors:new Map([['0,1','#SHEET!'],['0,2','#UNSUPPORTED!'],['0,5','#DIV/0!']]),calcPreview:new Map([['0,1',12.5]]),
-    cols:[{kindAt:r=>r===0?1:r===5?6:r===6?3:r===7?5:2,numAt:()=>4.25,text:new Map(),get:r=>r===5?'#DIV/0!':r===6?'2026-01-05':r===7?'TRUE':'x'}]};
+  const store={serialAt:(c,r)=>r===6?46027.123456789:NaN,calcErrors:new Map([['0,1','#SHEET!'],['0,2','#UNSUPPORTED!'],['0,5','#DIV/0!']]),calcPreview:new Map([['0,1',12.5]]),
+    cols:[{kindAt:r=>r===0?1:r===5?6:r===6||r===8?3:r===7?5:2,numAt:()=>4.25,text:new Map(),get:r=>r===5?'#DIV/0!':r===6?'2026-01-05 02:57:46.667':r===7?'TRUE':r===8?'1850-06-01':'x'}]};
   assert.deepEqual(pageResult(store,0,0),{state:'ok',value:4.25});
   assert.deepEqual(pageResult(store,0,1),{state:'preview',value:12.5});
   assert.deepEqual(pageResult(store,0,2),{state:'none',token:'#UNSUPPORTED!'});
   assert.deepEqual(pageResult(store,0,5),{state:'ok',value:{error:'#DIV/0!'}});
-  assert.deepEqual(pageResult(store,0,6),{state:'ok',value:46027,time:true});
+  assert.deepEqual(pageResult(store,0,6),{state:'ok',value:46027.123456789});
+  assert.deepEqual(pageResult(store,0,8),{state:'ok',value:'1850-06-01'});         // a date that Excel cannot hold is its text
   assert.deepEqual(pageResult(store,0,7),{state:'ok',value:true});
   assert.deepEqual(pageResult(store,3,0),{state:'ok',value:null});
 });

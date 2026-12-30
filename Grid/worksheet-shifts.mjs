@@ -24,13 +24,29 @@ function address(c,r,d) {
   const pos=move(d.vertical?r:c,d);
   return pos<0?null:d.vertical?[c,pos]:[pos,r];
 }
-export function cellOrigin(sheet,c,r) {
-  for (let i=sheet.store.shifts.length-1;i>=0;i--) {
+export function cellOrigin(sheet,c,r,count=sheet.store.shifts.length) {
+  for (let i=count-1;i>=0;i--) {
     const insertion=sheet.store.shifts[i], old=address(c,r,dimensions(invert(insertion)));
     if (!old) return {sheet,c,r,insertion};
     [c,r]=old;
   }
   return {sheet,c,r,insertion:null};
+}
+// Where the file has the number format of a cell: {c, r}, its place as the file was opened, {format}, or null for a new cell that has none.
+// New cells take the number format of the cell above them as it stood then, and from the left none (WorkbookNewCells.cs in FullEngine).
+export function formatOrigin(store,c,r) {
+  for (let count=store.shifts.length;;) {
+    const origin=cellOrigin({store},c,r,count);
+    if (!origin.insertion) return origin;
+    const d=dimensions(origin.insertion);
+    if (!d.vertical || !d.at) return null;
+    count=store.shifts.indexOf(origin.insertion); c=origin.c; r=d.at-1;
+    // What the reader told of the cell above has moved with it.
+    let place=[c,r];
+    for (let i=count;place && i<store.shifts.length;i++) place=address(...place,dimensions(store.shifts[i]));
+    const format=place && store.initialFormats.get(place.join(','))?.numberFormat;
+    if (format) return {format};
+  }
 }
 export function resolveOrigin(anchor) {
   const {sheet,insertion}=anchor, changes=sheet.store.shifts;

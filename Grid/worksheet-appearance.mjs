@@ -44,7 +44,7 @@ export function visibleColumnIndexes(selection,view) {
 export const columnPixels = width => width ? Math.max(24,Math.round(width * 7 + 5)) : 178;
 export const widthInCharacters = px => Math.min(255,Math.max(1,Math.round((px-5) / 7 * 256) / 256));
 
-export function fittedWidths(store,selection,view,ctx,date1904) {
+export function fittedWidths(store,selection,view,ctx) {
   const columns = visibleColumnIndexes(selection,view);
   if (!columns.length) throw new Error('Select the columns to fit.');
   const areas = worksheetAreas(selection);
@@ -59,7 +59,7 @@ export function fittedWidths(store,selection,view,ctx,date1904) {
       if (!all && !selection.rows.hasIndex(row) && !slices.some(s => row >= s.y && row < s.y + s.height)) return;
       const format = store.formats.get(col+','+row);
       ctx.font = fontStyle(format,store.settings) + ' ' + fontFamily(format?.fontName || store.settings.fontName);
-      const label = displayText(text,store.kind(col,row),format?.numberFormat,date1904);
+      const label = displayText(text,store.kind(col,row),format?.numberFormat);
       for (const line of label.split(/\r?\n/)) widest = Math.max(widest,ctx.measureText(line).width);
     });
     return {col,width:widthInCharacters(Math.max(48,Math.ceil(widest)+22))};
@@ -89,13 +89,16 @@ function formatCells(store,selection,format) {
       Object.keys(format).some(k=>!Object.hasOwn(validators,k) || !validators[k](format[k])))
     throw new Error('Choose a valid cell format.');
   const {cols,rows}=visibleCells(worksheetView(store),selection,store.usedRows(),'format');
+  const {numberFormat,...look}=format;
   function* updates() {
     for (const col of cols) for (const row of rows) {
       const key=col+','+row;
-      yield [key,{...store.formats.get(key), ...format}];
+      // The name of a column, such as a year, is not a value of the column: it does not become a date with the values below it.
+      const named=numberFormat!==undefined && store.headerRow && row===0 && store.readsOtherwise(col,row,numberFormat);
+      yield [key,{...store.formats.get(key), ...(named ? look : format)}];
     }
   }
-  return changeEntries(store,'formats',updates());
+  return {changed:store.changeFormats(store.changeEntries('formats',updates()))};
 }
 function changeSettings(store,sheets,delta) {
   const changes=sheets.filter(s=>Object.keys(delta).some(k=>s.settings[k]!==delta[k]))

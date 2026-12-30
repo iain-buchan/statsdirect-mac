@@ -169,12 +169,14 @@ test('the range a file gives an array formula is never left with a value nobody 
     /the session holds no range for the array formula at Data!F1/);
 });
 
-test('a result in a cell that showed a date or a time is shown as one', () => {
+test('the number format of a cell alone says whether its result is a date or a time, with the exact number beneath', () => {
   const w = workbook([cell(0, 0, 45000), cell(1, 0, '2023-03-15', 'A1', 'datetime'), cell(1, 1, '12:00:00', 'A1/90000', 'timespan'), cell(1, 2, 3, 'A1-44997')]), {store} = w.sheets[0];
   const reply = (date, time, n) => ({formulas: 3, count: 3, cells: [{s: 0, r: 0, c: 1, ...date}, {s: 0, r: 1, c: 1, ...time}, {s: 0, r: 2, c: 1, n}]});
-  applyAll(w.sheets, reply({n: 45001}, {n: 0.25}, 4));
+  store.formats.set('1,0', {numberFormat: 'yyyy-mm-dd'}).set('1,1', {numberFormat: 'h:mm'});
+  applyAll(w.sheets, reply({n: 45001}, {n: 1 / 7}, 4));
   assert.deepEqual(shown(store, 1, 0), {kind: 'datetime', text: '2023-03-16 00:00:00'});
-  assert.deepEqual(shown(store, 1, 1), {kind: 'timespan', text: '06:00:00'});
+  assert.deepEqual(shown(store, 1, 1), {kind: 'timespan', text: '03:25:42.8570000'});
+  assert.deepEqual([0, 1, 2].map(r => [store.numberAt(1, r), store.serialAt(1, r)]), [[45001, 45001], [1 / 7, 1 / 7], [4, NaN]]);
   assert.deepEqual(shown(store, 1, 2), {kind: 'number', text: '4', number: 4});
   // An error in between does not make the cell forget what it shows.
   applyAll(w.sheets, reply({e: '#VALUE!'}, {n: 0.5, preview: true}, 5));
@@ -185,6 +187,10 @@ test('a result in a cell that showed a date or a time is shown as one', () => {
   // A number that no date stands for stays a number.
   applyAll(w.sheets, reply({n: -3}, {n: 0.75}, 6));
   assert.deepEqual(shown(store, 1, 0), {kind: 'number', text: '-3', number: -3});
+  // Without its format the cell shows the number, whatever it showed before.
+  store.formats.clear();
+  applyAll(w.sheets, reply({n: 45002.5}, {n: 0.75}, 6));
+  assert.deepEqual([0, 1].map(r => shown(store, 1, r)), [{kind: 'number', text: '45002.5', number: 45002.5}, {kind: 'number', text: '0.75', number: 0.75}]);
 });
 
 test('the results an edit changed are written, and the typed cell must be what the session holds', () => {

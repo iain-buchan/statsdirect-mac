@@ -307,7 +307,8 @@ extension Viewer {
             completion?()
             return
         }
-        let script = "window.statsDirectGrid?.analysisSource()"
+        // With the worksheet in front, somebody may be typing in it.
+        let script = "window.statsDirectGrid?.analysisSource(\(source === active))"
         source.web.evaluateJavaScript(script) { snapshot, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
             if source.gridUnavailable || !self.documents.contains(where: { $0 === source }) {
@@ -399,7 +400,7 @@ extension Viewer {
         let data: Data
         do { data = try JSONSerialization.checkedData(withJSONObject: request) }
         catch { operationScript(doc, "columnData", ["token": token, "error": error.localizedDescription]); return }
-        source.web.evaluateJavaScript("window.statsDirectGrid.columnValues(\(String(decoding: data, as: UTF8.self)))") { value, error in
+        source.web.evaluateJavaScript("window.statsDirectGrid.columnValues(\(String(decoding: data, as: UTF8.self)),\(source === active))") { value, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
             if source.gridUnavailable { self.operationScript(doc, "columnData", ["token": token, "error": stopped]) }
             else if !self.documents.contains(where: { $0 === source }) { self.operationScript(doc, "columnData", ["token": token, "error": "The source worksheet is no longer open."]) }

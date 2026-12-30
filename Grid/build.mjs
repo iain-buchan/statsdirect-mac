@@ -11,6 +11,8 @@ await mkdir(out, {
 // visible character opens it. An accent that is typed before its letter (Option-E, then E) opens it as Return does, with its text selected, on
 // a page that defines statsDirectAccent: WebKit has refused the accent, as nothing was open, and the page asks the app for it once more. A Glide
 // that decides in other words stops the build, so that this is looked at again.
+// Glide also fetches the editor of a cell when the first one opens. It is in the bundle anyway, and a second key that came before the editor was
+// there took the place of the first: here the editor is there from the start.
 const firstKey = {name: 'first-key', setup(bundle) {
   let changed = 0;
   bundle.onLoad({filter: /[\\/]glide-data-grid[\\/]dist[\\/]esm[\\/]data-editor[\\/]data-editor\.js$/}, async file => {
@@ -18,7 +20,11 @@ const firstKey = {name: 'first-key', setup(bundle) {
     for (const [glide, here] of [
       [/event\.key\.length === 1 &&\s+\/\[ -~\]\/g\.test\(event\.key\)/g,
         String.raw`(/^(?: |[^\p{C}\p{Z}])$/u.test(event.key) || event.key === "Dead" && globalThis.statsDirectAccent !== undefined)`],
-      [/reselect\(event\.bounds, true, event\.key\)/g, 'reselect(event.bounds, true, event.key === "Dead" ? globalThis.statsDirectAccent() : event.key)']
+      [/reselect\(event\.bounds, true, event\.key\)/g, 'reselect(event.bounds, true, event.key === "Dead" ? globalThis.statsDirectAccent() : event.key)'],
+      // The focus that a click asks for comes a frame later. By then a key may have opened the cell, and the rest of the entry was lost.
+      [/window\.requestAnimationFrame\(\(\) => \{\s+gridRef\.current\?\.focus\(\);\s+\}\);/g,
+        'window.requestAnimationFrame(() => { if (!document.getElementById("portal")?.firstElementChild) gridRef.current?.focus(); });'],
+      [/const DataGridOverlayEditor = React\.lazy\(async \(\) => await import\(("[^"]+data-grid-overlay-editor\.js")\)\);/g, 'import DataGridOverlayEditor from "../internal/data-grid-overlay-editor/data-grid-overlay-editor.js";']
     ]) {
       if (source.match(glide)?.length !== 1) throw new Error('Glide has changed how a key opens a cell: see firstKey in Grid/build.mjs.');
       source = source.replace(glide, () => here);

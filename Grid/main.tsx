@@ -733,7 +733,8 @@ function App() {
         requestAnimationFrame(() => {
           if (next !== selectionRef.current) return;
           grid.current?.scrollTo(nextView.columns.rank(x), nextView.rows.rank(y));
-          grid.current?.focus();
+          // A key may have opened the cell in the meantime.
+          if (!inlineEdit.current) grid.current?.focus();
         });
       }
       if (next) {
@@ -880,8 +881,10 @@ function App() {
         setRangePick(request);grid.current?.focus();return true;
       },
       endWorksheetRangePick: (token:string) => endRangePick(token,true),
-      analysisSource: () => { commitForRead(); return analysisMetadata(workbook, sheetIndex, selectionForAnalysis()); },
-      columnValues: (request: any) => { commitForRead(); return columnValues(workbook, sheetIndex, request); },
+      // A form or the assistant may read while somebody types here, for example when a calculation ends. That read takes the worksheet
+      // without the open entry: ending the entry would cut its number in two.
+      analysisSource: (typing = false) => { if (!typing) commitForRead(); return analysisMetadata(workbook, sheetIndex, selectionForAnalysis()); },
+      columnValues: (request: any, typing = false) => { if (!typing) commitForRead(); return columnValues(workbook, sheetIndex, request); },
       snapshotColumns: (request: any) => postSnapshot([{name: workbook.sheets[Number.isInteger(request?.sheet) ? request.sheet : sheetIndex]?.name ?? '', columns: snapshotColumns(workbook, sheetIndex, request)}]),
       // The snapshot carries the cells; columns inserted before existing ones since the file was loaded travel beside it.
       excelSnapshot: async (allValues = false, outputName?: string) => {

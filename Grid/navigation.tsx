@@ -1,4 +1,5 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { CompactSelection, GridCellKind, isObjectEditorCallbackResult, textCellRenderer,
   type DataEditorRef, type GridSelection, type Item, type GridCell, type ProvideEditorCallback, type ProvideEditorComponent } from '@glideapps/glide-data-grid';
 import { percentTyped } from './typed-entry.mjs';
@@ -11,6 +12,15 @@ export function cellMovement(event: React.KeyboardEvent, includeEnter = true): M
   return directions[event.key];
 }
 
+// Return, Tab and Escape in an open cell: where the selection goes, and whether the entry is kept. Shift-Return begins a new line in the
+// cell, and a key that belongs to an accent or to a word being composed ends nothing.
+function leaving(event: React.KeyboardEvent): {movement: Movement, keep: boolean} | undefined {
+  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Enter' && !event.shiftKey) return {movement: [0, 1], keep: true};
+  if (event.key === 'Tab') return {movement: [event.shiftKey ? -1 : 1, 0], keep: true};
+  if (event.key === 'Escape') return {movement: [0, 0], keep: false};
+}
+
 // Keep the value field and in-cell editor consistent, without wrapping at an edge.
 export function selectAdjacentCell(cell: Item, movement: Movement, columns: number, rows: number, select: (selection: GridSelection) => void, grid: DataEditorRef | null) {
   const [col, row] = cell;
@@ -21,10 +31,9 @@ export function selectAdjacentCell(cell: Item, movement: Movement, columns: numb
     rows: CompactSelection.empty(),
     current: { cell: [nextCol, nextRow], range: { x: nextCol, y: nextRow, width: 1, height: 1 }, rangeStack: [] }
   });
-  requestAnimationFrame(() => {
-    grid?.scrollTo(nextCol, nextRow);
-    grid?.focus();
-  });
+  // The next key belongs to the next cell, however soon it comes. By the next frame another cell or the formula bar may be open.
+  grid?.focus();
+  requestAnimationFrame(() => grid?.scrollTo(nextCol, nextRow));
 }
 
 type TrackEdit = (finish?: () => void, pending?: boolean) => void;
@@ -40,6 +49,8 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
       const latest = React.useRef(props);
       latest.current = props;
       const draft = React.useRef<T>();
+      // What was typed so far, undefined in a cell that was only opened: leaving that one writes nothing.
+      const typed = React.useRef<T | undefined>(props.initialValue !== undefined ? props.value : undefined);
       const composing = React.useRef(false);
       const transferFormula = (value:T, opening = false) => {
         const text = 'data' in value && value.data;
@@ -78,14 +89,18 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
           setTimeout(() => { if (draft.current && !composing.current) transferFormula(draft.current); });
         }} onKeyDownCapture={event => {
         if(/^'?=/.test(String(cell.data??'')) && event.key.startsWith('Arrow'))return;
-        const movement = cellMovement(event, false);
-        if (!movement) return;
+        const movement = cellMovement(event, false), leave = movement ? undefined : leaving(event);
+        if (!movement && !leave) return;
         event.preventDefault();
         event.stopPropagation();
-        props.onFinishedEditing(props.value, movement);
+        // Glide itself ends an entry in a later step. A key that came before that step still met the old editor: the first digit of the
+        // next cell was lost, or stood behind the number of the last one.
+        if (movement) props.onFinishedEditing(props.value, movement);
+        else props.onFinishedEditing(leave!.keep ? typed.current : undefined, leave!.movement);
       }}><Editor {...props} onChange={value => {
         // An accent and its letter are typed one after the other: moving the caret in between would leave them apart.
         if (!composing.current && transferFormula(value)) return;
+        typed.current = value;
         if (track) { draft.current = value; track(finish, true); }
         props.onChange(value);
       }}/></div>;
@@ -105,7 +120,20 @@ window.addEventListener('keydown', event => {
   if (key) Object.defineProperty(event, 'key', { value: key });
 }, true);
 
-// Retain Glide's parsing, formatting, validation, Tab and Escape behaviour.
+// Where each grid last heard that it was scrolled to. A worksheet moves with its selection at once, but the grid hears of it with the next frame.
+// A key that came before that met a grid that took the new cell to be out of view, and was lost. So the grid hears of it before the key does.
+const heard = new WeakMap<Element, readonly [number, number]>();
+window.addEventListener('scroll', ({ target }) => {
+  if (target instanceof Element && target.matches('.dvn-scroller')) heard.set(target, [target.scrollLeft, target.scrollTop]);
+}, true);
+window.addEventListener('keydown', () => {
+  for (const scroller of document.querySelectorAll('.dvn-scroller')) {
+    const [left, top] = heard.get(scroller) ?? [0, 0];
+    if (scroller.scrollLeft !== left || scroller.scrollTop !== top) flushSync(() => { scroller.dispatchEvent(new Event('scroll')); });
+  }
+}, true);
+
+// Retain Glide's parsing, formatting and validation.
 export function makeArrowKeyEditor(track?: TrackEdit, startFormula?:StartFormula): ProvideEditorCallback<GridCell> {
   const textEditor = withArrowNavigation(textCellRenderer.provideEditor!, track, startFormula);
   return cell => cell.kind === GridCellKind.Text ? textEditor(cell) : undefined;

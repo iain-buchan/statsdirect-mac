@@ -207,8 +207,10 @@ Excel offers to repair a workbook, and takes formulas out of it, for spellings t
 
 Two worksheets whose names are one name to Excel are not given and not saved: Excel would rename one of them, and a formula that reads
 it would read the other. Which these are the two Excels do not agree on: Maße and Masse are one to both, S and ſ, m2 and m² to Excel for
-Mac, æ and ae to Excel for Windows. What either takes for one name is refused, with a message that names both. Both were asked about 65 pairs
-(`Tests/Fixtures/worksheet-names.json`).
+Mac, æ and ae to Excel for Windows, for which signs newer than its own table are all one sign too (Team ⚽ and Team ⚾, Kurs ₽ and Kurs ₿).
+What either takes for one name is refused, with a message that names both. Both were asked about 65 pairs, Excel for Windows about more
+(`Tests/Fixtures/worksheet-names.json`). Some rare pairs that Windows takes for one are not known here: Greek letters with two accents, medieval
+letters, letters added to Unicode in later years.
 
 A workbook may already hold a formula that takes the IRR of several ranges at once, such as `=SUM(IRR(OFFSET(A1:A9,{0,1},0)))`. Excel for Mac
 16.118 closes when it works that out, and it works out every formula of a file that was changed elsewhere. Such a formula cannot be typed here. One
@@ -359,7 +361,7 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
 engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 334 that there were by the morning of 30 December.
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 355 that there were on the evening of 30 December.
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ

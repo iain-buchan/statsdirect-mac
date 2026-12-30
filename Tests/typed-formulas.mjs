@@ -1534,9 +1534,9 @@ test('a range that a changed cell turns into several takes its IRR, and all that
 });
 
 test('two worksheets that either Excel takes for one are neither named nor saved, and all others are', async () => {
-  const {pairs} = JSON.parse(readFileSync(new URL('Fixtures/worksheet-names.json', import.meta.url)));
-  assert.equal(pairs.length, 65);
-  for (const {first, second, mac, windows} of pairs) {
+  const {pairs, signs} = JSON.parse(readFileSync(new URL('Fixtures/worksheet-names.json', import.meta.url)));
+  assert.deepEqual([pairs.length, signs.length], [65, 23]);
+  for (const {first, second, mac, windows} of [...pairs, ...signs]) {
     const one = mac || windows, what = `${first} and ${second}`, named = async (p, index, name) => p.run('renameSheet', 0, 0, 1, 1, {name}, index), p = page();
     await p.run('insertSheet', 0, 0, 1, 1); await named(p, 0, first);
     if (one) await assert.rejects(named(p, 1, second), /^Error: Use (a unique worksheet name|another name: Excel may take)/, what); else await named(p, 1, second);

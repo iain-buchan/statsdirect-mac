@@ -32,6 +32,8 @@ public static partial class WorkbookIO {
     // Windows. It finds a workbook with two such worksheets in need of repair and gives the second another name, and a formula that names the second reads the
     // first from then on, or nothing. What either takes for one name the rule below takes for one, as in each of the 65 pairs that were tried on 30 December 2026
     // in version 16.118 for Mac and 16.0 (20625) for Windows (Tests/Fixtures/worksheet-names.json). Every tab counts, a hidden one and a chart too.
+    // Left out are rare pairs that Windows alone takes for one: Greek letters with two accents, medieval letters, some signs of different scripts, and a sign
+    // that is new to its table within a name (Ku₽rs and Kurs). At the end of a name that sign makes two names of them, for Excel too.
     static void CheckTabNames(string file) {
         using var zip = ZipFile.OpenRead(file);
         using var stream = Entry(zip, "xl/workbook.xml").Open();
@@ -48,16 +50,26 @@ public static partial class WorkbookIO {
 
     static string FoldedName(string name) {
         var folded = new StringBuilder();
-        foreach (var letter in name.Normalize(NormalizationForm.FormKD).EnumerateRunes())
+        foreach (var letter in name.Replace('㋊', '㋉').Normalize(NormalizationForm.FormKD).EnumerateRunes())
             if (!IsIgnored(letter.Value))
                 folded.Append(letter.Value switch {
                     'ß' or 'ẞ' => "ss", 'æ' or 'Æ' => "ae", 'œ' or 'Œ' => "oe", 'þ' or 'Þ' => "th", 'և' => "եւ",
                     0x345 => "\u0345",                                                                                        // the iota below a Greek letter
                     (>= 0x3041 and <= 0x3096) or 0x309D or 0x309E => ((char)(letter.Value + 0x60)).ToString(),              // Hiragana as Katakana
-                    _ => Rune.ToLowerInvariant(Rune.ToUpperInvariant(letter)).ToString()
+                    _ => SignOnWindows(letter.Value) ?? Rune.ToLowerInvariant(Rune.ToUpperInvariant(letter)).ToString()
                 });
         return folded.ToString();
     }
+    // What Windows takes for one besides, as far as people put it on a tab: digits in circles, the last forms of Hebrew letters, long arrows, October and November
+    // as one Japanese sign each (above), and all signs that are newer than its table: Team ⚽ and Team ⚾, Budget ➕ and Budget ➖, Kurs ₽ and Kurs ₿.
+    static string SignOnWindows(int c) => c switch {
+        0x24FF => "0", >= 0x2776 and <= 0x277E => $"{c - 0x2775}", >= 0x2780 and <= 0x2788 => $"{c - 0x277F}", >= 0x278A and <= 0x2792 => $"{c - 0x2789}", 0x2793 => "10",
+        0x5DA or 0x5DD or 0x5DF or 0x5E3 or 0x5E5 => $"{(char)(c + 1)}", 0x5F0 => "\u05D5\u05D5", 0x5F1 => "\u05D5\u05D9", 0x5F2 => "\u05D9\u05D9",
+        0x27F0 or 0x27F1 => "\u27F0", (>= 0x27F8 and <= 0x27FA) or 0x27FD => "\u27F8",
+        0x58F or (>= 0x20B6 and <= 0x20B8) or (>= 0x20BB and <= 0x20C0) or (>= 0x23F4 and <= 0x23FF) or (>= 0x26BD and <= 0x26BF) or 0x2700 or (>= 0x2795 and <= 0x2797) or
+            0x27B0 or 0x27BF or (>= 0x2B4D and <= 0x2B4F) or (>= 0x2B5A and <= 0x2B73) or (>= 0x2B76 and <= 0x2B95) or (>= 0x2B97 and <= 0x2BFF) => "\uFFFF",
+        _ => null
+    };
     // Characters without a shape of their own (Default_Ignorable_Code_Point): the soft hyphen, joiners, marks of direction, variation selectors.
     static bool IsIgnored(int c) => c is 0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or (>= 0x200B and <= 0x200F) or
         (>= 0x202A and <= 0x202E) or (>= 0x2060 and <= 0x206F) or 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFEFF or 0xFFA0 or (>= 0xFFF0 and <= 0xFFF8) or

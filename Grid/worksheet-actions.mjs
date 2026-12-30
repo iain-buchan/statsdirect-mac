@@ -100,6 +100,23 @@ function shape(selection,command,options) {
     throw new Error("You cannot insert an entire worksheet's width of blank columns. Please select fewer columns.");
   return {kind,col,row,width,height};
 }
+// Excel takes some names for one, such as m² and m2 on the Mac and æ and ae on Windows, and changes the formulas of a workbook that has both. The same rule as in
+// FullEngine/WorkbookTabs.cs, CheckTabNames.
+export function foldedName(name) {
+  return Array.from(name.replaceAll('㋊','㋉').normalize('NFKD').replace(/\p{Default_Ignorable_Code_Point}/gu,'').replaceAll('ẞ','ß'),
+    ch=>/[\u3041-\u3096\u309D\u309E]/.test(ch) ? String.fromCharCode(ch.charCodeAt(0)+0x60) : /[ı\u0345]/.test(ch) ? ch : signOnWindows(ch) ?? ch.toUpperCase().toLowerCase()).join('')
+    .replaceAll('æ','ae').replaceAll('œ','oe').replaceAll('þ','th');
+}
+// What Windows takes for one besides (SignOnWindows there): digits in circles, the last forms of Hebrew letters, long arrows, and all signs that are newer than its
+// table, such as ⚽ and ⚾, ➕ and ➖, ₽ and ₿.
+const newerSign=/[\u058F\u20B6-\u20B8\u20BB-\u20C0\u23F4-\u23FF\u26BD-\u26BF\u2700\u2795-\u2797\u27B0\u27BF\u2B4D-\u2B4F\u2B5A-\u2B73\u2B76-\u2B95\u2B97-\u2BFF]/;
+function signOnWindows(ch) {
+  const c=ch.codePointAt(0), first=[0x2776,0x2780,0x278A].find(x=>c>=x&&c<x+9);
+  if(first)return String(c-first+1);
+  if('ךםןףץ'.includes(ch))return String.fromCharCode(c+1);
+  if(newerSign.test(ch))return '\uFFFF';
+  return {0x24FF:'0',0x2793:'10',0x5F0:'\u05D5\u05D5',0x5F1:'\u05D5\u05D9',0x5F2:'\u05D9\u05D9',0x27F1:'\u27F0',0x27F9:'\u27F8',0x27FA:'\u27F8',0x27FD:'\u27F8'}[c];
+}
 function tabChange(workbook,index,command,options) {
   if(workbook.structureProtected)throw new Error('The workbook structure is protected. Unlock it in Excel first.');
   const sheet=workbook.sheets[index];
@@ -113,12 +130,7 @@ function tabChange(workbook,index,command,options) {
     return {sheets};
   }
   const same=(a,b)=>capitals(a.normalize('NFC'))===capitals(b.normalize('NFC'));
-  // Excel takes some names for one, such as m² and m2 on the Mac and æ and ae on Windows, and changes the formulas of a workbook that has both. The same rule as in
-  // FullEngine/WorkbookTabs.cs, CheckTabNames.
-  const folded=name=>Array.from(name.normalize('NFKD').replace(/\p{Default_Ignorable_Code_Point}/gu,'').replaceAll('ẞ','ß'),
-    ch=>/[\u3041-\u3096\u309D\u309E]/.test(ch) ? String.fromCharCode(ch.charCodeAt(0)+0x60) : /[ı\u0345]/.test(ch) ? ch : ch.toUpperCase().toLowerCase()).join('')
-    .replaceAll('æ','ae').replaceAll('œ','oe').replaceAll('þ','th');
-  const oneName=(a,b)=>folded(a)===folded(b);
+  const oneName=(a,b)=>foldedName(a)===foldedName(b);
   const exists=name=>sheets.find(s=>(same(name,s.name)||oneName(name,s.name))&&(command==='insertSheet'||s!==sheet));
   if(command==='insertSheet') {
     let i=1;

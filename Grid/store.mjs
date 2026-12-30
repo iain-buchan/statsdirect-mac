@@ -730,18 +730,6 @@ export class GridStore {
     }
     return Math.max(last, this.doubtfulRow(c, Math.max(start, last + 1), this.rows - 1, true, true));
   }
-  // The first cell of these columns, in rows start to end, whose formula result cannot be used, as [c, r], or null
-  // (firstUnavailableResult, for the columns and rows named).
-  firstUnavailableIn(columns, start = 0, end = Infinity) {
-    for (const c of columns) {
-      for (const r of this.cols[c]?.formula.keys() ?? []) if (r >= start && r <= end && this.formulaUnavailable(c, r)) return [c, r];
-      for (const {firstRow, lastRow} of this.formulaResultSpans(c)) {
-        const r = this.unavailableResultRow(c, Math.max(firstRow, start), Math.min(lastRow, end));
-        if (r >= 0) return [c, r];
-      }
-    }
-    return null;
-  }
   // Copies become ordinary values, so a formula result that may be out of date or was never saved is refused rather than
   // copied as if it were data.
   columnRecords(columns, rowOffset = 0, header = false) {

@@ -26,12 +26,13 @@ export function selectAdjacentCell(cell: Item, movement: Movement, columns: numb
   const [col, row] = cell;
   const nextCol = Math.max(0, Math.min(col + movement[0], columns - 1));
   const nextRow = Math.max(0, Math.min(row + movement[1], rows - 1));
-  select({
+  // The next key belongs to the next cell, however soon it comes: by the next frame another cell or the formula bar may be open. The move
+  // is drawn before the grid has the focus, for a grid without a selection then selects its first cell.
+  flushSync(() => select({
     columns: CompactSelection.empty(),
     rows: CompactSelection.empty(),
     current: { cell: [nextCol, nextRow], range: { x: nextCol, y: nextRow, width: 1, height: 1 }, rangeStack: [] }
-  });
-  // The next key belongs to the next cell, however soon it comes. By the next frame another cell or the formula bar may be open.
+  }));
   grid?.focus();
   requestAnimationFrame(() => grid?.scrollTo(nextCol, nextRow));
 }

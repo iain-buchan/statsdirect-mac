@@ -1727,6 +1727,10 @@ extension AnalysisWorkflowTests {
         for (index, value) in [(5, "12"), (6, "34"), (7, "56")] { try await shows(grid, index, value, "\(value), typed with Tab and without a pause, keeps its digits") }
         try await hurried(grid, 2, 1, "987\r", click: true)
         try check(try await js(grid, "statsDirectGrid.columnValues({columns:[2],first:2,last:2}).columns[0].values.join()") as? String == "987", "a number typed straight after a click keeps its digits")
+        // React would draw what the app selects in a later step of the page, and a key that came before it went to the cell of before.
+        try check(try await js(grid, "(()=>{const at=()=>document.querySelector('label[for=cellValue]').textContent,seen=[];statsDirectGrid.selectCells({x:6,y:3,width:1,height:1});seen.push(at());" +
+            "statsDirectGrid.worksheetCommand('goToCell',{address:'H2'});seen.push(at());statsDirectGrid.editCommand('selectAll');seen.push(at());return seen.join(' ')})()") as? String == "G4 H2 A1",
+            "a cell that the app selects is shown before the next key can come")
 
         guard grid.web.responds(to: NSSelectorFromString("_webProcessIdentifier")), let pid = grid.web.value(forKey: "_webProcessIdentifier") as? NSNumber, pid.int32Value > 1 else {
             try check(false, "WebKit gives the number of this worksheet's own renderer"); return

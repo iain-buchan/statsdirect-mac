@@ -1050,6 +1050,14 @@ function App() {
       },
       setStatus: setMessage
     };
+    // What the app selects is drawn before its call ends. React would draw it in a later step of the page, and a key that came before that
+    // would still go to the cell of before.
+    const page = window.statsDirectGrid as Record<string, (...given: unknown[]) => unknown>;
+    for (const name of ['worksheetCommand', 'editCommand', 'gridContextCommand', 'findAgain', 'writeFrames', 'clearSelection',
+      'endWorksheetRangePick', 'undo', 'redo', 'selectCells', 'selectRows', 'selectColumns']) {
+      const call = page[name];
+      page[name] = (...given) => flushSync(() => call(...given));
+    }
   });
   useEffect(() => {
     native('ready');

@@ -90,6 +90,15 @@ public sealed class FormulaEntry
     /// <summary>Whether the engine reads the formula, as a file holds it. One that it does not read is not written over.</summary>
     public bool Reads(string text, string sheet, bool dynamic) => text.Length is > 0 and <= MostCharacters && Read(text, sheet, dynamic, null);
 
+    /// <summary>Whether a formula, as a file holds it, takes the IRR of several ranges at once. Excel for Mac may close when it works that out.</summary>
+    public bool SeveralRates(string text, string sheet)
+    {
+        if (text.Length is 0 or > MostCharacters || book.FindSheet(sheet) is not { } home) return false;
+        var parser = new Parser(book, home, 0, 0, 0, FormulaKind.Dynamic);
+        parser.ParseFormula(text);
+        return parser.SeveralRates;
+    }
+
     bool Read(string text, string sheet, bool dynamic, List<Mark>? marks)
     {
         if (book.FindSheet(sheet) is not { } home) return false;
@@ -106,7 +115,7 @@ public sealed class FormulaEntry
     /// column; "leads" the range that a calculation begins with in Excel's memory, where each function stands after its arguments: XLOOKUP
     /// takes it for all of it. A formula with NOW, OFFSET or the like begins there with a word that says so. (Asked of Excel for Windows:
     /// excel-shown.txt, -5 and -6.) "ranges" is said of a name that stands for several ranges at once, as OFFSET gives them for a list of
-    /// rows: IRR is not typed over it. Excel's own names (Print_Area) are left out: they are not typed here.
+    /// rows: IRR is not typed over it; "rates" of one whose own formula takes such an IRR, which is not typed at all. Excel's own names (Print_Area) are left out: they are not typed here.
     /// </summary>
     internal static void WriteNames(System.Text.Json.Utf8JsonWriter writer, Workbook book)
     {
@@ -140,6 +149,7 @@ public sealed class FormulaEntry
             }
             else if (!ofName && !parser.Volatile && First(node) is { } first) writer.WriteString("leads", Kind(first));
             if (!parser.Failed && Shape.ListsReferences(node)) writer.WriteBoolean("ranges", true);
+            if (parser.SeveralRates) writer.WriteBoolean("rates", true);
             writer.WriteEndObject();
         }
 

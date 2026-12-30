@@ -865,8 +865,9 @@ export class GridStore {
     const was=this.dynamicAnchor(c,r), stays=this.whyArrayStays(c,r);
     if(stays)throw Error(stays);
     const previous=this.formula(c,r)||null;
+    // Entered as it is shown, a formula stays as it is, also where Excel would store it in the other form now, or a new one would be refused.
+    if (previous && text===this.editorText(c,r)) return false;
     const {body:formula,dynamic}=was && text==='' ? {body:'',dynamic:false} : parseNewEntry(text,this.formulaSheetNames?.(),this.formulaNames);
-    // Entered as it is shown, a formula stays as it is, also where Excel would store it in the other form now.
     if (previous && formula===this.editableExpression(c,r))return false;
     const wire=dynamic?'~D~'+formula:formula||'~C~';
     this.beforeFormula?.(formula,c,r);

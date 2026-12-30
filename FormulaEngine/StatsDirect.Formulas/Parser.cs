@@ -52,6 +52,8 @@ internal ref struct Parser
     public bool AtRunTime;
     /// <summary>The formula uses a function whose result is a complex number as text.</summary>
     public bool ComplexText;
+    /// <summary>The formula takes the IRR of several ranges at once, as far as its text tells (Shape.ListsReferences).</summary>
+    public bool SeveralRates;
     /// <summary>The formula uses a workbook name, or a name the workbook does not define: it must be read again when names change.</summary>
     public bool UsesNames;
     /// <summary>The formula asks where cells are (ROW, COLUMN): its result may change when rows or columns move, though no cell it reads does.</summary>
@@ -111,7 +113,7 @@ internal ref struct Parser
         zone = Top;
         Refs = [];
         EagerUses = [];
-        Volatile = ComplexText = AtRunTime = false;
+        Volatile = ComplexText = AtRunTime = SeveralRates = false;
         UsesNames = AsksWhere = NamesMissingSheet = UsesSingle = SpillOnSheet = Failed = false;
         movesWithCell = limited = false;
         reasons = null;
@@ -690,7 +692,7 @@ internal ref struct Parser
             Node = node, Refs = [.. inner.Refs], Uses = moves ? new int[inner.Refs.Count] : [.. inner.EagerUses], Names = inner.names, Reasons = inner.reasons,
             Volatile = inner.Volatile && !moves, AtRunTime = inner.AtRunTime && !moves, ComplexText = inner.ComplexText && !moves,
             AsksWhere = inner.AsksWhere && !moves, Subtotals = inner.Subtotals && !moves, NamesMissingSheet = inner.NamesMissingSheet && !moves,
-            UsesSingle = inner.UsesSingle && !moves, SpillOnSheet = inner.SpillOnSheet && !moves,
+            UsesSingle = inner.UsesSingle && !moves, SpillOnSheet = inner.SpillOnSheet && !moves, SeveralRates = inner.SeveralRates && !moves,
             Readings = book.NamesRead - before, Deep = inner.namesDeep + 1, Parts = inner.deepest - nesting, Built = inner.fallbacks != null || inner.built,
         };
         if (inner.limited) limited = true;
@@ -718,6 +720,7 @@ internal ref struct Parser
         NamesMissingSheet |= read.NamesMissingSheet && Marks == null;
         UsesSingle |= read.UsesSingle;
         SpillOnSheet |= read.SpillOnSheet;
+        SeveralRates |= read.SeveralRates;
         built |= read.Built;
         if (read.Reasons != null && Marks == null) foreach (string reason in read.Reasons) Why(reason);
         if (nameDepth > 0)
@@ -1178,6 +1181,7 @@ internal ref struct Parser
         }
         if (Marks != null && !Enters(def, args)) throw new FormulaSyntaxException("Not what Excel lets a user enter.");
         NoteFunction(def);
+        SeveralRates |= def.Name == "IRR" && args.Exists(given => Shape.ListsReferences(given));
         asksAboutCells |= FunctionTable.AsksAboutCells(def);
         if (args.Count > 0 && args[^1] is CallNode last && !ReferenceEquals(last, ofName) && !ReferenceEquals(last, bracketed)) last.Takes = FunctionTable.AsLast(def);
         int lazy = FunctionTable.ArgumentsReadAsNeeded(def.Name);

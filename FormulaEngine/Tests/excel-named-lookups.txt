@@ -2139,7 +2139,7 @@ ordinary	SUM(P_361(D1:D2))	90
 array	P_361({1,2})	#CALC!
 ordinary	SUM(P_361({1;2}))	90
 #
-# The same with other functions round it
+# The same with other functions round it (placed as ordinary formulas: typed, =FindRow({1,2}) becomes an array formula, as =P_0({1,2}) does above)
 cell A1	1
 cell A2	2
 cell A3	3

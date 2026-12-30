@@ -1,32 +1,36 @@
 // formula-entries.mjs DRIVER ENGINE : formulas that Excel for Windows answered, typed in the page. The page decides whether a formula is stored as an
 // ordinary one or as one that may fill cells, and with that what it means in the file. So each is typed as a user types it, and what is
-// for use must be what Excel gave for it when it was typed there (the last answer of its line in excel-handed-on.txt, and that in
-// excel-lambda-forms.txt). The formulas stand in row 2, as they did in Excel, twelve columns apart. ENTRIES (4: every fourth formula),
-// ENTRY (0: from which on), LISTS.
+// for use must be what Excel gave for it when it was typed there (the last answer of its line in excel-handed-on.txt, the first in
+// excel-lambda-forms.txt and excel-named-lookups.txt). The formulas stand in row 2, as they did in Excel, twelve columns apart. ENTRIES (4:
+// every fourth formula), ENTRY (0: from which on), LISTS.
 // The page has to store each formula in the form in which Excel stores it, and to show an older one as Excel shows it.
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import test from 'node:test';
 import {page, excelWithResults} from './formula-page.mjs';
 import {editableFormula, parseNewEntry, visibleFormula} from '../Grid/formula-entry.mjs';
+import functions from '../Grid/formula-functions.json' with {type: 'json'};
 
 const every = Number(process.env.ENTRIES ?? 4), from = Number(process.env.ENTRY ?? 0), apart = 12, first = 700, abreast = 180;
-const lists = (process.env.LISTS ?? 'excel-handed-on.txt excel-lambda-forms.txt').split(' ');
+const lists = (process.env.LISTS ?? 'excel-handed-on.txt excel-lambda-forms.txt excel-named-lookups.txt').split(' ');
 const letters = c => c < 26 ? String.fromCharCode(65 + c) : letters(Math.floor(c / 26) - 1) + String.fromCharCode(65 + c % 26);
 const plain = text => text.slice(1, -1).replace(/\\(.)/g, '$1');
 const content = v => v.startsWith('"') ? plain(v) : /^(?:TRUE|FALSE)$|^[=#]/.test(v) ? [v.replace(/^=/, ''), undefined] : Number(v);
-// The formula of a name as a file holds it.
-const held = formula => (formula.includes('LAMBDA') ? formula.replace('[n]', '_xlop.n').replace(/(?<![\w.$])[xnwa]\b(?!\()/g, '_xlpm.$&') : formula)
-  .replace(/(?<![\w.])(?:LAMBDA|LET|MAP|IFNA|IFS|ISOMITTED)(?=\()/g, '_xlfn.$&');
+// The formula of a name as a file holds it. (The names of LET and LAMBDA are small letters in the lists, and nothing else is.)
+const held = formula => (/\b(?:LAMBDA|LET)\(/.test(formula) ? formula.replace('[n]', '_xlop.n').replace(/(?<![\w.$])[a-z]\b/g, '_xlpm.$&') : formula)
+  .replace(/(?<![\w.])[A-Z][A-Z0-9.]*(?=\()/g, name => ['', '_xlfn.', '_xlfn._xlws.'][/^(?:LAMBDA|LET)$/.test(name) ? 1 : functions[name]?.[2] ?? 0] + name);
 
 /** The worksheets of a list: what stands in the cells, the names, and each formula with Excel's answers. */
 function recorded(list) {
   const sections = [];
+  let note = '';
   for (const line of readFileSync(new URL('../FormulaEngine/Tests/' + list, import.meta.url), 'utf8').split('\n')) {
+    if (line[0] === '#') note = line;
     if (!line || line[0] === '#') continue;
     const [what, ...answers] = line.split('\t'), head = /^(cell|name) (.+)/.exec(what);
     if (!head) { sections.at(-1).asked.push([what, ...answers]); continue; }
-    if (!sections.length || sections.at(-1).asked.length) sections.push({cells: {}, names: {}, asked: []});
+    // (Of formulas that were placed as ordinary ones Excel was not asked how it stores them.)
+    if (!sections.length || sections.at(-1).asked.length) sections.push({cells: {}, names: {}, asked: [], placed: /\(placed as ordinary formulas\b/.test(note)});
     if (head[1] === 'name') sections.at(-1).names[head[2]] = held(answers[0]);
     else sections.at(-1).cells[head[2]] = content(answers[0]);
   }
@@ -54,19 +58,19 @@ function otherwise(p, c, answer) {
 test('typed in the page, a formula gives what it gives in Excel, or is for viewing only', async () => {
   let typed = 0, used = 0, n = 0;
   const wrong = [];
-  // (The lines of the second list begin with the form in which Excel stores the formula.)
-  for (const {cells, names, asked} of lists.flatMap(recorded)) {
+  // (The lines of the other lists begin with the form in which Excel stores the formula, and the answer in that form comes first.)
+  for (const {cells, names, asked, placed} of lists.flatMap(recorded)) {
     // (What tells its own place would tell another one here.)
-    const own = asked.map(line => /^(?:array|ordinary)$/.test(line[0]) ? line.slice(1) : line)
-      .filter(([formula]) => n++ % every === from && !formula.includes('COLUMN()')).map(([formula, ...answers]) => [formula, answers.at(-1)]);
+    const own = asked.map(([form, ...line]) => !/^(?:array|ordinary)$/.test(form) ? [form, line.at(-1)] : placed ? [line[0], line[1], line.at(-1)] : line.slice(0, 2))
+      .filter(([formula]) => n++ % every === from && !formula.includes('COLUMN()'));
     for (let k = 0; k < own.length; k += abreast) {
       const p = page(await excelWithResults([{name: Object.values(names).some(name => name.includes('S1!')) ? 'S1' : 'Sheet1', cells: {...cells, [letters(first + (abreast + 1) * apart) + '60']: 'end'}}], names)), {store} = p.w.sheets[0], entered = [];
       await p.settled();
       await p.act(() => {
-        for (const [i, [formula, answer]] of own.slice(k, k + abreast).entries()) {
+        for (const [i, [formula, answer, asArray]] of own.slice(k, k + abreast).entries()) {
           const c = first + i * apart;
           // Some that Excel takes are not taken here, with the reason: a number of 17 figures, a union.
-          try { store.type([[c, 1, '=' + formula]]); entered.push([c, formula, answer]); } catch { }
+          try { store.type([[c, 1, '=' + formula]]); entered.push([c, formula, asArray && store.authoredFormulas.get(c + ',1').startsWith('~D~') ? asArray : answer]); } catch { }
         }
         return true;
       });
@@ -111,8 +115,9 @@ test('a formula is stored in the form in which Excel stores it, and what Excel d
   const count = {array: 0, ordinary: 0, refused: 0}, wrong = [], taken = [];
   let safe = 0;
   for (const list of ['excel-stored-as.txt', 'excel-stored-places.txt', 'excel-shown.txt', 'excel-shown-5.txt', 'excel-shown-6.txt', 'excel-at.txt',
-    'excel-errors-and-lists.txt', 'excel-inside-others.txt', 'excel-row-in-arrays.txt', 'excel-list-of-one.txt', 'excel-lambda-forms.txt'])
-    for (const {names, asked} of recorded(list)) {
+    'excel-errors-and-lists.txt', 'excel-inside-others.txt', 'excel-row-in-arrays.txt', 'excel-list-of-one.txt', 'excel-lambda-forms.txt', 'excel-named-lookups.txt'])
+    for (const {names, asked, placed} of recorded(list)) {
+      if (placed) continue;
       const known = await told(names);
       for (const [what, formula, , form] of asked) {
         // (A name for a reference that is gone stands for several cells to Excel, and is the error here. The result is the error in both forms.)
@@ -157,8 +162,8 @@ test('an older formula is shown for editing as Excel shows it', async () => {
   console.log(`${same} older formulas are shown as in Excel, ${not} are not for editing`);
 });
 // Numbers of 17 figures, links to other places, properties of a cell that a formula typed here cannot ask for, a function that the workbook has not,
-// a lookup in what LET gives, and IRR over several ranges (Grid/formula-entry.test.mjs).
-const NOT_EDITED = /\d\.?\d{15}|\d{16}|HYPERLINK\(|CELL\(|\bFB\(|^LET\(.*XLOOKUP\(7,q,|IRR\((?:\{-100,230,-132\},)?(?:OFFSET|INDIRECT)\(/;
+// and a lookup in what LET gives.
+const NOT_EDITED = /\d\.?\d{15}|\d{16}|HYPERLINK\(|CELL\(|\bFB\(|^LET\(.*XLOOKUP\(7,q,/;
 
 /** Types each formula in a row of its own page, and gives what the file then holds of it, or null where it is not taken. */
 async function typedAndSaved(p, formulas) {
@@ -194,7 +199,7 @@ test('typed with an @, a formula stands in the file as Excel writes it', async (
 
 test('an older formula entered again as it is shown gives what it gave, and is in the file what it was', async () => {
   const wrong = [], other = [];
-  let n = 0, both = 0, used = 0;
+  let n = 0, both = 0, used = 0, several = 0;
   for (const list of ['excel-shown.txt', 'excel-shown-5.txt', 'excel-shown-6.txt'])
     for (const {cells, names, asked} of recorded(list)) {
       const known = await told(names), own = [];
@@ -211,6 +216,7 @@ test('an older formula entered again as it is shown gives what it gave, and is i
         for (const [i, [formula, shown]] of part.entries()) {
           const c = first + i * apart, at = place(i);
           both++;
+          if (!files[i] && SEVERAL.test(formula)) { several++; continue; }
           // (An @ of the file's own may be one that Excel shows there in any case.)
           if (!files[i] || !files[i].array && !formula.includes('@') && visibleFormula(files[i].file) !== formula) other.push(`=${formula}: ${files[i]?.file} from =${shown}`);
           if (store.formulaUnavailable(c, 1) || was.formulaUnavailable(c, 1)) continue;
@@ -222,8 +228,11 @@ test('an older formula entered again as it is shown gives what it gave, and is i
   if (process.env.AGAIN) writeFileSync(process.env.AGAIN, [...wrong, '--', ...other, ''].join('\n'));
   assert.deepEqual(wrong.slice(0, 20), [], wrong.length + ' otherwise');
   assert.deepEqual(other.slice(0, 20), [], other.length + ' otherwise in the file');
+  assert.ok(every > 1 || several === 25, `${several} with the IRR of several ranges`);
   console.log(`${both} older formulas entered again, ${used} of them for use in both ways`);
 });
+// Not taken when they are typed: Excel for Mac may close on them (Grid/formula-entry.test.mjs). In the cell that holds one it stays as it is.
+const SEVERAL = /\bIRR\((?:\{-100,230,-132\},)?(?:OFFSET|INDIRECT)\(/;
 // Excel too gives something else for these in the form in which it stores what is typed (excel-again.txt).
 const DIFFERENT = /IFERROR\(SEQUENCE\(3\)\/0,|^AGGREGATE\(14,6,-A1:B3,D1:D3\)$|INDEX\(A1:[AB]3,ERFC\(Data\)/;
 

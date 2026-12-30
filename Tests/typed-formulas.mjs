@@ -1471,10 +1471,29 @@ test('IRR over several ranges is not typed, also where a name stands for them, a
   await p.settled();
   for (const [i, name] of Object.keys(one).entries()) { await p.type('H' + (i + 1), `=IRR(${name})`); assert.ok(Math.abs(Number(p.get('H' + (i + 1))) - 0.24888335662133) < 1e-12, `${name}: ${p.get('H' + (i + 1))}`); }
   for (const name of Object.keys(several)) for (const formula of [`=IRR(${name})`, `=SUM(IRR(${name}))`]) await assert.rejects(p.type('H20', formula), /^Error: IRR takes one range of payments, not several\. Give each range an IRR of its own\.$/, formula);
-  // Those of the file cannot be edited, nor can their answers be used here; saved, they are what they were.
-  for (const at of ['E1', 'F1']) { assert.equal(p.w.sheets[0].store.editableExpression(at === 'E1' ? 4 : 5, 0) ?? null, null, at); assert.ok(p.w.sheets[0].store.whyUnusable(at === 'E1' ? 4 : 5, 0), at); }
-  const saved = (await p.save()).opened, after = fileFormulas(saved);
+  // Of those of the file no answer can be used here. They are shown for editing and, entered as they are, stay what they were, also in a save.
+  for (const [c, at, shown] of [[4, 'E1', '=IRR(OFFSET(A1:A3,@{0,1},0))'], [5, 'F1', '=' + older]]) {
+    const {store} = p.w.sheets[0]; assert.ok(store.whyUnusable(c, 0), at); assert.equal(store.editorText(c, 0), shown, at);
+    // (The array of a formula that is not calculated here stays altogether.)
+    if (at === 'E1') assert.equal(store.typeFormula(c, 0, shown), false);
+    for (const formula of [shown + '+1', `=SUM(${shown.slice(1)})`]) await assert.rejects(p.type(at, formula), at === 'E1' ? /^Error: IRR takes one range/ : /^Error: The array formulas of this worksheet cannot be changed here/, formula);
+  }
+  const result = await p.save(), saved = result.opened, after = fileFormulas(saved);
   for (const at of ['E1', 'F1']) assert.deepEqual(after[at], first[at], at);
+  // The save names the first of them, wherever it is by then, for as long as there is one. (Sources/ExcelHost.swift tells the user.)
+  assert.equal(result.severalRates, 'Data!E1');
+  const q = page(await excelWithResults([{name: 'Data', cells: {A1: -100, A2: 30, A3: 80, B1: -90, B2: 30, B3: 80, H9: 1, E1: [older, 0.0563], E4: [`SUM(${older})`, 0.1]}}]));
+  await q.settled(); await q.run('insertRow', 0, 0, 1, 1); await q.run('renameSheet', 0, 0, 1, 1, {name: 'Rates of return'});
+  assert.equal((await q.save()).severalRates, 'Rates of return!E2');
+  await q.act(() => q.w.sheets[0].store.clear([[4, 1, '']])); assert.equal((await q.save()).severalRates, 'Rates of return!E5');
+  await q.type('E5', '=SUM(IRR(A2:A4))'); assert.equal((await q.save()).severalRates, null);
+  const plain = page(await excelWithResults([{name: 'Data', cells: {A1: -100, A2: 30, A3: 80, A9: 1, E1: ['IRR(A1:A3)', 0.0563], F1: ['IRR(OFFSET(A1,0,0,COUNT(A1:A3)))', 0.0563]}}], one));
+  await plain.settled(); await plain.type('E2', '=IRR(A1:A3)'); assert.equal((await plain.save()).severalRates, null);
+  // Through a name whose own formula has such an IRR. That name is not typed either.
+  const through = page(await excelWithResults([{name: 'Data', cells: {A1: -100, A2: 30, A3: 80, B1: -90, B2: 30, B3: 80, C1: 1, H9: 1, E1: ['SUM(Both)', 0.1]}}], {Both: 'IRR(OFFSET(Data!$A$1:$A$3,0,{0,1}))', Sum: 'SUM(Both)', One: 'IRR(Data!$A$1:$A$3)'}));
+  await through.settled();
+  for (const formula of ['=Both', '=MAX(Both)', '=Sum+1']) await assert.rejects(through.type('H1', formula), /^Error: IRR takes one range of payments, not several/, formula);
+  await through.type('H1', '=One'); assert.equal((await through.save()).severalRates, 'Data!E1');
   assert.ok(first.E1 && first.F1); assert.deepEqual(saved.sheets[0].formulaRegions, data.sheets[0].formulaRegions); assert.equal(data.sheets[0].formulaRegions.length, 1);
 });
 

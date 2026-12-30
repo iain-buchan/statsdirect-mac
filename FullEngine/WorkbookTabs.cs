@@ -5,6 +5,8 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Xml.Linq;
+using System.Xml;
+using StatsDirect.Formulas;
 
 public static partial class WorkbookIO {
     // SourceName is the name at Open, never the name from the previous Save. An
@@ -59,6 +61,30 @@ public static partial class WorkbookIO {
     static bool IsIgnored(int c) => c is 0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or (>= 0x200B and <= 0x200F) or
         (>= 0x202A and <= 0x202E) or (>= 0x2060 and <= 0x206F) or 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFEFF or 0xFFA0 or (>= 0xFFF0 and <= 0xFFF8) or
         (>= 0x1BCA0 and <= 0x1BCA3) or (>= 0x1D173 and <= 0x1D17A) or (>= 0xE0000 and <= 0xE0FFF);
+
+    // Excel for Mac 16.118 closes when it works out the IRR of several ranges at once, such as =SUM(IRR(OFFSET(A1:A9,{0,1},0))), and it works out every formula
+    // of a workbook that was changed here. The page does not take such a formula (Grid/formula-entry.mjs). One that a file brought stays as it is, and the
+    // app names its cell after the save. The first such cell of the file, or null.
+    static string SeveralRates(string file) {
+        using var zip = ZipFile.OpenRead(file);
+        var calculation = new CalculationInfo();
+        var package = new Package(zip, true, null, calculation);
+        var entry = new FormulaEntry(package.Sheets.Select(s => s.Name), calculation.Names.Select(n => (n.Name, n.Formula, n.Sheet)));
+        // A formula with none of them in its own text may use a name that has one.
+        bool ofNames = calculation.Names.Any(n => entry.SeveralRates(n.Formula, n.Sheet ?? package.Sheets[0].Name));
+        foreach (var sheet in package.Sheets) {
+            using var stream = Entry(zip, sheet.Entry).Open();
+            using var reader = XmlReader.Create(stream);
+            string cell = null;
+            while (reader.Read()) {
+                if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
+                if (reader.LocalName == "c") cell = reader.GetAttribute("r");
+                else if (reader.LocalName == "f" && reader.ReadElementContentAsString() is var text && (ofNames || text.Contains("IRR", StringComparison.OrdinalIgnoreCase)) &&
+                    entry.SeveralRates(SheetRanges(PlainSpelling(text), package.Tabs.Contains), sheet.Name)) return sheet.Name + "!" + cell;
+            }
+        }
+        return null;
+    }
 
     static void RewriteTabs(ZipArchive source, Package package, XDocument book, XDocument relationships,
                             XDocument types, List<WorksheetEdit> edits, Dictionary<string, XDocument> created,

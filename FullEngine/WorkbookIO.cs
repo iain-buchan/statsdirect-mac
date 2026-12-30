@@ -178,7 +178,7 @@ public static partial class WorkbookIO {
         static readonly Comparer<KeyValuePair<int, string>> OrdinalOrder = Comparer<KeyValuePair<int, string>>.Create((a, b) => a.Key.CompareTo(b.Key));
     }
     public sealed class SheetData {
-        internal bool SpellFormulas;
+        internal bool SpellFormulas, HasRates;
         internal Dictionary<string, MasterFormula> ForeignMasters;
         public string Name;
         public readonly SortedDictionary<int, ColumnData> Columns = new();
@@ -354,7 +354,7 @@ public static partial class WorkbookIO {
     sealed record CalculationTable(string Sheet, string Name, string Range, List<CalculationColumn> Columns,
         bool TotalsRow, bool HeaderRow);
     sealed class CalculationInfo {
-        public bool SpellNames;
+        public bool SpellNames, HasRates;
         // The names of the workbook and of its tables, which a formula may use as they are.
         public readonly HashSet<string> DefinedNames = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Dictionary<string, MasterFormula>> SpellSheets = new(StringComparer.OrdinalIgnoreCase);
@@ -412,10 +412,12 @@ public static partial class WorkbookIO {
                     !seen.Add(scope+(excels ? "\0_xlnm." : "\0")+name) || Flag(item,"function") || Flag(item,"vbProcedure") ||
                     Flag(item,"xlm")) { if (!excels) Incomplete = true; continue; }
                 Names.Add(new(name, formula, scope));
+                HasRates |= formula.Contains("IRR", StringComparison.OrdinalIgnoreCase);
             }
         }
         public void Sheet(ZipArchive zip, SheetInfo sheet, SheetData data) {
             if (data.SpellFormulas) SpellSheets.Add(sheet.Entry, data.ForeignMasters);
+            HasRates |= data.HasRates;
             // The edit guard also blocks foreign filters containing only a sort state.
             // Sorting alone does not turn a manually hidden row into a filtered row.
             if (data.FilterMode || data.FilterCriterion || data.AutoFilter != null) ActiveFilters.Add(sheet.Name);
@@ -1462,6 +1464,7 @@ public static partial class WorkbookIO {
                                 data.FormulaRegions.Add(new FormulaRegion(rowNumber-1,rowNumber-1,colNumber-1,colNumber-1,"unknown"));
                         }
                         string raw = reader.ReadElementContentAsString(), text = SheetRanges(PlainSpelling(raw), package.Tabs.Contains);
+                        data.HasRates |= raw.Contains("IRR", StringComparison.OrdinalIgnoreCase);
                         if (!valuesOnly && raw.Length > 0 && (!data.SpellFormulas || ft == "shared")) {
                             if (raw != FileSpelling(raw, out bool namesSheet, package.DefinedNames)) data.SpellFormulas = true;
                             if (ft == "shared" && namesSheet && si != null) {
@@ -2010,6 +2013,7 @@ public static partial class WorkbookIO {
         var staging = Path.Combine(parent, ".statsdirect-save-" + Guid.NewGuid().ToString("N"));
         var temporary = Path.Combine(staging, "workbook.xlsx");
         int uncached = authored - sheets.Sum(s => s.Columns.Values.Sum(c => c.Authored?.Values.Count(f => f.Length == 0) ?? 0));
+        string several = null;
         int sheetCount = sheets.Count; bool recalculated = authored == 0;
         var inserts = (request.Inserts ?? new()).Where(i => i.Inserts != null && i.Inserts.Count > 0).ToList();
         if (settings != null && !settings.Select(e => e.Name).SequenceEqual(sheets.Select(s => s.Name)))
@@ -2068,6 +2072,7 @@ public static partial class WorkbookIO {
                 WriteGraphicalModels(temporary, models, request.GraphicalAnchors);
             if (opened != null) SpellWorkbook(temporary, Path.Combine(staging, "spelling.xlsx"), originals[request.Id].calculation);
             CheckTabNames(temporary);
+            if (opened != null && originals[request.Id].calculation.HasRates) several = SeveralRates(temporary);
             if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, chosen);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
@@ -2078,7 +2083,7 @@ public static partial class WorkbookIO {
             // would stop it being deleted (InstallWorkbook).
             try { Directory.Delete(staging, recursive: true); } catch (Exception) when (Directory.Exists(staging)) { }
         }
-        return new { ok = true, path = request.Path, sheets = sheetCount, uncachedFormulas = uncached, recalculated };
+        return new { ok = true, path = request.Path, sheets = sheetCount, uncachedFormulas = uncached, recalculated, severalRates = several };
     }
     static int CountSheets(string path) { using var zip = ZipFile.OpenRead(path); return new Package(zip, true).Sheets.Count; }
 

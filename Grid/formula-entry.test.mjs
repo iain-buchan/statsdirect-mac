@@ -125,7 +125,7 @@ test('a refusal says what to do',()=>{
 test('IRR takes one range of payments: several, made by OFFSET or INDIRECT, are refused, and one is not',()=>{
   const names=name=>({Payments:{}, Several:{ranges:true}, Rate:{call:true}})[name];
   const offset='OFFSET(A1:A3,{0,1},0)';
-  for(const several of [offset, 'OFFSET(A1,{0,1},0)', 'OFFSET(A1,0,0,A1:A3,1)', 'OFFSET(A1:A3,ROW(A1:A2)-1,0)', 'OFFSET(A1:A3,-{0,1},0)', 'OFFSET(A1:A3,INT({0,1}),0)', 'OFFSET(A1:A3,SEQUENCE(2),0)', 'OFFSET(A1:A3,(B1:B3),0)',
+  for(const several of [offset, 'OFFSET(A1,{0,1},0)', 'OFFSET(A1,0,0,A1:A3,1)', 'OFFSET(A1:A3,ROW(A1:A2)-1,0)', 'OFFSET(A1:A3,-{0,1},0)', 'OFFSET(A1:A3,@{0,1},0)', '@OFFSET(A1:A3,{0,1},0)', 'LET(k,{0,1},OFFSET(A1:A3,@k,0))', 'OFFSET(A1:A3,INT({0,1}),0)', 'OFFSET(A1:A3,SEQUENCE(2),0)', 'OFFSET(A1:A3,(B1:B3),0)',
     'OFFSET(A1:A3,TRANSPOSE(B1:B3),0)', 'OFFSET(A1:A3,B1#,0)', 'OFFSET(A1:A3,IFERROR({0,1},0),0)', 'INDIRECT({"A1:A3","B1:B3"})', 'INDIRECT("A"&ROW(1:3))', `IF(TRUE,${offset})`, `CHOOSE(1,${offset})`, `CHOOSE(2,A1:A3,${offset})`, `OFFSET(${offset},0,0)`,
     `LET(x,${offset},x)`, 'LET(k,{0,1},OFFSET(A1:A3,k,0))', 'Several', 'IF(TRUE,Several)', 'OFFSET(Several,0,0)', 'LET(x,Several,x)'])
     for(const formula of [`IRR(${several})`, `IRR(${several},0.1)`, `IRR({-100,230,-132},${several})`, `SUM(IRR(${several}))`, `IF(A1>0,IRR(${several}),0)`, `LET(r,IRR(${several}),r)`, `LET(p,${several},IRR(p))`, `LAMBDA(p,IRR(p))(${several})`,
@@ -134,12 +134,12 @@ test('IRR takes one range of payments: several, made by OFFSET or INDIRECT, are 
   for(const formula of ['LAMBDA(k,IRR(OFFSET(A1:A3,k,0)))({0,1})', 'LET(f,LAMBDA(k,IRR(OFFSET(A1:A3,k,0))),f({0,1}))', 'LET(k,{0,1},IRR(OFFSET(A1:A3,k,0)))'])
     assert.throws(()=>source.parseNewEntry('='+formula),/IRR takes one range of payments/,formula);
   for(const one of ['A1:A9', 'OFFSET(A1,0,0,B1)', 'OFFSET(A1,0,0,COUNT(A:A),1)', 'OFFSET(A1,0,0,MATCH(9E9,A:A))', 'OFFSET(A1,0,0,INDEX(B:B,C1))', 'OFFSET(A1,0,0,IFERROR(INDEX(B:B,C1),12))', 'OFFSET(A1,0,0,VLOOKUP(3,B1:C9,2,0))', 'OFFSET(A1,0,0,ROWS(A1:A9))',
-    'OFFSET(A1,MAX(ROW(A1:A3)),0,5)', 'OFFSET(A1,0,0,SUMPRODUCT(--(A1:A9>3)))', 'OFFSET(A1,0,0,XMATCH(9,A1:A9))', 'OFFSET(A1:A3,@{0,1},0)', 'OFFSET(A1:A3,SUM({0,1}),0)', 'INDIRECT("A1:A"&B1)', 'INDIRECT("A1:A"&COUNT(A:A))', 'Payments', 'OFFSET(Payments,1,0)',
+    'OFFSET(A1,MAX(ROW(A1:A3)),0,5)', 'OFFSET(A1,0,0,SUMPRODUCT(--(A1:A9>3)))', 'OFFSET(A1,0,0,XMATCH(9,A1:A9))', 'OFFSET(A1:A3,SUM({0,1}),0)', 'OFFSET(A1:A3,@B1:B3,0)', '@OFFSET(A1,1,0,@A1:A3,1)', 'LET(k,B1:B3,OFFSET(A1:A3,@k,0))', 'INDIRECT("A1:A"&B1)', 'INDIRECT("A1:A"&COUNT(A:A))', 'Payments', 'OFFSET(Payments,1,0)',
     'IF(B1=1,A1:A5,C1:C5)', 'CHOOSE(B1,A1:A5,C1:C5)', 'INDEX(A1:C9,0,B1)', 'LET(n,COUNT(A:A),OFFSET(A1,0,0,n))'])
     for(const formula of [`IRR(${one})`, `SUM(IRR(${one}))`, `LET(p,${one},IRR(p))`, `LAMBDA(p,IRR(p))(${one})`, `NPV(IRR(${one}),${offset})`]) source.parseNewEntry('='+formula,['Data'],names);
   for(const formula of ['MAP(B1:B3,LAMBDA(n,IRR(OFFSET(A1,0,0,n))))', 'BYROW(A1:C3,LAMBDA(r,IRR(r)))', 'LET(f,LAMBDA(k,IRR(OFFSET(A1:A3,k,0))),f(0)+f(1))', 'LET(k,{0,1},SUM(k)+IRR(A1:A3))', `SUMPRODUCT(SUBTOTAL(9,${offset}))`]) source.parseNewEntry('='+formula,['Data'],names);
-  // One that a file brings is not for editing, and one of its names is said to be several by the engine (FormulaEntry.WriteNames).
-  assert.equal(source.editableFormula(`IRR(${offset})`),null);
+  // One that a file brought is shown for editing, so that it can be changed.
+  assert.equal(source.editableFormula(`IRR(${offset})`),'IRR(OFFSET(A1:A3,@{0,1},0))'); assert.equal(source.editableDynamic(`IRR(${offset})`),`IRR(${offset})`);
 });
 
 test('the lengths a formula may have, with the marks a file puts into it',()=>{

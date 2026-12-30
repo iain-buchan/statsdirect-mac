@@ -56,12 +56,15 @@ const isMany=kind=>kind!=='one' && kind!=='maybe';
 const unmarked=/^(?:ROW|COLUMN|CELL|FORMULATEXT|ISFORMULA|FILTERXML|IFERROR|IFNA)$/;
 // Several numbers or texts, and the several ranges that OFFSET and INDIRECT make of them. Excel for Mac 16.118 closes on =IRR(OFFSET(A1:A9,{0,1},0)) as an
 // array formula, and as an ordinary one inside SUM. Each says yes where it is sure: not of a parameter whose LAMBDA is not called here. (Of a name for a
-// calculation the engine says whether it may be several.)
+// calculation the engine says whether it is several.) An @ before a list does not help: an ordinary formula goes into the file without it. Before a
+// range it is one cell in both.
+const listed=part=>part.named ? !!part.named.parts?.some(listed) : part.kind!=='range' && part.kind!=='spill' && severalValues(part);
 const severalValues=({by,args=[],named,kind,size})=>{
   if(named) return !!named.parts?.some(severalValues);
   switch(by) {
     case undefined: return kind==='list' || kind==='spill' || kind==='range' && !(size && !size.rows && !size.columns);
-    case '@': case 'lambda': case 'OFFSET': case 'XLOOKUP': return false;
+    case 'lambda': case 'OFFSET': case 'XLOOKUP': return false;
+    case '@': return args.some(listed);
     case 'op': case 'IF': case 'CHOOSE': case 'IFERROR': case 'IFNA': return args.some(severalValues);
     case 'ROW': case 'COLUMN': case 'ISFORMULA': case 'FORMULATEXT': return args.some(severalValues);
     case 'INDEX': return args.slice(1).some(severalValues);
@@ -79,7 +82,7 @@ const severalRanges=({by,args=[],named,ranges})=>{
   switch(by) {
     case 'OFFSET': return args.slice(1).some(severalValues) || severalRanges(args[0]);
     case 'INDIRECT': return args.some(severalValues);
-    case 'IF': case 'CHOOSE': case 'IFS': case 'SWITCH': return args.some(severalRanges);
+    case '@': case 'IF': case 'CHOOSE': case 'IFS': case 'SWITCH': return args.some(severalRanges);
     case 'let': return severalRanges(args.at(-1));
     case 'call': return args[0]?.by==='lambda' && severalRanges(args[0].args[0]);
     default: return false;
@@ -272,7 +275,7 @@ function bytes(body) {
  * it, whether it may fill more cells than its own (a dynamic array formula), and the formula as a part; or throws the
  * reason why it cannot be entered.
  */
-function read(text,sheets,names) {
+function read(text,sheets,names,older) {
   if(typeof text!=='string' || !text.startsWith('=')) throw new Error('Begin a formula with =.');
   if(text.length>8192) throw new Error('Shorten the formula to 8,192 characters including =.');
   if(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u.test(text)) throw new Error('Remove line breaks and invisible control characters.');
@@ -446,10 +449,15 @@ function read(text,sheets,names) {
       const word=take(/[\p{L}_\\][\p{L}\p{Nd}_.\\?]*/uy);
       const known=word && !/^[(:!]/.test(body.slice(pos).trimStart()) && names?.(word[0],name);
       if(!known) fail('Put a cell, a range or a name of that worksheet after !.');
-      return describe(known);
+      return named(known);
     }
     return reference() ?? word();
   }
+  const named=known=>{
+    const part=describe(known);
+    if(known.rates) rates.push({ranges:true});
+    return part;
+  };
   const quoted=text=>{
     const plain=text.replaceAll('""','"');
     if(plain.length>255) throw new Error('Limit each quoted text value to 255 characters.');
@@ -526,7 +534,7 @@ function read(text,sheets,names) {
       return {kind:own.kind ?? 'open', refers:true, call:own.call!==false, whole:own.whole, local:own, named:own};
     }
     const known=names?.(name);
-    if(known) return describe(known);
+    if(known) return named(known);
     // A function's name without brackets hands the function over: BYROW(A1:C3,SUM).
     if(Object.hasOwn(table,key)) {
       mark('_xleta.');
@@ -635,7 +643,8 @@ function read(text,sheets,names) {
   while(body[pos]===' ') pos++;
   if(pos<body.length) fail(/^[A-Za-z$'"\d({]/.test(body.slice(pos).trimStart()) ? 'Put an operator or a comma between the two parts.' :
     /\d$/.test(body.slice(0,pos)) && /^,\d/.test(body.slice(pos)) ? 'Write decimals with a point, such as 1.5.' : 'Check the operator or reference.');
-  if(rates.some(severalRanges)) throw new Error('IRR takes one range of payments, not several. Give each range an IRR of its own.');
+  // (One that a file brought can be looked at, changed and cleared, and stays as it is when it is entered as it is.)
+  if(!older && rates.some(severalRanges)) throw new Error('IRR takes one range of payments, not several. Give each range an IRR of its own.');
   if(bytes(body)>mostBytes) throw new Error('Split the formula across several cells: Excel cannot hold one this long.');
   return {body, dynamic:fills || closes, formula:result};
 }
@@ -716,7 +725,7 @@ export function editableDynamic(body,sheets,names) {
 }
 function editable(body,sheets,names) {
   if(typeof body!=='string' || body.length>8191) return;
-  try { return read('='+visibleFormula(body),sheets,names); }
+  try { return read('='+visibleFormula(body),sheets,names,true); }
   catch {}
 }
 

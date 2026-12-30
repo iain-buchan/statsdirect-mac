@@ -335,7 +335,14 @@ extension Viewer {
                     doc.web.evaluateJavaScript("window.statsDirectGrid?.renameWorkbook?.(\(self.jsString(doc.workbookName)))")
                     self.graphicalModels?.workbooksChanged()
                     let missing = saved["uncachedFormulas"] as? Int ?? 0
-                    self.gridStatus(doc, "Saved all worksheets to " + url.lastPathComponent + (missing > 0 ? ". Excel calculates \(missing == 1 ? "one formula" : "\(missing) formulas") when it opens the file." : ""))
+                    var note = "Saved all worksheets to " + url.lastPathComponent
+                    if missing > 0 { note += ". Excel calculates \(missing == 1 ? "one formula" : "\(missing) formulas") when it opens the file." }
+                    // A formula that came with the file (FullEngine/WorkbookTabs.cs, SeveralRates).
+                    if let cell = saved["severalRates"] as? String {
+                        note += missing > 0 ? " " : ". "
+                        note += "Excel for Mac may close when it opens this workbook, because of the IRR of several ranges in \(cell). Excel for Windows opens it."
+                    }
+                    self.gridStatus(doc, note)
                     self.status.stringValue = "Saved " + url.lastPathComponent   // replaces the reason an earlier save failed
                     onSaved?()
                 }

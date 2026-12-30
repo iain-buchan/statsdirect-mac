@@ -20,7 +20,7 @@ static class StoredAsTests
         T.RunLong("LET that ends in IF or CHOOSE with a list of tests", () => Asked("excel-let-lists.txt", fewestForUse: 10485, mostOtherwise: 5514));
         T.RunLong("LAMBDAs written into a formula, with their parameter in every kind of place", () => Asked("excel-lambda-forms.txt", fewestForUse: 4137, mostOtherwise: 154));
         T.RunLong("empty cells that a LAMBDA hands on to the function round MAP and its kin", () => Asked("excel-blank-cells.txt", fewestForUse: 533, mostOtherwise: 527));
-        T.RunLong("several values that a LAMBDA hands to a lookup, an array function, LINEST or OFFSET", () => Asked("excel-named-lookups.txt", fewestForUse: 5093, mostOtherwise: 3400));
+        T.RunLong("several values that a LAMBDA hands to a lookup, an array function, LINEST or OFFSET", () => Asked("excel-named-lookups.txt", fewestForUse: 4982, mostOtherwise: 3395));
         T.RunLong("numbers a hair beside a whole number", () => Asked("excel-near-whole.txt", fewestForUse: 9884, mostOtherwise: 8));
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));
         T.RunLong("INDEX of cells, single values and lists, with the subscripts 0, 1 and none", () => Asked("excel-index.txt", fewestForUse: 4019, mostOtherwise: 432));

@@ -2,6 +2,7 @@ import {loadLayout,layoutEdit} from './worksheet-layout.mjs';
 import { loadGraphicalModels } from './graphical-book.mjs';
 import { capitals, namesOf } from './formula-entry.mjs';
 import { GridStore, columnName, kindIndex, editHistory } from './store.mjs';
+import { hasArrays } from './formula-session.mjs';
 import { rangeNow } from './worksheet-shifts.mjs';
 import { rTableFingerprint, rTableGuarded } from './r-data.mjs';
 // The kind rules live in the store now; this wrapper keeps the old call sites working.
@@ -121,6 +122,9 @@ export class WorkbookStore {
         headerRow = any && all;
       }
       store.headerRow = headerRow;
+      // Until its arrays have been worked out here, the ranges that the file gives them say which of two that want the same cells has them.
+      if (store.savedSpills.length && hasArrays(store))
+        store.contestedRanges = store.savedSpills.map(a => ({firstColumn: a.firstColumn, firstRow: a.firstRow, lastColumn: a.lastColumn, lastRow: a.lastRow, formula: store.formula(a.firstColumn, a.firstRow)}));
       sheet.rColumns?.forEach((metadata,c) => { store.col(c).rMetadata = metadata; });
       return {
         rColumns: sheet.rColumns, rRowNames: sheet.rRowNames, rRowNamesType: sheet.rRowNamesType, rObjectName: sheet.rObjectName, rObjectType: sheet.rObjectType,

@@ -10,10 +10,25 @@
 // with its Undo and Redo, and which rows of each worksheet are hidden and whether a filter is at work there, which
 // SUBTOTAL and AGGREGATE turn on. Each answer goes to engine-calculation.mjs, which puts the results into the worksheet.
 //
+// Of two array formulas that want the same cells the first to be worked out has them, as in Excel, and nothing in the
+// formulas says which that was. So the page remembers, for every state of the workbook that Undo and Redo can come back
+// to, which cells each array filled, and an Undo or a Redo tells the session ("holders"): the one that had the cells has
+// them again. Any other change leaves them where they are, and a recovery goes through the same changes one by one.
+//
 // What the session is not told, it cannot follow, and the module then stops for that workbook and says why: cells moved
 // within their rows or columns, and a formula put back whose text is not known as it reads now (GridStore.formulaNow).
 
 const ROWS = 1048576, COLS = 16384;
+// Of more arrays than these only those are remembered whose cells another one wants.
+const MOST_ARRAYS = 2000;
+// Whether a worksheet has so many dynamic array formulas. It takes two for the same cells to be wanted twice.
+export function hasArrays(store, count = 2) {
+  let n = 0;
+  return store.formulaRegions.some(a => a.arrayKind === 'dynamic' && ++n >= count);
+}
+// The ranges that a list of the store's gives, as the session remembers them.
+const rangesOf = (sheets, list) => sheets.flatMap(({store}) => (list(store) ?? []).map(({firstColumn, firstRow, lastColumn, lastRow}) =>
+  ({store, column: firstColumn, row: firstRow, columns: lastColumn - firstColumn + 1, rows: lastRow - firstRow + 1, wanted: true})));
 // Whole rows or columns moved by the page (worksheet-shifts.mjs), as the session's "lines" request names them: which
 // of the two, and whether they were put in. Cells moved within their rows or columns have no entry here.
 const LINES = {insertRows: ['rows', true], deleteRows: ['rows', false], insertColumns: ['columns', true], deleteColumns: ['columns', false]};
@@ -197,6 +212,9 @@ export class FormulaSession {
     // The page's calculator (engine-calculation.mjs): it is given each answer of the session (answered) and told when
     // the session can no longer follow (stopped).
     this.decider = null;
+    // The state of the workbook that the history of Undo stands at, with the ranges its arrays fill (`arrays`, null while
+    // nobody has said), and whether an Undo or a Redo has just come back to it.
+    this.state = {arrays: null}; this.returned = false;
     this.reset();
   }
   reset() {
@@ -214,6 +232,9 @@ export class FormulaSession {
     this.known = new WeakSet(); this.outrun = false;
     this.queue = Promise.resolve(); this.timings = new Map();
     this.answered = -1;
+    // The state that the session was last told of, with the stores of the worksheets it held then, and the last ranges
+    // that were remembered: states that differ in nothing share one list.
+    this.told = null; this.latest = null;
     // What was still to be sent to an earlier session is not for this one.
     this.run = (this.run ?? 0) + 1;
   }
@@ -261,6 +282,7 @@ export class FormulaSession {
   // and `calculation` what the reader said of the workbook's calculation (data.calculation).
   opened(info, calculation) {
     this.reset();
+    this.state = {arrays: null}; this.returned = false;
     if (!info || info.engine !== 'csharp') return;
     if (info.declined) { this.declined = String(info.declined); this.note({event: 'declined', reason: info.declined}); return; }
     this.info = info;
@@ -274,6 +296,7 @@ export class FormulaSession {
       const entry = this.sheets[i];
       entry.spans = entry.store.hiddenSpans; entry.filter = entry.store.autoFilter; entry.told = this.hiddenOf(sheet);
     });
+    this.told = {state: this.state, stores: this.sheets.map(e => e.store)};
     const revision = this.workbook.revision;
     this.note({event: 'opened', revision, ...info});
     // The session must hold the workbook as it was read. One that an earlier page has edited (the app gives a page
@@ -299,6 +322,9 @@ export class FormulaSession {
     this.filteredInFile = filtered;
     this.info = {engine: 'csharp', formulas: 0, held: 0};
     this.sheets = w.sheets.map(s => this.entry(s));
+    // It knows nothing of the session before it, if there was one: the arrays keep the cells that they had there.
+    this.state.arrays ??= rangesOf(w.sheets, store => store.contestedStill());
+    this.returned = true;
     for (const entry of this.sheets) {
       const cells = new Set();
       entry.store.cols.forEach((col, c) => { for (const r of col.formula.keys()) cells.add(c * ROWS + r); });
@@ -319,6 +345,15 @@ export class FormulaSession {
   // One step of a worksheet's history has been applied, forwards or backwards (GridStore.replay). The cells it
   // touched are kept by where they stand afterwards, and whole rows or columns that it moved are kept in their order.
   step(entry, step, forward) {
+    // The states before and after the step. A step made before there was a session has none yet. The ranges of a state that is
+    // come back to may still be on their way: they are looked for when the session is told (exchange).
+    this.returned = !!step.states;
+    step.states ??= forward ? [this.state, {arrays: null}] : [{arrays: null}, this.state];
+    this.state = step.states[forward ? 1 : 0];
+    // A save names the ranges of these arrays also while no results are in (GridStore.contestedStill).
+    if (this.returned && this.state.arrays) for (const {store} of this.workbook.sheets)
+      store.contestedRanges = this.state.arrays.filter(a => a.store === store && a.wanted).map(({column, row, columns, rows}) =>
+        ({firstColumn: column, firstRow: row, lastColumn: column + columns - 1, lastRow: row + rows - 1, formula: store.formula(column, row)}));
     if (!this.active) return;
     const shift = step.metadata?.shift, lines = [];
     if (step.metadata?.movesCells) {
@@ -404,8 +439,20 @@ export class FormulaSession {
     });
     if (cells.some(cell => cell[6] === null))
       return this.stop('a formula was entered or put back after rows, columns or worksheets had changed, and how it reads now is not known');
-    const revision = w.revision, at = this.now(), {run} = this;
-    this.queue = this.queue.then(() => run === this.run ? this.exchange({sheets, lines, cells, hidden}, revision, at) : undefined);
+    const revision = w.revision, at = this.now(), {run, state} = this, stores = list.map(e => e.store);
+    const returned = this.returned && stores.some(store => hasArrays(store));
+    this.returned = false;
+    this.queue = this.queue.then(() => run === this.run ? this.exchange({sheets, lines, cells, hidden, state, stores, returned}, revision, at) : undefined);
+  }
+
+  // Which cells every array fills in the state of the workbook that the session was last told of, as its reply lists them
+  // ("arrays"): for an Undo or a Redo that comes back to that state.
+  remember({arrays = []}) {
+    const {state, stores} = this.told, {latest} = this;
+    const list = arrays.length > MOST_ARRAYS ? arrays.filter(a => a.length > 5).slice(0, MOST_ARRAYS) : arrays, text = JSON.stringify(list);
+    state.arrays = latest?.text === text && latest.stores.length === stores.length && latest.stores.every((store, i) => store === stores[i]) ? latest.arrays :
+      list.map(a => ({store: stores[a[0]], column: a[1], row: a[2], columns: a[3], rows: a[4], wanted: a.length > 5}));
+    this.latest = {text, stores, arrays: state.arrays};
   }
 
   async ask(request) {
@@ -415,13 +462,16 @@ export class FormulaSession {
     return {reply, bytes: answer.reply.length, hostMs: answer.hostMs, roundTripMs: receivedAt - sentAt, parseMs: this.now() - receivedAt, sentAt};
   }
 
-  async exchange({sheets, lines, cells, hidden = []}, revision, at) {
+  async exchange({sheets, lines, cells, hidden = [], state, stores, returned}, revision, at) {
     if (!this.active) return;
     const requests = [];
     if (sheets) requests.push([sheets, 'the worksheets']);
     for (const line of lines) requests.push([line, 'rows or columns']);
+    // Every earlier answer is in by now, so a state that Undo or Redo has come back to has its ranges.
+    const holders = returned ? (state.arrays ?? []).map(({store, column, row, columns, rows}) => [stores.indexOf(store), column, row, columns, rows]).filter(([s]) => s >= 0) : [];
     // With nothing else to say, an empty list of cells still asks what was worked out.
-    if (cells.length || hidden.length || !requests.length) requests.push([{action: 'edit', cells, ...(hidden.length ? {hidden} : {})}, 'an edit']);
+    if (cells.length || hidden.length || holders.length || !requests.length)
+      requests.push([{action: 'edit', cells, ...(hidden.length ? {hidden} : {}), ...(holders.length ? {holders} : {})}, 'an edit']);
     const moves = requests.filter(([request]) => request.action !== 'edit').length;
     const timing = {sent: cells.length, calculated: 0, results: 0, bytes: 0, engineMs: 0, writeMs: 0, hostMs: 0, roundTripMs: 0, parseMs: 0, queuedMs: 0,
       ...(moves ? {moves} : {})};
@@ -440,6 +490,8 @@ export class FormulaSession {
     }
     this.timings.set(revision, timing);
     if (this.timings.size > 64) this.timings.delete(this.timings.keys().next().value);
+    this.told = {state, stores};
+    this.remember(last);
     this.answered = revision;
     // One answer at a time: the next change is not sent until the calculator has taken this one in, or left it out.
     // After a move a result may stand in another cell than the one a reply names: everything is fetched then.

@@ -742,8 +742,9 @@ internal sealed partial class Calculator
                     // not marked by that, for nothing says which cells it reads: such formulas are worked out once
                     // more, until nothing changes (Codex's review of 19080dc2, finding 4; the second review, 1).
                     // Two arrays that want the same cells are looked for in the same place, when all of them are written,
-                    // and an array that is for viewing only from now on, or no longer, has such readers too.
-                    bool more = SettleContests() | PassAgain();
+                    // and an array that is for viewing only from now on, or no longer, has such readers too. Before
+                    // that, the cells that were kept for an array are kept no longer (Holders.cs).
+                    bool more = kept.Count != 0 && LetGo() || SettleContests() | PassAgain();
                     if ((shapesChanged || more) && book.Formulas.RunTimeReaders.Count != 0)
                     {
                         shapesChanged = false;
@@ -1793,6 +1794,7 @@ internal sealed partial class Calculator
     bool CanSpill(Sheet sheet, int row, int col, int rows, int cols, SpillArea? own)
     {
         if (row + rows > Sheet.MaxRows || col + cols > Sheet.MaxColumns) return false;
+        if (kept.Count != 0 && KeptForAnother(sheet, row, col, rows, cols)) return false;
         for (int j = 0; j < cols; j++)
         {
             var column = sheet.ColOrNull(col + j);

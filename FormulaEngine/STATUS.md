@@ -15,8 +15,7 @@ results that may be used. Everything else is shown for viewing only (≈), and s
 - a formula that is not calculated (`#UNSUPPORTED!`), reads itself (`#CIRCULAR!`) or has no room (`#SPILL!`);
 - a result that rests on an empty cell which an array formula without a result, or without room, could still fill;
 - an array that fills cells which another array formula wants as well, and what reads it: which of the two has them turns on
-  the order in which they were entered. The file names the range of the one that has them, so that it has them again when
-  the file is opened, also where the calculation had stopped before the save.
+  the order in which they were entered. Undo, Redo, a save and a recovery keep to it (below), and neither is for use then.
 
 An error value is never used either.
 
@@ -227,8 +226,11 @@ Each was held to exact arithmetic or to R before it was listed.
 ## Different from Excel, or not yet known
 
 - Which of two arrays gets cells that both want depends on the order they were entered or worked out in, as in Excel. Both are
-  for viewing only until one of them has gone or moved. A saved file names the range that each array fills, so the same one has
-  the cells when the file is opened again, here and in Excel.
+  for viewing only until one of them has gone or moved. Undo and Redo give the cells to the array that had them in the state
+  they come back to, and a recovery goes through the steps in their order. (Every array is remembered; of more than 2,000 in a
+  workbook, only those whose cells another one wants.) A saved file names the range that each array fills, also where the
+  calculation had stopped before the save, so the same one has the cells when the file is opened again, here and in Excel.
+  Where a file of another program gives both arrays their own cell only, the first to be worked out has them.
 - A formula that reads cells it does not name (SUMIF with a smaller sum range, LOOKUP with a shorter result range) is
   worked out at every calculation.
 - Taking a worksheet out, or putting it back, works out every formula that uses a name.

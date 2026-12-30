@@ -32,10 +32,13 @@ static class RoomTests
         T.Run("an array that cannot be relied on stands in no other array's way", ReachedPast);
         T.Run("the cells such an array fills carry its own marks, and not another array's", FilledCellsOnTheWay);
         T.Run("two arrays that want the same cells, and INDIRECT and OFFSET", RunTimeReadersOfRivals);
+        T.Run("of two arrays that want the same cells the one that had them has them again when a change is taken back", CellsBack);
         // FORMULA_TEST_MORE=n: n times as many; FORMULA_TEST_SKIP=n: leaving out that many worksheets at the start.
         int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
         int skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int left) && left > 0 ? left : 0;
         T.RunLong("crowded worksheets: every calculation ends, and no result is usable that is not one", () => Crowded(1 + skip, skip + 400 * more, 24, 16));
+        T.Run("crowded worksheets: a change taken back shows again what was there, and so does one made again",
+            () => TakenBack(1 + skip, skip + 250 * more, 30));
         // The last lock on a doubt handed round and round (Calculator.SettleDoubt), which nothing here needs with the
         // sixteen changes it allows: with none allowed the lock is used all the time.
         T.Run("crowded worksheets with the lock on doubts used at once", () => Crowded(500001 + skip, 500000 + skip + 150 * more, 20, 0));
@@ -725,6 +728,21 @@ static class RoomTests
         }
         public string Input() => Next(20) switch { 0 => "x", 1 => "1,5", _ => (Next(9) - 2).ToString(CultureInfo.InvariantCulture) };
 
+        /// <summary>A formula that may fill several cells, more often than not one whose size is known.</summary>
+        public string Array()
+        {
+            int n = 2 + Next(5);
+            switch (Next(6))
+            {
+                case 0 or 1: return $"=SEQUENCE({n})";
+                case 2: return $"=SEQUENCE(1,{n})";
+                case 3: return $"=SEQUENCE({2 + Next(3)},2,{Cell()})";
+            }
+            string text;
+            do text = Formula(); while (!MayGiveAnArray(text));
+            return text;
+        }
+
         public string Formula()
         {
             string a = Area(), b = Area(), c = Cell(), d = Cell();
@@ -852,6 +870,228 @@ static class RoomTests
         Say(false, "nothing but A4 keeps B2 out");
         b.Clear("B2").Calc();
         Say(true, "B2 gone");
+    }
+
+    /// <summary>
+    /// B1 and A2 both want B2 (Codex's third review of 1.4.0, finding 11). The first to be entered has it. Cleared, it
+    /// leaves the cells to the other; and when that is taken back, whoever takes it back says who had them.
+    /// </summary>
+    static void CellsBack()
+    {
+        const string column = "=SEQUENCE(4,1,31)", row = "=SEQUENCE(1,4,51)";
+        static void Back(Book b, string at, int rows, int cols) { var (r, c) = Book.At(at); b.W.Calc.GiveBack(b.S, r, c, rows, cols); }
+        static string Size(Book b, string at) { var (r, c) = Book.At(at); return b.S.GetSpillSize(r, c) is var (rows, cols) ? rows + "x" + cols : "one cell"; }
+        void Says(Book b, bool ofColumn, bool both, string what)
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                Shows(b, "B2", N(ofColumn ? 32 : 52), usable: !both, what);
+                Shows(b, "G1", N(ofColumn ? 33 : 53), usable: !both, what + ", read by another formula");
+                T.Same(Size(b, ofColumn ? "B1" : "A2"), ofColumn ? "4x1" : "1x4", what + ": the cells of the one that has them");
+                if (both) Shows(b, ofColumn ? "A2" : "B1", NoRoom, usable: false, what + ": the other");
+                b.Set("H1", round).Calc();          // something else is typed: nothing changes hands
+            }
+        }
+        foreach (bool ofColumn in new[] { true, false })
+        {
+            var (first, second) = ofColumn ? ("B1", "A2") : ("A2", "B1");
+            var (its, theirs) = ofColumn ? (column, row) : (row, column);
+            var (rows, cols) = ofColumn ? (4, 1) : (1, 4);
+            var b = new Book();
+            b.F(first, its).Calc();
+            b.F(second, theirs).Calc();
+            b.F("G1", "=B2+1").Calc();
+            Says(b, ofColumn, both: true, first + " entered first");
+            for (int again = 0; again < 2; again++)
+            {
+                b.Clear(first).Calc();
+                Says(b, !ofColumn, both: false, first + " cleared");
+                b.F(first, its);
+                Back(b, first, rows, cols);
+                b.Calc();
+                Says(b, ofColumn, both: true, first + " back");
+            }
+            // Asked for again, with nothing to change.
+            Back(b, first, rows, cols);
+            T.Same(b.Calc(), 0, "nothing to work out where it has its cells already");
+            Says(b, ofColumn, both: true, first + " asked for again");
+            // Without a word who had them the other keeps them.
+            b.Clear(first).Calc();
+            b.F(first, its).Calc();
+            Says(b, !ofColumn, both: true, first + " entered anew");
+        }
+
+        // The one that has its cells back reads its rival, which is worked out first then: it finds them kept.
+        var reads = new Book();
+        reads.F("B1", "=SEQUENCE(4,1,31+ISERROR(A2))").Calc();
+        reads.F("A2", row).Calc();
+        Shows(reads, "B2", N(33), usable: false, "B1 reads A2, which has no room");
+        reads.Clear("B1").Calc();
+        Shows(reads, "B2", N(52), usable: true, "B1 cleared");
+        reads.F("B1", "=SEQUENCE(4,1,31+ISERROR(A2))");
+        Back(reads, "B1", 4, 1);
+        reads.Calc();
+        Shows(reads, "B2", N(33), usable: false, "B1 back"); Shows(reads, "A2", NoRoom, usable: false, "B1 back");
+
+        // It needs fewer cells than it had: the others have the rest, each as far as it has room.
+        var fewer = new Book();
+        fewer.Set("E1", 1).F("B1", "=SEQUENCE(E1)").F("A2", row).F("A4", "=SEQUENCE(1,3,71)").Calc();
+        Back(fewer, "B1", 4, 1);
+        fewer.Calc();
+        Shows(fewer, "B1", N(1), usable: true, "one value"); Shows(fewer, "B2", N(52), usable: true, "one value"); Shows(fewer, "B4", N(72), usable: true, "one value");
+        fewer.Set("E1", 3);
+        Back(fewer, "B1", 4, 1);
+        fewer.Calc();
+        Shows(fewer, "B2", N(2), usable: false, "three values"); Shows(fewer, "A2", NoRoom, usable: false, "three values"); Shows(fewer, "B4", N(72), usable: true, "three values");
+
+        // Something typed stands in its way: the other has the cells as before.
+        var typed = new Book();
+        typed.F("A2", row).Calc();
+        typed.Set("B3", 9).F("B1", column);
+        Back(typed, "B1", 4, 1);
+        typed.Calc();
+        Shows(typed, "B1", NoRoom, usable: false, "9 in B3"); Shows(typed, "B2", N(52), usable: true, "9 in B3");
+
+        // Neither moves an array on hold, nor is it moved: it shows the cells that the file gave it until its results are taken.
+        var held = new Book();
+        held.W.BeginLoad();
+        held.Saved("B1", column, N(901)).Set("B2", 902).Set("B3", 903).Set("B4", 904).S.LoadSpill(0, 1, 4, 1);
+        held.Saved("A2", row, NoRoom).Saved("G1", "=B2+1", N(903));
+        held.W.EndLoad();
+        held.W.VerifySaved();
+        foreach (string at in (string[])["A2", "B1", "A2"])
+        {
+            Back(held, at, at == "B1" ? 4 : 1, at == "B1" ? 1 : 4);
+            held.Calc();
+            T.True(held.State("B1").Held && held.V("B2").Number == 902 && held.V("G1").Number == 903 && Size(held, "B1") == "4x1" && !held.Usable("B2") && !held.Usable("G1"), at + " named beside an array on hold");
+            Shows(held, "A2", NoRoom, usable: false, at + " named beside an array on hold");
+        }
+        held.W.ReleaseHolds();
+        held.Calc();
+        Says(held, ofColumn: true, both: true, "taken from hold");
+
+        // An old array formula has its cells for good, and what is no dynamic array has none to have back.
+        var old = new Book();
+        old.S.SetFormula(1, 0, row, FormulaKind.Fixed, 1, 4);
+        old.F("B1", column).Set("F1", 5).S.SetFormula(1, 5, "=F1+1", FormulaKind.Ordinary);
+        old.Calc();
+        Back(old, "B1", 4, 1); Back(old, "F1", 2, 2); Back(old, "F2", 3, 1); Back(old, "J9", 2, 2); Back(old, "A2", 1, 4);
+        T.Same(old.Calc(), 0, "nobody is moved");
+        Shows(old, "B1", NoRoom, usable: false, "an old array formula in A2:D2"); Shows(old, "B2", N(52), usable: true, "an old array formula in A2:D2");
+        Shows(old, "F2", N(6), usable: true, "an ordinary formula");
+
+        // Two at once, each with a rival of its own, and one rival between two.
+        var two = new Book();
+        two.F("A2", row).F("A6", row).F("B1", column).F("C5", column).F("B4", "=SEQUENCE(1,3,91)").Calc();
+        Shows(two, "B2", N(52), usable: true, "two rows"); Shows(two, "C6", N(53), usable: false, "two rows"); Shows(two, "B4", N(91), usable: true, "two rows");
+        Back(two, "B1", 3, 1); Back(two, "C5", 4, 1);
+        two.Calc();
+        Shows(two, "B1", NoRoom, usable: false, "B4 stands in the way of B1"); Shows(two, "B2", N(52), usable: true, "B4 stands in the way of B1");
+        Shows(two, "C6", N(32), usable: false, "C5 has its cells"); Shows(two, "A6", NoRoom, usable: false, "C5 has its cells");
+    }
+
+    /// <summary>What a crowded worksheet showed, and which cells its arrays filled.</summary>
+    sealed class Shown
+    {
+        public readonly Value[,] Values = new Value[Rows + 14, Cols + 10];
+        public readonly bool[,] Use = new bool[Rows + 14, Cols + 10];
+        public readonly List<(int Row, int Col, int Rows, int Cols)> Arrays = [];
+        public readonly bool Contested, InDoubt;
+
+        public Shown(Workbook book)
+        {
+            var sheet = book.Sheets[0];
+            for (int r = 0; r < Values.GetLength(0); r++)
+                for (int c = 0; c < Values.GetLength(1); c++) (Values[r, c], Use[r, c]) = (sheet.GetValue(r, c), sheet.IsUsable(r, c));
+            foreach (var area in sheet.Spills)
+            {
+                Arrays.Add((area.Row, area.Col, area.Rows, area.Cols));
+                Contested |= area.Contested;
+            }
+            Arrays.Sort();
+            InDoubt = Rings(book) || book.Calc.RoomsRead;
+        }
+    }
+
+    /// <summary>
+    /// Every change is taken back at some time, and some are made again. Whoever does so says which cells the arrays filled
+    /// (Calculator.GiveBack), and the worksheet shows what it showed then, cell for cell, for use or for viewing. The two
+    /// exceptions are those of SameShown.
+    /// </summary>
+    static void TakenBack(int from, int to, int moves)
+    {
+        int back = 0, contested = 0, apart = 0, moved = 0;
+        for (int seed = from; seed <= to; seed++)
+        {
+            var dice = new Dice((ulong)seed + 7_000_000);
+            var model = new Model();
+            for (int i = 0; i < 4; i++) model.Cells[(dice.Next(Rows), dice.Next(Cols))] = dice.Input();
+            for (int i = 0; i < 5; i++) model.Cells[(dice.Next(Rows), dice.Next(Cols))] = dice.Array();
+            var book = model.Build();
+            Calculate(book, seed, model, "at first");
+            var steps = new List<(int Row, int Col, string? Before, string? After)>();
+            var states = new List<Shown> { new(book) };
+            int now = 0;
+            for (int move = 1; move <= moves; move++)
+            {
+                int what = dice.Next(100);
+                if (now > 0 && what < 35 || now < steps.Count && what < 60)
+                {
+                    bool undo = now > 0 && what < 35;
+                    var step = steps[undo ? --now : now++];
+                    var was = states[now];
+                    model.Type(book, step.Row, step.Col, undo ? step.Before : step.After);
+                    var had = book.Sheets[0].Spills;
+                    foreach (var (r, c, rows, cols) in was.Arrays)
+                    {
+                        if (had.AnchoredAt(r, c) is not { } own || own.Rows != rows || own.Cols != cols) moved++;
+                        book.Calc.GiveBack(book.Sheets[0], r, c, rows, cols);
+                    }
+                    string when = $"move {move}, {(undo ? "taken back" : "made again")}";
+                    Calculate(book, seed, model, when);
+                    StandsAlone(book, seed, model, when, locked: book.Calc.Locked);
+                    BlanksStand(book, seed, model, when);
+                    apart += SameAgain(book, was, seed, model, when);
+                    back++;
+                    if (was.Contested) contested++;
+                    continue;
+                }
+                steps.RemoveRange(now, steps.Count - now);
+                states.RemoveRange(now + 1, states.Count - now - 1);
+                // As in the app nothing is typed into a cell that an array fills. What is there already is changed as often as not.
+                int row = dice.Next(Rows), col = dice.Next(Cols);
+                for (int k = 0; k < 9 && book.Sheets[0].GetState(row, col).Spilled; k++) (row, col) = (dice.Next(Rows), dice.Next(Cols));
+                if ((what > 80 || what % 2 == 0) && model.Cells.Count > 0) (row, col) = model.Cells.Keys.ElementAt(dice.Next(model.Cells.Count));
+                string? before = model.Cells.GetValueOrDefault((row, col)), text = what > 80 ? null : what > 75 ? dice.Input() : what % 3 == 0 ? dice.Formula() : dice.Array();
+                model.Type(book, row, col, text);
+                Calculate(book, seed, model, "move " + move);
+                steps.Add((row, col, before, text));
+                states.Add(new(book));
+                now++;
+            }
+        }
+        T.Note($"{back} changes of crowded worksheets taken back or made again, {contested} of them to arrays that want the same cells, " +
+               $"{moved} arrays that did not fill the cells they had filled; {apart} cells in doubt then or now that showed something else.");
+        if (from == 1) T.True(contested > 300 && moved > 300, $"the worksheets have arrays that want the same cells ({contested}) and that go and come back ({moved})");
+    }
+
+    static int SameAgain(Workbook book, Shown was, int seed, Model model, string when)
+    {
+        var now = new Shown(book);
+        bool doubt = now.InDoubt || was.InDoubt;
+        int apart = 0;
+        for (int r = 0; r < was.Values.GetLength(0); r++)
+            for (int c = 0; c < was.Values.GetLength(1); c++)
+            {
+                Value a = now.Values[r, c], b = was.Values[r, c];
+                bool use = now.Use[r, c], used = was.Use[r, c], same = Same(a, b);
+                if (same && use == used) continue;
+                if (doubt && !(use && used)) { apart++; continue; }
+                throw new Failed($"{Where(seed, model, when)}: {At(r, c)} is {Book.Show(a)}, {(use ? "to use" : "for viewing")}; before it was {Book.Show(b)}, {(used ? "to use" : "for viewing")}. {Cells(model)}");
+            }
+        if (!doubt && !now.Arrays.SequenceEqual(was.Arrays)) throw new Failed($"{Where(seed, model, when)}: the arrays fill other cells. {Cells(model)}");
+        T.Checks++;
+        return apart;
     }
 
     /// <summary>

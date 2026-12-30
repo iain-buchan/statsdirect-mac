@@ -2,6 +2,7 @@
 // Record committed typed cells and formula expressions, never a draft or cached answer.
 // Unsupported operations retire the entire journal, not just the offending step.
 import { KINDS, MAX_COLS, MAX_ROWS, columnName, valueFormats, utf8Length } from './store.mjs';
+import { hasArrays } from './formula-session.mjs';
 
 const check = ok => { if (!ok) throw Error('Worksheet recovery could not verify every edit.'); };
 const position = (x, limit) => Number.isInteger(x) && x >= 0 && x < limit;
@@ -129,6 +130,9 @@ export class WorksheetJournal {
         check(this.bytes <= 4*limit);
         last = replay(w,payload,this.count+1);
         ++this.count;
+        // Of two arrays that want the same cells the first to come has them. So once there is an array formula, the formula session goes
+        // through the steps one by one, as it did before.
+        if (this.count < steps.length && w.sheets.some(({store}) => hasArrays(store, 1))) w.changed();
       }
       // The recovered book is explicitly dirty even if its final edit was Undo.
       w.changed();

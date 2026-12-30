@@ -917,6 +917,140 @@ test('of two arrays that want the same cells the one that has them keeps them th
   }
 });
 
+// The states of a workbook on the way through these changes, and the same again by Undo and Redo, in the saved file, and where the worksheet is
+// recovered from its steps: every cell, what may be used of it, and which arrays have cells that another one wants.
+async function thereAndBack(data, changes, what) {
+  // A file that has been opened gives B1# as it is written there.
+  const shown = q => Object.fromEntries(Object.entries(q.state()).map(([id, text]) => [id, text.replace(/ANCHORARRAY\(([^()]*)\)/g, '$1#')]));
+  const p = page(data()), seen = q => ({winners: q.winners(), state: shown(q)}), states = [];
+  await p.settled(); states.push(seen(p));
+  for (const change of changes) { await change(p); states.push(seen(p)); }
+  const check = async (q, i, when) => { await q.settled(); assert.equal(q.calc.problem, null); assert.deepEqual(seen(q), states[i], `${what}: ${when}, after ${i} changes`); };
+  // The recoveries come last: what they change ends the Redo of the other workbooks of this page.
+  const last = changes.length, recoveries = [], copies = async (i, when) => {
+    await check(p, i, when);
+    await check(await reopenedOnce(p), i, when + ', saved and opened');
+    if (p.steps) recoveries.push([p.steps, i, when + ', recovered']);   // rows and worksheets that move are not recorded: there the app has no recovery
+  };
+  for (let i = last - 1; i >= 0; i--) { await p.undo(); await copies(i, 'Undo'); }
+  for (let i = 1; i <= last; i++) { await p.redo(); await copies(i, 'Redo'); }
+  // Two steps at once, without waiting for the results between them.
+  if (last > 1) { p.w.undo(); p.changed(); p.w.undo(); p.changed(); await check(p, last - 2, 'two steps back at once'); p.w.redo(); p.changed(); p.w.undo(); p.changed(); p.w.redo(); p.changed(); await check(p, last - 1, 'there and back at once'); }
+  for (const [steps, i, when] of recoveries) {
+    const recovered = page(data(), undefined, steps);
+    await check(recovered, i, when);
+    if (i > 0) { await recovered.undo(); await check(recovered, i - 1, when + ', Undo'); await recovered.redo(); await check(recovered, i, when + ', Redo'); }
+  }
+  return {states, recovered: recoveries.length};
+}
+
+test('Undo, Redo, a save and a recovery give the cells that two arrays want to the one that had them, and neither to an analysis', async () => {
+  const formulas = {B1: '=SEQUENCE(4,1,31)', A2: '=SEQUENCE(1,4,51)'}, data = () => loose('Untitled', [{name: 'Data', cells: {G7: 1, H9: 1}}, {name: 'Other', cells: {C5: 1}}]);
+  for (const [first, second] of [['B1', 'A2'], ['A2', 'B1']]) {
+    const typed = [[first, formulas[first]], [second, formulas[second]], ['G1', '=B2+1'], ['G2', `=SUM(${first}#)`], ['A1', '=IFERROR(Data!B2,99)', 1]].map(x => q => q.type(...x)), down = first === 'B1';
+    for (const [what, ...changes] of [
+      ['the first one cleared', q => q.type(first, '')], ['the other cleared', q => q.type(second, '')], ['both cleared', q => q.type(first, ''), q => q.type(second, '')],
+      ['a value in its place', q => q.type(first, '7')], ['another formula in its place', q => q.type(first, '=1+1')], ['a smaller array in its place', q => q.type(first, '=SEQUENCE(1)')],
+      ['a value in the way of the other', q => q.type(down ? 'D2' : 'B4', '9')], ['an edit elsewhere', q => q.type('G7', '5')],
+      ['entered again', q => q.type(first, ''), q => q.type(first, formulas[first])], ['two rows above', q => q.run('insertRow', 0, 0, 1, 2)], ['the row of the other deleted', q => q.run('deleteRow', 0, 1, 1, 1)],
+      ['the worksheet renamed', q => q.run('renameSheet', 0, 0, 1, 1, {name: 'Rows 2'}), q => q.type(first === 'B1' ? 'B1' : 'A2', '')],
+    ]) {
+      const {states, recovered} = await thereAndBack(data, [...typed, ...changes], `${first} before ${second}, ${what}`), at = states[typed.length];
+      assert.deepEqual([at.winners, ...['Data!G1', 'Data!G2', 'Other!A1'].map(x => at.state[x].replace(/^=\S+ /, ''))], [['Data!' + first], ...down ? ['33 unchecked', '130 unchecked', '32 unchecked'] : ['53 unchecked', '210 unchecked', '52 unchecked']], what);
+      assert.equal(recovered, /row|worksheet/.test(what) ? 0 : 2 * (typed.length + changes.length), what);
+    }
+  }
+});
+
+test('an array that grew into the cells of another one, was blocked, saved, undone and recovered', async () => {
+  // The next case that Codex's third review of 1.4.0 names, with an old child and an IFERROR of another worksheet that read the array.
+  const data = () => loose('Untitled', [{name: 'Data', cells: {A1: 1, H9: 1}}, {name: 'Other', cells: {C5: 1}}]);
+  const typed = [['B1', '=SEQUENCE(A1,1,31)'], ['A2', '=SEQUENCE(1,4,51)'], ['G1', '=B2+1'], ['G2', '=SUM(B1#)'], ['A1', '=IFERROR(Data!B2,99)', 1], ['A2', '=IFERROR(SUM(Data!B1#),99)', 1]].map(x => q => q.type(...x));
+  const {states} = await thereAndBack(data, [...typed, q => q.type('A1', '4'), q => q.type('A2', ''), q => q.type('A2', '=SEQUENCE(1,4,51)'), q => q.type('A1', '1'), q => q.type('B4', '9'), q => q.type('A1', '4')], 'one that grows');
+  const shown = states.map(({winners, state}) => [winners.join(), ...['Data!B1', 'Data!A2', 'Data!G1', 'Data!G2', 'Other!A1', 'Other!A2'].map(x => state[x]?.replace(/^=\S+ /, '') ?? '')].join(' | '));
+  assert.deepEqual(shown.slice(typed.length), [
+    // A1 = 1: one cell, and A2 has its four. A1 = 4: B1 wants a cell of A2 and does not get it.
+    ' | 31 ok | 51 ok | 53 ok | 31 ok | 52 ok | 31 ok', 'Data!A2 | #SPILL! error | 51 unchecked | 53 unchecked | #SPILL! error | 52 unchecked | 99 unchecked',
+    // A2 cleared: B1 has them. A2 again: now it is the other that has no room.
+    ' | 31 ok |  | 33 ok | 130 ok | 32 ok | 130 ok', 'Data!B1 | 31 unchecked | #SPILL! error | 33 unchecked | 130 unchecked | 32 unchecked | 130 unchecked',
+    ' | 31 ok | 51 ok | 53 ok | 31 ok | 52 ok | 31 ok', ' | 31 ok | 51 ok | 53 ok | 31 ok | 52 ok | 31 ok', ' | #SPILL! error | 51 ok | 53 ok | #SPILL! error | 52 ok | 99 unchecked',
+  ]);
+});
+
+test('the cells of two arrays stay with the one that has them where a file does not say, once results are taken from hold, and in a new session', async () => {
+  const winner = async (p, wanted, what) => {
+    assert.equal(p.calc.problem, null, what); assert.deepEqual(p.winners(), ['Data!' + wanted], what);
+    const before = p.state(), other = what + ', the other one has them';
+    await p.type(wanted, ''); assert.notDeepEqual(p.state(), before, other); assert.deepEqual(p.winners(), [], other);
+    await p.undo(); assert.deepEqual([p.winners(), p.state()], [['Data!' + wanted], before], what + ', Undo');
+  };
+  // As other programs write them: each with its own cell only, and no result.
+  const formulas = {B1: '_xlfn.SEQUENCE(4,1,31)', A2: '_xlfn.SEQUENCE(1,4,51)'}, own = at => [formulas[at], undefined, `${at}:${at}`];
+  const p = page(await excelWithResults([{name: 'Data', cells: {A2: own('A2'), B1: own('B1'), G1: ['B2+1', undefined], H9: 1}}]));
+  await p.settled(); await winner(p, 'A2', 'their own cells only');
+  // B1 is on hold with the four cells of the file. It is one number now, and both A2 and D1 want D2 once B3 is empty.
+  for (const first of ['A2', 'D1']) {
+    const wide = first === 'A2' ? ['_xlfn.SEQUENCE(1,4,51)', '#SPILL!', 'A2:A2'] : ['IF(G1="",_xlfn.SEQUENCE(1,4,51),0)', 0, 'A2:A2'];
+    const cells = {A9: 1, B1: ['_xlfn.SEQUENCE(A9,1,31)', 31, 'B1:B4'], B2: 32, B3: 33, B4: 34, A2: wide, D1: ['IF(B3="",_xlfn.SEQUENCE(4),0)', 0, 'D1:D1'], G1: ['IF(ISNUMBER(D2),"",0)', 0], H9: 1};
+    const opened = async () => { const q = page(await excelWithResults([{name: 'Data', cells}])); await q.settled(); assert.equal(q.calc.state.status, 'review'); q.calc.accept(q.calc.state.generation); return q; };
+    const q = await opened(); await q.settled(); await winner(q, first, 'taken from hold');
+    // The same where the edit comes before the results are there.
+    const hurried = await opened(); await hurried.type(first, ''); await hurried.undo();
+    assert.deepEqual([hurried.winners(), hurried.state()], [q.winners(), q.state()], 'taken from hold, and an edit at once');
+  }
+  // A session that failed, and the one that begins with the next formula: it is told all formulas at once.
+  for (const order of [['B1', 'A2'], ['A2', 'B1']]) {
+    const r = page(loose('Untitled', [{name: 'Data', cells: {G7: 1, H9: 1}}]));
+    for (const at of order) await r.type(at, '=' + formulas[at].slice(6));
+    await r.type('G1', '=B2+1');
+    r.broken = true; await r.type('H9', '3'); assert.equal(r.calc.state.status, 'blocked');
+    r.broken = false; await r.type('F8', '=1+1'); assert.equal(r.get('F8'), '2');
+    await winner(r, order[0], 'a new session, ' + order);
+    await r.undo(); await r.undo(); await winner(r, order[0], 'a new session, two steps back, ' + order);
+  }
+});
+
+test('an array that another keeps out without a word has its cells again by Undo', async () => {
+  // D3 is one value while B5 fills the cells beside it, and fills D5 as soon as something stands in the way of B5: neither is seen to want
+  // the cells of the other, and yet B5 would not come back by itself.
+  const p = page(loose('Untitled', [{name: 'Data', cells: {A1: 5, H5: 'x'}}]));
+  await p.type('B5', '=SEQUENCE(1,A1)'); await p.type('D3', '=IFERROR(B5,SEQUENCE(5))');
+  const before = p.state(); assert.deepEqual(['B5', 'D3', 'D4', 'D5', 'E5'].map(at => p.get(at)), ['1', '1', '', '3', '4']);
+  await p.type('A1', '7'); const blocked = p.state(); assert.deepEqual([p.get('B5'), blocked['Data!D5'], blocked['Data!E5']], ['#SPILL!', '(array) 3 unchecked', undefined]);
+  await p.undo(); assert.deepEqual(p.state(), before);
+  await p.redo(); assert.deepEqual(p.state(), blocked);
+  const recovered = page(loose('Untitled', [{name: 'Data', cells: {A1: 5, H5: 'x'}}]), undefined, p.steps);
+  await recovered.settled(); assert.deepEqual(recovered.state(), blocked);
+  await recovered.undo(); assert.deepEqual(recovered.state(), before);
+});
+
+test('who has the cells of two arrays stays in the file also when the calculation stops before its first answer, in a recovery as well', async () => {
+  const formulas = {B1: '=SEQUENCE(4,1,31)', A2: '=SEQUENCE(1,4,51)'};
+  for (const [first, second] of [['B1', 'A2'], ['A2', 'B1']]) {
+    const p = page(loose('Untitled', [{name: 'Data', cells: {G7: 1, H9: 1}}])), ranges = first === 'B1' ? ['A2:A2', 'B1:B4'] : ['A2:D2', 'B1:B1'];
+    for (const address of [first, second]) await p.type(address, formulas[address]);
+    const original = async () => (await p.save()).opened, edited = page(await original());
+    await edited.settled(); await edited.type('G7', '5');
+    for (const [what, steps, change] of [['opened', undefined, async () => {}], ['opened, one cell changed', undefined, q => q.type('G7', '5')], ['recovered', edited.steps, async () => {}], ['recovered, another cell changed', edited.steps, q => q.type('G8', '6')],
+      ['a row put above', undefined, q => q.run('insertRow', 0, 0, 1, 1)]]) {
+      const q = page(await original(), undefined, steps), told = `${first} before ${second}, ${what}`;
+      q.broken = true;
+      await q.settled(); await change(q);
+      assert.equal(q.calc.state.status, 'blocked', told);
+      const saved = await q.save(), moved = what === 'a row put above';
+      assert.deepEqual(arrayRanges(saved.opened), moved ? ranges.map(x => x.replace(/\d+/g, row => +row + 1)) : ranges, told);
+      const r = page(saved.opened); await r.settled();
+      assert.deepEqual(r.winners(), ['Data!' + (moved ? first.replace(/\d+/, row => +row + 1) : first)], told);
+      assert.match(r.values(1, moved ? 3 : 2, moved ? 3 : 2).refusal, /want some of the same cells/, told);
+    }
+    // Cleared, so that the other one has the cells, and taken back when the calculation has stopped.
+    await p.type(first, ''); assert.equal(p.get('B2'), first === 'B1' ? '52' : '32');
+    p.broken = true; await p.undo();
+    const saved = await p.save(); assert.deepEqual(arrayRanges(saved.opened), ranges, first + ', Undo when the calculation has stopped');
+    const r = page(saved.opened); await r.settled(); assert.deepEqual(r.winners(), ['Data!' + first]);
+  }
+});
+
 test('a save waits for the results on their way, but not for ever', async () => {
   const p = await excel([{name: 'Data', cells: {F1: 5, H9: 1}}]);
   await p.type('B1', '=SEQUENCE(4,1,31)'); await p.type('A2', '=SEQUENCE(1,4,51)'); await p.type('G1', '=F1*2');

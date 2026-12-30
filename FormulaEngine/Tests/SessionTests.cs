@@ -31,6 +31,7 @@ static class SessionTests
         T.Run("a session: worksheet lists it cannot follow change nothing", BadSheetRequests);
         T.Run("a session: the texts of its formulas", FormulaTexts);
         T.Run("a session: hidden rows and filters, as the page tells them and as the file has them", HiddenRows);
+        T.Run("a session: which array has its cells back when an edit is taken back", Holders);
     }
 
     static JsonElement Ask(FormulaSession session, string request)
@@ -208,6 +209,44 @@ static class SessionTests
     static void Done(JsonElement reply, string what) =>
         T.True(reply.ValueKind == JsonValueKind.Object && reply.TryGetProperty("ok", out var ok) && ok.GetBoolean(),
             what + (reply.TryGetProperty("error", out var error) ? ": " + error.GetString() : ""));
+
+    static void Holders()
+    {
+        var builder = new FormulaSession.Builder();
+        builder.AddSheet("Home"); builder.AddSheet("Data");
+        var session = builder.Finish();
+        string Arrays(JsonElement reply) => reply.TryGetProperty("arrays", out var arrays) ? arrays.GetRawText() : "none";
+        JsonElement Sent(string request, string what) { var reply = Ask(session, request); Done(reply, what); return reply; }
+        const string b1 = "[1,1,0,0,null,null,\"=SEQUENCE(4,1,31)\",\"d\"]", a2 = "[1,0,1,0,null,null,\"=SEQUENCE(1,4,51)\",\"d\"]";
+        Sent($$"""{"action":"edit","cells":[{{b1}}]}""", "B1 entered");
+        T.Same(Arrays(Sent($$"""{"action":"edit","cells":[{{a2}}]}""", "A2 entered")), "[[1,1,0,1,4,0,1]]", "B1 fills its cells, and A2 wants one of them");
+        T.Same(Arrays(Sent("""{"action":"edit","cells":[[1,1,0,0]]}""", "B1 cleared")), "[[1,0,1,4,1]]", "A2 fills them now");
+        long changes = session.Changes;
+        T.Same(Arrays(Sent($$"""{"action":"edit","cells":[{{b1}}],"holders":[[1,1,0,1,4]]}""", "taken back")), "[[1,1,0,1,4,0,1]]", "B1 has them again");
+        T.Same(session.Changes, changes + 1, "one change");
+        T.Same(Arrays(Sent("""{"action":"edit","cells":[],"holders":[[1,0,1,4,1]]}""", "without a cell")), "[[1,0,1,4,1,1,0]]", "and A2, asked for alone");
+        T.Same(Arrays(Sent("""{"action":"edit","cells":[],"holders":[[1,0,1,4,1],[1,5,5,2,2],[0,0,0,1,3]]}""", "arrays that are not there")), "[[1,0,1,4,1,1,0]]", "are passed over");
+        T.Same(Arrays(Sent("""{"action":"edit","cells":[],"holders":[]}""", "nobody")), "[[1,0,1,4,1,1,0]]", "nothing changes hands");
+        T.Same(Arrays(Sent("""{"action":"edit","cells":[[1,1,1,1,7]],"holders":[[1,1,0,1,4]]}""", "a number in the way")), "none", "neither has room");
+        string picture = Picture(session);
+        foreach (string request in new[]
+        {
+            """{"action":"edit","cells":[],"holders":7}""",
+            """{"action":"edit","cells":[],"holders":[7]}""",
+            """{"action":"edit","cells":[],"holders":[[1,1,0,1]]}""",
+            """{"action":"edit","cells":[],"holders":[[1,1,0,1,4,0]]}""",
+            """{"action":"edit","cells":[],"holders":[[1,1,0,1,"4"]]}""",
+            """{"action":"edit","cells":[],"holders":[[1,1,0,1.5,4]]}""",
+            """{"action":"edit","cells":[[1,5,5,1,3]],"holders":[[2,1,0,1,4]]}""",
+            """{"action":"edit","cells":[[1,5,5,1,3]],"holders":[[-1,1,0,1,4]]}""",
+            """{"action":"edit","cells":[[1,5,5,1,3]],"holders":[[1,1,0,0,4]]}""",
+            """{"action":"edit","cells":[[1,5,5,1,3]],"holders":[[1,1,-1,1,4]]}""",
+            """{"action":"edit","cells":[[1,5,5,1,3]],"holders":[[1,16383,0,2,1]]}""",
+            """{"action":"edit","cells":[[1,5,5,1,3]],"holders":[[1,1,1048575,1,2]]}""",
+            """{"action":"edit","cells":[[1,5,5,1,3]],"holders":[[1,0,0,16384,1048576]]}""",
+            """{"action":"lines","sheet":1,"of":"rows","put":true,"at":0,"count":1,"how":"new","holders":[[1,1,0,1,4]]}""",
+        }) Refused(session, request, picture);
+    }
 
     static void Lines()
     {

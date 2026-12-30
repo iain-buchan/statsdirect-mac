@@ -1,7 +1,7 @@
 import {parseNewEntry,editableDynamic,editableFormula} from './formula-entry.mjs';
 import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin,formatOrigin} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
-import {arrayRooms, roomAt, roomSpans} from './array-rooms.mjs';
+import {arrayRooms, meeting, roomAt, roomSpans} from './array-rooms.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
 import {numberFormat, percentage, shownAsTime, timeKind, timeText} from './number-format.mjs';
 import {dateSerial, durationDays, shownDuration} from './serial.mjs';
@@ -529,15 +529,17 @@ export class GridStore {
     return a ? `The array formulas in ${columnName(a.firstColumn)}${a.firstRow + 1} and ${columnName(a.rival.column)}${a.rival.row + 1} want some of the same cells, ` +
       'and which of the two fills them depends on the order in which they were entered. Move or clear one of them.' : '';
   }
-  // Of two arrays that want the same cells, those that had them when the results were last in (contestedRanges, engine-calculation.mjs), where
-  // they stand now: with the same formula, and with nothing entered in their way since.
+  // Of two arrays that want the same cells, those that had them when the results were last in, when an Undo or a Redo came back to them, or in
+  // the file (contestedRanges: engine-calculation.mjs, formula-session.mjs, workbook.mjs), where they stand now: with the same formula, and with
+  // nothing entered in their way since. Excel does not open a file in which two of them have a cell in common: neither is one of these then.
   contestedStill() {
-    return (this.contestedRanges ?? []).filter(({firstColumn, firstRow, lastColumn, lastRow, formula}) => {
+    const still = (this.contestedRanges ?? []).filter(({firstColumn, firstRow, lastColumn, lastRow, formula}) => {
       if (!this.dynamicAnchor(firstColumn, firstRow) || this.formula(firstColumn, firstRow) !== formula) return false;
       for (let c = firstColumn; c <= lastColumn; c++) for (let r = firstRow; r <= lastRow; r++)
         if ((c !== firstColumn || r !== firstRow) && (this.kind(c, r) !== 'blank' || this.formula(c, r)) && !this.formulaResult(c, r)) return false;
       return true;
-    });
+    }), met = meeting(still);
+    return still.filter(a => !met.has(a));
   }
   whyInDoubt(c, r) {
     const cell = 'Cell ' + columnName(c) + (r + 1);

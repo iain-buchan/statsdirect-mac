@@ -38,12 +38,14 @@ function planned(seed) {
     () => `=IF(RAND()>=0,${cell()},0)`, () => `=SUMIFS(${there()}${pick(LETTERS)}1:${pick(LETTERS)}6,A1:A6,">1")`, () => `=COUNT(${there()}${range()})&"n"`, () => `=SUBTOTAL(${pick([9, 109])},${there()}${range()})`, () => `=AGGREGATE(9,5,${there()}${range()})`,
     () => `=IFS(${cell()}>2,${cell()},TRUE,0)`, () => `=COUNTA(${there()}${range()})`, () => `=SORT(${there()}${range()})`, () => `=LOG10(${there()}${cell()}+1)`];
   const often = ['value', 'value', 'formula', 'formula', 'formula', 'undo', 'undo', 'undo', 'redo', 'sort', 'renameSheet', ...times ? ['formatCells', 'formatCells', 'pasteAll', 'pasteValues', 'pasteFormats', 'sort', 'fillDown', 'fillRight', 'insertRow'] : []], recorded = next() < 0.3, steps = [];
-  // Two arrays that want the same cells, entered in either order, and formulas that read one of those cells.
+  // Two arrays that want the same cells, entered in either order, and formulas that read one of those cells. Every other time one of the two goes
+  // or gets another size then, and that is taken back, made again and taken back.
   const contest = () => {
     const sheet = up(3), c = up(3), r = 1 + up(3), [first, second] = pick([['4,1', '1,4'], ['2,2', '2,2']]), size = [5, 5], both = `{${sheet}}!${LETTERS[c + 1]}${r + 1}`;
     const arrays = [[LETTERS[c + 1] + r, first], [LETTERS[c] + (r + 1), second]].map(([at, shape]) => ({what: 'formula', sheet, at, size, text: `=SEQUENCE(${shape},${number()})`}));
     const readers = [`=${both}+1`, `=IFERROR(${both},9)&"n"`].map(text => ({what: 'formula', sheet: up(3), at: cell(), size, text}));
-    return [{what: 'clearSelection', sheet, at: LETTERS[c] + r, size}, ...next() < 0.5 ? arrays : arrays.reverse(), ...readers].map(step => ({...step, wait: next() < 0.6}));
+    const one = pick(arrays), gone = next() < 0.5 ? {what: 'delete', sheet, at: one.at, size} : {...one, text: `=SEQUENCE(${1 + up(2)})`}, back = ['undo', 'redo', 'undo'].map(what => ({what, sheet, at: one.at, size}));
+    return [{what: 'clearSelection', sheet, at: LETTERS[c] + r, size}, ...next() < 0.5 ? arrays : arrays.reverse(), ...readers, ...next() < 0.5 ? [gone, ...back.slice(0, pick([1, 1, 3]))] : []].map(step => ({...step, wait: next() < 0.6}));
   };
   for (let i = 0; i < STEPS; i++) {
     if (next() < 0.03) steps.push(...contest());
@@ -107,9 +109,11 @@ function formatted(p) {
   });
 }
 // Every cell, its result and whether it is for use. Which of two arrays has the cells that both want depends on the order of the edits, as in
-// Excel, and so does a ring that runs through such cells: there, and there alone, the two may differ as `differences` says.
-const now = p => { formatted(p); return {state: exactly(p), open: p.orderly(), doubtful: p.doubtful()}; };
-function same(what, actual, expected) {
+// Excel, and so does a ring that runs through such cells: there, and there alone, the two may differ as `differences` says. A step taken back or
+// made again, a recovery and a save keep the order: with `winners` the same arrays have the cells.
+const now = p => { formatted(p); return {state: exactly(p), open: p.orderly(), doubtful: p.doubtful(), winners: p.winners()}; };
+function same(what, actual, expected, winners = true) {
+  if (winners && String(actual.winners) !== String(expected.winners)) throw Error(`${what}: other arrays have the cells\n+ ${actual.winners}\n- ${expected.winners}`);
   const differ = differences(actual.state, expected.state, spelled, id => actual.open(id) || expected.open(id), undefined, [actual.doubtful, expected.doubtful]);
   if (differ.length) throw Error(what + '\n' + differ.slice(0, 40).join('\n'));
 }
@@ -161,11 +165,10 @@ async function walked({kind, steps}, made) {
     if (states[position]) same('a step taken back or made again', here, states[position]); else states[position] = here;
     if (settled % 6 === 5) {
       // SUBTOTAL leaves out hidden rows, which the new workbook does not have.
-      if (!w.sheets.some(s => s.store.hiddenSpans?.length)) same('a new workbook with the same contents', now(await anew(p)), here);
+      if (!w.sheets.some(s => s.store.hiddenSpans?.length)) same('a new workbook with the same contents', now(await anew(p)), here, false);
       const saved = page((await p.save()).opened);
       await saved.settled();
       same('saved and opened again', now(saved), here);
-      assert.deepEqual(saved.winners(), p.winners(), 'saved and opened again: the arrays that have the cells');
       // A step that is refused is taken as it comes: what is refused, and why, has to be the same as well.
       assert.deepEqual(saved.refusals(), p.refusals(), 'saved and opened again: what cannot be edited');
     }
@@ -174,7 +177,7 @@ async function walked({kind, steps}, made) {
       await recovered.settled();
       if (recovered.calc.problem) throw Error('recovered: ' + recovered.calc.problem);
       same('recovered', now(recovered), here);
-      if (recovered.winners().join() === p.winners().join()) assert.deepEqual(recovered.refusals(), p.refusals(), 'recovered: what cannot be edited');
+      assert.deepEqual(recovered.refusals(), p.refusals(), 'recovered: what cannot be edited');
     }
     settled++;
   }

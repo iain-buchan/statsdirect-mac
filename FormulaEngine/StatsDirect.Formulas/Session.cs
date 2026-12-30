@@ -306,6 +306,10 @@ public sealed class FormulaSession
     ///     hidden row is told with no run. It takes effect after the request's rows or columns were moved and before
     ///     anything is worked out. SUBTOTAL and AGGREGATE turn on it: the session knows it from the file at opening,
     ///     forgets it for a worksheet whose rows are put in or taken out (their Undo and Redo too), and never guesses.
+    ///   "holders":[[sheet,column,row,columns,rows],...] in an "edit" request: the arrays as "arrays" named them when the
+    ///     workbook was as this request makes it again (an Undo, a Redo). Of two that want the same cells the one that had
+    ///     them has them again (Calculator.GiveBack). It takes effect after the cells are changed and before anything is worked
+    ///     out, and settles whose turn is first, not what the formulas give. One that is not there now is passed over.
     ///   {"action":"formulas","limit":n}: the text of every formula as it reads in its cell, up to n of them (50,000
     ///     when n is left out): {"formulas":[[sheet,column,row,"text"],...],"count": how many formula cells there are}.
     ///     With "cells":[[sheet,column,row,0],...], the text of these cells alone, those that hold no formula left out.
@@ -323,6 +327,7 @@ public sealed class FormulaSession
             List<(int Key, string Name)>? list = null;
             List<int>? gone = null;
             List<(int Sheet, bool Filtered, List<(int First, int Last)> Runs)>? hidden = null;
+            List<(int Sheet, int Col, int Row, int Cols, int Rows)>? holders = null;
             bool? put = null;
             int sheet = 0, row = 0, col = 0, rows = 0, cols = 0, at = 0, count = 0, limit = 50_000;
             var reader = new Utf8JsonReader(request, new JsonReaderOptions { MaxDepth = 8 });
@@ -345,12 +350,18 @@ public sealed class FormulaSession
                 else if (reader.ValueTextEquals("list"u8)) { reader.Read(); list = ReadSheetList(ref reader); }
                 else if (reader.ValueTextEquals("gone"u8)) { reader.Read(); gone = ReadNumbers(ref reader); }
                 else if (reader.ValueTextEquals("hidden"u8)) { reader.Read(); hidden = ReadHidden(ref reader); }
+                else if (reader.ValueTextEquals("holders"u8)) { reader.Read(); holders = ReadHolders(ref reader); }
                 else { reader.Read(); reader.Skip(); }
             }
             if (hidden != null)
             {
                 if (action is not ("edit" or "lines")) throw new FormatException("Hidden rows are told with an edit, or with rows or columns put in or taken out.");
                 CheckHidden(hidden);
+            }
+            if (holders != null)
+            {
+                if (action is not "edit") throw new FormatException("The arrays that have their cells back are told with an edit.");
+                CheckHolders(holders);
             }
             // What is read is the result of what the workbook holds: a change made past the session is worked out first.
             if (action is "all" or "holds" or "counts" or "window" or "formulas" && Workbook.Calc.Pending) Workbook.Recalculate();
@@ -393,13 +404,14 @@ public sealed class FormulaSession
                     long started = Stopwatch.GetTimestamp();
                     if (edits != null) foreach (var edit in edits) Validate(edit);
                     // Telling counts as a change: a page that was loaded again knows the hidden rows of the file only.
-                    if (edits?.Count > 0 || hidden != null) { Changes++; changed = true; }
+                    if (edits?.Count > 0 || hidden != null || holders != null) { Changes++; changed = true; }
                     if (hidden != null) TellHidden(hidden);
                     if (edits != null)
                     {
                         List<(Sheet Sheet, int Row, int Col, int Rows, int Cols, bool NotRead)>? ranged = null;
                         foreach (var edit in edits) Apply(edit, ref ranged);
                     }
+                    if (holders != null) foreach (var (s, c, r, across, down) in holders) Workbook.Calc.GiveBack(Workbook.Sheets[s], r, c, down, across);
                     double apply = Since(started);
                     WriteRecalculation(writer, apply);
                     break;
@@ -579,6 +591,36 @@ public sealed class FormulaSession
     void TellHidden(List<(int Sheet, bool Filtered, List<(int First, int Last)> Runs)> hidden)
     {
         foreach (var (sheet, filtered, runs) in hidden) Workbook.Sheets[sheet].SetHiddenRows(runs, filtered);
+    }
+
+    /// <summary>The arrays that have their cells back: [[sheet, column, row, columns, rows], ...].</summary>
+    static List<(int Sheet, int Col, int Row, int Cols, int Rows)> ReadHolders(ref Utf8JsonReader reader)
+    {
+        const string how = "An array that has its cells back is told as its sheet, column, row, columns and rows, in whole numbers.";
+        if (reader.TokenType != JsonTokenType.StartArray) throw new FormatException(how);
+        var told = new List<(int, int, int, int, int)>();
+        Span<int> five = stackalloc int[5];
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartArray) throw new FormatException(how);
+            foreach (ref int number in five)
+                if (!reader.Read() || reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out number)) throw new FormatException(how);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.EndArray) throw new FormatException(how);
+            told.Add((five[0], five[1], five[2], five[3], five[4]));
+        }
+        return told;
+    }
+
+    /// <summary>Every range told is looked at before the first cell is changed, as with the hidden rows.</summary>
+    void CheckHolders(List<(int Sheet, int Col, int Row, int Cols, int Rows)> holders)
+    {
+        foreach (var (sheet, col, row, cols, rows) in holders)
+        {
+            if ((uint)sheet >= (uint)Workbook.Sheets.Count) throw new FormatException("There is no such sheet.");
+            if ((uint)row >= Sheet.MaxRows || (uint)col >= Sheet.MaxColumns || rows < 1 || cols < 1 || row + (long)rows > Sheet.MaxRows
+                || col + (long)cols > Sheet.MaxColumns || rows * (long)cols > RangeArea.MostToFill)
+                throw new FormatException("The cells that an array has back are not on the sheet, or are more than an array may fill.");
+        }
     }
 
     static int Whole(ref Utf8JsonReader reader)

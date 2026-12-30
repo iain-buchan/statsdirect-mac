@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
 import {unavailableRow, hiddenAxes} from './analysis-visibility.mjs';
+import {meeting} from './array-rooms.mjs';
 
 // While Excel is to work the results out, the cells that the dynamic arrays could fill are found from what the worksheet holds. Here they
 // are compared, on random worksheets, with the rule applied cell by cell: from the formula to the right while its row is empty, and in
@@ -89,4 +90,22 @@ test('rooms named with the results: of a known size beyond the data too, others 
   assert.deepEqual([rows(), rows(0, true)], [[3, 3, -1, -1], [6, 3, -1, -1]]);
   store.hiddenSpans = [{columns: false, first: 1, last: 9}];
   assert.deepEqual(rows(), [-1, -1, -1, -1]);
+});
+
+test('the ranges that share a cell with another one are found, and a save names none of them', () => {
+  let seed = 7; const at = n => (seed = Math.imul(seed, 48271) >>> 0) % n;
+  for (let i = 0, met = 0; i < 400 || met < 200; i++) {
+    const ranges = Array.from({length: 2 + at(6)}, () => { const firstColumn = at(8), firstRow = at(12); return {firstColumn, firstRow, lastColumn: firstColumn + at(3), lastRow: firstRow + at(5)}; });
+    const share = (a, b) => a !== b && a.firstColumn <= b.lastColumn && b.firstColumn <= a.lastColumn && a.firstRow <= b.lastRow && b.firstRow <= a.lastRow;
+    const wanted = ranges.filter(a => ranges.some(b => share(a, b)));
+    assert.deepEqual(ranges.filter(a => meeting(ranges).has(a)), wanted, JSON.stringify(ranges));
+    met += wanted.length > 0;
+  }
+  const w = new WorkbookStore(), dynamic = (c, r) => ({arrayKind: 'dynamic', firstColumn: c, lastColumn: c, firstRow: r, lastRow: r});
+  w.load({name: 'Ranges.xlsx', id: 'x', formulaCount: 3, sheets: [{name: 'Data', columns: 8, rows: 20, headerRow: false, formulaRegions: [dynamic(0, 1), dynamic(1, 0), dynamic(4, 0)],
+    cells: [[0, 1, 'A9'], [1, 0, 'A8'], [4, 0, 'A7']].map(([col, row, formula]) => ({col, row, text: '', kind: 'blank', formula}))}]});
+  const {store} = w.sheets[0], area = (firstColumn, firstRow, lastColumn, lastRow, formula) => ({firstColumn, firstRow, lastColumn, lastRow, formula});
+  const across = area(0, 1, 3, 1, 'A9'), down = area(1, 0, 1, 3, 'A8'), apart = area(4, 0, 4, 2, 'A7');
+  store.contestedRanges = [across, apart]; assert.deepEqual(store.contestedStill(), [across, apart]);
+  store.contestedRanges = [across, down, apart]; assert.deepEqual(store.contestedStill(), [apart]);   // Excel does not open a file with both
 });

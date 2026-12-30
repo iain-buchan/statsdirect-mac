@@ -8,6 +8,19 @@ const ROWS = 1048576, COLS = 16384, NONE = [];
 
 // The rooms of a worksheet as it stands: those that the formula session named with its results (engine-calculation.mjs). Without results
 // that stand they are looked for here: where StatsDirect calculates, beyond(); where Excel is to work them out, reachable().
+// Which of these ranges have a cell in common with another one of them.
+export function meeting(ranges) {
+  const columns = new Map(), met = new Set();
+  for (const a of ranges) for (let c = a.firstColumn; c <= a.lastColumn; c++) columns.has(c) ? columns.get(c).push(a) : columns.set(c, [a]);
+  for (const list of columns.values()) {
+    let far = null;
+    for (const a of list.sort((a, b) => a.firstRow - b.firstRow)) {
+      if (far && a.firstRow <= far.lastRow) met.add(a).add(far);
+      if (!far || a.lastRow > far.lastRow) far = a;
+    }
+  }
+  return met;
+}
 export function arrayRooms(store) {
   const {localCalculation: local} = store;
   if (!store.formulasStale) return local ? store.calculationRooms ?? NONE : NONE;

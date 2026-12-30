@@ -456,6 +456,7 @@ export class EngineCalculation {
         this.behind = true;
         const answer = await session.ask({action: 'all'});
         if (answer.reply.error) throw new Error(answer.reply.error);
+        session.remember(answer.reply);
         fetchMs = answer.roundTripMs + answer.parseMs;
         if (!current()) return;
         results = applyAll(w.sheets, answer.reply, this.moved).results;
@@ -564,6 +565,7 @@ export class EngineCalculation {
       try {
         const answer = await session.ask({action: 'release'});
         if (answer.reply.error) throw new Error(answer.reply.error);
+        session.remember(answer.reply);
       } catch (e) { return session.stop('the results on hold could not be released: ' + (e?.message ?? e)); }
       // Everything is fetched: the results that were on hold, and all that read one. A change made meanwhile is on
       // its way to the session, and its answer brings the results.

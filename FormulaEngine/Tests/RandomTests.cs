@@ -294,7 +294,8 @@ static class RandomTests
     {
         long compared = 0, checkedAsFiles = 0;
         deferred = 0;
-        heldMarkers = 0;
+        heldMarkers = keptRanges = otherMarks = 0;
+        readThemselves = loops;
         int only = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SEED"), out int one) ? one : 0;
         int skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int passed) ? passed : 0;
         if (only > 0) (skip, seeds) = (only - 1, 1);
@@ -350,7 +351,7 @@ static class RandomTests
             }
         }
         T.True(compared == (long)seeds * steps, "every step was compared");
-        Console.WriteLine($"      {compared} edits compared with a calculation from scratch; {checkedAsFiles} workbooks reloaded as files. {deferred} unavailable cells before verification, all checked afterwards. {heldMarkers} internal differences held.");
+        Console.WriteLine($"      {compared} edits compared with a calculation from scratch; {checkedAsFiles} workbooks reloaded as files. {deferred} unavailable cells before verification, all checked afterwards. {keptRanges} cells of a file's range beside a blank, {otherMarks} cells with another mark. {heldMarkers} internal differences held.");
     }
 
     static Workbook Fresh(Model model)
@@ -451,8 +452,14 @@ static class RandomTests
                         deferred++;
                         continue;
                     }
-                    // Where formulas read themselves, which cell of a ring is named as the culprit depends on where the
-                    // calculation started. Both workbooks must still show an error there.
+                    // An array formula of a file that has not been worked out since, and is not calculated, keeps the range that the file
+                    // gave it, and says so in each of its cells. Entered here it has its own cell alone, and the others are blanks in doubt.
+                    if (v is { IsError: true, Error: ErrorCode.Unsupported } && w.IsEmpty && !y.IsUsable(r, c) && !x.IsUsable(r, c) &&
+                        !x.HasFormula(r, c) && !y.HasFormula(r, c) && x.SpillAt(r, c) is { FromFile: true }) { keptRanges++; continue; }
+                    // Where formulas read themselves, which cell of a ring is named as the culprit, and which only as one that is not
+                    // calculated, depends on where the calculation started. Both workbooks must still show an error there, and neither is for use.
+                    if (readThemselves && v.IsError && w.IsError && v.Error is ErrorCode.Circular or ErrorCode.Unsupported && w.Error is ErrorCode.Circular or ErrorCode.Unsupported &&
+                        !x.IsUsable(r, c) && !y.IsUsable(r, c) && x.HasFormula(r, c) && y.HasFormula(r, c)) { otherMarks++; continue; }
                     Dump(a, b);
                     throw new Failed($"seed {seed}, step {step}, {x.Name}!{Cell(r, c)} ({what}): {Book.Show(v)}{(x.IsUsable(r, c) ? "" : " [view]")}{(x.GetState(r, c).Spilled ? " [array]" : "")} " +
                                      $"against {Book.Show(w)}{(y.IsUsable(r, c) ? "" : " [view]")}{(y.GetState(r, c).Spilled ? " [array]" : "")}; formula ={x.GetFormula(r, c)} / ={y.GetFormula(r, c)}\n        {Tail(log)}");
@@ -481,7 +488,9 @@ static class RandomTests
         return false;
     }
 
-    static int deferred, heldMarkers;
+    static int deferred, heldMarkers, keptRanges, otherMarks;
+    /// <summary>The formulas of this run may read themselves.</summary>
+    static bool readThemselves;
 
     static string Marks(Sheet sheet, int r, int c)
     {

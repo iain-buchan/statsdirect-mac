@@ -115,15 +115,16 @@ function eachResult(sheets, reply, one) {
 }
 
 // The ranges that array formulas fill, as a reply names them ([sheet, column, row, columns, rows]), by worksheet. Where another array
-// formula wants some of the same cells, and has no room, its column and row follow.
+// formula wants some of the same cells, and has no room, its column and row follow; and after them a 1 where it only could want some,
+// because how large its array is is not known here.
 function arrayAreas(sheets, reply) {
   const areas = sheets.map(() => []);
   for (const a of reply.arrays ?? []) {
-    const [s, c, r, cols, rows, column, row] = a, contested = a.length === 7;
-    if (a.length !== 5 && !contested || !a.every(Number.isInteger) || !sheets[s] || c < 0 || r < 0 || cols < 1 || rows < 1 || c + cols > COLS || r + rows > ROWS || cols * rows < 2 ||
+    const [s, c, r, cols, rows, column, row, possible] = a, contested = a.length > 5;
+    if (![5, 7, 8].includes(a.length) || a.length === 8 && possible !== 1 || !a.every(Number.isInteger) || !sheets[s] || c < 0 || r < 0 || cols < 1 || rows < 1 || c + cols > COLS || r + rows > ROWS || cols * rows < 2 ||
         contested && !(column >= 0 && column < COLS && row >= 0 && row < ROWS))
       throw new Error('an array formula with a range that is not on a worksheet');
-    areas[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, got: 0, ...contested && {rival: {column, row}}});
+    areas[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, got: 0, ...contested && {rival: {column, row, possible: possible === 1}}});
   }
   return areas;
 }
@@ -227,7 +228,7 @@ export function applyAll(sheets, reply, moved = false) {
     store.calculationSlots = list.length ? filledCells(list) : null;
     store.calculationAreas = list.length ? list : null;
     store.arraysContested = contested;
-    store.contestedRanges = contested ? list.filter(a => a.rival && a.arrayKind === 'dynamic').map(({firstColumn, firstRow, lastColumn, lastRow}) =>
+    store.contestedRanges = contested ? list.filter(a => a.rival && !a.rival.possible && a.arrayKind === 'dynamic').map(({firstColumn, firstRow, lastColumn, lastRow}) =>
       ({firstColumn, firstRow, lastColumn, lastRow, formula: store.formula(firstColumn, firstRow)})) : null;
     store.fileArraysAwaited = null;
     store.showAreas();

@@ -363,7 +363,6 @@ internal sealed partial class Calculator
         ctx.Cache.Forget();
         RemakeDoubts(gone);
         if (gone == null) return;
-        passables.RemoveWhere(a => ReferenceEquals(a.Sheet, gone));
         foreach (var f in withoutPattern) causeGone |= f.Cause && ReferenceEquals(f.Sheet, gone);
         withoutPattern.RemoveAll(f => ReferenceEquals(f.Sheet, gone));
         for (int i = wanting.Count - 1; i >= 0; i--)
@@ -404,6 +403,7 @@ internal sealed partial class Calculator
     /// <summary>From every run not yet looked at, marks the formulas that read it; their runs are looked at in turn.</summary>
     void Propagate()
     {
+        bool more;
         do
         {
             while (propagated < runs.Count)
@@ -411,11 +411,12 @@ internal sealed partial class Calculator
                 var run = runs[propagated++];
                 Spread(run.Sheet, run.Col, run.Row0, run.Row1);
                 if (wanting.Count > 0) WakeWanting(run);
-                if (opening && passables.Count > 0) CloseArrays(run);
                 if (doubts.Count > 0) DoubtsTouched(run);
             }
+            more = staleDoubts != 0 && RefreshDoubts();
+            if (loose.Count != 0) more |= LookAgain();
         }
-        while (staleDoubts != 0 && RefreshDoubts());
+        while (more);
     }
 
     void Spread(Sheet sheet, int col, int row0, int row1)
@@ -650,7 +651,10 @@ internal sealed partial class Calculator
     public void LoadSpill(Sheet sheet, int row, int col, int rows, int cols)
     {
         if (rows * (long)cols <= 1) return;
-        sheet.Spills.Add(new SpillArea { Sheet = sheet, Row = row, Col = col, Rows = rows, Cols = cols, FromFile = true });
+        var area = new SpillArea { Sheet = sheet, Row = row, Col = col, Rows = rows, Cols = cols, FromFile = true };
+        sheet.Spills.Add(area);
+        // Recognised as an array only when its formula was checked (Verify), it may lie in reach of an array formula of unknown size.
+        if (sheet.Rooms != null && IsDynamic(area) && RoomOver(sheet, row, col, rows, cols) is { } room) SetReachedBy(area, room, tell: false);
         for (int j = 0; j < cols; j++)
         {
             var column = sheet.Col(col + j);
@@ -714,6 +718,8 @@ internal sealed partial class Calculator
                     foreach (var p in definition.Placements) MarkRows(p, 0, Sheet.MaxRows - 1);
             }
             opening = true;
+            lost = false;
+            rederived = 0;
             ReleaseFixedDoubts();
             Propagate();
             PatternsAgain();
@@ -723,16 +729,7 @@ internal sealed partial class Calculator
             spillTurns?.Clear();
             doubtTurns?.Clear();
             storesLeft = StoresForEach * (book.Formulas.CellCount + 1000);
-            int count = 0;
-            // An array formula whose doubt was lifted for this calculation is worked out before the formulas that read
-            // the cells beside it: they then find its doubt as it is now, and are not worked out twice (DoubtsTouched).
-            for (int i = 0; i < reopened.Count; i++)
-            {
-                var (sheet, row, col) = reopened[i];
-                var column = sheet.ColOrNull(col);
-                if (column != null && row < column.Capacity && column.IsDirty(row)) count += Evaluate(sheet, row, col);
-            }
-            reopened.Clear();
+            int count = Reopened();
             for (int i = 0; ; i++)
             {
                 if (i >= runs.Count)
@@ -744,7 +741,12 @@ internal sealed partial class Calculator
                     // Two arrays that want the same cells are looked for in the same place, when all of them are written,
                     // and an array that is for viewing only from now on, or no longer, has such readers too. Before
                     // that, the cells that were kept for an array are kept no longer (Holders.cs).
-                    bool more = kept.Count != 0 && LetGo() || SettleContests() | PassAgain();
+                    bool more = kept.Count != 0 && LetGo() || SettleContests();
+                    if (Rederive())
+                    {
+                        more = true;
+                        count += Reopened();
+                    }
                     if ((shapesChanged || more) && book.Formulas.RunTimeReaders.Count != 0)
                     {
                         shapesChanged = false;
@@ -784,6 +786,23 @@ internal sealed partial class Calculator
             throw;
         }
         finally { calculating = false; opening = false; reopened.Clear(); ExcelPattern.Now = null; EvalContext.Now = null; }
+    }
+
+    /// <summary>
+    /// An array formula whose doubt was lifted is worked out before the formulas that read the cells beside it: they then find
+    /// its doubt as it is now, and are not worked out twice (DoubtsTouched).
+    /// </summary>
+    int Reopened()
+    {
+        int count = 0;
+        for (int i = 0; i < reopened.Count; i++)
+        {
+            var (sheet, row, col) = reopened[i];
+            var column = sheet.ColOrNull(col);
+            if (column != null && row < column.Capacity && column.IsDirty(row)) count += Evaluate(sheet, row, col);
+        }
+        reopened.Clear();
+        return count;
     }
 
     /// <summary>The patterns whose search was given up in the calculation under way.</summary>
@@ -877,11 +896,13 @@ internal sealed partial class Calculator
         return found;
     }
 
-    /// <summary>Works out every formula that still shows the file's result, and compares the two (Verify). Stopped, it is taken up again at the next calculation.</summary>
+    /// <summary>Works out every formula that still shows the file's result, and compares the two (Verify); works out again what is for viewing only. Stopped, it is taken up again at the next calculation.</summary>
     int Compare()
     {
         comparing = true;
-        const byte unconfirmed = (byte)(CellFlags.Saved | CellFlags.Unchecked), mask = (byte)(CellFlags.Saved | CellFlags.Unchecked | CellFlags.Held);
+        // Also those that were worked out since the file was read and are for viewing only: from the file's results, perhaps, which
+        // nothing had confirmed then. Two of them that read each other's cells would otherwise keep each other so.
+        const byte unconfirmed = (byte)CellFlags.Unchecked, mask = (byte)(CellFlags.Unchecked | CellFlags.Held);
         foreach (var definition in book.Formulas.All)
             foreach (var p in definition.Placements)
             {
@@ -1129,7 +1150,6 @@ internal sealed partial class Calculator
                 var held = definition.FindPlacement(sheet, col);
                 if (held != null) held.AllDirty = false;
                 // Something it reads has changed: how large its array would be now, nothing says (SettleDoubt).
-                SettlePassable(sheet, row, col, definition);
                 SettleDoubt(sheet, column, row, col, definition);
                 depth--;
                 continue;
@@ -1329,7 +1349,6 @@ internal sealed partial class Calculator
         if (verifying && (before & CellFlags.Saved) != 0)
         {
             Verify(sheet, column, row, col, definition, result, spill);
-            SettlePassable(sheet, row, col, definition);
             SettleDoubt(sheet, column, row, col, definition);
             return;
         }
@@ -1367,9 +1386,10 @@ internal sealed partial class Calculator
         }
         // An array without room has no result yet: #SPILL! is for viewing only, like the empty cells of the range it
         // wants, so that no formula turns the one or the other into an answer (IFERROR, a count of blanks). Nor is the
-        // array one to rely on that fills cells which such a one wants (SettleContests).
+        // array one to rely on that fills cells which such a one wants (SettleContests), or one of unknown size could reach.
         bool sure = !ctx.TaintedByInput && !ctx.TaintedByFunction;
-        var now = !sure || wantRows != 0 || (spill != null && old is { Contested: true }) ? CellFlags.Unchecked : CellFlags.None;
+        bool inReachOfRoom = spill != null && definition.Kind == FormulaKind.Dynamic && RoomOver(sheet, row, col, spill.Rows, spill.Cols) != null;
+        var now = !sure || wantRows != 0 || inReachOfRoom || (spill != null && old is { Rival: not null }) ? CellFlags.Unchecked : CellFlags.None;
         // A hold that came without a value of the file's stays on the result worked out here: StatsDirect saves no
         // value for a result on hold, so there is nothing to keep but the hold itself. The cells such an array formula
         // fills are for viewing only.
@@ -1387,8 +1407,11 @@ internal sealed partial class Calculator
         {
             WriteSpill(sheet, row, col, spill, old, holdKept ? CellFlags.Unchecked : now);
             if (old != null && !keeps) old.FromFile = false;      // the range is that of a result worked out here now
-            if (sheet.SpillAnchoredAt(row, col) is { } filled) filled.Sure = sure && !holdKept && !keeps;
-            SettlePassable(sheet, row, col, definition);
+            if (sheet.SpillAnchoredAt(row, col) is { } filled)
+            {
+                filled.Sure = sure && !holdKept && !keeps;
+                if (inReachOfRoom || filled.ReachedBy != null) SetReachedBy(filled, inReachOfRoom ? RoomOver(sheet, row, col, filled.Rows, filled.Cols) : null, tell: false);
+            }
         }
         else if (old != null) { ClearSpill(sheet, old); Propagate(); }
         if (wanted != null || wantRows != 0) SettleWanting(sheet, row, col, wanted, wantRows, wantCols, sure, definition.Refused);
@@ -1493,7 +1516,12 @@ internal sealed partial class Calculator
             return;
         }
         bool confirmed = !unjudged && !noRoom && !ctx.TaintedByInput && (!ctx.TaintedByFunction || book.AgreementCountsAsChecked);
-        if (old != null) old.Sure = confirmed;
+        if (old != null)
+        {
+            old.Sure = confirmed;
+            // The array has been worked out here now, and it is of this size: nothing but the file's own word is kept when it is not calculated later (Store).
+            if (!unjudged) old.FromFile = false;
+        }
         if (!confirmed)
         {
             if (column.State(row) != (CellFlags.Saved | CellFlags.Unchecked))
@@ -1525,6 +1553,8 @@ internal sealed partial class Calculator
             }
             member.TouchRows(old.Row, old.Row + old.Rows - 1, clock);
         }
+        // Its cells were data like any other until now, and data ends a room. What an array fills does not.
+        if (recognisedHere && doubts.Count != 0) RoomsBeside(sheet, old.Row, old.Col, old.Rows, old.Cols);
     }
 
     /// <summary>
@@ -1915,7 +1945,7 @@ internal sealed partial class Calculator
     {
         ClearCells(sheet, area, keepRows: 0, keepCols: 0);
         sheet.Spills.Remove(area);
-        if (area.Passable) passables.Remove(area);
+        if (area.ReachedBy != null) SetReachedBy(area, null, tell: false);
     }
 
     /// <summary>

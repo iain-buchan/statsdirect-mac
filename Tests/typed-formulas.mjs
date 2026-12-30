@@ -938,6 +938,7 @@ const reopenedOnce = async p => { const q = page((await p.save()).opened); await
 const arrayRanges = opened => opened.sheets[0].formulaRegions.filter(r => r.arrayKind === 'dynamic')
   .map(r => columnName(r.firstColumn) + (r.firstRow + 1) + ':' + columnName(r.lastColumn) + (r.lastRow + 1)).sort();
 const WANTED = 'want some of the same cells, and which of the two fills them depends on the order in which they were entered. Move or clear one of them.';
+const MAY_NEED = (unknown, filling) => `It is not known here how large the result of the array formula in ${unknown} is: it may need some of the cells that the one in ${filling} fills. Move or clear one of them.`;
 
 test('two arrays that want the same cells: the file says which one has them, and no analysis takes either', async () => {
   // The array that has the cells, the one that has no room, a cell that both want, what each of them gives it, and the ranges in the file.
@@ -953,7 +954,7 @@ test('two arrays that want the same cells: the file says which one has them, and
       const [w, l, s] = [winner, loser, shared].map(x => [x.charCodeAt(0) - 65, x.slice(1) - 1]), names = `The array formulas in ${winner} and ${loser} ${WANTED}`;
       assert.equal(why(...w), `Cell ${winner} is for viewing only (≈). ${names}`); assert.equal(why(...s), `Cell ${shared} is for viewing only (≈). ${names}`);
       assert.equal(why(...l), `Cell ${loser} holds an array formula that has no room for its results. ${names}`);
-      assert.match(why(6, 0), /^Cell G1 is for viewing only \(≈\)\. It reads cells that two array formulas want, or /);
+      assert.match(why(6, 0), /^Cell G1 is for viewing only \(≈\)\. It reads cells that two array formulas may want, or /);
       const read = q.values(6, 1, 3);
       assert.deepEqual([read.uncached, read.columns[0].values[2]], [2, '2'], `${what}, ${when}: the results that read a cell of the two are refused, the others are not`);
       assert.throws(() => worksheetRImport(q.w, 0, {range: {x: 6, y: 0, width: 1, height: 3}}, 'selected'), /Cell G1 is for viewing only/);
@@ -1238,8 +1239,8 @@ test('an array on hold leaves no blank to rely on where the file had results of 
   }
 });
 
-test('an array on hold does not end the reach of another one, before the workbook is saved as well as after', async () => {
-  // How many values B6 gives is for viewing only, and C6 is in its way only as long as the array of C4 has three. D4 keeps C4 itself out of column E.
+test('an array of unknown size reaches past what another one fills, before the workbook is saved as well as after', async () => {
+  // How many values B6 gives is for viewing only: it could have C6, and what lies behind it, had it been entered before C4. D4 keeps C4 itself out of column E.
   const p = page(await excelWithResults([{name: 'Data', cells: {C4: ['_xlfn.SEQUENCE(3)', 1, 'C4:C6'], C5: 2, C6: 4, D4: 8,
     B6: ['_xlfn.SEQUENCE(1,CODE("A")-64)', 1, 'B6'], E5: 5, E7: 7, H9: 1}}]));
   const inDoubt = (q, held, when) => {
@@ -1251,8 +1252,39 @@ test('an array on hold does not end the reach of another one, before the workboo
   const q = await reopenedOnce(p); inDoubt(q, 1, 'saved and opened');
   for (const x of [p, q]) {
     x.calc.accept(x.calc.state.generation); await x.settled();
+    inDoubt(x, 0, 'the hold is released');
+    assert.equal(x.w.sheets[0].store.whyUnusable(2, 5), 'Cell C6 is for viewing only (≈). ' + MAY_NEED('B6', 'C4'));
+    await x.type('B6', ''); await x.settled();
     assert.equal(x.get('C6'), '3');
-    assert.equal(selected(x, cells(4, 4, 1, 3)).analysis, '5  7', 'the hold is released');
+    assert.equal(selected(x, cells(4, 4, 1, 3)).analysis, '5  7', 'B6 is cleared');
+  }
+});
+
+test('an array that one of unknown size could reach is for viewing only, whichever was entered first, and says why', async () => {
+  // B2 fills two cells here, but how many it would fill in Excel is for viewing only: with three it would want B4, which A4 fills.
+  const formulas = {B2: '=SEQUENCE(2)+BESSELJ(1,1)*0', A4: '=SEQUENCE(1,3,51)', G1: '=SUM(A4:C4)', G2: '=B4', G3: '=1+1'};
+  for (const order of [['B2', 'A4', 'G1', 'G2', 'G3'], ['G1', 'G2', 'G3', 'A4', 'B2']]) {
+    const p = page(loose('Untitled', [{name: 'Data', cells: {H9: 1}}]));
+    for (const address of order) await p.type(address, formulas[address]);
+    const check = (q, when) => {
+      const {store} = q.w.sheets[0], why = (c, r) => store.whyUnusable(c, r);
+      for (const [c, r, cell] of [[0, 3, 'A4'], [1, 3, 'B4'], [2, 3, 'C4']]) assert.equal(why(c, r), `Cell ${cell} is for viewing only (≈). ${MAY_NEED('B2', 'A4')}`, when);
+      for (const [c, r, cell] of [[1, 1, 'B2'], [6, 0, 'G1'], [6, 1, 'G2']]) assert.ok(why(c, r).startsWith(`Cell ${cell} is for viewing only (≈). It reads cells that two array formulas may want, or `), when + ': ' + why(c, r));
+      assert.equal(why(6, 2), '', when); assert.equal(q.values(0, 4, 4).uncached, 1, when); assert.equal(q.values(6, 1, 3).uncached, 2, when);
+      assert.throws(() => worksheetRImport(q.w, 0, {range: {x: 0, y: 3, width: 3, height: 1}}, 'selected'), /Cell A4 is for viewing only/);
+      // Which of the two has the cells is not in question here, and a save has nothing to keep about it.
+      assert.deepEqual(q.winners(), [], when);
+      return q.state();
+    };
+    const before = check(p, 'typed'), saved = await p.save();
+    assert.deepEqual(arrayRanges(saved.opened), ['A4:C4', 'B2:B3']);
+    const q = page(saved.opened); await q.settled(); assert.deepEqual(check(q, 'opened again'), before);
+    await q.type('B2', ''); await q.settled();
+    assert.deepEqual([q.values(0, 4, 4).uncached, q.values(6, 1, 3).uncached, q.get('G1'), q.get('G2')], [0, 0, '156', '52'], 'B2 is cleared');
+    await q.undo(); await q.settled(); assert.deepEqual(check(q, 'B2 is back'), before);
+    // The array of A4 is not one to rely on now, whatever stands beside it: that alone is said.
+    await q.type('A4', '=SEQUENCE(1,3,51)+BESSELJ(1,1)*0'); await q.settled();
+    for (const [c, r] of [[0, 3], [2, 3], [1, 1], [6, 0]]) assert.match(q.w.sheets[0].store.whyUnusable(c, r), /^Cell [A-Z]\d is for viewing only \(≈\)\. Its formula, or a cell that it reads, uses a function /);
   }
 });
 

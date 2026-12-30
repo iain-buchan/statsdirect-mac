@@ -125,7 +125,7 @@ export function page(data, region = UK, steps) {
       return cells;
     })),
     // The formulas that have cells which another array wants too. A save keeps this.
-    winners: () => w.sheets.flatMap(({name, store}) => (store.calculationAreas ?? []).filter(a => a.rival)
+    winners: () => w.sheets.flatMap(({name, store}) => (store.calculationAreas ?? []).filter(a => a.rival && !a.rival.possible)
       .map(a => `${name}!${columnName(a.firstColumn)}${a.firstRow + 1}`)).sort(),
     // The formulas, and results of formulas, that an edit may not change, each with what is said of it.
     refusals: () => w.sheets.flatMap(({name, store}) => {
@@ -142,15 +142,16 @@ export function page(data, region = UK, steps) {
       return cells;
     })),
     // Whether a cell, by its address in `state`, may turn on the order in which things were entered: cells that two arrays want, blanks that an
-    // array without room may fill, a formula that reads itself, and whatever reads one of those. Followed from the formulas as they read here,
-    // apart from the engine. {held: true}: only the cells that an array on hold and another one both want, those that an array without room
+    // array without room may fill, a formula that reads itself, and whatever reads one of those. What an array of unknown size could reach turns on
+    // nothing but what is entered, whatever others fill there; but where results are on hold, which a save leaves out, such an array may fill other
+    // cells when the workbook is opened again. Followed from the formulas as they read here, apart from the engine. {held: true}: only the cells that an array on hold and another one both want, those that an array without room
     // wants whose size comes from a result on hold, and what reads them.
     orderly({held = false} = {}) {
       const span = a => [a.firstColumn, a.firstRow, a.lastColumn, a.lastRow], onHold = (s, column, row) => calc.holds.held.some(h => h[0] === s && h[1] === column && h[2] === row);
       const meets = (list, [left, top, right, bottom]) => list?.some(a => a[0] <= right && a[2] >= left && a[1] <= bottom && a[3] >= top);
       const open = w.sheets.map(({store}, s) => {
-        const contested = (store.calculationAreas ?? []).filter(a => a.rival && (!held || onHold(s, a.firstColumn, a.firstRow) || onHold(s, a.rival.column, a.rival.row))).map(span);
-        return [...contested, ...(store.calculationRooms ?? []).filter(a => !held || a.known && meets(contested, span(a))).map(span)];
+        const contested = (store.calculationAreas ?? []).filter(a => a.rival && !a.rival.possible && (!held || onHold(s, a.firstColumn, a.firstRow) || onHold(s, a.rival.column, a.rival.row))).map(span);
+        return [...contested, ...(store.calculationRooms ?? []).filter(a => held ? a.known && meets(contested, span(a)) : a.known || calc.holds?.held.length > 0).map(span)];
       });
       // Whatever reads a cell of these areas, directly or through others, is added to them.
       const follow = areas => {

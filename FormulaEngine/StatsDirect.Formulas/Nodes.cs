@@ -798,7 +798,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     void Take(Doubt doubt)
     {
         if (doubt == Doubt.None) return;
-        if ((doubt & Doubt.Viewing) != 0) TaintedByInput = true;
+        TaintedByInput = true;
         if ((doubt & Doubt.NotCalculated) != 0) NotCalculated = true;
         if ((doubt & Doubt.Circular) != 0) ReadCircular = true;
     }

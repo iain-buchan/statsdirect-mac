@@ -28,11 +28,13 @@ internal sealed class SpillArea : CellSpan
     public bool FromFile;
     /// <summary>The array formula that wants some of these cells too, and would have them had it come first (Calculator.SettleContests); null when none does.</summary>
     public CellSpan? Rival;
-    public bool Contested => Rival != null;
+    /// <summary>An array formula of unknown size that could reach some of these cells, and would have them had it come first (Calculator.Reach); null when none could.</summary>
+    public DoubtRoom? ReachedBy;
+    public bool Contested => Rival != null || ReachedBy != null;
     /// <summary>The result that fills the cells is one to rely on, but for such a contest.</summary>
     public bool Sure;
-    /// <summary>The cells stand in no other array's way, for this array may be of another size or have no room (Calculator.SettlePassable).</summary>
-    public bool Passable;
+    /// <summary>The room that reached the cells is gone or another now, and the array is to be looked at again (Calculator.LookAgain).</summary>
+    public bool Loose;
     internal int Index, LookedAt;
     public override int LastRow => Row + Rows - 1;
     public override int LastCol => Col + Cols - 1;

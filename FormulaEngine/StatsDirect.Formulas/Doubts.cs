@@ -22,10 +22,11 @@ internal enum Doubt : byte
 /// The empty cells an array formula could fill while its result is not one to rely on (Calculator.SettleDoubt). How
 /// large the array would be is then unknown, so the cells are all those it could reach without meeting a cell that
 /// holds something: to the right along the formula's row as far as the row is empty, and in each of those columns
-/// down to the first cell that holds something, never further down than in the column before. What another array fills
-/// that is not to be relied on either stands in nobody's way (Calculator.SettlePassable). The cells the formula
-/// fills now carry their own marks; one of them that is empty has been emptied since, and is no more a blank than the
-/// others (an array on hold does not fill it again).
+/// down to the first cell that holds something, never further down than in the column before. What another dynamic
+/// array fills stands in nobody's way: the formula could have those cells, had it come first (Calculator.Reach). So a
+/// room turns on nothing but what is entered in the cells. The cells the formula fills now carry their own marks; one of
+/// them that is empty has been emptied since, and is no more a blank than the others (an array on hold does not fill it
+/// again).
 /// </summary>
 internal sealed class DoubtRoom : CellSpan
 {
@@ -44,7 +45,11 @@ internal sealed class DoubtRoom : CellSpan
     public bool OneRange;
     /// <summary>The room goes on through cells that other arrays fill. Those hold something and carry marks of their own: only its empty cells are in doubt.</summary>
     public bool Through;
+    /// <summary>A file gives #SPILL! as the result, and nothing says where the cell stands that is in the way: the room is all to the right of the formula and below it.</summary>
+    public bool Pending;
     public bool Stale;
+    /// <summary>The doubt has its cause in the formula itself, whatever the cells hold that it reads: it rests on no other doubt (Calculator.Rederive).</summary>
+    public bool Own;
     public int Index;
     /// <summary>The first column is the deepest.</summary>
     public override int LastRow => StepRows[0];
@@ -499,18 +504,165 @@ internal sealed partial class Calculator
         return false;
     }
 
-    void AddDoubt(DoubtRoom room)
+    void AddDoubt(DoubtRoom room, bool tell = true)
     {
         room.Index = doubts.Count;
         doubts.Add(room);
         doubtOf[(room.Sheet, room.Row, room.Col)] = room;
         (room.Sheet.Rooms ??= new SpanIndex<DoubtRoom>()).Add(room);
+        Reach(room, tell);
     }
+
+    /// <summary>The arrays with cells in a room of another formula (Reach), and those of them whose room is gone or another now.</summary>
+    readonly HashSet<SpillArea> reached = [];
+    readonly List<SpillArea> loose = [], inReach = [];
+
+    /// <summary>
+    /// An array formula whose size is not known could reach cells that another array fills. In Excel the first of the two to come
+    /// has them, and the other has no room; which was first is not to be seen in the formulas. So the array that fills them here is
+    /// for viewing only for as long, as beside one whose size is known (SettleContests), and with it whatever reads it. (Random
+    /// workbooks of 30 December 2026: such an array was for use or not calculated, by the order of the edits.) A room that a file's
+    /// #SPILL! left open makes no such claim: Excel itself has given its formula no cells.
+    /// </summary>
+    void Reach(DoubtRoom room, bool tell)
+    {
+        if (room.Sheet.Spills.Count == 0 || room.OneRange || room.Pending) return;
+        foreach (var area in room.Sheet.Spills.Over(room.Row, room.LastRow, room.Col, room.ColEnd))
+            if ((area.ReachedBy is not { } other || area.Loose || other.Row == room.Row && other.Col == room.Col) &&
+                Reaches(room, area.Row, area.Col, area.Rows, area.Cols) && IsDynamic(area)) inReach.Add(area);
+        foreach (var area in inReach) SetReachedBy(area, room, tell);
+        inReach.Clear();
+    }
+
+    static bool Reaches(DoubtRoom room, int row, int col, int rows, int cols) =>
+        (room.Row != row || room.Col != col) && !room.OneRange && !room.Pending && room.Meets(new RangeArea(room.Sheet, row, col, row + rows - 1, col + cols - 1));
+
+    /// <summary>A room of another formula that reaches one of these cells, which an array formula in the first of them fills; null when none does.</summary>
+    static DoubtRoom? RoomOver(Sheet sheet, int row, int col, int rows, int cols)
+    {
+        if (sheet.Rooms == null) return null;
+        foreach (var room in sheet.Rooms.Over(row, row + rows - 1, col, col + cols - 1))
+            if (Reaches(room, row, col, rows, cols)) return room;
+        return null;
+    }
+
+    /// <summary>True when the array is for viewing only from now on, or no longer, and its formula has been marked, to be stored again as it now stands.</summary>
+    bool SetReachedBy(SpillArea area, DoubtRoom? room, bool tell = true)
+    {
+        bool was = area.Contested;
+        // One takes the place of another: it may rest on this very array (Rederive).
+        if (was && room is { Own: false } && !(area.ReachedBy is { } other && other.Row == room.Row && other.Col == room.Col)) lost = true;
+        area.ReachedBy = room;
+        area.Loose = false;
+        if (room != null) reached.Add(area); else reached.Remove(area);
+        return tell && was != area.Contested && MarkArray(area);
+    }
+
+    /// <summary>
+    /// The room is gone, or another now: the arrays that it reached and <paramref name="now"/> does not are worked out again (LookAgain),
+    /// also one that another room reaches. That other room may be there only because its formula reads this very array: worked out
+    /// again, with whatever reads it, such a doubt finds nothing left to rest on.
+    /// </summary>
+    void Loosen(DoubtRoom room, DoubtRoom? now = null)
+    {
+        if (reached.Count == 0) return;
+        foreach (var area in room.Sheet.Spills.Over(room.Row, room.LastRow, room.Col, room.ColEnd))
+            if (area is { ReachedBy: not null, Loose: false } && Reaches(room, area.Row, area.Col, area.Rows, area.Cols) &&
+                (now == null || !Reaches(now, area.Row, area.Col, area.Rows, area.Cols))) { area.Loose = true; loose.Add(area); }
+    }
+
+    /// <summary>True when one of them has been marked.</summary>
+    bool LookAgain()
+    {
+        bool marked = false;
+        foreach (var area in loose)
+        {
+            if (!area.Loose) continue;      // reached by the formula's new room, or gone
+            SetReachedBy(area, RoomOver(area.Sheet, area.Row, area.Col, area.Rows, area.Cols), tell: false);
+            marked |= MarkArray(area);
+        }
+        loose.Clear();
+        return marked;
+    }
+
+    /// <summary>
+    /// A doubt may rest on nothing but itself by now: its formula was worked out once more while it was cast, and is in doubt still;
+    /// or it took the place of another over an array; or a contest for cells has ended (Rederive).
+    /// </summary>
+    bool lost;
+    int rederived;
+    long doubtsBefore;
+
+    /// <summary>
+    /// Doubts can rest on one another: a formula reads the cells of an array that is for viewing only because the room of that
+    /// very formula reaches it. When a calculation starts, whatever is marked casts no doubt until it has been worked out, and such
+    /// a ring dissolves (DoubtsTouched). Where what it had rested on may have ended only later, while the calculation ran, every
+    /// doubt that could rest on others is taken back once more, and only those come again that rest on something: until the same ones
+    /// come as before. True when they have been taken back.
+    /// </summary>
+    bool Rederive()
+    {
+        if (!lost) return false;
+        lost = false;
+        if (reached.Count == 0 && !RoomsRead || doubts.TrueForAll(static d => d.Own)) return false;
+        long all = DoubtsAsOne();
+        if (rederived != 0 && all == doubtsBefore || ++rederived > MostRederived) return false;
+        doubtsBefore = all;
+        opening = true;
+        foreach (var room in doubts.ToArray())
+        {
+            if (room.Fixed || room.Own || !doubtOf.TryGetValue((room.Sheet, room.Row, room.Col), out var now) || !ReferenceEquals(now, room)) continue;
+            RemoveDoubt(room);
+            var column = room.Sheet.ColOrNull(room.Col);
+            if (column == null || room.Row >= column.Capacity || !column.HasFormula(room.Row) || PlacementAt(room.Sheet, room.Row, room.Col) is not { } p) continue;
+            MarkCell(p, room.Row);
+            reopened.Add((room.Sheet, room.Row, room.Col));
+        }
+        Propagate();
+        opening = false;
+        return true;
+    }
+
+    internal int MostRederived = 5;
+
+    /// <summary>The doubts as one number, whatever the order in which they were cast: another number says that they are others.</summary>
+    long DoubtsAsOne()
+    {
+        long all = 0;
+        foreach (var d in doubts)
+        {
+            long one = Mixed(Mixed(d.Sheet.Index, d.Row), d.Col);
+            one = Mixed(Mixed(one, (long)d.Kind), d.ColEnd);
+            for (int i = 0; i < d.StepCols.Length; i++) one = Mixed(Mixed(one, d.StepCols[i]), d.StepRows[i]);
+            all += one;
+        }
+        foreach (var area in reached) all += Mixed(Mixed(Mixed(area.Sheet.Index, area.Row), area.Col), -1);
+        return all;
+        static long Mixed(long a, long b)
+        {
+            ulong x = unchecked((ulong)a * 0x9E3779B97F4A7C15UL + (ulong)b + 0x632BE59BD9B4E019UL);
+            x ^= x >> 29;
+            x *= 0xBF58476D1CE4E5B9UL;
+            return (long)(x ^ x >> 32);
+        }
+    }
+
+    bool MarkArray(SpillArea area)
+    {
+        if (!ReferenceEquals(area.Sheet.SpillAnchoredAt(area.Row, area.Col), area) || PlacementAt(area.Sheet, area.Row, area.Col) is not { } p) return false;
+        MarkCell(p, area.Row);
+        return true;
+    }
+
+    bool IsDynamic(SpillArea area) => PlacementAt(area.Sheet, area.Row, area.Col)?.Definition.Kind == FormulaKind.Dynamic;
 
     /// <summary>Every room goes, and nobody is told.</summary>
     void ClearDoubts()
     {
         foreach (var d in doubts) d.Sheet.Rooms = null;
+        foreach (var area in reached) (area.ReachedBy, area.Loose) = (null, false);
+        reached.Clear();
+        loose.Clear();
         doubts.Clear();
         doubtOf.Clear();
         stale.Clear();
@@ -547,19 +699,25 @@ internal sealed partial class Calculator
         if (old is { Fixed: true }) return;
         if (kind == Doubt.None && DoubtTurn(sheet, row, col))
         {
-            if (RemoveDoubt(old!)) Propagate();
+            if (RemoveDoubt(old!) || loose.Count != 0) Propagate();
             return;
         }
         var room = Measure(sheet, row, col, kind);
+        // On hold, or with a function whose results are for viewing only or that is not calculated, and not because of what it reads. A
+        // ring always rests on others.
+        room.Own = (kind & Doubt.Circular) == 0 && ((column.Flags![row] & (byte)CellFlags.Held) != 0 || !ctx.TaintedByInput || kind == Doubt.Viewing && ctx.TaintedByFunction);
         if (old != null)
         {
             if (old.Kind == kind && old.SameCells(room))
             {
                 old.Through = room.Through;
                 if (old.Stale) { old.Stale = false; staleDoubts--; }
+                old.Own = room.Own;
+                lost |= !room.Own;
                 return;
             }
             if (!DoubtTurn(sheet, row, col)) room = FixedRoom(sheet, row, col, kind | old.Kind, room.OwnRows, room.OwnCols);
+            lost |= !room.Own;
             RemoveDoubt(old);
         }
         PutDoubt(room);
@@ -587,7 +745,7 @@ internal sealed partial class Calculator
     }
 
     /// <summary>
-    /// A doubt that would not settle was fixed for the calculation it happened in (SettleDoubt, SettlePassable). The next
+    /// A doubt that would not settle was fixed for the calculation it happened in (SettleDoubt). The next
     /// one starts with the formula's room as it is.
     /// </summary>
     void ReleaseFixedDoubts()
@@ -631,7 +789,7 @@ internal sealed partial class Calculator
         }
         if (column.Flags == null || (column.Flags[row] & Column.TaintMask) == 0) return Doubt.None;
         // An array that fills cells which another one wants would be of this size, or have no room at all: its own cells are in doubt, and no others.
-        if (contested.Count != 0 && sheet.SpillAnchoredAt(row, col) is { Contested: true, Sure: true }) return Doubt.None;
+        if (contested.Count + reached.Count != 0 && sheet.SpillAnchoredAt(row, col) is { Contested: true, Sure: true }) return Doubt.None;
         if (sized != 0 && column.Kinds[row] == (byte)ValueKind.Error && column.Numbers[row] == (double)ErrorCode.Spill &&
             wantingAt.TryGetValue((sheet, row, col), out var b) && b.Sized && b.Sure) return Doubt.None;
         return Doubt.Viewing;
@@ -648,6 +806,7 @@ internal sealed partial class Calculator
         bool read = room.WasRead;
         room.Sheet.Rooms!.Remove(room);
         if (room.Sheet.Rooms.Count == 0) room.Sheet.Rooms = null;
+        Loosen(room);
         shapesChanged = true;
         if (room.Stale) { room.Stale = false; staleDoubts--; }
         if (!read) return false;
@@ -681,7 +840,7 @@ internal sealed partial class Calculator
             room.ColEnd = Sheet.MaxColumns - 1;
             room.StepCols = [col];
             room.StepRows = [Sheet.MaxRows - 1];
-            room.Through = true;
+            room.Through = room.Pending = true;
             return room;
         }
         stepCols.Clear();
@@ -698,7 +857,7 @@ internal sealed partial class Calculator
                 // The formula's row holds something here: no array reaches past it.
                 if (!ownColumn && row < column.Capacity && (column.Kinds[row] != 0 || column.HasFormula(row)))
                 {
-                    if (PassableAt(sheet, column, row, c) == null) { met = true; break; }
+                    if (FilledBy(sheet, column, row, c) == null) { met = true; break; }
                     room.Through = true;
                 }
                 int first = FirstInTheWay(sheet, column, c, ownColumn ? row + room.OwnRows : row + 1, limit, ref room.Through);
@@ -728,17 +887,17 @@ internal sealed partial class Calculator
         return first < 0 ? -1 : from + first;
     }
 
-    /// <summary>The passable array that fills the cell (SettlePassable); null for a cell that holds anything else.</summary>
-    static SpillArea? PassableAt(Sheet sheet, Column column, int row, int col) =>
-        sheet.Spills.Count != 0 && FilledByArray(column, row) && sheet.SpillAt(row, col) is { Passable: true } area ? area : null;
+    /// <summary>The dynamic array that fills the cell; null for a cell that holds anything else, the cell of the formula itself among them.</summary>
+    SpillArea? FilledBy(Sheet sheet, Column column, int row, int col) =>
+        sheet.Spills.Count != 0 && FilledByArray(column, row) && sheet.SpillAt(row, col) is { } area && IsDynamic(area) ? area : null;
 
     static bool FilledByArray(Column column, int row) => column.Flags != null && (column.Flags[row] & (byte)CellFlags.Spilled) != 0 && !column.HasFormula(row);
 
-    /// <summary>The first row from one to another, both counted, in which the column holds what no array gets past; -1 when none does. Through: cells that a passable array fills lie before it.</summary>
-    static int FirstInTheWay(Sheet sheet, Column column, int col, int from, int to, ref bool through)
+    /// <summary>The first row from one to another, both counted, in which the column holds what no array gets past; -1 when none does. Through: cells that a dynamic array fills lie before it.</summary>
+    int FirstInTheWay(Sheet sheet, Column column, int col, int from, int to, ref bool through)
     {
         int r = FirstHeld(column, from, to);
-        while (r >= 0 && PassableAt(sheet, column, r, col) is { } area)
+        while (r >= 0 && FilledBy(sheet, column, r, col) is { } area)
         {
             through = true;
             int last = Math.Min(area.LastRow, to);
@@ -746,69 +905,6 @@ internal sealed partial class Calculator
             r = FirstHeld(column, r, to);
         }
         return r;
-    }
-
-    /// <summary>
-    /// An array whose result is not one to rely on, or whose cells another array wants too, may be of another size or
-    /// have no room at all once its hold is released, in Excel, or after an edit. So an array of unknown size beside it
-    /// may reach past its cells, and the blanks there are no blanks to rely on (the walks of 29 December 2026: a blank
-    /// behind an array on hold could be used until the workbook was saved, for the array has none of the file's range
-    /// then). When it changes, the rooms that end at these cells or go on through them are measured again, once for
-    /// all the arrays worked out in a round (PassAgain). One that is about to be worked out again counts as one to rely
-    /// on until it has been (CloseArrays): a doubt that rests on nothing but itself does not last.
-    /// </summary>
-    void SettlePassable(Sheet sheet, int row, int col, FormulaDefinition definition)
-    {
-        if (sheet.Spills.Count == 0 || definition.Kind != FormulaKind.Dynamic || sheet.SpillAnchoredAt(row, col) is not { } area) return;
-        doubtOf.TryGetValue((sheet, row, col), out var own);
-        bool passable = !area.Sure || area.Contested || own is { Fixed: true };
-        // Marked again while it was being stored, by a room that its cells have made smaller: it is settled when it has been worked out again.
-        if (passable == area.Passable || (passable && sheet.Columns[col]!.IsDirty(row))) return;
-        if (!passable && !DoubtTurn(sheet, row, col))
-        {
-            // Another array wants these cells only while they are in nobody's way, and so round: they stay so for this calculation.
-            var room = FixedRoom(sheet, row, col, own?.Kind ?? Doubt.None, area.Rows, area.Cols);
-            if (own != null) RemoveDoubt(own);
-            PutDoubt(room);
-            return;
-        }
-        area.Passable = passable;
-        if (passable) passables.Add(area); else passables.Remove(area);
-        if (doubts.Count != 0) turned.Add(area);
-    }
-
-    /// <summary>Everything marked has been worked out: the rooms beside the arrays that others may reach past from now on, or no longer, are measured again. True when a room has changed.</summary>
-    bool PassAgain()
-    {
-        if (turned.Count == 0) return false;
-        foreach (var area in turned)
-            for (int j = 0; j < area.Cols; j++) DoubtsTouched(new Run(area.Sheet, area.Col + j, area.Row, area.Row + area.Rows - 1));
-        turned.Clear();
-        return staleDoubts != 0 && RefreshDoubts();
-    }
-
-    /// <summary>The arrays for which that has changed (SettlePassable). They stay here when a calculation is stopped, for the next one.</summary>
-    readonly List<SpillArea> turned = [];
-
-    /// <summary>The arrays that others may reach past (SettlePassable).</summary>
-    readonly HashSet<SpillArea> passables = [];
-
-    /// <summary>
-    /// A calculation starts, and these cells have been marked: an array anchored in one of them stands in the way of
-    /// others until it has been worked out again. The runs of the cells it fills follow (MarkSpillsAnchoredIn), and with
-    /// them the rooms there are measured again.
-    /// </summary>
-    void CloseArrays(Run run)
-    {
-        if (run.Sheet.Spills.Count == 0) return;
-        var column = run.Sheet.ColOrNull(run.Col);
-        if (column == null) return;
-        foreach (var area in run.Sheet.Spills.Over(run.Row0, run.Row1, run.Col, run.Col))
-            if (area.Passable && area.Col == run.Col && area.Row >= run.Row0 && column.IsDirty(area.Row))
-            {
-                area.Passable = false;
-                passables.Remove(area);
-            }
     }
 
     /// <summary>Marks whatever reads a cell of the room.</summary>
@@ -898,11 +994,14 @@ internal sealed partial class Calculator
             if (d.SameCells(now)) { d.Through = now.Through; continue; }
             bool read = d.WasRead;
             now.Read = read;
+            now.Own = d.Own;
             now.Index = d.Index;
             doubts[d.Index] = now;
             doubtOf[(d.Sheet, d.Row, d.Col)] = now;
             d.Sheet.Rooms!.Remove(d);
             d.Sheet.Rooms.Add(now);
+            Loosen(d, now);
+            Reach(now, tell: true);
             if (read) SpreadDoubt(d);
             SpreadDoubt(now);
             spread = true;
@@ -922,6 +1021,7 @@ internal sealed partial class Calculator
     {
         bool read = false;
         foreach (var d in doubts) read |= d.WasRead;
+        HashSet<SpillArea>? before = reached.Count == 0 ? null : [.. reached];
         ClearDoubts();
         foreach (var definition in book.Formulas.All)
         {
@@ -942,13 +1042,17 @@ internal sealed partial class Calculator
                         if (kind == Doubt.None) continue;
                         one ??= Shape.OneValue(definition.Root);
                         if (one == true) break;
-                        AddDoubt(Measure(p.Sheet, r, p.Col, kind));
+                        AddDoubt(Measure(p.Sheet, r, p.Col, kind), tell: false);
                     }
             }
         }
         if (quiet) return;
         if (read) MarkAll();
         else foreach (var d in doubts) SpreadDoubt(d);
+        // The arrays that a room reaches from now on, and those that none reaches any longer.
+        foreach (var area in reached) if (before?.Remove(area) != true && area.Rival == null) MarkArray(area);
+        if (before == null) return;
+        foreach (var area in before) if (!area.Contested && !ReferenceEquals(area.Sheet, gone)) MarkArray(area);
     }
 
     /// <summary>The arrays that fill cells which another array formula wants too, as the last look found them, and the number of that look.</summary>
@@ -978,11 +1082,11 @@ internal sealed partial class Calculator
                 if (area.LookedAt == look) continue;
                 if (!competes && !(competes = Competes(b))) break;
                 area.LookedAt = look;
-                bool was = area.Contested;
+                bool had = area.Rival != null, was = area.Contested;
                 area.Rival = b;
-                if (was) continue;
+                if (had) continue;
                 contested.Add(area);
-                changed |= MarkArray(area);
+                if (!was) changed |= MarkArray(area);
             }
         }
         for (int i = contested.Count - 1; i >= 0; i--)
@@ -991,16 +1095,10 @@ internal sealed partial class Calculator
             if (area.LookedAt == look) continue;
             contested.RemoveAt(i);
             area.Rival = null;
+            lost = true;
             changed |= MarkArray(area);
         }
         return changed;
-
-        bool MarkArray(SpillArea area)
-        {
-            if (!ReferenceEquals(area.Sheet.SpillAnchoredAt(area.Row, area.Col), area) || PlacementAt(area.Sheet, area.Row, area.Col) is not { } p) return false;
-            MarkCell(p, area.Row);
-            return true;
-        }
     }
 
     /// <summary>Whether nothing but what other dynamic arrays fill stands in the range that an array formula wants.</summary>
@@ -1014,8 +1112,7 @@ internal sealed partial class Calculator
             for (int r = b.Row + (c == b.Col ? 1 : 0); r <= b.LastRow; r++)
             {
                 if ((r = FirstHeld(column, r, b.LastRow)) < 0) break;
-                if (column.HasFormula(r) || column.Flags == null || (column.Flags[r] & (byte)CellFlags.Spilled) == 0 || b.Sheet.SpillAt(r, c) is not { } area ||
-                    PlacementAt(b.Sheet, area.Row, area.Col)?.Definition.Kind != FormulaKind.Dynamic) return false;
+                if (column.HasFormula(r) || column.Flags == null || (column.Flags[r] & (byte)CellFlags.Spilled) == 0 || b.Sheet.SpillAt(r, c) is not { } area || !IsDynamic(area)) return false;
                 r = area.LastRow;
             }
         }
@@ -1023,9 +1120,9 @@ internal sealed partial class Calculator
     }
 
     /// <summary>
-    /// Whether an array formula is kept out of its room by a cell that another array fills. The first to be worked out
-    /// has the cells then, as in Excel, so such a workbook depends on the order in which it came to hold what it holds.
-    /// For tests.
+    /// Whether an array formula is kept out of the range it wants by a cell that another array fills. The first to be
+    /// worked out has the cells then, as in Excel, so such a workbook depends on the order in which it came to hold what
+    /// it holds. For tests.
     /// </summary>
     internal bool Contested()
     {
@@ -1034,16 +1131,6 @@ internal sealed partial class Calculator
             if (!b.Sized || b.Refused) continue;
             foreach (var area in b.Sheet.Spills)
                 if (area.Row < b.Row + b.Rows && b.Row < area.Row + area.Rows && area.Col < b.Col + b.Cols && b.Col < area.Col + area.Cols) return true;
-        }
-        // The same of a formula without a result: a cell that another array fills is where its room ends, if that array is one to rely on.
-        foreach (var d in doubts)
-        {
-            if (d.Sheet.Spills.Count == 0) continue;
-            for (int c = d.Col; c <= Math.Min(d.ColEnd + 1, d.Sheet.ColumnCount - 1); c++)
-            {
-                int r = c <= d.ColEnd ? d.Limit(c) + 1 : d.Row;
-                if (r < d.Sheet.RowCount && d.Sheet.GetState(r, c).Spilled) return true;
-            }
         }
         return false;
     }
@@ -1082,19 +1169,10 @@ internal sealed partial class Calculator
 
     /// <summary>
     /// A file has been read. An array formula that it gives as on hold, or whose saved result nothing here has
-    /// confirmed yet, casts its doubt from the start, and others may reach past its cells. Nothing is marked: no formula
-    /// has a result of this engine's yet.
+    /// confirmed yet, casts its doubt from the start. Nothing is marked: no formula has a result of this engine's yet.
     /// </summary>
     internal void Loaded()
     {
-        foreach (var sheet in book.Sheets)
-            foreach (var area in sheet.Spills)
-                if (sheet.Columns[area.Col] is { Flags: { } flags } && (flags[area.Row] & Column.TaintMask) != 0 &&
-                    PlacementAt(sheet, area.Row, area.Col)?.Definition.Kind == FormulaKind.Dynamic)
-                {
-                    area.Passable = true;
-                    passables.Add(area);
-                }
         RemakeDoubts(null, quiet: true);
     }
 }

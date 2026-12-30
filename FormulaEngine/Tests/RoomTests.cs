@@ -29,7 +29,9 @@ static class RoomTests
         T.Run("third check 6: an array formula whose range the file does not say, or says in two ways", RangeTheFileDoesNotSay);
         T.Run("third check 7: a data table typed over, when a row is put in", DataTableTypedOver);
         T.Run("a range refused to its formula, when rows, columns and worksheets go and come back", RefusedRangeMoves);
-        T.Run("an array that cannot be relied on stands in no other array's way", ReachedPast);
+        T.Run("an array of unknown size could have the cells that another one fills, and the blanks behind them", ReachedPast);
+        T.Run("an array that one of unknown size could reach is for viewing only, whichever of the two was entered first", ReachedInAnyOrder);
+        T.Run("arrays that read each other's cells: no doubt stays that rests on nothing but itself", NoDoubtOfItsOwn);
         T.Run("the cells such an array fills carry its own marks, and not another array's", FilledCellsOnTheWay);
         T.Run("two arrays that want the same cells, and INDIRECT and OFFSET", RunTimeReadersOfRivals);
         T.Run("of two arrays that want the same cells the one that had them has them again when a change is taken back", CellsBack);
@@ -783,22 +785,25 @@ static class RoomTests
     }
 
     /// <summary>
-    /// How large B6 is nobody knows, so it could reach along row 6. What the array of C4 fills there ends its way only
-    /// while that array is one to rely on (the walks of 29 December 2026: the blank E6 was offered for use until the
-    /// workbook had been saved and opened again). The number in D4 keeps C4 itself out of those columns.
+    /// How large the array of B6 is nobody knows, so it could reach along row 6, over the cells that the array of C4 fills as well: in
+    /// Excel the first of the two to come has them. So C4 is for viewing only for as long, and the blanks behind it are in doubt. (Random
+    /// workbooks of 30 December 2026: C4 and those blanks were for use, or not, by the order of the edits.) The number in D4 keeps C4
+    /// itself out of the columns behind it.
     /// </summary>
     static void ReachedPast()
     {
-        void Behind(Book b, bool usable, string what)
+        void Say(Book b, bool usable, double last, string what)
         {
             for (int round = 0; round < 2; round++)
             {
                 T.True(b.Usable("E6") == usable && b.Usable("D8") == usable, $"{what}, round {round}: the blanks behind it are {(usable ? "in doubt" : "offered for use")}");
                 Shows(b, "F3", N(1), usable, $"{what}, round {round}"); Shows(b, "F4", N(6), usable, $"{what}, round {round}");
+                Shows(b, "C4", N(1), usable, $"{what}, round {round}"); Shows(b, "F5", N(last), usable, $"{what}, round {round}");
                 InFull(b.W);
             }
         }
-        Book With(Book b) => b.Set("D4", 8).F("B6", "=SEQUENCE(1,1)+BESSELJ(1,1)").F("F3", "=E6+1").F("F4", "=COUNTBLANK(D7:E9)");
+        const string unknown = "=SEQUENCE(1,1)+BESSELJ(1,1)";
+        Book With(Book b) => b.Set("D4", 8).F("B6", unknown).F("F3", "=E6+1").F("F4", "=COUNTBLANK(D7:E9)").F("F5", "=C6");
 
         foreach (bool heldInFile in new[] { false, true })
         {
@@ -811,23 +816,112 @@ static class RoomTests
             held.W.VerifySaved();
             T.True(held.State("C4").Held, "the array is on hold");
             With(held).Calc();
-            Behind(held, false, "an array on hold in the way");
+            Say(held, false, 4, "an array on hold in the way");
             held.W.ReleaseHolds();
             held.Calc();
-            Behind(held, true, "the hold released");
+            Say(held, false, 3, "the hold released");
+            held.Clear("B6").Calc();
+            Say(held, true, 3, "the array of unknown size gone");
         }
 
-        var b = With(new Book()).F("C4", "=SEQUENCE(3)+BESSELJ(1,1)");
+        var b = With(new Book()).F("C4", "=SEQUENCE(3)+BESSELJ(1,1)*0");
         b.Calc();
-        Behind(b, false, "an array for viewing only in the way");
+        Say(b, false, 3, "an array for viewing only in the way");
         b.F("C4", "=SEQUENCE(3)").Calc();
-        Behind(b, true, "an array to rely on in the way");
+        Say(b, false, 3, "an array to rely on in the way");
+        b.F("B6", "=1").Calc();
+        Say(b, true, 3, "one value in B6");
+        b.F("B6", unknown).Calc();
+        Say(b, false, 3, "an array of unknown size again");
+        // The range of an old array formula is its own, whatever stands beside it, and no array gets past it.
+        b.Clear("C4").S.SetFormula(3, 2, "=SEQUENCE(3)", FormulaKind.Fixed, 3, 1);
+        b.Calc();
+        Say(b, true, 3, "an old array formula in the way");
+        b.Clear("C4").F("C4", "=SEQUENCE(3)").Calc();
+        Say(b, false, 3, "a dynamic one in its place");
         // A5 wants C5 too, and was not the first.
         b.F("A5", "=SEQUENCE(1,3)").Calc();
-        Shows(b, "A5", NoRoom, usable: false, "an array across it"); Shows(b, "C6", N(3), usable: false, "an array across it");
-        Behind(b, false, "an array in the way whose cells another one wants");
+        Shows(b, "A5", NoRoom, usable: false, "an array across it");
+        Say(b, false, 3, "an array in the way whose cells another one wants as well");
+        b.Clear("B6").Calc();
+        Shows(b, "C4", N(1), usable: false, "only the other one is left"); Shows(b, "F3", N(1), usable: true, "only the other one is left");
         b.Clear("A5").Calc();
-        Behind(b, true, "the other array gone");
+        Say(b, true, 3, "both gone");
+    }
+
+    /// <summary>B2 is an array of unknown size, in four ways, and could reach down over B4, which A4 fills. Whatever the order in which they came, neither A4 nor what reads its cells or the blanks beside them is for use.</summary>
+    static void ReachedInAnyOrder()
+    {
+        (string At, string Formula)[] readers = [("F1", "=SUM(A4#)"), ("G1", "=B4"), ("H1", "=ISBLANK(B5)"), ("I1", "=COUNT(A4:C4)"), ("J1", "=A4")];
+        void Say(Book b, bool usable, string what)
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                foreach (string at in new[] { "A4", "C4", "B5", "F1", "G1", "H1", "I1", "J1" }) T.True(b.Usable(at) == usable, $"{what}, round {round}, {at} ({Book.Show(b.V(at))}): {(usable ? "expected a result to use" : "it is a result to use")}");
+                if (usable)
+                    foreach (var (at, value) in new[] { ("A4", N(1)), ("C4", N(3)), ("F1", N(6)), ("G1", N(2)), ("H1", Value.Bool(true)), ("I1", N(3)), ("J1", N(1)) }) Shows(b, at, value, usable: true, $"{what}, round {round}");
+                InFull(b.W);
+            }
+        }
+        foreach (string unknown in new[] { "=NOSUCH(1)", "=SEQUENCE(3)+BESSELJ(1,1)", "=IFERROR(COUNTIF(INDEX(SEQUENCE(8),0),20),-1)", "=SEQUENCE(B2)" })
+            foreach (string order in new[] { "BAR", "BRA", "ABR", "ARB", "RBA", "RAB" })
+                foreach (bool eachAlone in new[] { false, true })
+                {
+                    var b = new Book();
+                    foreach (char one in order)
+                    {
+                        if (one == 'B') b.F("B2", unknown);
+                        else if (one == 'A') b.F("A4", "=SEQUENCE(1,3)");
+                        else foreach (var (at, formula) in readers) b.F(at, formula);
+                        if (eachAlone) b.Calc();
+                    }
+                    b.Calc();
+                    string what = $"{unknown}, {order}{(eachAlone ? ", worked out after each" : "")}";
+                    Say(b, false, what);
+                    b.Set("B3", 7).Calc();
+                    Say(b, true, what + ", a number before the array");
+                    b.Clear("B3").Calc();
+                    Say(b, false, what + ", and the number gone");
+                    b.Clear("B2").Calc();
+                    Say(b, true, what + ", and the array of unknown size gone");
+                }
+    }
+
+    static void NoDoubtOfItsOwn()
+    {
+        // E3 wants F3, which F1 fills, so F1 is for viewing only; E5 reads it, and is so too; and as nobody knows then how large E5 is, it could
+        // reach F5, which F1 fills. With E3 gone the last two rest on nothing but each other.
+        var b = new Book();
+        b.F("F1", "=SEQUENCE(6)").F("E5", "=UNIQUE(F3:F6)").Calc();
+        void Say(bool usable, string what)
+        {
+            for (int round = 0; round < 2; round++) { Shows(b, "F1", N(1), usable, $"{what}, round {round}"); Shows(b, "F6", N(6), usable, $"{what}, round {round}"); Shows(b, "E5", N(3), usable, $"{what}, round {round}"); Shows(b, "E8", N(6), usable, $"{what}, round {round}"); if (usable) InFull(b.W); }
+        }
+        Say(true, "two arrays");
+        for (int time = 0; time < 2; time++)
+        {
+            b.F("E3", "=SEQUENCE(1,6)").Calc();
+            Shows(b, "E3", NoRoom, usable: false, "a third one across the first"); Say(false, "a third one across the first");
+            b.Clear("E3").Calc();
+            Say(true, "the third one gone");
+        }
+
+        // The file has no result for B1. It is worked out before the results of the file have been checked, from D1, which is not yet one to use
+        // then, and could reach it. The check finds D1 as the file has it, and with that B1 as well.
+        foreach (bool inOne in new[] { false, true })
+        {
+            b = new Book();
+            b.W.BeginLoad();
+            b.Set("D2", 2).Set("D3", 3);
+            b.S.LoadFormula(0, 3, "=SEQUENCE(3)", N(1), hasSaved: true, held: false, FormulaKind.Dynamic, 3, 1);
+            b.S.LoadFormula(0, 1, "=SORT(D1:D3,,-1)", default, hasSaved: false, held: false, FormulaKind.Dynamic, 1, 1);
+            b.W.EndLoad();
+            if (!inOne) b.Calc();
+            T.Same(b.W.VerifySaved().Count, 0, "differences from the file");
+            b.Calc();
+            Shows(b, "D1", N(1), usable: true, "after the check"); Shows(b, "D3", N(3), usable: true, "after the check");
+            Shows(b, "B1", N(3), usable: true, "after the check"); Shows(b, "B3", N(1), usable: true, "after the check");
+        }
     }
 
     /// <summary>E1 reads itself, and could reach down past what D3 fills. Whatever reads the filled cells alone has nothing to do with that ring.</summary>

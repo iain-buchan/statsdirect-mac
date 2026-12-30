@@ -512,7 +512,7 @@ export class GridStore {
       held: 'is on hold, because its result here differs from the one saved in the file. Choose Review results to compare them.',
       saved: 'shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).',
       unchecked: contest ? 'is for viewing only (≈). ' + contest : this.arraysContested ?
-        'is for viewing only (≈). It reads cells that two array formulas want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.' :
+        'is for viewing only (≈). It reads cells that two array formulas may want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.' :
         'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.',
     }[this.calcWarnings?.get(key)] ?? {
       '#UNSUPPORTED!': 'holds a formula that StatsDirect does not calculate. It may read a date without its year, such as 5/6, which means another day each year, or need more figures than a cell holds. ' +
@@ -522,12 +522,15 @@ export class GridStore {
     }[error] ?? `shows the error ${error}. Correct its formula or the cells that it reads.`;
     return cell + ' ' + reason;
   }
-  // Two array formulas that want the same cells: said of the cells that one of them fills and of the formula of the other. '' for any other cell.
+  // Two array formulas that want the same cells: said of the cells that one of them fills and of the formula of the other; or, where
+  // it is not known how large the array of the other is, of the cells alone that it could want. '' for any other cell.
   arrayContest(c, r) {
-    const a = this.arraysContested && this.calculationAreas?.find(({rival, ...a}) => rival && (rival.column === c && rival.row === r ||
+    const a = this.arraysContested && this.calculationAreas?.find(({rival, ...a}) => rival && (rival.column === c && rival.row === r && !rival.possible ||
       c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow));
-    return a ? `The array formulas in ${columnName(a.firstColumn)}${a.firstRow + 1} and ${columnName(a.rival.column)}${a.rival.row + 1} want some of the same cells, ` +
-      'and which of the two fills them depends on the order in which they were entered. Move or clear one of them.' : '';
+    if (!a) return '';
+    const {rival} = a, one = columnName(a.firstColumn) + (a.firstRow + 1), other = columnName(rival.column) + (rival.row + 1);
+    return rival.possible ? `It is not known here how large the result of the array formula in ${other} is: it may need some of the cells that the one in ${one} fills. Move or clear one of them.` :
+      `The array formulas in ${one} and ${other} want some of the same cells, and which of the two fills them depends on the order in which they were entered. Move or clear one of them.`;
   }
   // Of two arrays that want the same cells, those that had them when the results were last in, when an Undo or a Redo came back to them, or in
   // the file (contestedRanges: engine-calculation.mjs, formula-session.mjs, workbook.mjs), where they stand now: with the same formula, and with

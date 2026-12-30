@@ -448,7 +448,7 @@
 "TEXT":[2,2,0,"S",-1,0,0],
 "TEXTAFTER":[2,6,1,"W",0,0,0],
 "TEXTBEFORE":[2,6,1,"W",0,0,0],
-"TEXTJOIN":[3,255,1,"W",3,null,0],
+"TEXTJOIN":[3,255,1,"W",2,null,0],
 "TEXTSPLIT":[2,6,1,"Rr",1,null,0],
 "TIME":[3,3,0,"S",-1,0,0],
 "TIMEVALUE":[1,1,0,"S",-1,0,0],

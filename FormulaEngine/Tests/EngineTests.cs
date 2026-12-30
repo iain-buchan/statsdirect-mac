@@ -277,6 +277,18 @@ static class EngineTests
         b.Set("H2", 7);
         b.Calc();
         b.Error("H1", ErrorCode.Spill); b.Number("H2", 7); b.Empty("H3");
+
+        // One of the filled cells is emptied: the array fills it again, and what reads it is worked out after that. (The array
+        // in S1 wants the same cells and reads T1, which reads one of them, so that T1 is worked out before the array in S2.)
+        var again = new Book();
+        again.F("S2", "=SEQUENCE(6)").F("T1", "=S4*10+1").F("S1", "=T1:T5").F("U1", "=S4+100");
+        again.Calc();
+        again.Number("T1", 31); again.Number("U1", 103);
+        T.True(again.Usable("T1") && again.Usable("U1"), "before a filled cell is emptied");
+        again.Clear("S4");
+        again.Calc();
+        again.Number("S4", 3); again.Number("T1", 31); again.Number("U1", 103);
+        T.True(again.Usable("T1") && again.Usable("U1"), "what reads a cell that an array fills again");
         T.True(!b.State("H2").Spilled, "the typed cell is an ordinary cell again");
 
         // Across and down, arithmetic on a range, and the one-cell reading of a range.

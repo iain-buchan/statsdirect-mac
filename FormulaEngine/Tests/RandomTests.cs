@@ -21,7 +21,7 @@ static class RandomTests
 
     public static void All()
     {
-        // FORMULA_TEST_MORE=20 runs twenty times as many workbooks, for a longer search.
+        // FORMULA_TEST_MORE=20 runs twenty times as many workbooks, for a longer search, and FORMULA_TEST_SKIP=1000 passes over the first thousand.
         int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
         T.RunLong("random edits: recalculation equals calculation from scratch", () => Run(seeds: 60 * more, steps: 250, loops: false));
         T.RunLong("random edits with formulas that may read themselves", () => Run(seeds: 30 * more, steps: 200, loops: true));
@@ -223,10 +223,10 @@ static class RandomTests
     {
         long compared = 0, checkedAsFiles = 0;
         int only = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SEED"), out int one) ? one : 0;
-        if (only > 0) seeds = Math.Max(seeds, only);
-        for (int seed = 1; seed <= seeds; seed++)
+        int skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int passed) ? passed : 0;
+        if (only > 0) (skip, seeds) = (only - 1, 1);
+        for (int seed = skip + 1; seed <= skip + seeds; seed++)
         {
-            if (only > 0 && seed != only) continue;
             var random = new Random((ulong)seed + (loops ? 1000UL : 0));
             var writer = new Writer(random, loops);
             var model = new Model();
@@ -276,7 +276,7 @@ static class RandomTests
                 checkedAsFiles++;
             }
         }
-        T.True(compared == (long)(only > 0 ? 1 : seeds) * steps, "every step was compared");
+        T.True(compared == (long)seeds * steps, "every step was compared");
         Console.WriteLine($"      {compared} edits compared with a calculation from scratch; {checkedAsFiles} workbooks reloaded as files.");
     }
 
@@ -350,9 +350,13 @@ static class RandomTests
 
     static string Tail(List<string> log) => string.Join("\n        ", log.Skip(Math.Max(0, log.Count - 6)));
 
-    /// <summary>Every cell of two workbooks: value, formula, whether it may enter an analysis, whether an array filled it.</summary>
-    static void Same(Workbook a, Workbook b, int seed, int step, List<string> log, bool loops, bool valuesOnly = false, string what = "recalculated and fresh")
+    /// <summary>
+    /// Every cell of two workbooks: value, formula, whether it may enter an analysis, whether an array filled it. With
+    /// <paramref name="mayWait"/> the first may have cells that are not calculated yet; gives how many.
+    /// </summary>
+    static int Same(Workbook a, Workbook b, int seed, int step, List<string> log, bool loops, bool valuesOnly = false, string what = "recalculated and fresh", bool mayWait = false)
     {
+        int waiting = 0;
         for (int s = 0; s < a.Sheets.Count; s++)
         {
             Sheet x = a.Sheets[s], y = b.Sheets[s];
@@ -364,6 +368,7 @@ static class RandomTests
                     bool same = SameValue(v, w) && x.HasFormula(r, c) == y.HasFormula(r, c);
                     if (same && !valuesOnly) same = x.IsUsable(r, c) == y.IsUsable(r, c) && x.GetState(r, c).Spilled == y.GetState(r, c).Spilled;
                     if (same) continue;
+                    if (mayWait && v is { IsError: true, Error: ErrorCode.Unsupported or ErrorCode.Circular } && !x.IsUsable(r, c)) { waiting++; continue; }
                     // Where formulas read themselves, which cell of a ring is named as the culprit depends on where the
                     // calculation started. Both workbooks must still show an error there.
                     Dump(a, b);
@@ -372,6 +377,7 @@ static class RandomTests
                 }
         }
         T.Checks++;
+        return waiting;
     }
 
     static string Marks(Sheet sheet, int r, int c)
@@ -485,6 +491,9 @@ static class RandomTests
 
     static void AsAFile(Workbook book, Model model, Random random, int seed, int step, List<string> log)
     {
+        // How far a formula would reach that the file shows as #SPILL!, or that is not calculated, is known only once the check
+        // has worked it out: until then what reads the empty cells beside it is not calculated.
+        bool unknown = model.Cells.Any(p => p.Value.Kind == Kind.Formula && book.Sheets[p.Key.Sheet].GetValue(p.Key.Row, p.Key.Col) is { IsError: true, Error: ErrorCode.Spill or ErrorCode.Unsupported });
         // Loaded with its saved results and checked: nothing differs, and every cell stands as it does in the original.
         foreach (bool markArrays in new[] { false, true })
         {
@@ -496,9 +505,12 @@ static class RandomTests
                 // Without the arrays marked the check has to come first: an array worked out again before it has been
                 // recognised finds its own saved cells in its way.
                 loaded.Recalculate();
-                Same(loaded, book, seed, step, log, loops: false, valuesOnly: true, what: "as loaded");
+                Same(loaded, book, seed, step, log, loops: false, valuesOnly: true, what: "as loaded", mayWait: unknown);
             }
             var differences = loaded.VerifySaved();
+            // (Arrays without a result that read the empty cells in one another's reach can keep each other from being worked out
+            // until the workbook is opened again. A file of the app holds no result for them.)
+            if (differences.Count > 0 && differences.All(d => d.Saved is { IsError: true, Error: ErrorCode.Unsupported })) continue;
             if (differences.Count != 0)
             {
                 var d = differences[0];
@@ -524,7 +536,10 @@ static class RandomTests
             var lazy = Load(book, model, markArrays: true);
             Put(lazy, at, entry);
             lazy.Recalculate();
-            Same(lazy, twin, seed, step, log, loops: false, valuesOnly: true, what: "loaded, not checked, then " + Describe(at, entry));
+            string untested = "loaded, not checked, then " + Describe(at, entry);
+            if (Same(lazy, twin, seed, step, log, loops: false, valuesOnly: true, what: untested, mayWait: unknown) == 0) continue;
+            lazy.VerifySaved();
+            Same(lazy, twin, seed, step, log, loops: false, valuesOnly: true, what: untested + ", and checked then");
         }
 
         // One saved result altered: the check finds it, puts it on hold and keeps the file's value.

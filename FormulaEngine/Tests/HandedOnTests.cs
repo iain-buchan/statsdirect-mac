@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace StatsDirect.Formulas.Tests;
 
@@ -29,6 +30,7 @@ static class HandedOnTests
     {
         T.RunLong("Excel's answers for what IF, IFERROR and their kin hand on", Asked);
         T.Run("one use of a name leaves its other uses as they are", OneNameTwice);
+        T.RunLong("@ before a range gives from the file what it gave where it was typed, in every place of every function", AtSigns);
     }
 
     /// <summary>The tree of a name's formula serves every formula that uses the name: what one place makes of it is not told to the others.</summary>
@@ -51,6 +53,47 @@ static class HandedOnTests
                 T.True(!sheet.GetState(10 + i * 2, 6).Usable || EdgeTests.Judge(here, cases[i].There, 0) == EdgeTests.Judged.Same, $"{cases[i].Formula} beside the others, turn {turn}: {Book.Show(here)}, in Excel {cases[i].There}");
             }
         }
+    }
+
+    /// <summary>
+    /// @ before a range, typed wherever the recorded formulas have the name QE: in every place of every function. An ordinary formula
+    /// reads one cell of a range for many of them by itself, and the file then holds no @; but a function of the former Analysis
+    /// ToolPak refuses the range, and TEXTJOIN takes its delimiters in turn. (Excel for Windows showed the first: =ERFC(@C1:C9) was
+    /// saved as =ERFC(C1:C9), which is #VALUE!.)
+    /// </summary>
+    static void AtSigns()
+    {
+        var (cells, names, cases) = Read(Path.Combine(AppContext.BaseDirectory, "excel-handed-on.txt"))[^1];
+        var typed = cases.Select(parts => Regex.Replace(parts[0], @"(?<![\w.])QE(?![\w.])", "@AY1:AY9")).Where(text => text.Contains('@')).Distinct().ToList();
+        var entry = new FormulaEntry(["Sheet1"], [.. names.Select(name => (name.Name, name.Formula, (string?)null))]);
+        var wrong = new ConcurrentBag<string>();
+        int compared = 0;
+        foreach (bool dynamic in new[] { false, true })
+            Parallel.ForEach(Partitioner.Create(0, typed.Count, 250), range =>
+            {
+                (Workbook Book, Sheet Sheet)[] both = [Fresh(cells, names), Fresh(cells, names)];
+                for (int i = range.Item1; i < range.Item2; i++)
+                {
+                    string? file;
+                    lock (entry) file = entry.ToFile(typed[i], "Sheet1", dynamic);
+                    if (file == null) continue;
+                    var shown = new string[2];
+                    for (int k = 0; k < 2; k++)
+                    {
+                        var (book, sheet) = both[k];
+                        sheet.SetFormula(Row, Col, "=" + (k == 0 ? typed[i] : file), dynamic ? FormulaKind.Dynamic : FormulaKind.Ordinary, 1, 1);
+                        book.Recalculate();
+                        shown[k] = Shown(sheet) + (sheet.GetState(Row, Col).Usable ? "" : " (viewing only)");
+                        sheet.Clear(Row, Col);
+                        book.Recalculate();
+                    }
+                    Interlocked.Increment(ref compared);
+                    if (shown[0] != shown[1]) wrong.Add($"={typed[i]}{(dynamic ? " (dynamic)" : "")}: {shown[0]}, and from the file ={file}: {shown[1]}");
+                }
+            });
+        T.Note($"{typed.Count} formulas with @ before a range, {compared} compared with what the file holds");
+        T.True(compared > 4000, $"only {compared} formulas were compared");
+        T.True(wrong.IsEmpty, $"{wrong.Count} formulas mean something else in the file: " + string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(8)));
     }
 
     static void Asked()

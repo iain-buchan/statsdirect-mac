@@ -919,7 +919,8 @@ internal ref struct Parser
             if (def != null) zone = FunctionTable.Inside(def, args.Count, outer);
             if (t.IsOp(',')) { args.Add(MissingNode.Instance); t.Next(); if (t.IsOp(')')) { args.Add(MissingNode.Instance); t.Next(); break; } continue; }
             args.Add(Comparison());
-            if (Marks != null && def != null && zone == Zone.Value && (def.Ones == -1 || args.Count < 32 && (def.Ones >> (args.Count - 1) & 1) != 0)) LeaveOut(args[^1]);
+            // (A function of the former Analysis ToolPak refuses a range, =ERFC(A1:A5) is #VALUE!: there the @ has to stay.)
+            if (Marks != null && def is { HandsOn: false } && zone == Zone.Value && (def.Ones == -1 || args.Count < 32 && (def.Ones >> (args.Count - 1) & 1) != 0)) LeaveOut(args[^1]);
             if (t.IsOp(',')) { t.Next(); if (t.IsOp(')')) { args.Add(MissingNode.Instance); t.Next(); break; } continue; }
             Expect(')');
             break;

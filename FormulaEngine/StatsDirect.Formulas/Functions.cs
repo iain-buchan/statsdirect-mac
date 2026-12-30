@@ -165,7 +165,7 @@ internal static partial class FunctionTable
             "SORTBY" => 0x15555554,                                                          // every second argument from the third on
             "SEQUENCE" or "RANDARRAY" => 31,
             "MAKEARRAY" => 1 | 2,
-            "TEXTJOIN" => 1 | 2,
+            "TEXTJOIN" => 2,                                                                 // (several delimiters are used in turn)
             "COUNTIFS" => 0x2AAAAAAA,                                                        // every second argument from the second on
             "SUMIFS" or "AVERAGEIFS" or "MAXIFS" or "MINIFS" => 0x55555554,                  // every second argument from the third on
             "VLOOKUP" or "HLOOKUP" => 1 | 8,

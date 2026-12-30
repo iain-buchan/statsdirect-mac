@@ -157,7 +157,8 @@ internal static class EntryTests
         "SUMPRODUCT(IFERROR(#,1))", "MAX(#)", "AVERAGE(#,1)", "STDEV(#,1)", "COUNT(#)", "AND(#,TRUE)", "NOT(#)", "N(#)", "T(#)", "ISNUMBER(#)", "ISERROR(#)", "TYPE(#)", "INDEX(A1:A6,#)", "INDEX(#,1)", "MATCH(#,A1:A6,0)", "VLOOKUP(#,A1:B6,2,FALSE)",
         "XLOOKUP(#,A1:A6,B1:B6)", "COUNTIF(A1:A6,#)", "SUMIF(A1:A6,#)", "SUMIFS(B1:B6,A1:A6,#)", "LARGE(A1:A6,#)", "SMALL(#,1)", "PERCENTILE(A1:A6,#/10)", "OFFSET(A1,#,0)", "INDIRECT(\"A\"&#)", "ROWS(#)", "ROW(#)", "SUBTOTAL(9,#)", "SEQUENCE(#)", "TEXTJOIN(\",\",TRUE,#)",
         "CONCATENATE(#,1)", "DATE(2026,#,1)", "NPV(0.1,#)", "FORECAST(#,B1:B6,A1:A6)", "T.DIST(#,5,TRUE)", "REPT(\"a\",#)", "LET(x,#,x+1)", "LET(x,1,#)", "LET(x,1,IFERROR(#,x))", "LAMBDA(x,x+1)(#)", "MAP(A1:A3,LAMBDA(x,x+#))", "Same(#)", "MMULT(#,1)", "SORT(#)",
-        "FILTER(A1:A6,A1:A6=#)", "TRANSPOSE(#)", "FREQUENCY(#,1)", "AGGREGATE(9,6,#)", "CELL(\"row\",#)", "IF({1,0},#,2)"];
+        "FILTER(A1:A6,A1:A6=#)", "TRANSPOSE(#)", "FREQUENCY(#,1)", "AGGREGATE(9,6,#)", "CELL(\"row\",#)", "IF({1,0},#,2)", "TEXTJOIN(#,TRUE,A1:A6)", "ISEVEN(#)", "ERFC(#)", "GCD(#,4)", "EDATE(#,1)", "SUM(MROUND(#,2))",
+        "SUMPRODUCT(QUOTIENT(#,2))"];
 
     /// <summary>
     /// @ before what an ordinary formula reads one cell of goes into the file as nothing. So it may only where the formula means the

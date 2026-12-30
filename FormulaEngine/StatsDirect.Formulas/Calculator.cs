@@ -1874,13 +1874,11 @@ internal sealed partial class Calculator
                 sheet.Spills.Resize(old, rows, cols);
             }
         }
-        if (sameShape)
-        {
-            if (refilled && doubts.Count != 0) RoomsBeside(sheet, row, col, rows, cols);
-            return;
-        }
+        if (sameShape && !refilled) return;
+        if (sameShape && doubts.Count != 0) RoomsBeside(sheet, row, col, rows, cols);
         shapesChanged = true;
-        // The area is new or has changed shape: whoever reads these cells was not marked when the formula was.
+        // The area is new or has changed shape: whoever reads these cells was not marked when the formula was. And what reads a
+        // cell of the array that was emptied may have been worked out before the array filled it again.
         for (int j = 0; j < cols; j++) runs.Add(new Run(sheet, col + j, row + (j == 0 ? 1 : 0), row + rows - 1));
         Propagate();
     }

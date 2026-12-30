@@ -32,7 +32,8 @@ static class FootprintTests
     static void Recorded()
     {
         var found = new Found();
-        foreach (string file in Lists)
+        // (The last one has the answers of both Excels: the cells of either.)
+        foreach (string file in Lists.Append("excel-mac-differs.txt"))
             foreach (var section in HandedOnTests.Read(Path.Combine(AppContext.BaseDirectory, file)))
             {
                 // The formula, and the array that Excel fills with it. (In the first file the answer to the typed formula comes last.)

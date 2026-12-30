@@ -303,6 +303,50 @@ internal static class Shape
     }
 
     /// <summary>
+    /// Whether it gives several ranges at once, OFFSET or INDIRECT with several numbers or texts, as far as its text alone tells. Unlike above, what is
+    /// not known counts as one: OFFSET(A1,0,0,INDEX(B:B,C1)) is one range, but where C1 holds 0. The page has the same rule for what is typed
+    /// (severalRanges in Grid/formula-entry.mjs).
+    /// </summary>
+    internal static bool ListsReferences(Node? node, int depth = 0) => depth < 64 && Meant(node) switch
+    {
+        FuncNode { Def.Name: "OFFSET" } call => Array.Exists(call.Args[1..], given => IsSeveral(given, depth + 1)) || ListsReferences(call.Args[0], depth + 1),
+        FuncNode { Def.Name: "INDIRECT" } call => Array.Exists(call.Args, given => IsSeveral(given, depth + 1)),
+        FuncNode { Def.Name: "IF" or "CHOOSE" or "IFS" or "SWITCH" } call => Array.Exists(call.Args, given => ListsReferences(given, depth + 1)),
+        _ => false
+    };
+
+    static bool IsSeveral(Node? node, int depth)
+    {
+        node = Meant(node);
+        if (node == null || depth > 64 || OneValue(node)) return false;
+        switch (node)
+        {
+            case UnaryNode unary: return IsSeveral(unary.Operand, depth + 1);
+            case BinaryNode binary: return IsSeveral(binary.Left, depth + 1) || IsSeveral(binary.Right, depth + 1);
+            case SingleNode: case LambdaNode: case CallNode: return false;
+            case FuncNode { Def.Name: "INDEX" or "OFFSET" or "XLOOKUP" } call: return Array.Exists(call.Args[1..], given => IsSeveral(given, depth + 1));
+            case FuncNode call when call.Def.Name is "IF" or "CHOOSE" or "IFERROR" or "IFNA" || FunctionTable.AnswersForEach(call.Def) == -1:
+                return Array.Exists(call.Args, given => IsSeveral(given, depth + 1));
+            default: return true;
+        }
+    }
+
+    /// <summary>What a name of the workbook or of LET stands for. (Nothing for a parameter of a LAMBDA, which is given where that is called.)</summary>
+    static Node? Meant(Node? node)
+    {
+        for (int i = 0; i < 64; i++)
+            switch (node)
+            {
+                case NameNode name: node = name.Inner; break;
+                case ValueOnlyNode only: node = only.Inner; break;
+                case LetNode let: node = let.Calculation; break;
+                case LocalNode local: node = local.Scope.Values is { } values && local.Index < values.Count ? values[local.Index] : null; break;
+                default: return node;
+            }
+        return null;
+    }
+
+    /// <summary>
     /// Whether the size of the array that a formula gives turns on nothing but the ranges and constants written in it, whatever the cells
     /// hold: =TEXT(A1:A5,"0") and =A1:A5*RAND() fill five cells. Once such a formula has been worked out here, its values may be in doubt,
     /// but the cells beside it are not (Calculator.DoubtOf). A formula that is not named here may be of another size, which is the safe side.

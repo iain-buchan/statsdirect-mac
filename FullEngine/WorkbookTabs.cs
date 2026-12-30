@@ -26,8 +26,9 @@ public static partial class WorkbookIO {
         return edits.Any(e => e.Name != e.SourceName) || !opened.SequenceEqual(edits.Select(e => e.Name));
     }
 
-    // The long ſ is a letter of its own to Excel for Windows, and here, and an s to Excel for Mac. A workbook with the worksheets S and ſ
-    // needs a repair there, after which =ſ!A1 reads S!A1 (30 December 2026). Every tab counts, a hidden one and a chart too.
+    // S and ſ, m2 and m², Maße and Masse, か and カ are one name to Excel for Mac, and two to Excel for Windows and here. Excel for Mac finds a workbook with
+    // two such worksheets in need of repair and renames one, and =ſ!A1 reads S!A1 from then on. The rule below gives its answer for each of the 65 pairs of
+    // names that were tried in version 16.118 on 30 December 2026 (Tests/Fixtures/worksheet-names.json). Every tab counts, a hidden one and a chart too.
     static void CheckTabNames(string file) {
         using var zip = ZipFile.OpenRead(file);
         using var stream = Entry(zip, "xl/workbook.xml").Open();
@@ -36,12 +37,28 @@ public static partial class WorkbookIO {
     static void CheckTabNames(IEnumerable<string> names) {
         var seen = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var name in names) {
-            // One letter for one: ß is not ss, Straße and Strasse are two names in both.
-            var key = string.Concat(name.Normalize().Replace('ſ', 's').Replace('ẛ', 'ṡ').EnumerateRunes().Select(r => Rune.ToLowerInvariant(Rune.ToUpperInvariant(r)).ToString()));
+            var key = FoldedName(name);
             if (!seen.TryAdd(key, name))
                 throw new InvalidDataException($"Excel for Mac takes the worksheet names {seen[key]} and {name} for the same name, and would change formulas when it opens this workbook. Rename one of these worksheets, then save again.");
         }
     }
+
+    static string FoldedName(string name) {
+        var folded = new StringBuilder();
+        foreach (var letter in name.Normalize(NormalizationForm.FormKD).EnumerateRunes())
+            if (!IsIgnored(letter.Value))
+                folded.Append(letter.Value switch {
+                    'ß' or 'ẞ' => "ss", 'և' => "եւ",
+                    0x345 => "\u0345",                                                                                        // the iota below a Greek letter
+                    (>= 0x3041 and <= 0x3096) or 0x309D or 0x309E => ((char)(letter.Value + 0x60)).ToString(),              // Hiragana as Katakana
+                    _ => Rune.ToLowerInvariant(Rune.ToUpperInvariant(letter)).ToString()
+                });
+        return folded.ToString();
+    }
+    // Characters without a shape of their own (Default_Ignorable_Code_Point): the soft hyphen, joiners, marks of direction, variation selectors.
+    static bool IsIgnored(int c) => c is 0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or (>= 0x200B and <= 0x200F) or
+        (>= 0x202A and <= 0x202E) or (>= 0x2060 and <= 0x206F) or 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFEFF or 0xFFA0 or (>= 0xFFF0 and <= 0xFFF8) or
+        (>= 0x1BCA0 and <= 0x1BCA3) or (>= 0x1D173 and <= 0x1D17A) or (>= 0xE0000 and <= 0xE0FFF);
 
     static void RewriteTabs(ZipArchive source, Package package, XDocument book, XDocument relationships,
                             XDocument types, List<WorksheetEdit> edits, Dictionary<string, XDocument> created,

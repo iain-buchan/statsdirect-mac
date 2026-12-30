@@ -1460,6 +1460,39 @@ test('a formula typed again reads the worksheet that has the name now, whatever 
   }
 });
 
+test('IRR over several ranges is not typed, also where a name stands for them, and one that the file brings stays as it was', async () => {
+  // Names that make one range of payments, as they are used every day, and names that make several.
+  const count = 'COUNT(Data!$A:$A)', one = {Payments: `OFFSET(Data!$A$1,0,0,${count},1)`, Alias: 'Payments', Matched: 'OFFSET(Data!$A$1,0,0,MATCH(9.99E+307,Data!$A:$A),1)', Text: `INDIRECT("Data!A1:A"&${count})`, Column: 'INDEX(Data!$A$1:$B$5,0,Data!$C$1)',
+    Chosen: 'IF(Data!$C$1=1,Data!$A$1:$A$5,Data!$B$1:$B$5)', Set: 'OFFSET(Data!$A$1,0,0,INDEX(Data!$C$1:$C$2,2))', Let: `_xlfn.LET(_xlpm.n,${count},OFFSET(Data!$A$1,0,0,_xlpm.n))`, Halved: 'OFFSET(Data!$A$1,0,0,INT(INDEX(Data!$C:$C,Data!$C$2)/2)+5)', Last: 'OFFSET(Data!$A$1,0,0,MAX(ROW(Data!$A$1:$A$5)))'};
+  const offset = 'OFFSET(Data!$A$1:$A$3,{0,1},0)', several = {Several: offset, Texts: 'INDIRECT({"Data!A1:A3","Data!B1:B3"})', Rows: 'OFFSET(Data!$A$1,ROW(Data!$A$1:$A$3)-1,0)', Again: 'Several', Made: '_xlfn.LET(_xlpm.k,{0,1},OFFSET(Data!$A$1:$A$3,_xlpm.k,0))',
+    Sequence: 'OFFSET(Data!$A$1:$A$3,_xlfn.SEQUENCE(2)-1,0)', Rounded: 'OFFSET(Data!$A$1:$A$3,INT({0.5,1}),0)', Inside: `IF(TRUE,${offset})`};
+  const older = 'IRR(OFFSET(A1:A3,{0,1},0))', data = await excelWithResults([{name: 'Data', cells: {A1: -100, A2: 30, A3: 40, A4: 50, A5: 60, B1: -90, B2: 30, B3: 80, B4: 1, B5: 2, C1: 1, C2: 5, H40: 1, E1: [older, 0.188819441731], F1: [older, 0.188819441731, 'F1:G1']}}], {...one, ...several});
+  const p = page(data), first = fileFormulas(data);
+  await p.settled();
+  for (const [i, name] of Object.keys(one).entries()) { await p.type('H' + (i + 1), `=IRR(${name})`); assert.ok(Math.abs(Number(p.get('H' + (i + 1))) - 0.24888335662133) < 1e-12, `${name}: ${p.get('H' + (i + 1))}`); }
+  for (const name of Object.keys(several)) for (const formula of [`=IRR(${name})`, `=SUM(IRR(${name}))`]) await assert.rejects(p.type('H20', formula), /^Error: IRR takes one range of payments, not several\. Give each range an IRR of its own\.$/, formula);
+  // Those of the file cannot be edited, nor can their answers be used here; saved, they are what they were.
+  for (const at of ['E1', 'F1']) { assert.equal(p.w.sheets[0].store.editableExpression(at === 'E1' ? 4 : 5, 0) ?? null, null, at); assert.ok(p.w.sheets[0].store.whyUnusable(at === 'E1' ? 4 : 5, 0), at); }
+  const saved = (await p.save()).opened, after = fileFormulas(saved);
+  for (const at of ['E1', 'F1']) assert.deepEqual(after[at], first[at], at);
+  assert.ok(first.E1 && first.F1); assert.deepEqual(saved.sheets[0].formulaRegions, data.sheets[0].formulaRegions); assert.equal(data.sheets[0].formulaRegions.length, 1);
+});
+
+test('two worksheets that Excel for Mac takes for one are neither named nor saved, and all others are', async () => {
+  const {pairs} = JSON.parse(readFileSync(new URL('Fixtures/worksheet-names.json', import.meta.url)));
+  assert.equal(pairs.length, 65);
+  for (const {first, second, one} of pairs) {
+    const what = `${first} and ${second}`, named = async (p, index, name) => p.run('renameSheet', 0, 0, 1, 1, {name}, index), p = page();
+    await p.run('insertSheet', 0, 0, 1, 1); await named(p, 0, first);
+    if (one) await assert.rejects(named(p, 1, second), /^Error: Use (a unique worksheet name|another name: Excel for Mac takes)/, what); else await named(p, 1, second);
+    assert.deepEqual(p.w.sheets.map(s => s.name), [first, one ? 'Sheet 1' : second], what);
+    // Brought by a file. (Where the two are one name in capital letters, the file is not opened.)
+    let refused;
+    try { await page(await excelWithResults([{name: 'Main', cells: {A1: 1}}, {name: first, cells: {A1: 8}}, {name: second, cells: {A1: 16}}])).save(); } catch (error) { refused = error.message; }
+    assert.equal(refused?.includes(first) && refused.includes(second) && /for the same name|the same name in capital letters/.test(refused), one || undefined, `${what}: ${refused}`);
+  }
+});
+
 test('a save that is refused for its worksheet names leaves the workbook as it was, and nothing beside it', async () => {
   const other = page(); await other.type('A1', '5'); const {path} = await other.save(), folder = dirname(path);
   const p = page(await excelWithResults([{name: 'Home', cells: {B1: ['ſ!A1*2', 14]}}, {name: 'S', cells: {A1: 44}}, {name: 'ſ', cells: {A1: 7}}]));

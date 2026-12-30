@@ -54,6 +54,37 @@ const isMany=kind=>kind!=='one' && kind!=='maybe';
 // calculation of a LAMBDA, =1+LAMBDA(x,@ROW(x))(A1), Excel closes when it opens the file that it has saved. Such a formula is stored as an array
 // formula here, in which each @ stays: that is safe, gives the same and reads the same (measured by typing 1,101 formulas into Excel for Windows).
 const unmarked=/^(?:ROW|COLUMN|CELL|FORMULATEXT|ISFORMULA|FILTERXML|IFERROR|IFNA)$/;
+// Several numbers or texts, and the several ranges that OFFSET and INDIRECT make of them. Excel for Mac 16.118 closes on =IRR(OFFSET(A1:A9,{0,1},0)) as an
+// array formula, and as an ordinary one inside SUM. Each says yes where it is sure: not of a parameter whose LAMBDA is not called here. (Of a name for a
+// calculation the engine says whether it may be several.)
+const severalValues=({by,args=[],named,kind,size})=>{
+  if(named) return !!named.parts?.some(severalValues);
+  switch(by) {
+    case undefined: return kind==='list' || kind==='spill' || kind==='range' && !(size && !size.rows && !size.columns);
+    case '@': case 'lambda': case 'OFFSET': case 'XLOOKUP': return false;
+    case 'op': case 'IF': case 'CHOOSE': case 'IFERROR': case 'IFNA': return args.some(severalValues);
+    case 'ROW': case 'COLUMN': case 'ISFORMULA': case 'FORMULATEXT': return args.some(severalValues);
+    case 'INDEX': return args.slice(1).some(severalValues);
+    case 'let': return severalValues(args.at(-1));
+    case 'call': return args[0]?.by==='lambda' && severalValues(args[0].args[0]);
+    default: {
+      const places=table[by][PLACES];
+      return /^[lmw]/.test(places) || args.some((arg,i)=>isTooMuch(lettersOf(by,places,i,args.length)[0],PLAIN,'list') && severalValues(arg));
+    }
+  }
+};
+const severalRanges=({by,args=[],named,ranges})=>{
+  if(ranges) return true;
+  if(named) return !!named.parts?.some(severalRanges);
+  switch(by) {
+    case 'OFFSET': return args.slice(1).some(severalValues) || severalRanges(args[0]);
+    case 'INDIRECT': return args.some(severalValues);
+    case 'IF': case 'CHOOSE': case 'IFS': case 'SWITCH': return args.some(severalRanges);
+    case 'let': return severalRanges(args.at(-1));
+    case 'call': return args[0]?.by==='lambda' && severalRanges(args[0].args[0]);
+    default: return false;
+  }
+};
 // What a call gives, in these words.
 function kindOfCall(key,gives,parts,maybe) {
   if(gives!=='x') return gives==='1' && maybe ? 'maybe' : kindGiven[gives];
@@ -216,7 +247,7 @@ function columnNumber(letters) {
 const area={kind:'range', refers:true};
 const sizes={cell:{rows:false, columns:false}, column:{rows:true, columns:false}, row:{rows:false, columns:true}, area:{rows:true, columns:true}};
 // A name of the workbook as the engine describes it (FormulaEntry.WriteNames).
-const describe=({call,one,cells,whole,leads})=>({...cells ? {...area, size:sizes[cells]} : {kind:one ? 'one' : 'open', refers:true}, call, whole, leads:sizes[leads]});
+const describe=({call,one,cells,whole,leads,ranges})=>({...cells ? {...area, size:sizes[cells]} : {kind:one ? 'one' : 'open', refers:true}, call, whole, leads:sizes[leads], ranges});
 
 function numberAllowed(written) {
   const [digits,power='0']=written.split(/[Ee]/), figures=digits.replace('.','').replace(/^0+|0+$/g,''), number=Number(written);
@@ -251,7 +282,7 @@ function read(text,sheets,names) {
   if(/[\u{10000}-\u{10ffff}]/u.test(body.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g,''))) throw new Error('Put text and symbols in quotation marks.');
   const start=text.indexOf(body[0],1);
   let pos=0, level=0, around=PLAIN, fills=false, closes=false, length=body.length, sheetIndex;
-  const locals=[];
+  const locals=[], rates=[];
 
   const fail=reason=>{throw new Error(reason+' Check character '+(start+pos+1)+'.');};
   function take(pattern) {
@@ -359,6 +390,7 @@ function read(text,sheets,names) {
     around=PLAIN;
     const {parts}=givenArguments();
     around=within;
+    made?.given?.forEach((entry,i)=>{if(parts[i]) (entry.parts??=[]).push(parts[i]);});
     return {kind:'open', refers:true, call:true, closed:true, by:'call', args:made ? [made,...parts] : parts};
   }
   // What stands between a call's brackets, after the opening one: an empty place is an argument left out.
@@ -512,10 +544,13 @@ function read(text,sheets,names) {
       if(own ? own.call===false : !known?.call) throw new Error(own || known ? name.slice(0,40)+' is not a function.' :
         'StatsDirect does not calculate '+name.slice(0,40).toUpperCase()+'. Check the spelling or use another function.');
       if(own) mark('_xlpm.');
-      return callOf();
+      const result=callOf();
+      own?.parts?.forEach(({given})=>given?.forEach((entry,i)=>{if(result.args[i]) (entry.parts??=[]).push(result.args[i]);}));
+      return result;
     }
     mark(marks[def[MARK]]);
     const {parts,maybe}=givenArguments(key,def);
+    if(key==='IRR') rates.push(...parts);
     const least=def[LEAST], most=def[MOST];
     if(parts.length<least || parts.length>most)
       throw new Error(key+' needs '+(least===most ? least : least+' to '+most)+(most===1 ? ' argument.' : ' arguments.'));
@@ -570,6 +605,7 @@ function read(text,sheets,names) {
       entry.call=!!part.call;
       entry.kind=kindOfPart(part);
       entry.whole=part.whole;
+      entry.parts=[part];
       args.push(part);
       locals.push(entry);
       if(!take(/,/y)) fail('End LET with its calculation.');
@@ -591,7 +627,7 @@ function read(text,sheets,names) {
     locals.length=seen;
     if(!take(/\)/y)) fail('Separate arguments with commas and close LAMBDA with ).');
     if(sign && made.by==='@' && unmarked.test(made.args[0].by)) closes=true;
-    return {kind:'one', call:true, closed:true, by:'lambda', args};
+    return {kind:'one', call:true, closed:true, by:'lambda', args, given};
   }
 
   const result=comparison();
@@ -599,6 +635,7 @@ function read(text,sheets,names) {
   while(body[pos]===' ') pos++;
   if(pos<body.length) fail(/^[A-Za-z$'"\d({]/.test(body.slice(pos).trimStart()) ? 'Put an operator or a comma between the two parts.' :
     /\d$/.test(body.slice(0,pos)) && /^,\d/.test(body.slice(pos)) ? 'Write decimals with a point, such as 1.5.' : 'Check the operator or reference.');
+  if(rates.some(severalRanges)) throw new Error('IRR takes one range of payments, not several. Give each range an IRR of its own.');
   if(bytes(body)>mostBytes) throw new Error('Split the formula across several cells: Excel cannot hold one this long.');
   return {body, dynamic:fills || closes, formula:result};
 }

@@ -1,3 +1,4 @@
+import {capitals} from './formula-entry.mjs';
 import {requireFilterAccess} from './worksheet-filter.mjs';
 import {sortAction, replaceAction} from './worksheet-edits.mjs';
 import {appearanceAction} from './worksheet-appearance.mjs';
@@ -111,8 +112,12 @@ function tabChange(workbook,index,command,options) {
     sheets.splice(index,1);
     return {sheets};
   }
-  const same=(a,b)=>a.normalize('NFC').toUpperCase()===b.normalize('NFC').toUpperCase();
-  const exists=name=>sheets.some(s=>same(name,s.name)&&(command==='insertSheet'||s!==sheet));
+  const same=(a,b)=>capitals(a.normalize('NFC'))===capitals(b.normalize('NFC'));
+  // Excel for Mac takes m² and m2 for one name, and changes the formulas of a workbook that has both. The same rule as in FullEngine/WorkbookTabs.cs, CheckTabNames.
+  const folded=name=>Array.from(name.normalize('NFKD').replace(/\p{Default_Ignorable_Code_Point}/gu,'').replaceAll('ẞ','ß'),
+    ch=>/[\u3041-\u3096\u309D\u309E]/.test(ch) ? String.fromCharCode(ch.charCodeAt(0)+0x60) : /[ı\u0345]/.test(ch) ? ch : ch.toUpperCase().toLowerCase()).join('');
+  const oneName=(a,b)=>folded(a)===folded(b);
+  const exists=name=>sheets.find(s=>(same(name,s.name)||oneName(name,s.name))&&(command==='insertSheet'||s!==sheet));
   if(command==='insertSheet') {
     let i=1;
     while (exists('Sheet '+i))i++;
@@ -121,9 +126,10 @@ function tabChange(workbook,index,command,options) {
     sheets.splice(index,0,added);
     return {sheets,added};
   }
-  const name=options.name;
-  if(typeof name!=='string'||!name.trim()||name.length>31||/[\[\]:*?\/\\\x00-\x1F]|^'|'$/.test(name)||exists(name))
+  const name=options.name, other=typeof name==='string'&&exists(name);
+  if(typeof name!=='string'||!name.trim()||name.length>31||/[\[\]:*?\/\\\x00-\x1F]|^'|'$/.test(name)||other&&same(name,other.name))
     throw new Error('Use a unique worksheet name of 1 to 31 characters without brackets, colons, asterisks, question marks or slashes.');
+  if(other)throw new Error(`Use another name: Excel for Mac takes ${name} and ${other.name} for the same worksheet name.`);
   return {sheets,name};
 }
 function editTabs(workbook,index,command,options) {

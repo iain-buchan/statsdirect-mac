@@ -105,7 +105,8 @@ public sealed class FormulaEntry
     /// a name for another name are calculations, whatever they give, and so are cells in brackets. "whole" is a whole number from 1 on, which INDEX takes for one row or
     /// column; "leads" the range that a calculation begins with in Excel's memory, where each function stands after its arguments: XLOOKUP
     /// takes it for all of it. A formula with NOW, OFFSET or the like begins there with a word that says so. (Asked of Excel for Windows:
-    /// excel-shown.txt, -5 and -6.) Excel's own names (Print_Area) are left out: they are not typed here.
+    /// excel-shown.txt, -5 and -6.) "ranges" is said of a name that stands for several ranges at once, as OFFSET gives them for a list of
+    /// rows: IRR is not typed over it. Excel's own names (Print_Area) are left out: they are not typed here.
     /// </summary>
     internal static void WriteNames(System.Text.Json.Utf8JsonWriter writer, Workbook book)
     {
@@ -138,6 +139,7 @@ public sealed class FormulaEntry
                     writer.WriteBoolean("whole", true);
             }
             else if (!ofName && !parser.Volatile && First(node) is { } first) writer.WriteString("leads", Kind(first));
+            if (!parser.Failed && Shape.ListsReferences(node)) writer.WriteBoolean("ranges", true);
             writer.WriteEndObject();
         }
 

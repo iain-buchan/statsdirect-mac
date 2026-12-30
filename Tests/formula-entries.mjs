@@ -157,8 +157,8 @@ test('an older formula is shown for editing as Excel shows it', async () => {
   console.log(`${same} older formulas are shown as in Excel, ${not} are not for editing`);
 });
 // Numbers of 17 figures, links to other places, properties of a cell that a formula typed here cannot ask for, a function that the workbook has not,
-// and a lookup in what LET gives.
-const NOT_EDITED = /\d\.?\d{15}|\d{16}|HYPERLINK\(|CELL\(|\bFB\(|^LET\(.*XLOOKUP\(7,q,/;
+// a lookup in what LET gives, and IRR over several ranges (Grid/formula-entry.test.mjs).
+const NOT_EDITED = /\d\.?\d{15}|\d{16}|HYPERLINK\(|CELL\(|\bFB\(|^LET\(.*XLOOKUP\(7,q,|IRR\((?:\{-100,230,-132\},)?(?:OFFSET|INDIRECT)\(/;
 
 /** Types each formula in a row of its own page, and gives what the file then holds of it, or null where it is not taken. */
 async function typedAndSaved(p, formulas) {

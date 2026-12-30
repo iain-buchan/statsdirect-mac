@@ -26,6 +26,12 @@ internal sealed class Scope(bool let)
     public readonly List<string> Names = [];
     /// <summary>Of a LET: what each name stands for, as written. Null for the parameters of a LAMBDA.</summary>
     public readonly List<Node>? Values = let ? [] : null;
+    /// <summary>
+    /// Of a LET: whether what each name stands for may be a function, found as it is read. (Where names use one another, looking
+    /// through them each time comes to the same ones again and again: LET(a,1,b,IF(t,a,a),c,IF(t,b,b),...) with thirty names
+    /// took minutes to read, and twice as long with each further name.)
+    /// </summary>
+    public readonly List<bool> Yields = [];
     /// <summary>Of a LAMBDA: how many parameters a call has to give. Those after them may be left off ([y]; in a file _xlop.y).</summary>
     public int Required;
     /// <summary>The names came with the mark a file puts before them (_xlpm.x): the formula was read from a file, not typed.</summary>
@@ -332,7 +338,7 @@ internal static class FunctionPlaces
     {
         LambdaNode or FunctionNameNode or CallNode or NameAgainNode => true,
         LetNode let => MayYield(let.Calculation),
-        LocalNode local => local.Scope.Values == null || MayYield(local.Scope.Values[local.Index]),
+        LocalNode local => local.Scope.Values == null || local.Scope.Yields[local.Index],
         NameNode name => MayYield(name.Inner),
         FuncNode f => f.Def.PassesFunctions && (f.Def.Name == "REDUCE" || AnyMayYield(f.Args)),
         _ => false,

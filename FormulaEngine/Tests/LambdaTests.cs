@@ -21,6 +21,20 @@ static class LambdaTests
         T.Run("LET and LAMBDA in formulas that are not array formulas", OrdinaryFormulas);
         T.Run("LET and LAMBDA: what is not taken, and a function where a value is wanted", Refused);
         T.Run("LET and LAMBDA: cells that change, and which results may be used", ChangesAndUse);
+        T.Run("LET: a long chain of names is read at once", LongChains);
+    }
+
+    /// <summary>Each name stands twice in the next. Looked through anew at each use, sixty of them would take 2^60 steps.</summary>
+    static void LongChains()
+    {
+        foreach (string next in (string[])["@+@", "IF(@>0,@,1)", "MAX(@,@)+1", "IFERROR(@,@)", "ROUND(@,2)-@", "CHOOSE(1,@,@)"])
+        {
+            var text = new StringBuilder("=LET(a_0,1,");
+            for (int i = 1; i <= 60; i++) text.Append("a_" + i + ",").Append(next.Replace("@", "a_" + (i - 1))).Append(',');
+            string formula = text.Append("a_60)").ToString();
+            var reading = Task.Run(() => new Book().Eval(formula).IsNumber);
+            T.True(reading.Wait(20_000) && reading.Result, "sixty names of LET, each " + next);
+        }
     }
 
     /// <summary>The array of the documentation's examples in A1:C2 (1 2 3 / 4 5 6), and letters in A4:C5.</summary>

@@ -813,6 +813,7 @@ internal ref struct Parser
                 zone = outer;
                 scope.Names.Add(name.ToString());
                 scope.Values!.Add(value);
+                scope.Yields.Add(FunctionPlaces.MayYield(value));
                 (visible ??= []).Add((scope, scope.Names.Count - 1));
                 if (!t.IsOp(',')) break;
                 t.Next();

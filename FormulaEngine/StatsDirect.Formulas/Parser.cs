@@ -436,7 +436,7 @@ internal ref struct Parser
                 bool lost = t.ErrorValue == ErrorCode.Ref;
                 int start = t.Start, end = start + t.Length;
                 t.Next();
-                if (lost && t.Start == end) AfterLost(start);
+                if (lost && t.Start == end) AfterLost(start, end);
                 return node;
             }
             case TokenKind.MemoOpen:
@@ -481,15 +481,17 @@ internal ref struct Parser
     }
 
     /// <summary>
-    /// What may stand right after #REF!: the cells of a reference to a deleted worksheet (#REF!A5, as Excel writes
+    /// What may stand right after #REF!: the cells of a reference to a deleted worksheet (#REF!A5, as Excel shows
     /// it), a second #REF! where the reference was lost before the worksheet was (#REF!#REF!), and the # of a lost
-    /// reference to a spilled range (#REF!#). All of it reads #REF!.
+    /// reference to a spilled range (#REF!#). All of it reads #REF!, and a file holds #REF! alone for it: a workbook
+    /// with #REF!A5 in a formula is damaged to Excel, which repairs it by taking the formula out.
     /// </summary>
-    void AfterLost(int start)
+    void AfterLost(int start, int end)
     {
         if (t.Kind == TokenKind.CellRef) CellOrArea(null, true);
         else if (t.Kind == TokenKind.Error && t.ErrorValue == ErrorCode.Ref) t.Next();
         else if (!TryColumnRange(null, true, out _) && !TryRowRange(null, true, out _) && !t.IsOp('#')) return;
+        if (t.EndBefore > end) Marks?.Add(new Mark(end, t.EndBefore - end, ""));
         if (t.IsOp('#')) SpillSign(start);
     }
 

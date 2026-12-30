@@ -193,7 +193,7 @@ internal readonly record struct Mark(int At, int Over, string Put);
 internal static partial class FunctionTable
 {
     /// <summary>The functions that a file writes with a mark before their names: all that came with Excel 2010 and after.</summary>
-    static readonly HashSet<string> newer = new(StringComparer.OrdinalIgnoreCase);
+    static readonly HashSet<string> newer = new(Newer.Split(' '), StringComparer.OrdinalIgnoreCase);
     const string Newer =
         "ACOT ACOTH AGGREGATE ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND BITLSHIFT BITOR BITRSHIFT BITXOR " +
         "BYCOL BYROW CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA CONCAT " +
@@ -208,11 +208,7 @@ internal static partial class FunctionTable
         "WRAPROWS XLOOKUP XMATCH XOR Z.TEST";
 
     /// <summary>What a file writes before the function's name.</summary>
-    internal static string FileMark(FunctionDef def)
-    {
-        if (newer.Count == 0) lock (newer) newer.UnionWith(Newer.Split(' '));
-        return def.Name is "FILTER" or "SORT" ? "_xlfn._xlws." : newer.Contains(def.Name) ? "_xlfn." : "";
-    }
+    internal static string FileMark(FunctionDef def) => def.Name is "FILTER" or "SORT" ? "_xlfn._xlws." : newer.Contains(def.Name) ? "_xlfn." : "";
 
     /// <summary>
     /// The arguments that Excel takes only as references to cells, in the way of Shape's lists: =COUNTIF({1,2},1) cannot be

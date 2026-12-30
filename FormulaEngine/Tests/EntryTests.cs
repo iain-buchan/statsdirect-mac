@@ -61,8 +61,10 @@ internal static class EntryTests
                     T.Same(entry.ToFile(p[1], "S1", false) ?? entry.ToFile(p[1], "S1", true) ?? "refused", "refused", "what becomes of =" + p[1]);
                     break;
                 case "shown" when p[2].Length > 0:
-                    // An older formula that is shown for editing and entered as it is shown stays what it was.
-                    T.Same(entry.ToFile(p[2], "S1", false) ?? "refused", p[1], "what a file holds of =" + p[2]);
+                    // An older formula that is shown for editing and entered as it is shown stays what it was, but for the
+                    // cells of a deleted worksheet: a file holds #REF! alone for them.
+                    T.Same(entry.ToFile(p[2], "S1", false) ?? "refused", System.Text.RegularExpressions.Regex.Replace(p[1], @"#REF![$\w]+(:[$\w]+)?", "#REF!"),
+                        "what a file holds of =" + p[2]);
                     break;
                 case "known":
                     T.Same(Told(entry), p[1], "what the page is told of the names");

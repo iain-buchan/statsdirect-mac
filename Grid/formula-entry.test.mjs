@@ -31,15 +31,17 @@ for(const [kind,page] of Object.entries({source,bundle})) test(kind+': what may 
       if(other) assert.deepEqual(page.parseNewEntry('='+other,sheets,names),{body:other,dynamic:false},text);
     } else {
       assert.deepEqual(page.parseNewEntry('='+text,sheets,names),{body:text,dynamic:decision==='d'},text);
-      if(decision==='d') assert.equal(bare(page.editableDynamic(other,sheets,names)),bare(text));
+      if(decision==='d') assert.equal(bare(page.editableDynamic(other,sheets,names)),bare(held(text)));
       // A worksheet's name that could be read as something else comes back in quotation marks.
-      if(!text.includes('@')) assert.equal(bare(page.visibleFormula(other)),bare(text));
+      if(!text.includes('@')) assert.equal(bare(page.visibleFormula(other)),bare(held(text)));
     }
   }
   assert.ok(Object.values(count).every(n=>n>25),JSON.stringify(count));
 });
 
 const bare=formula=>formula.replace(/'([\p{L}_][\p{L}\p{Nd}_.]*)'!/gu,'$1!');
+// Of a reference to a deleted worksheet a file holds #REF! alone, without the cells.
+const held=formula=>formula.replace(/#REF!(?:#REF!|[$\w]+(?::[$\w]+)?)/g,'#REF!');
 for(const [kind,page] of Object.entries({source,bundle})) test(kind+': a worksheet named like a mark of Excel\'s keeps its name',()=>{
   const sheets=['S1','_xlfn.Data','_xlpm.x'];
   for(const text of ['_xlfn.Data!A1+3','SUM(_XLFN.data!A1#)',"STDEV.S('_xlfn.Data'!A1:A3,_xlpm.x!A1)"]) assert.equal(page.parseNewEntry('='+text,sheets).body,text);

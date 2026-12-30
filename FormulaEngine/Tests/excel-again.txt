@@ -1,0 +1,278 @@
+# Older formulas entered again as Excel shows them, and formulas typed with @ before a sign: Excel for Windows 16.0 (build 20625, United Kingdom),
+# asked on 30 December 2026 for questions-7.txt. "cell" and "name": as in excel-shown.txt. Each formula stood alone in row 2 of the worksheet S1.
+# "again", a tab, the formula, a tab, the value of its cell when Range.Formula was given it, a tab, what Range.Formula2 then shows, a tab, the form in
+# which Excel stores that when Range.Formula2 is given it ("array" or "ordinary"), a tab and what it holds then, all its cells.
+# "typed", a tab, the formula given to Range.Formula2, a tab, the form, a tab, what it holds, a tab and its text in the saved file.
+# Numbers have 17 significant figures; in a text \ stands before " and \; several cells are written as {1,2;3,4}.
+cell A1	3
+cell A2	8
+cell A3	1
+cell A4	9
+cell A6	5
+cell A7	"x"
+cell A8	TRUE
+cell B1	10
+cell B2	20
+cell B3	30
+cell B4	40
+cell B5	50
+cell B6	60
+cell C1	7
+cell C2	6
+cell C3	5
+cell D1	4
+cell D2	5
+cell D3	6
+cell H1	1
+cell H2	2
+cell H3	3
+cell J1	","
+cell J2	";"
+cell J3	"a"
+name Data	S1!$A$1:$A$3*1
+name Rng	S1!$A$1:$A$3
+name Lst	{2,3}
+name OneTwo	S1!$H$1:$H$2
+again	IFERROR(SEQUENCE(3)/0,A1:A6)	8	@IFERROR(SEQUENCE(3)/0,A1:A6)	array	3
+again	AGGREGATE(14,6,-A1:B3,D1:D3)	-20	AGGREGATE(14,6,-A1:B3,D1:D3)	array	-10
+again	AGGREGATE(14,6,A1:B3,D1:D3)	3	AGGREGATE(14,6,A1:B3,D1:D3)	ordinary	3
+again	AGGREGATE(15,6,A1:B3/1,H1:H3)	3	AGGREGATE(15,6,A1:B3/1,H1:H3)	array	1
+again	INDEX(A1:A3,ERFC(Data))	8	@INDEX(A1:A3,ERFC(Data))	array	3
+again	INDEX(A1:B3,ERFC(Data),1)	8	@INDEX(A1:B3,ERFC(Data),1)	array	3
+again	INDEX(A1:B3,ERFC(Data),2)	20	@INDEX(A1:B3,ERFC(Data),2)	array	10
+again	INDEX(A1:B3,Data*0,1)	8	@INDEX(A1:B3,@Data*0,1)	ordinary	8
+again	INDEX(A1:B3,Data*0,Data*0)	#VALUE!	@INDEX(A1:B3,@Data*0,@Data*0)	ordinary	#VALUE!
+again	INDEX(A1:B3,N(Data)*0,1)	8	@INDEX(A1:B3,N(Data)*0,1)	array	3
+again	INDEX(A1:B3,{0;1;2},1)	8	@INDEX(A1:B3,@{0;1;2},1)	ordinary	8
+again	INDEX(A1:B3,{0,2},{1,0})	8	@INDEX(A1:B3,@{0,2},@{1,0})	ordinary	8
+again	INDEX(A1:B3,2,{0,1})	#VALUE!	@INDEX(A1:B3,2,@{0,1})	ordinary	#VALUE!
+again	INDEX(A1:A3,Rng*0)	8	@INDEX(A1:A3,@Rng*0)	ordinary	8
+again	INDEX(A1:A3,A1:A3*0)	8	@INDEX(A1:A3,@A1:A3*0)	ordinary	8
+again	SUM(INDEX(A1:A3,ERFC(Data)))	24	SUM(INDEX(A1:A3,ERFC(Data)))	array	9
+again	SUM(INDEX(A1:B3,ERFC(Data),1))	24	SUM(INDEX(A1:B3,ERFC(Data),1))	array	9
+again	SUM(INDEX(A1:B3,ERFC(Data),2))	60	SUM(INDEX(A1:B3,ERFC(Data),2))	array	30
+again	SUM(INDEX(A1:B3,Data*0,1))	12	SUM(INDEX(A1:B3,@Data*0,1))	ordinary	12
+again	SUM(INDEX(A1:B3,Data*0,Data*0))	72	SUM(INDEX(A1:B3,@Data*0,@Data*0))	ordinary	72
+again	SUM(INDEX(A1:B3,N(Data)*0,1))	24	SUM(INDEX(A1:B3,N(Data)*0,1))	array	9
+again	SUM(INDEX(A1:B3,{0;1;2},1))	12	SUM(INDEX(A1:B3,@{0;1;2},1))	ordinary	12
+again	SUM(INDEX(A1:B3,{0,2},{1,0}))	12	SUM(INDEX(A1:B3,@{0,2},@{1,0}))	ordinary	12
+again	SUM(INDEX(A1:B3,2,{0,1}))	28	SUM(INDEX(A1:B3,2,@{0,1}))	ordinary	28
+again	SUM(INDEX(A1:A3,Rng*0))	12	SUM(INDEX(A1:A3,@Rng*0))	ordinary	12
+again	SUM(INDEX(A1:A3,A1:A3*0))	12	SUM(INDEX(A1:A3,@A1:A3*0))	ordinary	12
+again	SUMPRODUCT(INDEX(A1:A3,ERFC(Data)))	24	SUMPRODUCT(INDEX(A1:A3,ERFC(Data)))	array	9
+again	SUMPRODUCT(INDEX(A1:B3,ERFC(Data),1))	24	SUMPRODUCT(INDEX(A1:B3,ERFC(Data),1))	array	9
+again	SUMPRODUCT(INDEX(A1:B3,ERFC(Data),2))	60	SUMPRODUCT(INDEX(A1:B3,ERFC(Data),2))	array	30
+again	SUMPRODUCT(INDEX(A1:B3,Data*0,1))	12	SUMPRODUCT(INDEX(A1:B3,@Data*0,1))	ordinary	12
+again	SUMPRODUCT(INDEX(A1:B3,Data*0,Data*0))	72	SUMPRODUCT(INDEX(A1:B3,@Data*0,@Data*0))	ordinary	72
+again	SUMPRODUCT(INDEX(A1:B3,N(Data)*0,1))	24	SUMPRODUCT(INDEX(A1:B3,N(Data)*0,1))	array	9
+again	SUMPRODUCT(INDEX(A1:B3,{0;1;2},1))	12	SUMPRODUCT(INDEX(A1:B3,@{0;1;2},1))	ordinary	12
+again	SUMPRODUCT(INDEX(A1:B3,{0,2},{1,0}))	12	SUMPRODUCT(INDEX(A1:B3,@{0,2},@{1,0}))	ordinary	12
+again	SUMPRODUCT(INDEX(A1:B3,2,{0,1}))	28	SUMPRODUCT(INDEX(A1:B3,2,@{0,1}))	ordinary	28
+again	SUMPRODUCT(INDEX(A1:A3,Rng*0))	12	SUMPRODUCT(INDEX(A1:A3,@Rng*0))	ordinary	12
+again	SUMPRODUCT(INDEX(A1:A3,A1:A3*0))	12	SUMPRODUCT(INDEX(A1:A3,@A1:A3*0))	ordinary	12
+again	ROWS(INDEX(A1:A3,ERFC(Data)))	3	ROWS(INDEX(A1:A3,ERFC(Data)))	array	3
+again	ROWS(INDEX(A1:B3,ERFC(Data),1))	3	ROWS(INDEX(A1:B3,ERFC(Data),1))	array	3
+again	ROWS(INDEX(A1:B3,ERFC(Data),2))	3	ROWS(INDEX(A1:B3,ERFC(Data),2))	array	3
+again	ROWS(INDEX(A1:B3,Data*0,1))	3	ROWS(INDEX(A1:B3,@Data*0,1))	ordinary	3
+again	ROWS(INDEX(A1:B3,Data*0,Data*0))	3	ROWS(INDEX(A1:B3,@Data*0,@Data*0))	ordinary	3
+again	ROWS(INDEX(A1:B3,N(Data)*0,1))	3	ROWS(INDEX(A1:B3,N(Data)*0,1))	array	3
+again	ROWS(INDEX(A1:B3,{0;1;2},1))	3	ROWS(INDEX(A1:B3,@{0;1;2},1))	ordinary	3
+again	ROWS(INDEX(A1:B3,{0,2},{1,0}))	3	ROWS(INDEX(A1:B3,@{0,2},@{1,0}))	ordinary	3
+again	ROWS(INDEX(A1:B3,2,{0,1}))	1	ROWS(INDEX(A1:B3,2,@{0,1}))	ordinary	1
+again	ROWS(INDEX(A1:A3,Rng*0))	3	ROWS(INDEX(A1:A3,@Rng*0))	ordinary	3
+again	ROWS(INDEX(A1:A3,A1:A3*0))	3	ROWS(INDEX(A1:A3,@A1:A3*0))	ordinary	3
+again	COUNT(INDEX(A1:A3,ERFC(Data)))	3	COUNT(INDEX(A1:A3,ERFC(Data)))	array	3
+again	COUNT(INDEX(A1:B3,ERFC(Data),1))	3	COUNT(INDEX(A1:B3,ERFC(Data),1))	array	3
+again	COUNT(INDEX(A1:B3,ERFC(Data),2))	3	COUNT(INDEX(A1:B3,ERFC(Data),2))	array	3
+again	COUNT(INDEX(A1:B3,Data*0,1))	3	COUNT(INDEX(A1:B3,@Data*0,1))	ordinary	3
+again	COUNT(INDEX(A1:B3,Data*0,Data*0))	6	COUNT(INDEX(A1:B3,@Data*0,@Data*0))	ordinary	6
+again	COUNT(INDEX(A1:B3,N(Data)*0,1))	3	COUNT(INDEX(A1:B3,N(Data)*0,1))	array	3
+again	COUNT(INDEX(A1:B3,{0;1;2},1))	3	COUNT(INDEX(A1:B3,@{0;1;2},1))	ordinary	3
+again	COUNT(INDEX(A1:B3,{0,2},{1,0}))	3	COUNT(INDEX(A1:B3,@{0,2},@{1,0}))	ordinary	3
+again	COUNT(INDEX(A1:B3,2,{0,1}))	2	COUNT(INDEX(A1:B3,2,@{0,1}))	ordinary	2
+again	COUNT(INDEX(A1:A3,Rng*0))	3	COUNT(INDEX(A1:A3,@Rng*0))	ordinary	3
+again	COUNT(INDEX(A1:A3,A1:A3*0))	3	COUNT(INDEX(A1:A3,@A1:A3*0))	ordinary	3
+again	CHOOSECOLS(A1:C3,H1:H3)	10	@CHOOSECOLS(A1:C3,@H1:H3)	ordinary	10
+again	SUM(CHOOSECOLS(A1:C3,H1:H3))	60	SUM(CHOOSECOLS(A1:C3,@H1:H3))	ordinary	60
+again	COUNTA(CHOOSECOLS(A1:C3,H1:H3))	3	COUNTA(CHOOSECOLS(A1:C3,@H1:H3))	ordinary	3
+again	CHOOSECOLS(A1:C3,1,H1:H3)	3	@CHOOSECOLS(A1:C3,1,@H1:H3)	ordinary	3
+again	SUM(CHOOSECOLS(A1:C3,1,H1:H3))	72	SUM(CHOOSECOLS(A1:C3,1,@H1:H3))	ordinary	72
+again	COUNTA(CHOOSECOLS(A1:C3,1,H1:H3))	6	COUNTA(CHOOSECOLS(A1:C3,1,@H1:H3))	ordinary	6
+again	CHOOSEROWS(A1:C3,H1:H3)	8	@CHOOSEROWS(A1:C3,@H1:H3)	ordinary	8
+again	SUM(CHOOSEROWS(A1:C3,H1:H3))	34	SUM(CHOOSEROWS(A1:C3,@H1:H3))	ordinary	34
+again	COUNTA(CHOOSEROWS(A1:C3,H1:H3))	3	COUNTA(CHOOSEROWS(A1:C3,@H1:H3))	ordinary	3
+again	EXPAND(A1:B2,3,3,H1:H3)	3	@EXPAND(A1:B2,3,3,@H1:H3)	ordinary	3
+again	SUM(EXPAND(A1:B2,3,3,H1:H3))	51	SUM(EXPAND(A1:B2,3,3,@H1:H3))	ordinary	51
+again	COUNTA(EXPAND(A1:B2,3,3,H1:H3))	9	COUNTA(EXPAND(A1:B2,3,3,@H1:H3))	ordinary	9
+again	EXPAND(A1:B2,H1:H3,3,0)	3	@EXPAND(A1:B2,@H1:H3,3,0)	ordinary	3
+again	SUM(EXPAND(A1:B2,H1:H3,3,0))	41	SUM(EXPAND(A1:B2,@H1:H3,3,0))	ordinary	41
+again	COUNTA(EXPAND(A1:B2,H1:H3,3,0))	6	COUNTA(EXPAND(A1:B2,@H1:H3,3,0))	ordinary	6
+again	EXPAND(A1:B2,3,H1:H3,0)	3	@EXPAND(A1:B2,3,@H1:H3,0)	ordinary	3
+again	SUM(EXPAND(A1:B2,3,H1:H3,0))	41	SUM(EXPAND(A1:B2,3,@H1:H3,0))	ordinary	41
+again	COUNTA(EXPAND(A1:B2,3,H1:H3,0))	6	COUNTA(EXPAND(A1:B2,3,@H1:H3,0))	ordinary	6
+again	FILTER(A1:A3,{0;0;0},H1:H3)	2	@FILTER(A1:A3,{0;0;0},@H1:H3)	ordinary	2
+again	SUM(FILTER(A1:A3,{0;0;0},H1:H3))	2	SUM(FILTER(A1:A3,{0;0;0},@H1:H3))	ordinary	2
+again	COUNTA(FILTER(A1:A3,{0;0;0},H1:H3))	1	COUNTA(FILTER(A1:A3,{0;0;0},@H1:H3))	ordinary	1
+again	FILTER(A1:A3,{0;0;0},J1:J3)	";"	@FILTER(A1:A3,{0;0;0},@J1:J3)	ordinary	";"
+again	SUM(FILTER(A1:A3,{0;0;0},J1:J3))	#VALUE!	SUM(FILTER(A1:A3,{0;0;0},@J1:J3))	ordinary	#VALUE!
+again	COUNTA(FILTER(A1:A3,{0;0;0},J1:J3))	1	COUNTA(FILTER(A1:A3,{0;0;0},@J1:J3))	ordinary	1
+again	TEXTSPLIT("a,b;c",J1:J3,"x")	"a,b"	@TEXTSPLIT("a,b;c",@J1:J3,"x")	ordinary	"a,b"
+again	SUM(TEXTSPLIT("a,b;c",J1:J3,"x"))	0	SUM(TEXTSPLIT("a,b;c",@J1:J3,"x"))	ordinary	0
+again	COUNTA(TEXTSPLIT("a,b;c",J1:J3,"x"))	2	COUNTA(TEXTSPLIT("a,b;c",@J1:J3,"x"))	ordinary	2
+again	TEXTSPLIT("a,b;c","x",J1:J3)	"a,b"	@TEXTSPLIT("a,b;c","x",@J1:J3)	ordinary	"a,b"
+again	SUM(TEXTSPLIT("a,b;c","x",J1:J3))	0	SUM(TEXTSPLIT("a,b;c","x",@J1:J3))	ordinary	0
+again	COUNTA(TEXTSPLIT("a,b;c","x",J1:J3))	2	COUNTA(TEXTSPLIT("a,b;c","x",@J1:J3))	ordinary	2
+again	TEXTSPLIT("a,b;c",",",";",TRUE,1,H1:H3)	"a"	@TEXTSPLIT("a,b;c",",",";",TRUE,1,@H1:H3)	ordinary	"a"
+again	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,1,H1:H3))	2	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,1,@H1:H3))	ordinary	2
+again	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,1,H1:H3))	4	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,1,@H1:H3))	ordinary	4
+again	TEXTSPLIT("a,b;c",",",";",H1:H3,1,5)	"a"	@TEXTSPLIT("a,b;c",",",";",@H1:H3,1,5)	ordinary	"a"
+again	SUM(TEXTSPLIT("a,b;c",",",";",H1:H3,1,5))	5	SUM(TEXTSPLIT("a,b;c",",",";",@H1:H3,1,5))	ordinary	5
+again	COUNTA(TEXTSPLIT("a,b;c",",",";",H1:H3,1,5))	4	COUNTA(TEXTSPLIT("a,b;c",",",";",@H1:H3,1,5))	ordinary	4
+again	TEXTSPLIT("a,b;c",",",";",TRUE,H1:H3,5)	#VALUE!	@TEXTSPLIT("a,b;c",",",";",TRUE,@H1:H3,5)	ordinary	#VALUE!
+again	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,H1:H3,5))	#VALUE!	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,@H1:H3,5))	ordinary	#VALUE!
+again	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,H1:H3,5))	1	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,@H1:H3,5))	ordinary	1
+again	TEXTSPLIT("a,b;c",",",";",TRUE,1,Rng)	"a"	@TEXTSPLIT("a,b;c",",",";",TRUE,1,@Rng)	ordinary	"a"
+again	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,1,Rng))	8	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,1,@Rng))	ordinary	8
+again	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,1,Rng))	4	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,1,@Rng))	ordinary	4
+again	TEXTSPLIT("a,b;c",",",";",TRUE,1,Data)	"a"	@TEXTSPLIT("a,b;c",",",";",TRUE,1,@Data)	ordinary	"a"
+again	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,1,Data))	3	SUM(TEXTSPLIT("a,b;c",",",";",TRUE,1,@Data))	ordinary	3
+again	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,1,Data))	4	COUNTA(TEXTSPLIT("a,b;c",",",";",TRUE,1,@Data))	ordinary	4
+again	TRANSPOSE(H1:H3)	2	@TRANSPOSE(@H1:H3)	ordinary	2
+again	SUM(TRANSPOSE(H1:H3))	2	SUM(TRANSPOSE(@H1:H3))	ordinary	2
+again	COUNTA(TRANSPOSE(H1:H3))	1	COUNTA(TRANSPOSE(@H1:H3))	ordinary	1
+again	TRANSPOSE(A1:B3)	#VALUE!	@TRANSPOSE(@A1:B3)	ordinary	#VALUE!
+again	SUM(TRANSPOSE(A1:B3))	#VALUE!	SUM(TRANSPOSE(@A1:B3))	ordinary	#VALUE!
+again	COUNTA(TRANSPOSE(A1:B3))	1	COUNTA(TRANSPOSE(@A1:B3))	ordinary	1
+again	IFS(H1:H3=2,"two",TRUE,"no")	"two"	@IFS(@H1:H3=2,"two",TRUE,"no")	ordinary	"two"
+again	SUM(IFS(H1:H3=2,"two",TRUE,"no"))	#VALUE!	SUM(IFS(@H1:H3=2,"two",TRUE,"no"))	ordinary	#VALUE!
+again	COUNTA(IFS(H1:H3=2,"two",TRUE,"no"))	1	COUNTA(IFS(@H1:H3=2,"two",TRUE,"no"))	ordinary	1
+again	IFS(H1:H3,"two")	"two"	@IFS(@H1:H3,"two")	ordinary	"two"
+again	SUM(IFS(H1:H3,"two"))	#VALUE!	SUM(IFS(@H1:H3,"two"))	ordinary	#VALUE!
+again	COUNTA(IFS(H1:H3,"two"))	1	COUNTA(IFS(@H1:H3,"two"))	ordinary	1
+again	IFS(H1:H3=2,A1:A3,TRUE,B1:B3)	8	@IFS(@H1:H3=2,A1:A3,TRUE,B1:B3)	ordinary	8
+again	SUM(IFS(H1:H3=2,A1:A3,TRUE,B1:B3))	12	SUM(IFS(@H1:H3=2,A1:A3,TRUE,B1:B3))	ordinary	12
+again	COUNTA(IFS(H1:H3=2,A1:A3,TRUE,B1:B3))	3	COUNTA(IFS(@H1:H3=2,A1:A3,TRUE,B1:B3))	ordinary	3
+again	SWITCH(H1:H3,2,"x","n")	"x"	@SWITCH(@H1:H3,2,"x","n")	ordinary	"x"
+again	SUM(SWITCH(H1:H3,2,"x","n"))	#VALUE!	SUM(SWITCH(@H1:H3,2,"x","n"))	ordinary	#VALUE!
+again	COUNTA(SWITCH(H1:H3,2,"x","n"))	1	COUNTA(SWITCH(@H1:H3,2,"x","n"))	ordinary	1
+again	SWITCH(2,H1:H3,"y","n")	"y"	@SWITCH(2,@H1:H3,"y","n")	ordinary	"y"
+again	SUM(SWITCH(2,H1:H3,"y","n"))	#VALUE!	SUM(SWITCH(2,@H1:H3,"y","n"))	ordinary	#VALUE!
+again	COUNTA(SWITCH(2,H1:H3,"y","n"))	1	COUNTA(SWITCH(2,@H1:H3,"y","n"))	ordinary	1
+again	SWITCH(2,5,1,H1:H3,"y","n")	"y"	@SWITCH(2,5,1,@H1:H3,"y","n")	ordinary	"y"
+again	SUM(SWITCH(2,5,1,H1:H3,"y","n"))	#VALUE!	SUM(SWITCH(2,5,1,@H1:H3,"y","n"))	ordinary	#VALUE!
+again	COUNTA(SWITCH(2,5,1,H1:H3,"y","n"))	1	COUNTA(SWITCH(2,5,1,@H1:H3,"y","n"))	ordinary	1
+again	SWITCH(2,2,A1:A3,B1:B3)	8	@SWITCH(2,2,A1:A3,B1:B3)	ordinary	8
+again	SUM(SWITCH(2,2,A1:A3,B1:B3))	12	SUM(SWITCH(2,2,A1:A3,B1:B3))	ordinary	12
+again	COUNTA(SWITCH(2,2,A1:A3,B1:B3))	3	COUNTA(SWITCH(2,2,A1:A3,B1:B3))	ordinary	3
+again	SWITCH(9,2,A1:A3,B1:B3)	20	@SWITCH(9,2,A1:A3,B1:B3)	ordinary	20
+again	SUM(SWITCH(9,2,A1:A3,B1:B3))	60	SUM(SWITCH(9,2,A1:A3,B1:B3))	ordinary	60
+again	COUNTA(SWITCH(9,2,A1:A3,B1:B3))	3	COUNTA(SWITCH(9,2,A1:A3,B1:B3))	ordinary	3
+again	TEXTAFTER("a,b;c",J1:J3)	"c"	TEXTAFTER("a,b;c",@J1:J3)	ordinary	"c"
+again	SUM(TEXTAFTER("a,b;c",J1:J3))	#VALUE!	SUM(TEXTAFTER("a,b;c",@J1:J3))	ordinary	#VALUE!
+again	COUNTA(TEXTAFTER("a,b;c",J1:J3))	1	COUNTA(TEXTAFTER("a,b;c",@J1:J3))	ordinary	1
+again	TEXTBEFORE("a,b;c",J1:J3)	"a,b"	TEXTBEFORE("a,b;c",@J1:J3)	ordinary	"a,b"
+again	SUM(TEXTBEFORE("a,b;c",J1:J3))	#VALUE!	SUM(TEXTBEFORE("a,b;c",@J1:J3))	ordinary	#VALUE!
+again	COUNTA(TEXTBEFORE("a,b;c",J1:J3))	1	COUNTA(TEXTBEFORE("a,b;c",@J1:J3))	ordinary	1
+again	TEXTAFTER("a,b;c;d",";",H1:H3)	"d"	TEXTAFTER("a,b;c;d",";",@H1:H3)	ordinary	"d"
+again	SUM(TEXTAFTER("a,b;c;d",";",H1:H3))	#VALUE!	SUM(TEXTAFTER("a,b;c;d",";",@H1:H3))	ordinary	#VALUE!
+again	COUNTA(TEXTAFTER("a,b;c;d",";",H1:H3))	1	COUNTA(TEXTAFTER("a,b;c;d",";",@H1:H3))	ordinary	1
+again	MAKEARRAY(H1:H3,2,LAMBDA(r,c,r*c))	1	@MAKEARRAY(@H1:H3,2,LAMBDA(r,c,@r*@c))	ordinary	1
+again	SUM(MAKEARRAY(H1:H3,2,LAMBDA(r,c,r*c)))	9	SUM(MAKEARRAY(@H1:H3,2,LAMBDA(r,c,@r*@c)))	ordinary	9
+again	COUNTA(MAKEARRAY(H1:H3,2,LAMBDA(r,c,r*c)))	4	COUNTA(MAKEARRAY(@H1:H3,2,LAMBDA(r,c,@r*@c)))	ordinary	4
+again	SEQUENCE(H1:H3)	1	@SEQUENCE(@H1:H3)	ordinary	1
+again	SUM(SEQUENCE(H1:H3))	3	SUM(SEQUENCE(@H1:H3))	ordinary	3
+again	COUNTA(SEQUENCE(H1:H3))	2	COUNTA(SEQUENCE(@H1:H3))	ordinary	2
+again	SEQUENCE(2,H1:H3)	1	@SEQUENCE(2,@H1:H3)	ordinary	1
+again	SUM(SEQUENCE(2,H1:H3))	10	SUM(SEQUENCE(2,@H1:H3))	ordinary	10
+again	COUNTA(SEQUENCE(2,H1:H3))	4	COUNTA(SEQUENCE(2,@H1:H3))	ordinary	4
+again	SORT(A1:C3,H1:H3)	1	@SORT(A1:C3,H1:H3)	ordinary	1
+again	SUM(SORT(A1:C3,H1:H3))	90	SUM(SORT(A1:C3,H1:H3))	ordinary	90
+again	COUNTA(SORT(A1:C3,H1:H3))	9	COUNTA(SORT(A1:C3,H1:H3))	ordinary	9
+again	SORT(A1:C3,1,H1:H3)	#VALUE!	@SORT(A1:C3,1,H1:H3)	ordinary	#VALUE!
+again	SUM(SORT(A1:C3,1,H1:H3))	#VALUE!	SUM(SORT(A1:C3,1,H1:H3))	ordinary	#VALUE!
+again	COUNTA(SORT(A1:C3,1,H1:H3))	1	COUNTA(SORT(A1:C3,1,H1:H3))	ordinary	1
+again	SORT(A1:C3,{2,1},H1:H3)	#VALUE!	@SORT(A1:C3,{2,1},H1:H3)	ordinary	#VALUE!
+again	SUM(SORT(A1:C3,{2,1},H1:H3))	#VALUE!	SUM(SORT(A1:C3,{2,1},H1:H3))	ordinary	#VALUE!
+again	COUNTA(SORT(A1:C3,{2,1},H1:H3))	1	COUNTA(SORT(A1:C3,{2,1},H1:H3))	ordinary	1
+again	SORTBY(A1:A3,B1:B3,H1:H3)	#VALUE!	@SORTBY(A1:A3,B1:B3,@H1:H3)	ordinary	#VALUE!
+again	SUM(SORTBY(A1:A3,B1:B3,H1:H3))	#VALUE!	SUM(SORTBY(A1:A3,B1:B3,@H1:H3))	ordinary	#VALUE!
+again	COUNTA(SORTBY(A1:A3,B1:B3,H1:H3))	1	COUNTA(SORTBY(A1:A3,B1:B3,@H1:H3))	ordinary	1
+again	TAKE(A1:C3,H1:H3)	#VALUE!	@TAKE(A1:C3,@H1:H3)	ordinary	#VALUE!
+again	SUM(TAKE(A1:C3,H1:H3))	54	SUM(TAKE(A1:C3,@H1:H3))	ordinary	54
+again	COUNTA(TAKE(A1:C3,H1:H3))	6	COUNTA(TAKE(A1:C3,@H1:H3))	ordinary	6
+again	TAKE(A1:C3,1,H1:H3)	#VALUE!	@TAKE(A1:C3,1,@H1:H3)	ordinary	#VALUE!
+again	SUM(TAKE(A1:C3,1,H1:H3))	13	SUM(TAKE(A1:C3,1,@H1:H3))	ordinary	13
+again	COUNTA(TAKE(A1:C3,1,H1:H3))	2	COUNTA(TAKE(A1:C3,1,@H1:H3))	ordinary	2
+again	DROP(A1:C3,H1:H3)	#VALUE!	@DROP(A1:C3,@H1:H3)	ordinary	#VALUE!
+again	SUM(DROP(A1:C3,H1:H3))	36	SUM(DROP(A1:C3,@H1:H3))	ordinary	36
+again	COUNTA(DROP(A1:C3,H1:H3))	3	COUNTA(DROP(A1:C3,@H1:H3))	ordinary	3
+again	TOCOL(A1:B2,H1:H3)	3	@TOCOL(A1:B2,@H1:H3)	ordinary	3
+again	SUM(TOCOL(A1:B2,H1:H3))	41	SUM(TOCOL(A1:B2,@H1:H3))	ordinary	41
+again	COUNTA(TOCOL(A1:B2,H1:H3))	4	COUNTA(TOCOL(A1:B2,@H1:H3))	ordinary	4
+again	UNIQUE(A1:A3,H1:H3)	3	@UNIQUE(A1:A3,@H1:H3)	ordinary	3
+again	SUM(UNIQUE(A1:A3,H1:H3))	12	SUM(UNIQUE(A1:A3,@H1:H3))	ordinary	12
+again	COUNTA(UNIQUE(A1:A3,H1:H3))	3	COUNTA(UNIQUE(A1:A3,@H1:H3))	ordinary	3
+again	WRAPROWS(A1:A3,H1:H3)	3	@WRAPROWS(A1:A3,@H1:H3)	ordinary	3
+again	SUM(WRAPROWS(A1:A3,H1:H3))	#N/A	SUM(WRAPROWS(A1:A3,@H1:H3))	ordinary	#N/A
+again	COUNTA(WRAPROWS(A1:A3,H1:H3))	4	COUNTA(WRAPROWS(A1:A3,@H1:H3))	ordinary	4
+again	WRAPROWS(A1:A3,2,H1:H3)	3	@WRAPROWS(A1:A3,2,@H1:H3)	ordinary	3
+again	SUM(WRAPROWS(A1:A3,2,H1:H3))	14	SUM(WRAPROWS(A1:A3,2,@H1:H3))	ordinary	14
+again	COUNTA(WRAPROWS(A1:A3,2,H1:H3))	4	COUNTA(WRAPROWS(A1:A3,2,@H1:H3))	ordinary	4
+again	WRAPCOLS(A1:A3,2,H1:H3)	3	@WRAPCOLS(A1:A3,2,@H1:H3)	ordinary	3
+again	SUM(WRAPCOLS(A1:A3,2,H1:H3))	14	SUM(WRAPCOLS(A1:A3,2,@H1:H3))	ordinary	14
+again	COUNTA(WRAPCOLS(A1:A3,2,H1:H3))	4	COUNTA(WRAPCOLS(A1:A3,2,@H1:H3))	ordinary	4
+again	REDUCE(H1:H3,{1},LAMBDA(a,b,a+b))	3	@REDUCE(H1:H3,{1},LAMBDA(a,b,@a+@b))	ordinary	3
+again	SUM(REDUCE(H1:H3,{1},LAMBDA(a,b,a+b)))	3	SUM(REDUCE(H1:H3,{1},LAMBDA(a,b,@a+@b)))	ordinary	3
+again	COUNTA(REDUCE(H1:H3,{1},LAMBDA(a,b,a+b)))	1	COUNTA(REDUCE(H1:H3,{1},LAMBDA(a,b,@a+@b)))	ordinary	1
+again	SCAN(H1:H3,{1;2},LAMBDA(a,b,a+b))	3	@SCAN(H1:H3,{1;2},LAMBDA(a,b,@a+@b))	ordinary	3
+again	SUM(SCAN(H1:H3,{1;2},LAMBDA(a,b,a+b)))	8	SUM(SCAN(H1:H3,{1;2},LAMBDA(a,b,@a+@b)))	ordinary	8
+again	COUNTA(SCAN(H1:H3,{1;2},LAMBDA(a,b,a+b)))	2	COUNTA(SCAN(H1:H3,{1;2},LAMBDA(a,b,@a+@b)))	ordinary	2
+again	XLOOKUP(H1:H3,H1:H3,A1:A3)	8	XLOOKUP(@H1:H3,H1:H3,A1:A3)	ordinary	8
+again	SUM(XLOOKUP(H1:H3,H1:H3,A1:A3))	8	SUM(XLOOKUP(@H1:H3,H1:H3,A1:A3))	ordinary	8
+again	COUNTA(XLOOKUP(H1:H3,H1:H3,A1:A3))	1	COUNTA(XLOOKUP(@H1:H3,H1:H3,A1:A3))	ordinary	1
+again	XLOOKUP(9,H1:H3,A1:A3,B1:B3)	20	@XLOOKUP(9,H1:H3,A1:A3,B1:B3)	ordinary	20
+again	SUM(XLOOKUP(9,H1:H3,A1:A3,B1:B3))	60	SUM(XLOOKUP(9,H1:H3,A1:A3,B1:B3))	ordinary	60
+again	COUNTA(XLOOKUP(9,H1:H3,A1:A3,B1:B3))	3	COUNTA(XLOOKUP(9,H1:H3,A1:A3,B1:B3))	ordinary	3
+again	XMATCH(H1:H3,H1:H3)	2	XMATCH(@H1:H3,H1:H3)	ordinary	2
+again	SUM(XMATCH(H1:H3,H1:H3))	2	SUM(XMATCH(@H1:H3,H1:H3))	ordinary	2
+again	COUNTA(XMATCH(H1:H3,H1:H3))	1	COUNTA(XMATCH(@H1:H3,H1:H3))	ordinary	1
+again	XMATCH(2,H1:H3,H1:H3)	2	XMATCH(2,H1:H3,@H1:H3)	ordinary	2
+again	SUM(XMATCH(2,H1:H3,H1:H3))	2	SUM(XMATCH(2,H1:H3,@H1:H3))	ordinary	2
+again	COUNTA(XMATCH(2,H1:H3,H1:H3))	1	COUNTA(XMATCH(2,H1:H3,@H1:H3))	ordinary	1
+again	GROUPBY(H1:H3,A1:A3,SUM)	1	@GROUPBY(H1:H3,A1:A3,SUM)	ordinary	1
+again	SUM(GROUPBY(H1:H3,A1:A3,SUM))	30	SUM(GROUPBY(H1:H3,A1:A3,SUM))	ordinary	30
+again	COUNTA(GROUPBY(H1:H3,A1:A3,SUM))	8	COUNTA(GROUPBY(H1:H3,A1:A3,SUM))	ordinary	8
+again	HSTACK(H1:H3,A1:A3)	1	@HSTACK(H1:H3,A1:A3)	ordinary	1
+again	SUM(HSTACK(H1:H3,A1:A3))	18	SUM(HSTACK(H1:H3,A1:A3))	ordinary	18
+again	COUNTA(HSTACK(H1:H3,A1:A3))	6	COUNTA(HSTACK(H1:H3,A1:A3))	ordinary	6
+again	VALUETOTEXT(H1:H3)	"2"	VALUETOTEXT(@H1:H3)	ordinary	"2"
+again	SUM(VALUETOTEXT(H1:H3))	2	SUM(VALUETOTEXT(@H1:H3))	ordinary	2
+again	COUNTA(VALUETOTEXT(H1:H3))	1	COUNTA(VALUETOTEXT(@H1:H3))	ordinary	1
+again	ARRAYTOTEXT(H1:H3)	"1, 2, 3"	ARRAYTOTEXT(H1:H3)	ordinary	"1, 2, 3"
+again	SUM(ARRAYTOTEXT(H1:H3))	#VALUE!	SUM(ARRAYTOTEXT(H1:H3))	ordinary	#VALUE!
+again	COUNTA(ARRAYTOTEXT(H1:H3))	1	COUNTA(ARRAYTOTEXT(H1:H3))	ordinary	1
+again	MUNIT(H1:H3)	1	@MUNIT(@H1:H3)	ordinary	1
+again	SUM(MUNIT(H1:H3))	2	SUM(MUNIT(@H1:H3))	ordinary	2
+again	COUNTA(MUNIT(H1:H3))	4	COUNTA(MUNIT(@H1:H3))	ordinary	4
+again	RANDARRAY(H1:H3,1,5,5)	5	@RANDARRAY(@H1:H3,1,5,5)	ordinary	5
+again	SUM(RANDARRAY(H1:H3,1,5,5))	10	SUM(RANDARRAY(@H1:H3,1,5,5))	ordinary	10
+again	COUNTA(RANDARRAY(H1:H3,1,5,5))	2	COUNTA(RANDARRAY(@H1:H3,1,5,5))	ordinary	2
+typed	@-A1:A3	array	-3	_xlfn.SINGLE(-A1:A3)
+typed	@-{1,2}	array	-1	_xlfn.SINGLE(-{1,2})
+typed	ABS(@-A1:A3)	array	3	ABS(_xlfn.SINGLE(-A1:A3))
+typed	ABS(@-{1,2})	array	1	ABS(_xlfn.SINGLE(-{1,2}))
+typed	SUM(@-A1:A3)	array	-3	SUM(_xlfn.SINGLE(-A1:A3))
+typed	SUM(@-{4,2},1)	array	-3	SUM(_xlfn.SINGLE(-{4,2}),1)
+typed	@+A1:A3	array	3	_xlfn.SINGLE(+A1:A3)
+typed	-@A1:A3	ordinary	-8	-A1:A3
+typed	@-Rng	array	-3	_xlfn.SINGLE(-Rng)
+typed	@-Data	array	-3	_xlfn.SINGLE(-Data)
+typed	ABS(@-Rng)	array	3	ABS(_xlfn.SINGLE(-Rng))
+typed	SUM(@-Data)	array	-3	SUM(_xlfn.SINGLE(-Data))
+typed	@--A1:A3	array	3	_xlfn.SINGLE(--A1:A3)
+typed	@(-A1:A3)	array	-3	_xlfn.SINGLE((-A1:A3))
+typed	@-(A1:A3)	array	-3	_xlfn.SINGLE(-(A1:A3))
+typed	1+@-A1:A3	array	-2	1+_xlfn.SINGLE(-A1:A3)
+typed	@-A1:A3*2	array	-6	_xlfn.SINGLE(-A1:A3)*2
+typed	(@-A1:A3)^2	array	9	(_xlfn.SINGLE(-A1:A3))^2
+typed	@-A1:A3^2	array	9	_xlfn.SINGLE(-A1:A3)^2

@@ -178,6 +178,8 @@ public static partial class WorkbookIO {
         static readonly Comparer<KeyValuePair<int, string>> OrdinalOrder = Comparer<KeyValuePair<int, string>>.Create((a, b) => a.Key.CompareTo(b.Key));
     }
     public sealed class SheetData {
+        internal bool SpellFormulas;
+        internal Dictionary<string, MasterFormula> ForeignMasters;
         public string Name;
         public readonly SortedDictionary<int, ColumnData> Columns = new();
         public readonly List<FormulaRegion> FormulaRegions = new();
@@ -352,6 +354,8 @@ public static partial class WorkbookIO {
     sealed record CalculationTable(string Sheet, string Name, string Range, List<CalculationColumn> Columns,
         bool TotalsRow, bool HeaderRow);
     sealed class CalculationInfo {
+        public bool SpellNames;
+        public readonly Dictionary<string, Dictionary<string, MasterFormula>> SpellSheets = new(StringComparer.OrdinalIgnoreCase);
         public string Mode { get; private set; } = "auto";
         public List<CalculationTable> Tables { get; } = new();
         public List<string> ActiveFilters { get; } = new();
@@ -364,6 +368,7 @@ public static partial class WorkbookIO {
         static bool Flag(XElement e, string key) => (string)e.Attribute(key) is "1" or "true" or "on";
 
         public void Workbook(XElement book, List<SheetInfo> worksheets) {
+            SpellNames = book.Elements(S+"definedNames").Elements(S+"definedName").Any(d => d.Value != FileSpelling(d.Value, out _));
             var calc = book.Element(S+"calcPr");
             Mode = (string)calc?.Attribute("calcMode") ?? "auto";
             if (calc != null && (Flag(calc,"iterate") || (string)calc.Attribute("refMode") == "R1C1" ||
@@ -395,6 +400,7 @@ public static partial class WorkbookIO {
             }
         }
         public void Sheet(ZipArchive zip, SheetInfo sheet, SheetData data) {
+            if (data.SpellFormulas) SpellSheets.Add(sheet.Entry, data.ForeignMasters);
             // The edit guard also blocks foreign filters containing only a sort state.
             // Sorting alone does not turn a manually hidden row into a filtered row.
             if (data.FilterMode || data.FilterCriterion || data.AutoFilter != null) ActiveFilters.Add(sheet.Name);
@@ -1430,7 +1436,14 @@ public static partial class WorkbookIO {
                             if (!aligned && rowNumber is > 0 and <= MaxRows && colNumber is > 0 and <= MaxCols)
                                 data.FormulaRegions.Add(new FormulaRegion(rowNumber-1,rowNumber-1,colNumber-1,colNumber-1,"unknown"));
                         }
-                        string text = PlainSpelling(reader.ReadElementContentAsString());
+                        string raw = reader.ReadElementContentAsString(), text = PlainSpelling(raw);
+                        if (!valuesOnly && raw.Length > 0 && (!data.SpellFormulas || ft == "shared")) {
+                            if (raw != FileSpelling(raw, out bool namesSheet)) data.SpellFormulas = true;
+                            if (ft == "shared" && namesSheet && si != null) {
+                                data.SpellFormulas = true;
+                                (data.ForeignMasters ??= new())[si] = new(text, rowNumber, colNumber);
+                            }
+                        }
                         if (ft == "shared" && si != null) {
                             if (text.Length > 0) shared[si] = (text, rowNumber, colNumber);
                             else if (shared.TryGetValue(si, out var master)) text = ShiftFormula(master.formula, rowNumber - master.row, colNumber - master.col);
@@ -1817,8 +1830,8 @@ public static partial class WorkbookIO {
     }
     // The same for that parser. It takes an @ for a part of the worksheet's name after it, and refuses one before an argument of a
     // function. Excel's own form in a file is _xlfn.SINGLE(Data!A1).
-    static string ForParser(string formula) {
-        formula = PlainSpelling(formula);
+    static string ForParser(string formula, bool keepSpaces = false) {
+        if (!keepSpaces) formula = PlainSpelling(formula);
         if (!formula.Contains('@')) return formula;
         var text = new StringBuilder(formula.Length + 16);
         for (int i = 0, end; i < formula.Length; i = end) {
@@ -1828,8 +1841,9 @@ public static partial class WorkbookIO {
             else if (c != '@') end = Math.Max(i + 1, AfterWord(formula, i));
             else {
                 int from = i + 1;
-                while (from < formula.Length && formula[from] == '@') from++;
+                while (from < formula.Length && (formula[from] == '@' || char.IsWhiteSpace(formula[from]))) from++;
                 if ((end = AfterReference(formula, from)) > 0) { text.Append("_xlfn.SINGLE(").Append(formula, from, end - from).Append(')'); continue; }
+                if (keepSpaces) { text.Append(formula, i, from - i); end = from; continue; }
                 int name = AfterWord(formula, end = from);
                 text.Append('@');
                 if (name > from && name < formula.Length && formula[name] == '!') text.Append('\'').Append(formula, from, (end = name) - from).Append('\'');
@@ -1843,11 +1857,13 @@ public static partial class WorkbookIO {
     // there is more to it: a call, a range to somewhere else, the cells it shares with another range.
     static int AfterReference(string formula, int i) {
         char At(int at) => at < formula.Length ? formula[at] : '\0';
+        int Next(int at) { while (char.IsWhiteSpace(At(at))) at++; return at; }
         bool quoted = At(i) == '\'';
         int end = quoted ? AfterQuotes(formula, i) : AfterWord(formula, i), from = i;
-        if (At(end) == '!') end = AfterWord(formula, from = end + 1); else if (quoted) return 0;
+        if (At(end) == '!') end = AfterWord(formula, from = Next(end + 1)); else if (quoted) return 0;
         if (end == from) return 0;
-        if (At(end) == ':') { end = AfterWord(formula, from = end + 1); if (end == from) return 0; }
+        int colon = Next(end);
+        if (At(colon) == ':') { end = AfterWord(formula, from = Next(colon + 1)); if (end == from) return 0; }
         if (At(end) == '#') end++;
         for (from = end; char.IsWhiteSpace(At(from));) from++;
         return At(from) is '(' or '!' or ':' or '[' or '@' or '#' or '\'' or '"' || from > end && AfterWord(formula, from) > from ? 0 : end;
@@ -2004,6 +2020,7 @@ public static partial class WorkbookIO {
             // shifted defined names. An explicit replacement uses the grid's final coordinates.
             if (request.GraphicalModels is JsonElement models)
                 WriteGraphicalModels(temporary, models, request.GraphicalAnchors);
+            if (opened != null) SpellWorkbook(temporary, Path.Combine(staging, "spelling.xlsx"), originals[request.Id].calculation);
             if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, chosen);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
@@ -2682,26 +2699,29 @@ public static partial class WorkbookIO {
                 more = reader.Read();
                 continue;
             }
-            switch (reader.NodeType) {
-                case XmlNodeType.Element:
-                    writer.WriteStartElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
-                    writer.WriteAttributes(reader, true);
-                    if (reader.IsEmptyElement) writer.WriteEndElement();
-                    break;
-                case XmlNodeType.EndElement: writer.WriteFullEndElement(); break;
-                case XmlNodeType.XmlDeclaration: writer.WriteStartDocument(); break;
-                case XmlNodeType.ProcessingInstruction: writer.WriteProcessingInstruction(reader.Name, reader.Value); break;
-                case XmlNodeType.Text: writer.WriteString(reader.Value); break;
-                case XmlNodeType.Whitespace: case XmlNodeType.SignificantWhitespace: writer.WriteWhitespace(reader.Value); break;
-                case XmlNodeType.CDATA: writer.WriteCData(reader.Value); break;
-                case XmlNodeType.Comment: writer.WriteComment(reader.Value); break;
-                case XmlNodeType.EntityReference: writer.WriteEntityRef(reader.Name); break;
-                case XmlNodeType.DocumentType: writer.WriteDocType(reader.Name, reader.GetAttribute("PUBLIC"), reader.GetAttribute("SYSTEM"), reader.Value); break;
-            }
+            CopyNode(reader, writer);
             more = reader.Read();
         }
         if (owners.Count != 0) throw InvalidArrayMetadata();
         uncached += uncachedHere;
+    }
+    static void CopyNode(XmlReader reader, XmlWriter writer) {
+        switch (reader.NodeType) {
+            case XmlNodeType.Element:
+                writer.WriteStartElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+                writer.WriteAttributes(reader, true);
+                if (reader.IsEmptyElement) writer.WriteEndElement();
+                break;
+            case XmlNodeType.EndElement: writer.WriteFullEndElement(); break;
+            case XmlNodeType.XmlDeclaration: writer.WriteStartDocument(); break;
+            case XmlNodeType.ProcessingInstruction: writer.WriteProcessingInstruction(reader.Name, reader.Value); break;
+            case XmlNodeType.Text: writer.WriteString(reader.Value); break;
+            case XmlNodeType.Whitespace: case XmlNodeType.SignificantWhitespace: writer.WriteWhitespace(reader.Value); break;
+            case XmlNodeType.CDATA: writer.WriteCData(reader.Value); break;
+            case XmlNodeType.Comment: writer.WriteComment(reader.Value); break;
+            case XmlNodeType.EntityReference: writer.WriteEntityRef(reader.Name); break;
+            case XmlNodeType.DocumentType: writer.WriteDocType(reader.Name, reader.GetAttribute("PUBLIC"), reader.GetAttribute("SYSTEM"), reader.Value); break;
+        }
     }
     // Copy one <c> element. With an edit, the value is replaced (style kept). Formula cells
     // lose their cached value. Revalidate the existing formula and its ownership

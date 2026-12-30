@@ -1,7 +1,7 @@
 # The C# formula engine: status, limits and differences from Excel
 
-As of 29 December 2026. Excel is the reference (Excel for Mac 16.118); for the numbers of statistical functions R is,
-or exact arithmetic. Where this engine is stricter or more accurate than Excel, this page says so.
+As of 30 December 2026. Excel is the reference (Excel for Mac 16.118, and Excel for Windows 16 where this page says so); for the
+numbers of statistical functions R is, or exact arithmetic. Where this engine is stricter or more accurate than Excel, this page says so.
 
 ## What may enter an analysis
 
@@ -23,7 +23,10 @@ An empty cell is a missing value only where no array formula may still fill it. 
 and those that one without a result to rely on could fill, are refused by name. What an array for viewing only or on hold
 fills is in no other array's way, for its size may be another: the empty cells behind it are refused too. While results are
 awaited, and once the calculation has stopped, that holds for every empty cell to the right of an array formula and below
-it, for its size may have changed.
+it, for its size may have changed. Whether a formula may fill several cells is decided by what Excel does with it (`Shape` in
+`Doubts.cs`): COUNTIF, SUMIF, RANK, SUBTOTAL, the database functions and their kin give one answer for a range, and an error for
+each value of a list. The tests go through arrays of Excel's 42,526 times, typed and from a file: whatever of them stays empty here
+is refused, and so is every formula that reads it (`Tests/FootprintTests.cs`).
 
 Every reader looks at each cell that it is asked for before it leaves out blanks: the analyses with their forms and cards,
 the import into R, AI Assist, Learning, the summaries and graphs. Of selected cells it looks at all, also below their last
@@ -40,17 +43,24 @@ reason, and the reasons are listed further down.
 
 | What was asked | Formulas | Excel's answers | Alike | Not calculated here | For use and not alike |
 | --- | --- | --- | --- | --- | --- |
-| The edges of each function's rules, in ordinary, old array and dynamic formulas | 26,040 | 78,114 | 76,083 | 1,207 | 81 formulas |
-| Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 56,997 | 422 | 12 formulas |
-| Functions inside functions, in all three | 36,543 | 109,584 | 108,962 | 517 | 37 formulas |
-| Odd numbers in every argument | 38,144 | 35,052 | 34,668 | 89 | 290 |
-| Everyday formulas with made-up numbers: loans, securities, dates, rounding, statistics, distributions | 30,449 | 30,449 | 30,312 | 103 | 34 |
+| The edges of each function's rules, in ordinary, old array and dynamic formulas | 26,040 | 78,114 | 76,083 | 1,207 | 82 formulas |
+| Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 57,004 | 422 | 8 formulas |
+| Functions inside functions, in all three | 36,543 | 109,584 | 108,896 | 633 | 22 formulas |
+| Odd numbers in every argument | 38,144 | 35,052 | 34,649 | 89 | 284 |
+| Everyday formulas with made-up numbers: loans, securities, dates, rounding, statistics, distributions | 30,449 | 30,449 | 30,311 | 103 | 34 |
+| What IF, IFERROR, LET, LAMBDA and their kin hand on, as ordinary and as old array formulas (Windows) | 33,927 | 60,844 | 55,880 | 4,964 | 0 |
+| Typed formulas in the form in which Excel stores them, and the ordinary ones as array formulas too (Windows) | 43,409 | 62,566 | 49,464 | 13,102 | 7 formulas |
+| Names that stand for calculations, INDEX of one value, and lists where a function needs cells (Windows) | 17,765 | 28,649 | 20,097 | 8,552 | 0 |
 
-The remainder are answers for viewing only, or another error value than Excel's. Text that is a date or a number was asked
+In the last three rows "not calculated" counts also what is for viewing only and not alike. The remainder in the others are answers
+for viewing only, or another error value than Excel's. Text that is a date or a number was asked
 apart: 865 texts in twenty-two regions, each in five formulas, and 253 formulas with such text in seven regions. What is
 calculated here is as in Excel, but for the decimal point (below). The everyday formulas are a sample of 97,000 that were
 compared once. SUBTOTAL and AGGREGATE were asked apart, with rows hidden by hand and by filters: 11,936
 formulas, all as in Excel. So were 46,148 formulas that compare texts; all of the 39,196 for use are as in Excel.
+
+The page is held to Excel's answers as well (`Tests/formula-entries.mjs`): 33,756 of the recorded formulas are typed there, and all
+of the 20,193 results for use are Excel's.
 
 ## Checking sensitive regressions
 
@@ -78,13 +88,14 @@ it is not one it would take. 8,142 formulas, many of them altered by lot, were
 typed, saved by the app's own writer and worked out by Excel. It refused one, `{- 6}`, and further questions found two more
 kinds (SORTBY and AGGREGATE); none of them can be entered now.
 
-- A formula that is certain to give one value goes into the file as an ordinary one, and any other as one that may fill cells. Excel
-  keeps a few of the first kind as the second, and so does this app: formulas with IFS, SWITCH or CELL, with a name that stands for a
-  calculation, and INDEX with a place that XMATCH or a calculation gives. Entered as ordinary ones Excel would show them with an `@` that nobody typed.
-  (Excel for Mac was asked one formula each of 458 functions, and 114 more, on 29 December 2026.)
-- `@` means what it means in Excel. An ordinary formula from a file is shown with `@` where it takes one cell of a range,
-  as Excel shows it. Where `@` could not say what the formula does (`=SUM(FREQUENCY(A1:A9,B1:B3)*{1;10;100;1000})` as an
-  ordinary formula) it stays as it is and cannot be edited.
+- A formula goes into the file in the form in which Excel stores it: as an ordinary one, or as one that may fill cells. Excel goes by the
+  text alone, by the kind of each part and by what each place of each function takes, and never by the values. `Tests/excel-places.txt`
+  has that rule in words and a table of 505 functions, from 92,000 formulas typed into Excel for Windows, and `Grid/formula-entry.mjs`
+  follows it. Each of the 81,514 recorded formulas that may be typed gets Excel's form.
+- `@` means what it means in Excel, before a sign too (`=ABS(@-A1:A3)`). An ordinary formula from a file is shown with `@` where Excel
+  shows it: 29,979 recorded ones are, and 54 more cannot be edited here (numbers of 17 figures, links to other places and the like).
+  Entered again as it is shown an older formula stays as it was; changed, it takes Excel's form for its new text. A file holds no `@`
+  that Excel shows there by itself.
 - Not taken: references to tables and to other workbooks, unions, a range made of two calls (`A1:INDEX(A1:A9,3)`), optional
   names in LAMBDA, INFO, USDOLLAR, functions that ask a service, links out of the workbook in
   HYPERLINK, what CELL knows of the computer, numbers of more than fifteen figures and texts of more than 255 characters.
@@ -119,10 +130,10 @@ reference value.
 | Tails and inverses: normal, t, F, chi-square, beta, gamma, binomial, the error function | StatsDirect's own numerics, compiled from their source (`Numerics`) | 7.4E-15 against R |
 | GAMMALN, and the logarithm of the gamma function inside others | StatsDirect's `MathSupport.LogGamma`, as its t, F and beta distributions use it. The older `PDF.alogam` and R's `lgamma` lose figures next to 1 and 2 | 1.1E-15 against exact values |
 | Tests of significance | The statistic here, its tail StatsDirect's | 9.5E-14 against R for a z test twenty standard errors out; the rest 4E-15 |
-| Densities, and the chance of one count | Here (`PointProbability.cs`), by Loader's method, which R uses | 5.3E-15 against R |
+| Densities, and the chance of one count | Here (`PointProbability.cs`), by Loader's method, which R uses | 5.3E-15 against R; with scales from 1E-300 to 1E+300 2E-12 against exact decimals (LOGNORM.DIST and WEIBULL.DIST 1E-10) |
 | Mean, median, percentiles, ranks | Here: one pass over a column, without loss | 1.0E-14 against R |
 | Spread, skewness, correlation, slope, and the statistics of the t, F and z tests | Here (`Middle.cs`), with 32 figures: distances from the mean; very large and very small numbers are divided by a power of two first | The last figure against exact fractions, also for numbers of 16 figures and from 1E-300 to 1E+300 (kurtosis 1.8E-14) |
-| LINEST, LOGEST, TREND, GROWTH | Here (`Functions.Matrices.cs`), with 32 figures, each list in units of a power of two of its own; in whole numbers where the points lie on a line or one variable nearly follows from the others (`Exact.cs`) | The last figure (3.2E-16) against exact fractions, for lists from 1E-270 to 1E+300; LOGEST and GROWTH 1.3E-14 against R |
+| LINEST, LOGEST, TREND, GROWTH | Here (`Functions.Matrices.cs`), with 32 figures, each list in units of a power of two of its own; in whole numbers where the points lie on a line or one variable nearly follows from the others (`Exact.cs`) | The last figure (3.2E-16) against exact fractions, for lists from 1E-270 to 1E+300; 5E-14 against the certified values of all eleven NIST sets; LOGEST and GROWTH 1.3E-14 against R |
 | MINVERSE, MDETERM | Here (`Inverse.cs`): taken apart with 32 figures, held to the matrix in exact arithmetic, and corrected | The last figure against exact fractions |
 
 ## Limits
@@ -159,6 +170,11 @@ All three were put to Excel, and these are the rules that the engine follows:
   2E-7, as Excel does it, in most places and not in all.
 - **Search texts** of more than 255 characters are refused by MATCH, VLOOKUP, HLOOKUP, LOOKUP, SEARCH, COUNTIF and their
   kin, and not by XLOOKUP, XMATCH and FIND.
+- **What IF, CHOOSE, IFS, SWITCH, IFERROR and IFNA hand on** was measured in Excel for Windows (`Functions.HandedOn.cs`,
+  `excel-handed-on.txt`). An argument left empty stays one on its way through IF, CHOOSE, IFERROR, IFNA, LET, a LAMBDA, `+` and `@`:
+  `=LEN(IF(TRUE,,5))` is 0. IFS and SWITCH make the number 0 of it: `=LEN(IFS(TRUE,))` is 1. IF and CHOOSE hand on the cells themselves,
+  and IFERROR and IFNA their values. Only as the whole formula of a name do these two give the cells, in an ordinary formula; in an array
+  formula the two Excels differ there, and a result is for use only where that makes no difference.
 - **Emoji** count as one character in LEN, MID, FIND, SEARCH and REPLACE, as this year's Excel counts them. Older ones
   count two, so these results are for viewing only.
 
@@ -166,6 +182,18 @@ Files of other programs may spell a formula as Excel never writes it: `SUM(A : A
 gives everything after it Excel's spelling (`PlainSpelling` in `FullEngine/WorkbookIO.cs`): the engine, the formulas that
 cells share, and the parser that rewrites formulas for a save. Otherwise one of them would see a name where another one
 sees a cell. `Tests/formula-spellings.mjs` puts such workbooks beside the same ones in Excel's spelling.
+
+Excel offers to repair a workbook, and takes formulas out of it, for spellings that it never writes itself. So a saved file holds:
+
+- `#REF!` alone where a reference was lost. The page shows `#REF!A1`, which says what the reference was;
+- a formula of its own in each cell where a formula that cells share names another worksheet;
+- no white space before `!` or round the `:` of whole rows and columns, and apostrophes round a worksheet called TRUE or FALSE;
+- the marks of the names in LET and LAMBDA, of newer functions, and of a function that is handed over (`_xlpm.x`, `_xlfn.SORT`,
+  `_xleta.SUM`), which other programs leave out.
+
+Typed formulas get this spelling from the engine (`FormulaEntry.cs`), and those that a file brought from
+`FullEngine/WorkbookSpelling.cs`. Each workbook that the tests of the page save is read once more by a checker that shares no code
+with either (`Tests/check_saved_formulas.py`).
 
 Names of worksheets, functions and workbook names are the same name in capitals or none, letter by letter, and no letter
 beyond ASCII is one of ASCII: `ſtudy` with a long s is not `Study` (`Capitals` in `Tokenizer.cs`, `capitals` in
@@ -186,10 +214,18 @@ the same worksheets.
 - A list where Excel's reading is not known: the sizes of TAKE and DROP for a range, some orders of SORT and SORTBY,
   XLOOKUP with a reference as its answer for "not found".
 - MINVERSE of a matrix without an inverse, or of one so close to such a matrix that its cells do not tell the inverse; the same for
-  MDETERM. LINEST and its kin where one variable follows from the others.
+  MDETERM.
+- LINEST, LOGEST, TREND and GROWTH where one variable follows from the others, or nearly does: where all the others together leave less
+  than a ten-millionth of it, the share that R takes, in whatever order the columns stand. The constant counts as one of them.
+- A function of the former Analysis ToolPak that is given a range of several cells beside a list: `=QUOTIENT(A1:A2,{2;3;4})`, where Excel
+  hands the cells' values on, one place late.
 - BINOM.INV where alpha is exactly the chance of 0; BETA.DIST and WEIBULL.DIST for a density at an end that is not 0,
   where Excel shows 0.
 - A LAMBDA shown in a cell.
+- Some forms in which several cells or values are handed on, which hardly anybody types: `@` before an IFERROR or IFNA that gives
+  several cells; a LAMBDA that ends in IF, CHOOSE, IFERROR or IFNA and gives several cells inside another calculation; what a LAMBDA leaves
+  empty in MAP or MAKEARRAY inside another function; INDIRECT with an empty second argument. An optional name in a LAMBDA of another
+  program's file that lacks the marks stays without them, and is not read.
 - Workbooks on the 1904 date system, which are declined as a whole.
 
 ## Stricter than Excel, on purpose
@@ -210,7 +246,8 @@ the same worksheets.
   a soft hyphen or a character of no width, what µ or a no-break space changes in Excel for Windows, and the capitals of
   small Greek letters with an accent and of rare alphabets.
 - An answer that is not 0 and is less than any number (2.2E-308) shows as 0, as in Excel, and is for viewing only with all that reads
-  it, however large the numbers after it are: `=1E-300*1E-20=0`. So is what reads a number of that size in a file.
+  it, however large the numbers after it are: `=1E-300*1E-20=0`. So is what reads a number of that size in a file, and an answer that a
+  function makes of one on its way, such as x / scale in `=GAMMA.DIST(1E-200,0.5,1E120,TRUE)`.
 - Depreciation, bonds, bills, RATE, IRR and XIRR with an amount below 1E-60 or above 1E60 are for viewing only, and so are distributions
   with a shape, a mean or a count above ten thousand million, where the routines lose figures.
 - What is left of parts that have roundings of their own behind them, and is less than a millionth of them, may be nothing: a quantile
@@ -296,16 +333,21 @@ Each was held to exact arithmetic or to R before it was listed.
 
 ## Excel for Windows
 
-The answers in the tests are Excel for Mac's. On 29 December 2026 the engine was also run on Windows and compared with Excel 16 for
-Windows (build 20625, United Kingdom):
+The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
+engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, all 254 that there were, from the same source. What was put right later that day has been
-  tested on the Mac only.
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 318 on 30 December.
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ
   (functions of complex numbers, `SIN(PI())`, `COS(PI()/2)`); about a dozen are texts; the others are `IRR({-1,1})`, one RATE, AMORDEGRC
   with next to nothing left at the end, MID from character 2^31 and `EDATE(@range,1)`.
+- **The workbooks that the app's page saves** were opened in Excel for Windows on 30 December, as many as the tests of the page make
+  in one run. Of a first set of 659 Excel opened 607 as they were and offered to repair 52; what it did not take is listed above and no
+  longer goes into a file. Of a second set of 745 it opened every one. Of the 16,277 results for use in them 14,708 were Excel's to the
+  last figure and 1,382 within 1E-13 of it; 182 more are differences that this document names, such as exact sums, payments and yields.
+  Five were wrong: an `@` before a range in a function of the former Analysis ToolPak, and names that stand for several cells. Both are put
+  right.
 - **Texts that are compared or put in order.** For some characters the two Excels have rules of their own, and this engine has those of
   Excel for Mac, on both platforms. The micro sign (µ, U+00B5) matters most, because it stands in units such as µmol/L: Excel for Windows
   puts it before the digits and letters and does not take it for the Greek letter μ (U+03BC), as Excel for Mac does. The no-break space is a

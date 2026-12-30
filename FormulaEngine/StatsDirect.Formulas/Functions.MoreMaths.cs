@@ -262,17 +262,19 @@ internal static partial class FunctionTable
             return ToolPakNum(v[0], out double n, out e) ? Value.Num(n >= step ? 1 : 0) : e;
         })));
 
-        Reg("BASE", 2, 3, Each(v =>
+        Reg("BASE", 2, 3, EachOf((v, call) =>
         {
             if (!ToNum(v[0], out double n, out var e) || !ToNum(v[1], out double radix, out e)) return e;
             double least = 0;
-            if (Given(v, 2) && !ToNum(v[2], out least, out e)) return e;
+            bool given = !Omitted(v, call, 2);
+            if (given && !ToNum(v[2], out least, out e)) return e;
             double x = Math.Truncate(n), r = Math.Truncate(radix), length = Math.Truncate(least);
             if (n < 0 || x >= 9007199254740992 || r < 2 || r > 36 || least < 0 || length > 255) return NUM;
             long whole = (long)x, by = (long)r;
             var digits = new StringBuilder();
             do { digits.Insert(0, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[(int)(whole % by)]); whole /= by; } while (whole > 0);
-            return Value.Str(digits.ToString().PadLeft((int)length, '0'));
+            // The number 0 with a least length of 0 has no digit at all; without a least length it has one.
+            return Value.Str(x == 0 && given && length == 0 ? "" : digits.ToString().PadLeft((int)length, '0'));
         }));
         // Spaces before the digits are passed over, spaces after them are not: DECIMAL(" FF",16) is 255, "FF " is #NUM!.
         Reg("DECIMAL", 2, 2, Each(v =>
@@ -282,7 +284,12 @@ internal static partial class FunctionTable
             if (text.Length > 255) return VALUE;
             if (r < 2 || r > 36) return NUM;
             double n = 0;
-            foreach (char ch in text.TrimStart(' '))
+            // Excel also reads x1F, 0x1F and 1Fh to the base 16, and 101b to the base 2.
+            var digits = text.AsSpan().TrimStart(' ').TrimStart('0');
+            bool marked = r == 16 && digits.Length > 0 && digits[0] is 'x' or 'X';
+            if (marked) digits = digits[1..];
+            if (digits.Length > (marked ? 0 : 1) && (r == 16 && digits[^1] is 'h' or 'H' || r == 2 && digits[^1] is 'b' or 'B')) digits = digits[..^1];
+            foreach (char ch in digits)
             {
                 int digit = DigitValue(ch);
                 if (digit >= r) return NUM;

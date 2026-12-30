@@ -288,9 +288,12 @@ internal static partial class FunctionTable
     internal static Zone InsideOne(FunctionDef def, Zone outer) =>
         def.AtRow ? outer is Zone.Top or Zone.Row ? (Zone)Math.Min((byte)outer, (byte)def.FromTop) : Zone.Value : def.Reads == Reading.Unknown && outer == Zone.Shallow ? Zone.Arrays : Inside(Reading.Single, outer);
 
+    /// <summary>Whether a function takes one value of the argument with this number, the first being 0.</summary>
+    internal static bool TakesOne(FunctionDef def, int argument) => def.Ones == -1 || argument < 31 && (def.Ones >> argument & 1) != 0;
+
     /// <summary>The same for the argument with this number, the first being 0.</summary>
     internal static Zone Inside(FunctionDef def, int argument, Zone outer) =>
-        def.Ones == -1 || (argument < 31 && (def.Ones >> argument & 1) != 0) ? InsideOne(def, outer) : Inside(def.Reads, outer);
+        TakesOne(def, argument) ? InsideOne(def, outer) : Inside(def.Reads, outer);
 
     /// <summary>Stands in for anything the engine does not read or calculate.</summary>
     public static readonly FunctionDef NotCalculated = new("#UNSUPPORTED!", 0, Any, (_, _) => Value.Err(ErrorCode.Unsupported));
@@ -333,6 +336,7 @@ internal static partial class FunctionTable
         MarkReadings();
         MarkLists();
         WholeColumns.Mark(name => table[name]);
+        MarkCareful();
     }
 
     public static FunctionDef? Find(ReadOnlySpan<char> name) =>
@@ -997,9 +1001,20 @@ internal static partial class FunctionTable
 
     // ---- logic and information ----
 
-    static Value Chosen(EvalContext ctx, Node arg, Use use)
+    /// <summary>
+    /// The argument that a function hands on. One left empty stays one where IF, CHOOSE, IFERROR or IFNA hands it on:
+    /// =LEN(IF(TRUE,,5)) is 0 (Functions.HandedOn.cs). IFS and SWITCH, and every function among its answers to a list, make
+    /// the number 0 of it and of a blank value; a reference to an empty cell stays one.
+    /// </summary>
+    static Value Chosen(EvalContext ctx, Node arg, Use use, bool nought = false)
     {
-        if (arg is MissingNode) return Value.Num(0);
+        if (arg is MissingNode) return nought ? Value.Num(0) : EvalContext.LeftOut;
+        if (nought)
+        {
+            Value v = arg.As(ctx, Use.Reference);
+            if (v.IsEmpty && !ctx.Blocked) return Value.Num(0);
+            return v.Kind == ValueKind.Range && use != Use.Reference && !ctx.Blocked ? ctx.CellsFor(v.AsRange.Area, use) : v;
+        }
         // Another IF or CHOOSE with a list of tests is worked out whole there, and the first of its answers taken, where
         // at the top of an ordinary formula it reads its ranges at the formula's row: =IF(TRUE,IF({1,0},A1:A3,B1:B3)) is A1.
         if (use == Use.One && (arg is ValueOnlyNode only ? only.Inner : arg) is FuncNode { Def.Name: "IF" or "CHOOSE" } inner && !Shape.OneValue(inner.Args[0]))
@@ -1079,16 +1094,23 @@ internal static partial class FunctionTable
         {
             if (test.IsError) return test;
             if (!Truth(test, out bool truth)) return VALUE;
-            return Taken(ctx, truth ? Chosen(ctx, args[1], use) : args.Length > 2 ? Chosen(ctx, args[2], use) : Value.Bool(false), ofList);
+            return Gave(ctx, asItIs: true, Taken(ctx, truth ? Chosen(ctx, args[1], use) : args.Length > 2 ? Chosen(ctx, args[2], use) : Value.Bool(false), ofList));
         }
         var parts = new Abreast();
-        if (!parts.Add(ctx, test) || !parts.Add(ctx, Chosen(ctx, args[1], Use.Whole)) ||
-            !parts.Add(ctx, args.Length > 2 ? Chosen(ctx, args[2], Use.Whole) : Value.Bool(false))) return Abreast.Not(ctx);
-        return parts.Each(ctx, call, (i, j) =>
+        if (!parts.Add(ctx, test) || !parts.Add(ctx, Chosen(ctx, args[1], Use.Whole, nought: true)) ||
+            !parts.Add(ctx, args.Length > 2 ? Chosen(ctx, args[2], Use.Whole, nought: true) : Value.Bool(false))) return Abreast.Not(ctx);
+        return Gave(ctx, asItIs: false, parts.Each(ctx, call, (i, j) =>
         {
             Value t = parts.At(0, i, j);
             return t.IsError ? t : Truth(t, out bool truth) ? parts.At(truth ? 1 : 2, i, j) : VALUE;
-        });
+        }));
+    }
+
+    /// <summary>Tells a call of a LAMBDA whether what it gave is one of the arguments of IF, CHOOSE, IFERROR or IFNA as it is, or an answer to each value of a list.</summary>
+    static Value Gave(EvalContext ctx, bool asItIs, in Value v)
+    {
+        ctx.AsItIs = asItIs;
+        return v;
     }
 
     /// <summary>What is chosen by the first value of a list: an empty cell is 0 there, as it is among the answers to the whole list (Abreast.Each).</summary>
@@ -1122,7 +1144,8 @@ internal static partial class FunctionTable
             if (ctx.Blocked) return Value.Empty;
             if (v.Kind >= ValueKind.Range) { Count(ctx.ToArray(v)); continue; }
             if (v.IsError) { if (stated.IsEmpty) stated = v; continue; }
-            if (v.IsEmpty || !Truth(v, out bool truth)) continue;
+            // A blank value that is no reference is FALSE: what VLOOKUP finds in an empty cell, or IFERROR hands on of one.
+            if (!Truth(v, out bool truth)) continue;
             seen++;
             if (truth) trues++;
         }
@@ -1165,12 +1188,12 @@ internal static partial class FunctionTable
             {
                 if (test.IsError) return test;
                 if (!Truth(test, out bool truth)) return VALUE;
-                if (truth) return Chosen(ctx, args[i + 1], use);
+                if (truth) return Chosen(ctx, args[i + 1], use, nought: true);
                 continue;
             }
             var parts = new Abreast();
             for (int k = i; k + 1 < args.Length; k += 2)
-                if (!parts.Add(ctx, k == i ? test : Listed(ctx, args[k])) || !parts.Add(ctx, Chosen(ctx, args[k + 1], Use.Whole))) return Abreast.Not(ctx);
+                if (!parts.Add(ctx, k == i ? test : Listed(ctx, args[k])) || !parts.Add(ctx, Chosen(ctx, args[k + 1], Use.Whole, nought: true))) return Abreast.Not(ctx);
             return parts.Each(ctx, call, (row, col) =>
             {
                 for (int k = 0; k < parts.Count; k += 2)
@@ -1213,16 +1236,16 @@ internal static partial class FunctionTable
                 if (ctx.Blocked) return Value.Empty;
                 if (candidate.Kind >= ValueKind.Range) break;
                 if (candidate.IsError) return candidate;
-                if (Same(v, Key(candidate))) return Chosen(ctx, args[i + 1], use);
+                if (Same(v, Key(candidate))) return Chosen(ctx, args[i + 1], use, nought: true);
             }
-            if (i + 1 >= args.Length) return i < args.Length ? Chosen(ctx, args[i], use) : NA;
+            if (i + 1 >= args.Length) return i < args.Length ? Chosen(ctx, args[i], use, nought: true) : NA;
             i += 2;
         }
         var parts = new Abreast();
         for (int k = 0; k < args.Length; k++)
         {
             bool candidate = (k & 1) == 1 && k + 1 < args.Length;
-            Value part = k == 0 || (candidate && k < i) ? known[k] : candidate ? Listed(ctx, args[k]) : Chosen(ctx, args[k], Use.Whole);
+            Value part = k == 0 || (candidate && k < i) ? known[k] : candidate ? Listed(ctx, args[k]) : Chosen(ctx, args[k], Use.Whole, nought: true);
             if (!parts.Add(ctx, part)) return Abreast.Not(ctx);
         }
         return parts.Each(ctx, call, (row, col) =>
@@ -1267,16 +1290,16 @@ internal static partial class FunctionTable
         if (index.Kind < ValueKind.Range)
         {
             int place = Place(index, args.Length, out Value error);
-            return place == 0 ? error : Taken(ctx, Chosen(ctx, args[place], use), ofList);
+            return place == 0 ? error : Gave(ctx, asItIs: true, Taken(ctx, Chosen(ctx, args[place], use), ofList));
         }
         var parts = new Abreast();
         for (int i = 0; i < args.Length; i++)
-            if (!parts.Add(ctx, i == 0 ? index : Chosen(ctx, args[i], Use.Whole))) return Abreast.Not(ctx);
-        return parts.Each(ctx, call, (row, col) =>
+            if (!parts.Add(ctx, i == 0 ? index : Chosen(ctx, args[i], Use.Whole, nought: true))) return Abreast.Not(ctx);
+        return Gave(ctx, asItIs: false, parts.Each(ctx, call, (row, col) =>
         {
             int place = Place(parts.At(0, row, col), parts.Count, out Value error);
             return place == 0 ? error : parts.At(place, row, col);
-        });
+        }));
     }
 
     /// <summary>
@@ -1287,26 +1310,41 @@ internal static partial class FunctionTable
     /// </summary>
     static Fn Instead(Func<Value, bool> of) => (ctx, call) =>
     {
+        Use use = ctx.Use;
         bool one = ctx.Ordinary && ctx.OneWanted;
+        // What a LAMBDA hands on is asked for by the call of it; what is worked out from here on has its own.
+        Handing hands = call.Hands == Handing.OfLambda && ctx.Takes == Handing.Cells ? Handing.Cells : call.Hands;
+        ctx.Takes = Handing.Values;
+        if (call.Args[0] is MissingNode) return EvalContext.LeftOut;
         Value v = Listed(ctx, call.Args[0]);
+        bool ofList = v.Kind == ValueKind.Array;
         if (one) v = ctx.First(v);
         if (ctx.Blocked) return Value.Empty;
         if (v.Kind < ValueKind.Range)
         {
             if (!of(v)) return v;
+            // In the place of the first value of a list an argument left empty is 0, as it is among the answers to the whole list.
+            if (ofList && call.Args[1] is MissingNode) return Value.Num(0);
+            if (hands > Handing.Values && !one) return HandedOn(ctx, call, hands, use);
             bool unknown = one && UnknownInLambda(ctx);
             Value other = Chosen(ctx, call.Args[1], unknown ? Use.Reference : one ? Use.One : Use.Whole);
             if (unknown && other.Kind == ValueKind.Range && !other.AsRange.Area.IsSingleCell) return ctx.Decline(RangeInLambda);
-            return one ? ctx.FirstOf(other) : other;
+            if (one) return ctx.FirstOf(other);
+            // Values, and never a reference: =ISREF(IFERROR(1/0,A1:A9)) is FALSE.
+            ctx.OfCells = other.Kind == ValueKind.Range;
+            return Gave(ctx, asItIs: true, ctx.OfCells && !ctx.Blocked ? Value.Arr(ctx.ToArray(other)) : other);
         }
         if (ctx.Ordinary && ctx.OuterZone == Zone.Unknown) return ctx.Decline(call.Def.Name + " of several values, inside a function of which Excel's reading in an ordinary formula is not known");
         var parts = new Abreast();
-        if (!parts.Add(ctx, v) || !parts.Add(ctx, Chosen(ctx, call.Args[1], Use.Whole))) return Abreast.Not(ctx);
-        return parts.Each(ctx, call, (row, col) =>
+        Value instead = Chosen(ctx, call.Args[1], Use.Whole, nought: true);
+        if (!parts.Add(ctx, v) || !parts.Add(ctx, instead)) return Abreast.Not(ctx);
+        Value Answer(int row, int col)
         {
             Value x = parts.At(0, row, col);
             return of(x) ? parts.At(1, row, col) : x;
-        });
+        }
+        ctx.OfCells = call.Args[0] is ConstNode ? instead.Kind == ValueKind.Range || Answer(0, 0).IsEmpty : call.Args[0] is FuncNode && !MayRefer(call.Args[0]) && Answer(0, 0).IsEmpty;
+        return Gave(ctx, asItIs: false, parts.Each(ctx, call, Answer));
     };
 
     /// <summary>

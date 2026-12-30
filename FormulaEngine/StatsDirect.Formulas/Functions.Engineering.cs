@@ -757,7 +757,7 @@ internal static partial class FunctionTable
                 if (letter.IsText && letter.Text == "j") unit = 'j';
             }
             return Atp("xx", v, call, out var a, out var e) ? ComplexText(a[0], a[1], unit) : e;
-        })));
+        }, full: 1 << 2)));
         Reg("IMABS", 1, 1, ComplexPart(z => Real(double.Hypot(z.Re, z.Im))));
         Reg("IMAGINARY", 1, 1, ComplexPart(z => Real(z.Im)));
         Reg("IMARGUMENT", 1, 1, ComplexPart(z => z.Re == 0 && z.Im == 0 ? DIV0 : Real(Math.Atan2(z.Im, z.Re))));

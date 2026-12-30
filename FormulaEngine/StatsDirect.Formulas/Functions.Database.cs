@@ -165,6 +165,7 @@ internal static partial class FunctionTable
         if (!noField)
         {
             if (field.IsError) return field;
+            if (field.IsEmpty) return VALUE;
             if (field.IsNumber || field.IsBoolean)
             {
                 double i = Value.Whole(field.Number);

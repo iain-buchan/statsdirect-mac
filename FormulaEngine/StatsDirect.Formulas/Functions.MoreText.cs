@@ -281,9 +281,9 @@ internal static partial class FunctionTable
                 rows = keys;
             }
             if (mode != 0 && mode != 1) return VALUE;
-            // What fills the short rows is one value; an error may be it.
+            // What fills the short rows is one value; an error may be it, and left empty between commas it is a blank.
             Value pad = NA;
-            if (Has(call, 5))
+            if (args.Length > 5)
             {
                 var cells = GridOf(ctx, args[5], out pad);
                 if (cells != null)
@@ -359,6 +359,8 @@ internal static partial class FunctionTable
                 if (ctx.Blocked) return Value.Empty;
                 if (one.IsError) return one;
             }
+            // An error in one cell by itself is the answer too; in a range or an array it is written as text.
+            else if (cells.Count == 1 && cells.Get(0).IsError && ctx.AreaOf(call.Args[0], out _, out _)) return cells.Get(0);
             if (!Num(ctx, call, 1, 0, out double format, out var e)) return e;
             if (ctx.Blocked) return Value.Empty;
             if (nothing) return VALUE;

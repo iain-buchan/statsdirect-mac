@@ -135,7 +135,7 @@ internal static partial class FunctionTable
                 ctx.Holding.Keep(held, x);
                 if (ctx.Blocked) { Stopped = true; Answer = Value.Empty; return Value.Empty; }
                 // An array, of one value too, is not one value here, as Excel for Mac answers LAMBDA(x,TAKE(x,1)) (MAP takes it).
-                if (x.Kind == ValueKind.Array || !OneAnswer(ctx, x, out Value one)) { Value.Unsure++; return CALC; }
+                if (x.Kind == ValueKind.Array || !OneAnswer(ctx, false, x, out Value one)) { Value.Unsure++; return CALC; }
                 return one;
             }
         }

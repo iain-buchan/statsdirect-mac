@@ -657,7 +657,7 @@ internal static partial class FunctionTable
         // The number of a reference's sheet, of a sheet by its name, or of the formula's own.
         Reg("SHEET", 0, 1, (ctx, call) =>
         {
-            if (!Has(call, 0)) return Value.Num(ctx.Sheet.Index + 1);
+            if (call.Args.Length == 0) return Value.Num(ctx.Sheet.Index + 1);
             bool reference = ctx.AreaOf(call.Args[0], out var area, out Value v);
             if (ctx.Blocked) return Value.Empty;
             if (reference) return Value.Num(area.Sheet.Index + 1);

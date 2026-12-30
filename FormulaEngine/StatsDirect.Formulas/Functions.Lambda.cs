@@ -69,11 +69,13 @@ internal static partial class FunctionTable
     /// The one value an answer is: itself, or the only element of an array. False for several values, which MAP and
     /// its kin answer with #CALC!. A function as an answer leaves the formula not calculated: an array holds none.
     /// </summary>
-    static bool OneAnswer(EvalContext ctx, in Value x, out Value one)
+    static bool OneAnswer(EvalContext ctx, bool alone, in Value x, out Value one)
     {
         one = x;
         if (x.IsFunction) { one = ctx.Decline(EvalContext.FunctionAsValue); return true; }
-        if (x.IsLeftOut) { one = Value.Empty; return true; }
+        // An argument left empty that the LAMBDA hands on (=MAP(A1:A9,LAMBDA(x,IF(x>1,x,)))) shows as 0 in a cell. To the
+        // functions round it Excel makes it now a blank, now #N/A.
+        if (x.IsLeftOut) { one = alone ? Value.Empty : ctx.Decline("a LAMBDA that gives an argument left empty, inside another function"); return true; }
         if (x.Kind == ValueKind.Array)
         {
             if (x.AsArray.Count != 1) return false;
@@ -118,7 +120,7 @@ internal static partial class FunctionTable
             acc = items.At(0, 0);
             if (steps != null)
             {
-                OneAnswer(ctx, acc, out Value first);
+                OneAnswer(ctx, call.Alone, acc, out Value first);
                 steps.Set(0, first);
             }
             i = 1;
@@ -129,13 +131,13 @@ internal static partial class FunctionTable
         {
             pair[0] = acc;
             pair[1] = items.At(i / items.Cols, i % items.Cols);
-            // What is gathered may be a reference, to one cell too, and is handed on as one.
-            acc = ctx.Call(f, pair, each ? Use.Whole : Use.Reference);
+            // What is gathered may be a reference, to one cell too, and is handed on as one. Of IFERROR and IFNA it is values.
+            acc = ctx.Call(f, pair, each || f.Lambda?.Body is FuncNode { Hands: Handing.OfLambda } ? Use.Whole : Use.Reference);
             if (ctx.Blocked) return Value.Empty;
             ctx.Holding.Keep(held, acc);
             if (steps == null) continue;
             // SCAN keeps each step: one value, or the whole of it is #CALC!.
-            if (!OneAnswer(ctx, acc, out Value one)) return CALC;
+            if (!OneAnswer(ctx, call.Alone, acc, out Value one)) return CALC;
             steps.Set(i, one);
             ctx.Holding.Keep(held, one);
             held = ctx.Holding.Bytes;
@@ -145,9 +147,11 @@ internal static partial class FunctionTable
             steps.DetectNumbers();
             return Value.Arr(steps);
         }
+        // Where its LAMBDA is only the call of another that ends in IFERROR or IFNA, a function round REDUCE has the cells themselves.
+        if (!call.Alone && f.Lambda?.Body is CallNode && ctx.AsItIs && ctx.OfCells && acc.Kind != ValueKind.Number) return ctx.Decline("cells that a LAMBDA in the LAMBDA of REDUCE hands on");
         // REDUCE gives what the last call gave, or where nothing was called the one value there was.
         if (acc.Kind == ValueKind.Range) return ctx.CellsFor(acc.AsRange.Area, use);
-        return acc.IsLeftOut ? Value.Empty : acc;
+        return acc;
     }
 
     /// <summary>BYROW and BYCOL: the function of each row (a column of answers) or of each column (a row of them).</summary>
@@ -173,7 +177,7 @@ internal static partial class FunctionTable
             line[0] = items.Line(i, row);
             Value answer = ctx.Call(f, line);
             if (ctx.Blocked) return Value.Empty;
-            if (!OneAnswer(ctx, answer, out Value one)) return CALC;
+            if (!OneAnswer(ctx, call.Alone, answer, out Value one)) return CALC;
             result.Set(i, one);
             ctx.Holding.Keep(held, one);
             held = ctx.Holding.Bytes;
@@ -230,7 +234,7 @@ internal static partial class FunctionTable
                     for (int i = 0; i < n; i++) values[i] = items[i].At(r, c);
                     Value x = ctx.Call(f, values);
                     if (ctx.Blocked) return Value.Empty;
-                    if (!OneAnswer(ctx, x, out Value answer)) return CALC;
+                    if (!OneAnswer(ctx, call.Alone, x, out Value answer)) return CALC;
                     result.Set(k, answer);
                     ctx.Holding.Keep(held, answer);
                     held = ctx.Holding.Bytes;
@@ -266,7 +270,7 @@ internal static partial class FunctionTable
                     place[1] = Value.Num(c + 1);
                     Value x = ctx.Call(f, place);
                     if (ctx.Blocked) return Value.Empty;
-                    if (!OneAnswer(ctx, x, out Value answer)) return CALC;
+                    if (!OneAnswer(ctx, call.Alone, x, out Value answer)) return CALC;
                     result.Set(k, answer);
                     ctx.Holding.Keep(held, answer);
                     held = ctx.Holding.Bytes;
@@ -279,6 +283,7 @@ internal static partial class FunctionTable
         Reg("ISOMITTED", 1, 1, (ctx, call) =>
         {
             Node arg = call.Args[0] is ValueOnlyNode only ? only.Inner : call.Args[0];
+            if (arg is MissingNode) return Value.Bool(true);
             if (arg is LocalNode local) return Value.Bool(local.LeftOut(ctx));
             // Worked out all the same, for what it says of the formula: a part that is not calculated stays so.
             call.Args[0].Eval(ctx);

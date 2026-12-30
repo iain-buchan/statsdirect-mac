@@ -149,6 +149,12 @@ internal ref struct Parser
             if (ofCell) OneCell(node);
             if (ofCell && Marks != null && zone == Zone.Value) LeaveOut(node, top: true);
             if (ofCell) MarkTop(node);
+            // (A name's own tree serves other formulas too.)
+            if (ofCell && !ReferenceEquals(node, ofName))
+            {
+                if (node is FuncNode whole) whole.Alone = true;
+                if (!Ordinary) MarkFirst(node);
+            }
             // A cell formula's last + or -, when no brackets stand around the whole of it, gives Excel's 0 for an
             // answer a rounding step from nothing (BinaryNode.Last).
             // (Of a name's formula it is a copy that is marked: the name's own tree serves other formulas too.)
@@ -178,9 +184,22 @@ internal ref struct Parser
                     call.AtTop = true;
                     if (FunctionTable.IsOfSingleValues(call.Def))
                         foreach (var arg in call.Args) MarkTop(arg);
+                    else if (call.Def.Name is "XLOOKUP" or "XMATCH") MarkTop(call.Args[0]);
                     return;
                 default: return;
             }
+    }
+
+    /// <summary>Marks a call of a LAMBDA that stands where Excel takes only the first of several values (CallNode.First).</summary>
+    void MarkFirst(Node top)
+    {
+        Node? at = top switch
+        {
+            BinaryNode { Right: ConstNode { Value.Kind: ValueKind.Number } } both => both.Left,
+            FuncNode { Args.Length: > 0 } call when call.Def.MinArgs != call.Def.MaxArgs && FunctionTable.TakesOne(call.Def, call.Args.Length - 1) => call.Args[^1],
+            _ => null,
+        };
+        if ((at is ValueOnlyNode only ? only.Inner : at) is CallNode first && !ReferenceEquals(first, ofName)) first.First = true;
     }
 
     /// <summary>Something is not read here: the workbook says why, once for all its formulas.</summary>
@@ -370,6 +389,8 @@ internal ref struct Parser
     {
         UsesSingle = true;
         if (inner is AreaRefNode) ReadAsNeeded(inner);
+        // Of the cells that a name hands on @ takes the one in the formula's row, as of a range written there.
+        if (fallbacks) FunctionTable.Tell(inner, inner is FuncNode { Hands: Handing.Values } ? Handing.Cells : Handing.Neither, Handing.Neither);
         return new SingleNode(Plain(inner));
     }
 
@@ -661,6 +682,7 @@ internal ref struct Parser
         // The name's formula is so many parts deep already.
         inner.nesting = inner.deepest = nesting;
         var node = inner.ParseFormula(refersTo!, ofCell: false);
+        if (!ReferenceEquals(node, inner.bracketed)) node = FunctionTable.AsWhole(node, apart ? Handing.Cells : Handing.Values);
         entry.Root = node;
         bool moves = inner.movesWithCell;
         if (moves) { inner.Why(MovesWithCell); node = Unsupported(); }
@@ -708,8 +730,16 @@ internal ref struct Parser
             namesDeep = Math.Max(namesDeep, read.Deep);
             deepest = Math.Max(deepest, nesting + read.Parts);
         }
-        return read.Node;
+        if (read.Node is not FuncNode { Hands: Handing.Values }) return ofName = read.Node;
+        // Each use of such a name has a node of its own, which the functions round it tell what they take (FunctionTable.Tell).
+        fallbacks = true;
+        return FunctionTable.AsWhole(read.Node, Handing.Values);
     }
+
+    /// <summary>The formula uses a name whose whole formula is IFERROR or IFNA, and is a dynamic one.</summary>
+    bool fallbacks;
+    /// <summary>What was last taken from a name's formula: other formulas have the same tree.</summary>
+    Node? ofName;
 
     /// <summary>What a name that belongs to the worksheet refers to, if the worksheet has a name spelt so.</summary>
     static bool Own(Sheet sheet, ReadOnlySpan<char> name, out string? refersTo)
@@ -816,6 +846,7 @@ internal ref struct Parser
                 scope.Names.Add(name.ToString());
                 scope.Values!.Add(value);
                 scope.Yields.Add(FunctionPlaces.MayYield(value));
+                if (fallbacks) FunctionTable.Tell(value, Handing.Unsure);
                 (visible ??= []).Add((scope, scope.Names.Count - 1));
                 if (!t.IsOp(',')) break;
                 t.Next();
@@ -871,7 +902,10 @@ internal ref struct Parser
         // The calculation's last + or -, outside brackets, gives Excel's 0 for an answer a rounding step from nothing,
         // as a cell's formula does: =LAMBDA(x,x+0.2-0.3)(0.1) is 0 in Excel, and =LET(x,0.1,x+0.2-0.3) is 5.55E-17.
         if (body is BinaryNode { Op: '+' or '-' } last && !ReferenceEquals(body, bracketed)) last.Last = true;
-        return new LambdaNode(scope, body, ofName: nameDepth > 0);
+        bool chooses = !ReferenceEquals(body, bracketed) && body is FuncNode { Def.Name: "IF" or "CHOOSE" or "IFERROR" or "IFNA" };
+        if (body is NameNode or FuncNode { Hands: Handing.Values }) body = FunctionTable.AsWhole(body, Handing.Neither);
+        else if (chooses && !ReferenceEquals(body, ofName)) body = FunctionTable.AsWhole(body, Handing.OfLambda);
+        return new LambdaNode(scope, body, ofName: nameDepth > 0, chooses);
     }
 
     /// <summary>What stands between a call's brackets, after the opening one: an empty place is an argument left out.</summary>
@@ -1129,6 +1163,7 @@ internal ref struct Parser
         }
         if (Marks != null && !Enters(def, args)) throw new FormulaSyntaxException("Not what Excel lets a user enter.");
         NoteFunction(def);
+        if (args.Count > 0 && args[^1] is CallNode last && !ReferenceEquals(last, ofName) && !ReferenceEquals(last, bracketed)) last.Takes = FunctionTable.AsLast(def);
         int lazy = FunctionTable.ArgumentsReadAsNeeded(def.Name);
         // The arguments of one value that read one cell of a range where the function stands.
         int one = Ordinary && FunctionTable.InsideOne(def, outer) == Zone.Value ? def.Ones : 0;
@@ -1139,7 +1174,8 @@ internal ref struct Parser
             // A function where this one takes a value leaves the formula not calculated.
             if (!FunctionPlaces.Takes(def, i, args.Count)) args[i] = Plain(args[i]);
         }
-        return new FuncNode(def, [.. args]);
+        if (fallbacks) FunctionTable.Tell(def, args);
+        return new FuncNode(FunctionTable.For(def, args), [.. args]);
     }
 
     /// <summary>

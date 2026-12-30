@@ -234,9 +234,10 @@ internal static partial class FunctionTable
     /// <summary>
     /// As Each; the function is handed the call too, to tell an argument left out between commas from an empty cell
     /// (Omitted). With <paramref name="firstOfMany"/> a function that answers single values with several (a row of
-    /// matches) gives the first of them for each element of an array: an array holds no arrays.
+    /// matches) gives the first of them for each element of an array: an array holds no arrays. In the arguments of
+    /// <paramref name="full"/> (BitOf) an empty element of an array is #VALUE!, where an empty cell is nothing given.
     /// </summary>
-    static Fn EachOf(Func<Value[], FuncNode, Value> f, bool firstOfMany = false) => OfSingleValues((ctx, call) =>
+    static Fn EachOf(Func<Value[], FuncNode, Value> f, bool firstOfMany = false, int full = 0) => OfSingleValues((ctx, call) =>
     {
         var args = call.Args;
         var values = new Value[args.Length];
@@ -262,7 +263,11 @@ internal static partial class FunctionTable
         for (int r = 0, k = 0; r < rows; r++)
             for (int c = 0; c < cols; c++, k++)
             {
-                for (int i = 0; i < one.Length; i++) one[i] = Pick(parts[i], values[i], r, c);
+                for (int i = 0; i < one.Length; i++)
+                {
+                    one[i] = Pick(parts[i], values[i], r, c);
+                    if (one[i].IsEmpty && parts[i] != null && (full >> BitOf(i) & 1) != 0) one[i] = VALUE;
+                }
                 ctx.Tick();
                 Value item = f(one, call);
                 if (firstOfMany && item.Kind == ValueKind.Array) item = item.AsArray.Get(0);

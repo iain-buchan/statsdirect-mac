@@ -278,6 +278,8 @@ internal static partial class FunctionTable
     static Value Rank(EvalContext ctx, FuncNode call, bool average)
     {
         if (!Num(ctx, call.Args[0], out double x, out var error)) return error;
+        // Among cells only: =RANK(3,IF({1},A1:A6)) is #VALUE!.
+        if (!Cells(ctx, call.Args[1], out _, out var notCells)) return notCells;
         var s = Numbers(ctx, call, out var early, 1, 1);
         if (s == null) return early;
         double order = 0;
@@ -394,7 +396,8 @@ internal static partial class FunctionTable
         if (criterionValue.IsLong) return VALUE;
         var criterion = Criterion.Parse(criterionValue);
         if (criterion.IsUnsure) return NotCalculatedHere;
-        bool separate = what != 0 && args.Length > 2 && args[2] is not MissingNode;
+        bool separate = what != 0 && args.Length > 2;
+        if (separate && args[2] is MissingNode) return VALUE;
         RangeArea values = tests;
         if (separate)
         {
@@ -739,7 +742,7 @@ internal static partial class FunctionTable
     static Value SumProduct(EvalContext ctx, FuncNode call)
     {
         var args = call.Args;
-        if (args.Length == 2 && args[0].TryArea(ctx, out var a) && args[1].TryArea(ctx, out var b) && a.Rows == b.Rows && a.Cols == b.Cols && a.Cols == 1)
+        if (args.Length == 2 && args[0].TryArea(ctx, out var a) && args[1].TryArea(ctx, out var b) && a.Rows == b.Rows && a.Rows > 1 && a.Cols == b.Cols && a.Cols == 1)
         {
             // Two columns side by side, the usual case: read straight from the sheet.
             if (ctx.Blocked || !ctx.Enter(ref a) || !ctx.Enter(ref b)) return Value.Empty;
@@ -773,6 +776,8 @@ internal static partial class FunctionTable
         {
             var array = plainRanges ? given[n] : ctx.ArrayArg(args[n]);
             if (array == null) return Value.Empty;
+            // One empty cell by itself is no array: =SUMPRODUCT(A5) is #VALUE!, and =SUMPRODUCT(A5:A6) is a sum.
+            if (array.Count == 1 && array.Get(0).IsEmpty && ctx.AreaOf(args[n], out var alone, out _) && alone.IsSingleCell) return VALUE;
             if (product == null) product = array;
             else if (array.Rows != product.Rows || array.Cols != product.Cols)
             {

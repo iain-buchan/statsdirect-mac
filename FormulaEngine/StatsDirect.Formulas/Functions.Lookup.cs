@@ -504,7 +504,8 @@ internal static partial class FunctionTable
             else if (ctx.AreaOf(args[3], out _, out otherwise)) otherwise = ctx.Blocked ? Value.Empty : ctx.Decline("XLOOKUP of several values with a reference for those not found");
             else otherwise = ctx.FirstOf(otherwise);
             ctx.Zone = zone;
-            return otherwise;
+            // Left empty by the function that stands there, it is not given: =XLOOKUP(9,{1,2},{3,4},IF(TRUE,,5)) is #N/A.
+            return otherwise.IsLeftOut ? NA : otherwise;
         }
         if (all) return array == null ? ctx.CellsFor(results, use) : array.Count == 1 ? array.Get(0) : Value.Arr(array);
         if (array == null)
@@ -653,7 +654,8 @@ internal static partial class FunctionTable
             Value text = One(ctx, call.Args[0]);
             if (text.IsError) return text;
             if (!text.IsText) return REF;
-            if (call.Args.Length > 1 && call.Args[1] is not MissingNode)
+            // Left empty between commas it is FALSE: =INDIRECT("A2",) is #REF!.
+            if (call.Args.Length > 1)
             {
                 Value a1 = One(ctx, call.Args[1]);
                 if (!Truth(a1, out bool style)) return VALUE;
@@ -799,7 +801,16 @@ internal static partial class FunctionTable
                 if (v.IsText) return VALUE;
                 if (v.Number != 0) keep.Add(i);
             }
-            if (keep.Count == 0) return call.Args.Length > 2 && call.Args[2] is not MissingNode ? call.Args[2].Eval(ctx) : Value.Err(ErrorCode.Calc);
+            if (keep.Count == 0)
+            {
+                // What is given for nothing found: values, and never a range; 0 for one empty cell. An ordinary formula takes the
+                // cell of a range in its own row, inside SUMPRODUCT too. Left empty, by another function too, it is not given.
+                if (call.Args.Length < 3 || call.Args[2] is MissingNode) return Value.Err(ErrorCode.Calc);
+                if (ctx.Ordinary) ctx.Zone = ctx.OuterZone = Zone.Value;
+                Value otherwise = call.Args[2].As(ctx, ctx.Ordinary ? Use.One : Use.Whole);
+                if (ctx.Blocked) return Value.Empty;
+                return otherwise.IsLeftOut ? Value.Err(ErrorCode.Calc) : otherwise.IsEmpty ? Value.Num(0) : otherwise.Kind == ValueKind.Range ? Value.Arr(ctx.ToArray(otherwise)) : otherwise;
+            }
             if (byRow) return Value.Arr(Rows(source, [.. keep]));
             return Value.Arr(Transposed(Rows(Transposed(source), [.. keep])));
         });

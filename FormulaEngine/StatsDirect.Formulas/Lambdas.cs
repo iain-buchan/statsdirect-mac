@@ -140,8 +140,8 @@ internal sealed class LocalNode(Scope scope, int index) : Node
         Value v = Held(ctx);
         if (v.Kind == ValueKind.Range) return ctx.Blocked ? Value.Empty : ctx.CellsFor(v.AsRange.Area, use);
         if (v.Kind == ValueKind.Array && use == Use.One) return ctx.FirstOf(v);
-        // An argument left out reads as a blank.
-        return v.Kind == ValueKind.Empty ? Value.Empty : v;
+        // An argument left out reads as a blank, and stays one left out where it is handed on (FunctionTable.For).
+        return v;
     }
 
     public override bool TryArea(EvalContext ctx, out RangeArea area)
@@ -160,10 +160,12 @@ internal sealed class LocalNode(Scope scope, int index) : Node
 /// LAMBDA(parameter, ..., calculation): a function, with the names in sight where it stands. Written in a name of the
 /// workbook (<paramref name="ofName"/>) its calculation is read as a dynamic array formula is, whatever formula uses the name.
 /// </summary>
-internal sealed class LambdaNode(Scope scope, Node body, bool ofName) : Node
+internal sealed class LambdaNode(Scope scope, Node body, bool ofName, bool chooses) : Node
 {
     public Scope Scope => scope;
     public Node Body => body;
+    /// <summary>The whole calculation is IF, CHOOSE, IFERROR or IFNA, with no brackets round it (CallNode.First).</summary>
+    public bool Chooses => chooses;
     // Its calculation is read as that of a dynamic array formula, in an old array formula too:
     // =SUM(LAMBDA(k,INDEX(A1:A9,k))({1,2})) takes two values there, and =SUM(INDEX(A1:A9,{1,2})) one. In an ordinary
     // formula it stays ordinary, unless it stands in a name.
@@ -185,6 +187,23 @@ internal sealed class FunctionNameNode(FunctionDef def) : Node
 internal sealed class CallNode(Node callee, Node[] args) : Node
 {
     public const string NotAFunction = "a call of something that is not a function";
+    public Node Callee => callee;
+    public Node[] Args => args;
+    /// <summary>
+    /// What a function takes of cells that IFERROR or IFNA hands on as the whole calculation of the LAMBDA. As its last argument
+    /// Excel gives it the cells themselves: with A5 empty =COUNTA(1,LAMBDA(x,IFERROR(1/0,x))(A5)) is 1, and with the arguments
+    /// the other way round 2. SUM and its kin have them so here (Handing.Cells); for other functions it is not calculated
+    /// (Unsure). Everywhere else it is their values, and there too where the LAMBDA has a name in LET.
+    /// </summary>
+    public Handing Takes = Handing.Values;
+    /// <summary>
+    /// The call stands first in a formula that is it and a number, =F(A1:A6)+1, or last in one that is a function which may
+    /// have more or fewer arguments, =LEFT(F(A1:A6)). There, and nowhere else in a dynamic formula, Excel takes one value of
+    /// several that IF, CHOOSE, IFERROR or IFNA hands on as they are as the whole calculation of the LAMBDA F: with
+    /// LAMBDA(x,IF(ROWS(x)>1,x,0)) one value, with LAMBDA(x,IF(x>1,x,0)) an answer for each. Such a formula is not calculated.
+    /// </summary>
+    public bool First;
+    const string TheFirst = "several values from a LAMBDA whose calculation is IF, CHOOSE, IFERROR or IFNA, where Excel takes the first";
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
@@ -208,7 +227,17 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
         for (int i = 0; i < args.Length && !ctx.Blocked; i++) given[i] = ctx.Given(args[i]);
         ctx.Zone = zone;
         ctx.OuterZone = outer;
-        return ctx.Blocked ? Value.Empty : ctx.Call(f.AsFunction, given, use);
+        if (ctx.Blocked) return Value.Empty;
+        bool named = callee is LocalNode;
+        if (f.AsFunction.Lambda?.Body is FuncNode { Hands: Handing.OfLambda })
+        {
+            ctx.Takes = named ? Handing.Values : Takes;
+            use = ctx.Takes == Handing.Values ? Use.Whole : Use.Reference;
+        }
+        Value v = ctx.Call(f.AsFunction, given, use);
+        ctx.Takes = Handing.Values;
+        ctx.AsItIs &= f.AsFunction.Lambda is { Chooses: true };
+        return First && !named && ctx.Dynamic && ctx.AsItIs && EvalContext.Several(v) ? ctx.Decline(TheFirst) : v;
     }
 }
 

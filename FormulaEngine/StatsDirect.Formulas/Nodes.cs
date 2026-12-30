@@ -133,7 +133,14 @@ internal sealed class SingleNode(Node inner) : Node
         else
         {
             Value v = Inner.As(ctx, use == Use.Reference ? use : Use.Whole);
-            if (v.Kind == ValueKind.Array) return v.AsArray.Count > 0 ? v.AsArray.Get(0) : Value.Empty;
+            if (v.Kind == ValueKind.Array)
+            {
+                // Typed into Excel, =@IFERROR(1/0,A1:A6) becomes an ordinary formula without the @, which reads the cell of its
+                // own row. The same formula from a file is a dynamic one and gives the first cell.
+                if (ctx.OfCells && ctx.Kind != FormulaKind.Fixed && (Inner is ValueOnlyNode only ? only.Inner : Inner) is FuncNode { Def.Name: "IFERROR" or "IFNA" })
+                    return ctx.Decline("an @ before IFERROR or IFNA that hands on cells");
+                return v.AsArray.Count > 0 ? v.AsArray.Get(0) : Value.Empty;
+            }
             if (v.Kind != ValueKind.Range || ctx.Blocked) return v;
             area = v.AsRange.Area;
         }
@@ -153,6 +160,7 @@ internal sealed class NameNode(Node inner, bool apart) : Node
     public const string ListOfColumns = "a name that is a VLOOKUP or a HLOOKUP of several columns or rows";
 
     public Node Inner => inner;
+    public bool Apart => apart;
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
@@ -342,6 +350,10 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
     /// (Parser.MarkTop). IF and its kin ask for this in old array formulas of one cell (FunctionTable.Abreast).
     /// </summary>
     public bool AtTop;
+    /// <summary>It is the whole formula of a cell: what it gives goes into the cells, and no function reads it first (Parser.ParseFormula).</summary>
+    public bool Alone;
+    /// <summary>IFERROR and IFNA as the whole formula of a name or as the calculation of a LAMBDA: what they hand on of cells.</summary>
+    public Handing Hands;
     /// <summary>The arguments that may turn out to be a list where the function takes one value; null until they are looked for (FunctionTable.ForEach).</summary>
     public int[]? Open;
     /// <summary>The same call for the rows in use, where it works on whole columns; null until that has been looked for (WholeColumns.Of).</summary>
@@ -470,6 +482,12 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public Zone OnesZone;
     /// <summary>The function being worked out stands where an ordinary formula takes one value of a range.</summary>
     public bool OneWanted => OuterZone is Zone.Value or Zone.Row or Zone.Top;
+    /// <summary>What IFERROR or IFNA gave last came from cells: a range in the place of an error, or a list that begins with an empty cell (SingleNode).</summary>
+    public bool OfCells;
+    /// <summary>What is taken of the cells that the LAMBDA being called hands on (CallNode.Takes).</summary>
+    public Handing Takes = Handing.Values;
+    /// <summary>What IF, CHOOSE, IFERROR or IFNA gave last is one of its arguments as it is, not an answer to each value of a list (CallNode.First).</summary>
+    public bool AsItIs;
     /// <summary>
     /// A function at the top of an ordinary formula refused what it was given: the whole formula is #VALUE!, whatever
     /// stands round the function. =ISNUMBER(N(IF(1,{1,2}))) is #VALUE! and not FALSE.

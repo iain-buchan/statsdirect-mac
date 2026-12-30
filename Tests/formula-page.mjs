@@ -141,6 +141,15 @@ export function page(data, region = UK, steps) {
         if (store.kind(c, r) === 'blank' && !store.formula(c, r) && !store.formulaResult(c, r) && store.blankInDoubt(c, r)) cells.push(name + '!' + columnName(c) + (r + 1));
       return cells;
     })),
+    // The cell of the array formula that fills a cell, by their addresses in `state`, as things stand now; the cell itself where none does.
+    anchor: () => {
+      const areas = new Map(w.sheets.map(({name, store}) => [name, (store.calculationAreas ?? []).map(a => ({...a}))]));
+      return id => {
+        const [, name, letters, row] = /^(.*)!([A-Z]+)(\d+)$/.exec(id), c = columnNumber(letters) - 1, r = row - 1;
+        const a = areas.get(name)?.find(a => a.firstColumn <= c && c <= a.lastColumn && a.firstRow <= r && r <= a.lastRow);
+        return a ? `${name}!${columnName(a.firstColumn)}${a.firstRow + 1}` : id;
+      };
+    },
     // Whether a cell, by its address in `state`, may turn on the order in which things were entered: cells that two arrays want, blanks that an
     // array without room may fill, a formula that reads itself, and whatever reads one of those. What an array of unknown size could reach turns on
     // nothing but what is entered, whatever others fill there; but where results are on hold, which a save leaves out, such an array may fill other
@@ -188,6 +197,9 @@ export function page(data, region = UK, steps) {
     },
   });
 }
+// `open` for the two of them, {open: orderly(), anchor: anchor()} each. A ring may come to rest in one of them only, and its array then fills cells
+// there that are empty in the other.
+export const inEither = (a, b) => id => a.open(id) || b.open(id) || a.open(b.anchor(id)) || b.open(a.anchor(id));
 // Where two states of a workbook differ, line by line. What was entered is the same in both, and so is every result and whether it is for use.
 // Only for a cell that may turn on the order of the entries (`open`) one of the two may hold the result back, and those held back in both may differ:
 // a result that is for use in one of them is the result in the other, or a ring or an array without room stands there. An array on hold keeps the range

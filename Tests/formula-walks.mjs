@@ -6,7 +6,7 @@
 // each, SHORTEN=1: a walk that fails is reported by the fewest steps that fail.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {page, loose, excelWithResults, block, differences} from './formula-page.mjs';
+import {page, loose, excelWithResults, block, differences, inEither} from './formula-page.mjs';
 import {columnName, KINDS as KIND_NAMES} from '../Grid/store.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
@@ -111,10 +111,10 @@ function formatted(p) {
 // Every cell, its result and whether it is for use. Which of two arrays has the cells that both want depends on the order of the edits, as in
 // Excel, and so does a ring that runs through such cells: there, and there alone, the two may differ as `differences` says. A step taken back or
 // made again, a recovery and a save keep the order: with `winners` the same arrays have the cells.
-const now = p => { formatted(p); return {state: exactly(p), open: p.orderly(), doubtful: p.doubtful(), winners: p.winners()}; };
+const now = p => { formatted(p); return {state: exactly(p), open: p.orderly(), anchor: p.anchor(), doubtful: p.doubtful(), winners: p.winners()}; };
 function same(what, actual, expected, winners = true) {
   if (winners && String(actual.winners) !== String(expected.winners)) throw Error(`${what}: other arrays have the cells\n+ ${actual.winners}\n- ${expected.winners}`);
-  const differ = differences(actual.state, expected.state, spelled, id => actual.open(id) || expected.open(id), undefined, [actual.doubtful, expected.doubtful]);
+  const differ = differences(actual.state, expected.state, spelled, inEither(actual, expected), undefined, [actual.doubtful, expected.doubtful]);
   if (differ.length) throw Error(what + '\n' + differ.slice(0, 40).join('\n'));
 }
 

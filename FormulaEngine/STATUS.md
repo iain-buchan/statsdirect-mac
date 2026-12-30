@@ -53,24 +53,25 @@ reason, and the reasons are listed further down.
 
 | What was asked | Formulas | Excel's answers | Alike | Not calculated here | For use and not alike |
 | --- | --- | --- | --- | --- | --- |
-| The edges of each function's rules, in ordinary, old array and dynamic formulas | 26,040 | 78,114 | 76,083 | 1,207 | 82 formulas |
-| Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 57,004 | 422 | 8 formulas |
-| Functions inside functions, in all three | 36,543 | 109,584 | 108,896 | 633 | 22 formulas |
+| The edges of each function's rules, in ordinary, old array and dynamic formulas | 26,040 | 78,114 | 76,086 | 1,207 | 82 formulas |
+| Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 56,996 | 430 | 7 formulas |
+| Functions inside functions, in all three | 36,543 | 109,584 | 108,861 | 668 | 22 formulas |
 | Odd numbers in every argument | 38,144 | 35,052 | 34,649 | 89 | 284 |
 | Everyday formulas with made-up numbers: loans, securities, dates, rounding, statistics, distributions | 30,449 | 30,449 | 30,311 | 103 | 34 |
-| What IF, IFERROR, LET, LAMBDA and their kin hand on, as ordinary and as old array formulas (Windows) | 33,927 | 60,844 | 55,880 | 4,964 | 0 |
-| Typed formulas in the form in which Excel stores them, and the ordinary ones as array formulas too (Windows) | 43,409 | 62,566 | 49,464 | 13,102 | 7 formulas |
-| Names that stand for calculations, INDEX of one value, and lists where a function needs cells (Windows) | 17,765 | 28,649 | 20,097 | 8,552 | 0 |
+| What IF, IFERROR, LET, LAMBDA and their kin hand on, as ordinary and as old array formulas (Windows) | 33,927 | 60,844 | 55,865 | 4,979 | 0 |
+| Typed formulas in the form in which Excel stores them, and the ordinary ones as array formulas too (Windows) | 43,409 | 62,566 | 48,835 | 13,719 | 7 formulas |
+| Names that stand for calculations, INDEX of one value, and lists where a function needs cells (Windows) | 17,765 | 28,649 | 20,043 | 8,606 | 0 |
+| Lists of 30 December: formulas inside others, with parts taken out, with errors beside lists, `ROW()` in arrays, LET and LAMBDA with lists and empty cells, numbers beside whole ones (Windows) | 45,807 | 72,489 | 60,633 | 11,821 | 35 |
 
-In the last three rows "not calculated" counts also what is for viewing only and not alike. The remainder in the others are answers
+In the last four rows "not calculated" counts also what is for viewing only and not alike. The remainder in the others are answers
 for viewing only, or another error value than Excel's. Text that is a date or a number was asked
 apart: 865 texts in twenty-two regions, each in five formulas, and 253 formulas with such text in seven regions. What is
 calculated here is as in Excel, but for the decimal point (below). The everyday formulas are a sample of 97,000 that were
 compared once. SUBTOTAL and AGGREGATE were asked apart, with rows hidden by hand and by filters: 11,936
-formulas, all as in Excel. So were 46,148 formulas that compare texts; all of the 39,196 for use are as in Excel.
+formulas, all as in Excel. So were 46,148 formulas that compare texts; all of the 39,177 for use are as in Excel.
 
-The page is held to Excel's answers as well (`Tests/formula-entries.mjs`): 33,756 of the recorded formulas are typed there, and all
-of the 20,193 results for use are Excel's.
+The page is held to Excel's answers as well (`Tests/formula-entries.mjs`): 43,000 of the recorded formulas are typed there, and all
+of the 24,624 results for use are Excel's. 111,278 of them are held against the form in which Excel stores them (below).
 
 ## Checking sensitive regressions
 

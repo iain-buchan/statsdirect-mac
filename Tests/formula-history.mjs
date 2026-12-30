@@ -2,7 +2,7 @@
 // take their places. The page's own model (Grid) with the app's formula engine, reader and writer (formula-page.mjs).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {page, excelWithResults, loose, differences} from './formula-page.mjs';
+import {page, excelWithResults, loose, differences, inEither} from './formula-page.mjs';
 import {spelling} from '../Grid/formula-session.mjs';
 import {columnName} from '../Grid/store.mjs';
 
@@ -315,8 +315,8 @@ const holds = (p, ...which) => Object.fromEntries(which.flatMap(x => p.calc.hold
 async function walked({kind, steps}) {
   const opened = () => kind === 'new' ? NEW() : excelWithResults(FILE(kind === 'held' ? 900 : 0)), p = page(await opened());
   await p.settled();
-  const look = p => ({cells: p.state(), open: p.orderly(), doubtful: p.doubtful(), kept: kind === 'held' ? p.orderly({held: true}) : () => false, held: kind === 'held' ? holds(p, 'held') : {}}), states = [look(p)];
-  const alike = (what, a, b) => { same(what, a.cells, b.cells, id => a.open(id) || b.open(id), id => a.kept(id) || b.kept(id), kind === 'held' ? withheld : undefined, [a.doubtful, b.doubtful]); same(what + ', on hold', a.held, b.held); };
+  const look = p => ({cells: p.state(), open: p.orderly(), anchor: p.anchor(), doubtful: p.doubtful(), kept: kind === 'held' ? p.orderly({held: true}) : () => false, held: kind === 'held' ? holds(p, 'held') : {}}), states = [look(p)];
+  const alike = (what, a, b) => { same(what, a.cells, b.cells, inEither(a, b), id => a.kept(id) || b.kept(id), kind === 'held' ? withheld : undefined, [a.doubtful, b.doubtful]); same(what + ', on hold', a.held, b.held); };
   let position = 0, settled = 0, released = false;
   for (const {what, at, text, wait} of steps) {
     const store = p.w.sheets[0].store, [c, r] = [letters.indexOf(at[0]), at.slice(1) - 1];
@@ -378,5 +378,6 @@ test('random edits, Undo and Redo: the worksheet, its recovery and its file alwa
   for (let seed = FIRST; seed < FIRST + WALKS; seed++) await walk(seed);
 });
 test('random edits of a workbook that came with results on hold: each stays with its formula, in the file too', async () => {
+  await walk(87023, {held: true});     // a ring that comes to rest in two ways
   for (let seed = FIRST; seed < FIRST + WALKS; seed++) await walk(seed, {held: true});
 });

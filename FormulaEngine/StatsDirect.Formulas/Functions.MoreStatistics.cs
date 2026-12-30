@@ -445,8 +445,10 @@ internal static partial class FunctionTable
             if (cells && !ctx.Enter(ref area)) return Value.Empty;
             var given = cells ? ctx.RangeToArray(area) : ctx.ToArray(one);
             var agg = Agg.New();
-            var terms = new DoubleList();
-            double power = first;
+            DoubleList terms = new(), factors = new(), powers = new();
+            // The powers are counted from the first where that is not whole: x^first then stands outside.
+            bool whole = first == Math.Floor(first);
+            double power = first, further = whole ? first : 0, size = 0;
             for (int i = 0; i < given.Count; i++)
             {
                 var kind = (ValueKind)given.Kinds[i];
@@ -462,10 +464,14 @@ internal static partial class FunctionTable
                 double term = real ? given.Numbers[i] * Math.Pow(x, power) : 0;
                 terms.Add(term);
                 agg.Add(term);
+                if (real) { factors.Add(given.Numbers[i]); powers.Add(further); }
+                size += Math.Abs(term);
                 power += step;
+                further += step;
             }
             ctx.NoteRead(agg);
-            return Real(Added.Total(terms.ToArray()));
+            double[] all = factors.ToArray();
+            return Left(Added.Total(terms.ToArray()), size, 0, x, all, () => Written.Sum(Written.Of(x), all, powers.ToArray()) * (whole ? 1 : Math.Pow(x, first)));
         }, 1 | 2 | 4));
     }
 }

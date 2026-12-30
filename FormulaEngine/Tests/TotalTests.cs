@@ -27,7 +27,8 @@ static class Exactly
         return total;
     }
 
-    static BigInteger Steps(double x)
+    /// <summary>The number in steps of 2^-1074.</summary>
+    internal static BigInteger Steps(double x)
     {
         long bits = BitConverter.DoubleToInt64Bits(x), figures = bits & 0xFFFFFFFFFFFFF;
         int size = (int)(bits >> 52 & 0x7FF);

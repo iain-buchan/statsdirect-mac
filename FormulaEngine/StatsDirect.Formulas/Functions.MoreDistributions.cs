@@ -119,14 +119,29 @@ internal static partial class FunctionTable
         return 1 - BinomialUpTo(n, p, s - 1) - BinomialFrom(n, p, s2 + 1);
     }
 
-    /// <summary>erf(to) - erf(from), from whichever of erf and its complement loses nothing.</summary>
+    /// <summary>
+    /// erf(to) - erf(from), from whichever of erf and its complement loses less. Of two limits close together both give nearly the same, and
+    /// their difference loses the figures that they share: there the curve itself is added up between them, by Gauss's rule of ten points.
+    /// </summary>
     static double ErrorFunctionBetween(double from, double to)
     {
         if (from > to) return -ErrorFunctionBetween(to, from);
-        if (from >= 0.5) return PDF.derfc(from) - PDF.derfc(to);
-        if (to <= -0.5) return PDF.derfc(-to) - PDF.derfc(-from);
-        return PDF.derf(to) - PDF.derf(from);
+        if (to <= 0) return ErrorFunctionBetween(-to, -from);
+        var (more, less) = from >= 0.5 ? (PDF.derfc(from), PDF.derfc(to)) : (PDF.derf(to), PDF.derf(from));
+        if (!(more - less < more / 8) || from == to) return more - less;
+        double half = (to - from) / 2, middle = from + half, sum = 0;
+        for (int i = 0; i < GaussAt.Length; i++) sum += GaussWeight[i] * (Bell(middle - half * GaussAt[i]) + Bell(middle + half * GaussAt[i]));
+        return 2 / Math.Sqrt(Math.PI) * half * sum;
+
+        static double Bell(double x)
+        {
+            double square = x * x;
+            return Math.Exp(-square) * (1 - Math.FusedMultiplyAdd(x, x, -square));
+        }
     }
+
+    static readonly double[] GaussAt = [0.1488743389816312, 0.4333953941292472, 0.6794095682990244, 0.8650633666889845, 0.9739065285171717];
+    static readonly double[] GaussWeight = [0.2955242247147529, 0.2692667193099963, 0.2190863625159820, 0.1494513491505806, 0.0666713443086881];
 
     static void RegisterMoreDistributions()
     {

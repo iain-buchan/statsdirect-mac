@@ -7,7 +7,8 @@ namespace StatsDirect.Formulas;
 /// <summary>
 /// A number as it is written, held exactly: figures × 10^power. The parts of a complex number are text of up to fifteen figures, and each
 /// part of a product or a quotient is the difference of two products. As doubles these lose the answer where they nearly cancel out
-/// (1.1+1.21i times 1.1+i has no real part), and where a step on the way is too large or too small for a double and the answer is not.
+/// (1.1+1.21i times 1.1+i has no real part), and where a step on the way is too large or too small for a double and the answer is not. The
+/// same holds of payments at interest and of a power series, whose terms may cancel out (Functions.Left).
 /// </summary>
 internal readonly struct Written(BigInteger figures, int power)
 {
@@ -74,6 +75,46 @@ internal readonly struct Written(BigInteger figures, int power)
     /// product of some 2,500 such numbers.
     /// </summary>
     const long Longest = 1 << 17;
+
+    /// <summary>How long the number is beside 1.</summary>
+    double Length => figures.GetBitLength() + Math.Abs((double)power) * 3.33;
+
+    /// <summary>x^n for a whole n from 0 on; false for any other n and where the power is too long.</summary>
+    public static bool Power(Written x, double n, out Written result)
+    {
+        result = One;
+        if (!(n >= 0 && n == Math.Floor(n) && n <= Longest && x.Length * n <= Longest)) return false;
+        if (n > 0) result = new(BigInteger.Pow(x.figures, (int)n), x.power * (int)n);
+        return true;
+    }
+
+    /// <summary>
+    /// The sum of factors[i] × x^powers[i], rounded once. Null where a power is not whole or x is 0, and where it takes numbers that are too
+    /// long, or too many of them.
+    /// </summary>
+    public static double? Sum(Written x, double[] factors, double[] powers)
+    {
+        const double most = 1 << 26;
+        if (factors.Length == 0 || x.IsZero) return null;
+        double[] sorted = (double[])powers.Clone();
+        var order = new int[powers.Length];
+        for (int i = 0; i < order.Length; i++) order[i] = i;
+        Array.Sort(sorted, order);
+        double low = sorted[0], high = sorted[^1], length = x.Length;
+        if (!(length * Math.Max(high - low, Math.Abs(low)) <= Longest && length * (high - low) * factors.Length <= most)) return null;
+        // From the highest power down, as Horner has it.
+        Written total = default, by = One;
+        double at = high, step = 0;
+        for (int i = order.Length - 1; i >= 0; i--)
+        {
+            if (sorted[i] != Math.Floor(sorted[i])) return null;
+            if (at - sorted[i] != step && !Power(x, step = at - sorted[i], out by)) return null;
+            total = total * by + Of(factors[order[i]]);
+            at = sorted[i];
+        }
+        if (!Power(x, Math.Abs(low), out by)) return null;
+        return low >= 0 ? (total * by).Rounded() : Ratio(total, by);
+    }
 
     /// <summary>A complex number times another; false where the product has become too long.</summary>
     public static bool Multiply(ref (Written Re, Written Im) z, (Written Re, Written Im) by)

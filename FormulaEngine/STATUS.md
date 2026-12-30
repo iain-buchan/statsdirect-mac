@@ -211,11 +211,15 @@ Each was held to exact arithmetic or to R before it was listed.
 - PV, FV, PMT, IPMT, CUMIPMT, NPER, EFFECT, NOMINAL and their kin keep their figures at rates close to nothing or to
   -100 %, and over very many periods. PDURATION and RRI do not: they are worked out as in Excel, and at a rate of 1E-9 a
   period they are right to seven figures or so, as there.
+- FV, PV, PMT, IPMT, PPMT, NPV, XNPV and SERIESSUM where their parts nearly cancel out: what is left is worked out with nothing
+  rounded on the way. `=NPV(0.1,-100,230,-132)` is 0, where Excel shows -1.42E-14, and `=SERIESSUM(100000001,0,1,{1E16,-2E8,1})`
+  is 1, where it shows 0. That takes whole powers. Without them (XNPV over days that are no whole years) an answer that may be out
+  in the ninth figure is for viewing only.
 - T.INV, F.INV and BETA.INV for very many degrees of freedom; T.INV.2T of a probability above 1, where Excel shows a
   number and there is none; WEIBULL.DIST, NPV and XNPV of numbers next to nothing.
 - CHISQ.INV.RT and CHIINV of very small chances. For 1E-15 and one degree of freedom the answer is 64.43046352012366,
   and Excel for Windows gives 64.43203896936353. From 5E-17 down it gives #NUM!; here 1E-300 is still right.
-- ERF between two limits far out; FISHER, FISHERINV, GAUSS and ASINH next to nothing; CONFIDENCE next to 0 and 1.
+- ERF between two limits far out or close together; FISHER, FISHERINV, GAUSS and ASINH next to nothing; CONFIDENCE next to 0 and 1.
 - YIELD, ODDFYIELD, XIRR and RATE where Excel gives its search up, and the first three also where it stops a little
   before the answer. RATE and IRR take Excel's own steps and end where Excel ends: within 1E-7 of the rate, and mostly
   within 1E-10.

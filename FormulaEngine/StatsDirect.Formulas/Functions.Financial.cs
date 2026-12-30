@@ -177,6 +177,50 @@ internal static partial class FunctionTable
 
     // ---- annuities ----
 
+    /// <summary>
+    /// The answer of a function that adds parts which it has worked out first, each rounded by itself. Where they nearly cancel out, what is
+    /// left of them is less exact than they are. So where it is less than a thousandth of their sizes, the answer is worked out with nothing
+    /// rounded from the numbers as they are written: NPV(0.1,-100,230,-132) is 0. Where that cannot be done, as with a period that is not
+    /// whole, an answer that may be out in the ninth figure is for viewing only. <paramref name="steps"/>: how many roundings a part has
+    /// behind it, where a growth counts for as many as its logarithm.
+    ///
+    /// In the second look at a saved result that differs, what the rounded parts leave instead (Calculator.AddedAsSaved). That is another
+    /// answer, and not this one rounded otherwise, where every number is whole, and where it is out by more than roundings come to.
+    /// </summary>
+    static Value Left(double left, double size, double steps, double rate, ReadOnlySpan<double> amounts, Func<double?> inFull, double? answer = null)
+    {
+        double given = answer ?? left, off = size * (Math.Abs(steps) + 4) / (1L << 53);
+        if (!(Math.Abs(left) < size / 1024) || !double.IsFinite(size)) return Real(given);
+        if (inFull() is not double exact)
+        {
+            if (!(Math.Abs(left) * 1e-9 >= off)) Value.Unsure++;
+            return Real(given);
+        }
+        if (EvalContext.Now is not { SumsAs: not 0 } looking || given == exact) return Real(exact);
+        bool whole = rate == Math.Floor(rate);
+        foreach (double x in amounts) whole &= x == Math.Floor(x);
+        if (whole || Math.Abs(given - exact) > 16 * off * (left == 0 ? 1 : Math.Abs(given / left))) looking.Lost = true;
+        return Real(looking.SumsAs == 1 ? given : exact + looking.SumsAs * (given - exact));
+    }
+
+    /// <summary>
+    /// The growth (1 + rate)^periods with nothing rounded, for whole periods, as the quotient of two numbers, and what a payment has grown
+    /// by at the end of its period. False where the numbers are too long.
+    /// </summary>
+    static bool GrowthInFull(double rate, double periods, double type, out Written over, out Written under, out Written timing)
+    {
+        Written one = Written.One + Written.Of(rate);
+        timing = type != 0 ? one : Written.One;
+        bool known = Written.Power(one, Math.Abs(periods), out var growth) && !growth.IsZero;
+        (over, under) = periods < 0 ? (Written.One, growth) : (growth, Written.One);
+        return known;
+    }
+
+    /// <summary>What payments and one amount come to where there is no interest (Left).</summary>
+    static Value WithoutInterest(double amount, double payment, double periods) =>
+        Left(-(amount + payment * periods), Math.Abs(amount) + Math.Abs(payment * periods), 0, 0, [amount, payment, periods],
+            () => (-(Written.Of(amount) + Written.Of(payment) * Written.Of(periods))).Rounded());
+
     /// <summary>Excel's power inside a larger sum, the number as it comes: 0^0 is #NUM! and 0 to a negative power #DIV/0!.</summary>
     static bool RawPower(double x, double y, out double result, out Value error)
     {
@@ -195,13 +239,50 @@ internal static partial class FunctionTable
 
     static Value FutureValue(double rate, double nper, double pmt, double pv, double type)
     {
-        if (rate == 0) return Real(-(pv + pmt * nper));
+        if (rate == 0) return WithoutInterest(pv, pmt, nper);
         // (1 + rate)^nper as Excel's power takes it: at a rate of -1, 0^0 is #NUM! and 0 to a negative power #DIV/0!.
         if (!RawPower(1 + rate, nper, out double term, out var e)) return e;
         // The growth less 1 through expm1 and log1p: taken from the power, a small rate loses its figures in 1 + rate
         // (Excel's own FV does lose them: FV(1E-10,10,-100,-500,1) is 1500.00000105, and Excel gives 1500.0000833).
-        if (Growth(rate, nper, out double grown)) return Real(-(pv * (1 + grown) + pmt * (1 + rate * type) * (grown / rate)));
-        return Real(-(pv * term + pmt * (1 + rate * type) * (term - 1) / rate));
+        double lent, paid;
+        if (Growth(rate, nper, out double grown)) (lent, paid) = (pv * InAll(grown, rate, nper), pmt * (1 + rate * type) * (grown / rate));
+        else (lent, paid) = (pv * term, pmt * (1 + rate * type) * (term - 1) / rate);
+        return Left(-(lent + paid), Math.Abs(lent) + Math.Abs(paid), nper * Math.Log(Math.Abs(1 + rate)), rate, [pv, pmt], () =>
+        {
+            if (!GrowthInFull(rate, nper, type, out var over, out var under, out var timing)) return null;
+            Written r = Written.Of(rate);
+            return Written.Ratio(-(Written.Of(pv) * over * r + Written.Of(pmt) * timing * (over - under)), r * under);
+        });
+    }
+
+    /// <summary>The present value from (1 + rate)^nper, of parts that may cancel out (Left).</summary>
+    static Value PresentValue(double rate, double nper, double pmt, double fv, double type)
+    {
+        if (rate == 0) return WithoutInterest(fv, pmt, nper);
+        // (1 + rate)^nper as in FV; a term of 0 then divides by nothing.
+        if (!RawPower(1 + rate, nper, out double term, out var e)) return e;
+        double all = WorksheetPv(rate, nper, term, pmt, fv, type, out bool zeroTerm);
+        if (zeroTerm) return DIV0;
+        double owed = WorksheetPv(rate, nper, term, 0, fv, type, out _), paid = WorksheetPv(rate, nper, term, pmt, 0, type, out _);
+        return Left(all, Math.Abs(owed) + Math.Abs(paid), nper * Math.Log(Math.Abs(1 + rate)), rate, [fv, pmt], () =>
+        {
+            if (!GrowthInFull(rate, nper, type, out var over, out var under, out var timing)) return null;
+            Written r = Written.Of(rate);
+            return Written.Ratio(-(Written.Of(fv) * under * r + Written.Of(pmt) * timing * (over - under)), r * over);
+        });
+    }
+
+    /// <summary>The payment of an annuity, where what is owed at the end and what is to be left then may cancel out (Left).</summary>
+    static Value PaymentOf(double rate, double nper, double pv, double fv, double type)
+    {
+        double p = Payment(rate, nper, pv, fv, type), grown = Base.expm1(nper * Base.log1p(rate));
+        if (rate == 0 || !double.IsFinite(p) || !double.IsFinite(grown)) return Real(p);
+        double all = InAll(grown, rate, nper), due = grown < -0.5 ? pv * all + fv : (pv + fv) + pv * grown;
+        return Left(due, Math.Abs(pv) * all + Math.Abs(fv), nper * Base.log1p(rate), rate, [pv, fv], () =>
+        {
+            if (!GrowthInFull(rate, nper, type, out var over, out var under, out var timing) || (over - under).IsZero) return null;
+            return Written.Ratio(-(Written.Of(rate) * (Written.Of(pv) * over + Written.Of(fv) * under)), timing * (over - under));
+        }, p);
     }
 
     /// <summary>(1 + rate)^periods - 1 with all its figures, where the rate is above -1 and the result is a number other than 0.</summary>
@@ -210,6 +291,9 @@ internal static partial class FunctionTable
         grown = rate > -1 ? Base.expm1(periods * Base.log1p(rate)) : double.NaN;
         return double.IsFinite(grown) && grown != 0 && grown != -1;
     }
+
+    /// <summary>The growth itself. Where next to nothing is left of 1, one more than the growth less 1 has lost its figures.</summary>
+    static double InAll(double grown, double rate, double periods) => grown < -0.5 ? Math.Exp(periods * Base.log1p(rate)) : 1 + grown;
 
     /// <summary>The logarithm of one over the largest number.</summary>
     const double LeastGrowth = -709.782712893384;
@@ -225,7 +309,7 @@ internal static partial class FunctionTable
         // (PMT(1E-7,360,200000) is right to the last figure there), and a power of 1 + rate does not.
         double delta = Base.expm1(nper * Base.log1p(rate));
         // At a rate near -1 the growth itself is next to nothing, and would be lost in what it is less 1.
-        double due = delta < -0.5 ? pv * Math.Exp(nper * Base.log1p(rate)) + fv : (pv + fv) + pv * delta;
+        double due = delta < -0.5 ? pv * InAll(delta, rate, nper) + fv : (pv + fv) + pv * delta;
         if (double.IsFinite(delta) && delta != 0)
             return double.IsFinite(due) ? -due / (1 + rate * type) * (rate / delta) : -((pv + fv) / delta + pv) * rate / (1 + rate * type);
         if (double.IsPositiveInfinity(delta)) return -pv * rate / (1 + rate * type);      // so many periods that only the interest is paid
@@ -244,12 +328,10 @@ internal static partial class FunctionTable
         if (rate > -1)
         {
             double less = Base.expm1(-nper * Base.log1p(rate));
-            if (double.IsFinite(less) && less != 0 && less != -1) return -(fv * (1 + less) + p * timing * (-less / rate));
+            if (double.IsFinite(less) && less != 0 && less != -1) return -(fv * InAll(less, rate, -nper) + p * timing * (-less / rate));
         }
         return -(fv + p * timing * (term - 1) / rate) / term;
     }
-
-    static double WorksheetPmt(double rate, double nper, double pv, double fv, double type) => Payment(rate, nper, pv, fv, type);
 
     /// <summary>
     /// Interest (part 0) or principal (part 1) of the payment of a period; the period is taken as it is, whole or not.
@@ -262,13 +344,39 @@ internal static partial class FunctionTable
         if (per < 1 || per >= nper + 1) return NUM;
         double p = Payment(rate, nper, pv, fv, type);
         if (!double.IsFinite(p)) return NUM;
-        if (rate == 0 || (type != 0 && per == 1)) return Real(part == 0 ? 0 : p);
+        if (rate == 0 || (type != 0 && per == 1)) return part == 0 ? Value.Num(0) : PaymentOf(rate, nper, pv, fv, type);
         double step = Base.log1p(rate);
-        if (part == 1 && Growth(rate, nper, out double grown)) return Real(-(pv + fv) * rate / grown * Math.Exp((per - 1 - type) * step));
+        // What is lent less what is left at the end, of the numbers as they are written: 0.01 and not 0.0100000054 of 123456789.01 and -123456789.
+        double repaid = Math.Abs(pv + fv) < (Math.Abs(pv) + Math.Abs(fv)) / 1024 ? (Written.Of(pv) + Written.Of(fv)).Rounded() : pv + fv;
+        if (part == 1 && Growth(rate, nper, out double grown)) return Real(-repaid * rate / grown * Math.Exp((per - 1 - type) * step));
         double gone = -Base.expm1(-(nper - per + 1) * step);   // 1 - (1 + rate)^-(periods left, this one counted)
-        if (part == 0 && double.IsFinite(gone)) return Real(p * gone + fv * rate * (1 - gone) / (1 + rate * type));
-        double principal = -(pv + fv) * rate / (Math.Pow(1 + rate, nper) - 1) * Math.Pow(1 + rate, per - 1 - type);
+        if (part == 0 && double.IsFinite(gone))
+        {
+            double paid = p * gone, saved = fv * rate * Math.Exp(-(nper - per + 1) * step) / (1 + rate * type);
+            return Left(paid + saved, Math.Abs(paid) + Math.Abs(saved), nper * step, rate, [pv, fv], () =>
+            {
+                if (!GrowthInFull(rate, nper, type, out var all, out _, out var timing) || !GrowthInFull(rate, per - 1, type, out var before, out _, out _)) return null;
+                Written more = all - Written.One;
+                if (more.IsZero) return null;
+                return Written.Ratio(Written.Of(rate) * (Written.Of(pv) * (before - all) + Written.Of(fv) * (before - Written.One)), timing * more);
+            });
+        }
+        double principal = -repaid * rate / (Math.Pow(1 + rate, nper) - 1) * Math.Pow(1 + rate, per - 1 - type);
         return Real(part == 0 ? p - principal : principal);
+    }
+
+    /// <summary>What payments are worth now, each after some periods at a rate.</summary>
+    static Value Discounted(double rate, double[] payments, double[] periods)
+    {
+        var terms = new double[payments.Length];
+        double size = 0, last = 0;
+        for (int i = 0; i < terms.Length; i++)
+        {
+            terms[i] = payments[i] / Math.Pow(1 + rate, periods[i]);
+            size += Math.Abs(terms[i]);
+            last = Math.Max(last, periods[i]);
+        }
+        return Left(Added.Total(terms), size, last, rate, payments, () => Written.Sum(Written.One + Written.Of(rate), payments, Array.ConvertAll(periods, x => -x)));
     }
 
     /// <summary>The smallest power of 10 not below f: the places DOLLARDE and DOLLARFR move by.</summary>
@@ -1091,23 +1199,14 @@ internal static partial class FunctionTable
             if (stats == null) return early;
             if (rate == -1) return DIV0;
             var values = stats.Values;
-            var terms = new double[values.Length];
-            for (int j = 0; j < values.Length; j++) terms[j] = values[j] / Math.Pow(1 + rate, j + 1);
-            return Real(Added.Total(terms));
+            var periods = new double[values.Length];
+            for (int j = 0; j < values.Length; j++) periods[j] = j + 1;
+            return Discounted(rate, values, periods);
         });
         Reg("PDURATION", 3, 3, Each(v => !Nums(v, 3, out var a, out var e) ? e
             : a[0] <= 0 || a[1] <= 0 || a[2] <= 0 ? NUM : Real((Math.Log(a[2]) - Math.Log(a[1])) / Math.Log(1 + a[0]))));
-        Reg("PMT", 3, 5, Each(v => Nums(v, 5, out var a, out var e) ? Real(WorksheetPmt(a[0], a[1], a[2], Or(a[3], 0), AtStart(a[4]))) : e));
-        Reg("PV", 3, 5, Each(v =>
-        {
-            if (!Nums(v, 5, out var a, out var e)) return e;
-            double rate = a[0], nper = a[1], p = a[2], fv = Or(a[3], 0);
-            if (rate == 0) return Real(-(fv + p * nper));
-            // (1 + rate)^nper as in FV; a term of 0 then divides by nothing.
-            if (!RawPower(1 + rate, nper, out double term, out e)) return e;
-            double pv = WorksheetPv(rate, nper, term, p, fv, AtStart(a[4]), out bool zeroTerm);
-            return zeroTerm ? DIV0 : Real(pv);
-        }));
+        Reg("PMT", 3, 5, Each(v => Nums(v, 5, out var a, out var e) ? PaymentOf(a[0], a[1], a[2], Or(a[3], 0), AtStart(a[4])) : e));
+        Reg("PV", 3, 5, Each(v => Nums(v, 5, out var a, out var e) ? PresentValue(a[0], a[1], a[2], Or(a[3], 0), AtStart(a[4])) : e));
         Reg("RRI", 3, 3, Each(v =>
         {
             if (!Nums(v, 3, out var a, out var e)) return e;
@@ -1218,13 +1317,13 @@ internal static partial class FunctionTable
             if (!ToolPakNum(given, out double rate, out e)) return e;
             if (rate <= 0) return NUM;
             if (!Dated(values, dates, lenient: false, out double[] vs, out double[] ds, out e)) return e;
-            var terms = new double[vs.Length];
+            var years = new double[vs.Length];
             for (int i = 0; i < vs.Length; i++)
             {
                 if (ds[i] < ds[0] || ds[i] < 1) return NUM;
-                terms[i] = vs[i] / Math.Pow(1 + rate, (ds[i] - ds[0]) / 365);
+                years[i] = (ds[i] - ds[0]) / 365;
             }
-            return Real(Added.Total(terms));
+            return Discounted(rate, vs, years);
         }, 1 << 0), refused: 1));
 
         // ---- coupons ----

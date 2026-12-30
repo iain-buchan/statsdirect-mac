@@ -207,6 +207,7 @@ internal sealed class FunctionNameNode(FunctionDef def) : Node
 internal sealed class CallNode(Node callee, Node[] args) : Node
 {
     public const string NotAFunction = "a call of something that is not a function";
+    public const string ListOfColumns = "a LAMBDA whose calculation is a VLOOKUP or a HLOOKUP of several columns or rows";
     public Node Callee => callee;
     public Node[] Args => args;
     /// <summary>
@@ -236,6 +237,11 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
         return use == Use.One ? ctx.FirstOf(v) : v;
     }
 
+    /// <summary>The calculation is a VLOOKUP or a HLOOKUP, and it is to answer for several columns or rows. (Of several keys every answer is taken.)</summary>
+    static bool OfColumns(LambdaNode lambda, Value[] given) =>
+        NameNode.ListsColumns(lambda.Body) && ValueOnlyNode.Within(((FuncNode)lambda.Body).Args[2]) is var index
+        && (index is LocalNode own && own.Scope == lambda.Scope && own.Index < given.Length ? EvalContext.Several(given[own.Index]) : !Shape.OneValue(index));
+
     Value Called(EvalContext ctx, Use use)
     {
         Value f = callee.Eval(ctx);
@@ -263,6 +269,9 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
         // Excel makes a dynamic formula of each that has such a call. What it gives of the cells in an ordinary one is not known.
         if (cells && ctx.Ordinary && ctx.OfCells && !ctx.Blocked && v.Kind != ValueKind.Number) return ctx.Decline("cells that IFERROR or IFNA hands on in a LAMBDA, in a formula that is not an array formula");
         ctx.AsItIs &= f.AsFunction.Lambda is { Chooses: true };
+        // As the last argument of SUM, COUNTA or MAX, and in REDUCE, Excel for Windows takes the first column alone, of a name for such a lookup too (NameNode).
+        ctx.OfColumns = f.AsFunction.Lambda is { } lookup && OfColumns(lookup, given) && !ctx.Blocked && EvalContext.Several(v);
+        if (ctx.OfColumns && Takes != Handing.Values) return ctx.Decline(ListOfColumns);
         return First && !named && ctx.Dynamic && ctx.AsItIs && EvalContext.Several(v) ? ctx.Decline(TheFirst) : v;
     }
 }
@@ -290,6 +299,9 @@ internal sealed class GivenNode(Value value) : Node
 internal sealed class ValueOnlyNode(Node inner) : Node
 {
     public Node Inner => inner;
+
+    /// <summary>What stands in the place, whether it may turn out to be a function or not.</summary>
+    public static Node Within(Node place) => place is ValueOnlyNode only ? only.Inner : place;
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
@@ -588,6 +600,8 @@ internal sealed partial class EvalContext
         if (Ordinary && fn.Lambda == null && !FunctionTable.ReadsWhole(fn.Def!))
             foreach (var value in given)
                 if (Several(value)) { Value.Unsure++; break; }
+        bool ofName = OfName;
+        OfName = fn.Kind != FormulaKind.Ordinary && (ofName || kind == FormulaKind.Ordinary && fn.Lambda != null);
         Kind = fn.Kind;
         Zone = OuterZone = Ordinary ? Zone.Value : Zone.Arrays;
         CallDepth++;
@@ -612,6 +626,7 @@ internal sealed partial class EvalContext
             result = function ? Decline(FunctionAsValue) : new FuncNode(fn.Def!, args).As(this, use);
         }
         CallDepth--;
+        OfName = ofName;
         Locals = here;
         Kind = kind;
         Zone = zone;

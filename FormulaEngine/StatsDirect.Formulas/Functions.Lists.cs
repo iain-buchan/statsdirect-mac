@@ -104,6 +104,11 @@ internal static partial class FunctionTable
             if (ctx.Blocked) return Value.Empty;
             // Cells and their values are two things here, and which of them a name for IFERROR hands on the two Excels do not agree on.
             if ((reference >> BitOf(i) & 1) != 0 && v.Kind == ValueKind.Array && v.AsArray.OfCells) return ctx.Decline(EvalContext.CellsOrValues);
+            // Which of the two Excels is right turns on nothing that is in the formula: for viewing only.
+            if (ctx.OfName && lists != Lists.Every && EvalContext.Several(v)) ctx.TaintedByInput = true;
+            // Nor does a list make sense for const or stats of LINEST, LOGEST, TREND and GROWTH (the only ones of their kind that take cells there). Excel for
+            // Windows gives an answer for each of its values where it comes from a name of LET or a parameter, in an ordinary formula too.
+            if (lists == Lists.First && reference != 0 && EvalContext.Several(ctx.Ordinary ? arg.As(ctx, Use.Whole) : v)) ctx.TaintedByInput = true;
             if (v.Kind >= ValueKind.Range && !every)
             {
                 var hands = HandsOn(arg);

@@ -18,13 +18,15 @@ static class ListTests
     /// <summary>The most answers that may be otherwise than Excel's among those that are not for use: as many as there are now.</summary>
     static readonly Dictionary<EdgeTests.Judged, int> Most = new()
     {
-        // The last three of the others: YIELDMAT at 100.0123 without interest, of which Excel keeps eleven figures.
-        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 430, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 26,
+        // The last five of the others: YIELDMAT at 100.0123 without interest, of which Excel keeps eleven figures, and LINEST with the list {TRUE,FALSE}
+        // for const, where Excel shows what its rounding leaves of nothing.
+        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 430, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 28,
     };
     static readonly Dictionary<EdgeTests.Judged, int> MostNested = new()
     {
-        // Of those not calculated 96 are a function of the former Analysis ToolPak given several cells beside a list (ToolPak).
-        [EdgeTests.Judged.OtherError] = 13, [EdgeTests.Judged.NotCalculated] = 666, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        // Of those not calculated 96 are a function of the former Analysis ToolPak given several cells beside a list (ToolPak), and two a LAMBDA
+        // that is a lookup for several rows, inside SUM: Excel for Mac adds them all, Excel for Windows the first (CallNode).
+        [EdgeTests.Judged.OtherError] = 13, [EdgeTests.Judged.NotCalculated] = 668, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
     };
     /// <summary>The most cells of the array formulas over several cells that are not calculated: as many as there are now.</summary>
     const int MostOfAreas = 15;
@@ -34,7 +36,6 @@ static class ListTests
         ("nothing, where Excel shows what its rounding leaves",
         [
             "INDEX(LINEST(O1:O6,I1:I6),2)", "INDEX(LINEST(O1:O6,I1:I6^{1,2}),1)", "INDEX(LINEST(O1:O6,I1:I6^{1,2}),1,3)", "LINEST(O1:O6,I1:I6^{1,2})",
-            "ARRAYTOTEXT(LINEST(O1:O6,I1:I6,{TRUE,FALSE}),1)",
         ]),
         ("a list that does not vary has no correlation: Excel divides what its rounding leaves",
         [

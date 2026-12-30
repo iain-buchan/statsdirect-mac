@@ -27,7 +27,7 @@ static class FootprintTests
     static readonly string[] OnlyAsTyped = ["excel-list-of-one.txt", "excel-inside-others.txt"];
 
     /// <summary>The lists that hold every value of an array.</summary>
-    static readonly string[] Lists = ["excel-handed-on.txt", "excel-stored-as.txt", "excel-names.txt", "excel-names-contents.txt", "excel-names-everyday.txt", "excel-names-scopes.txt", "excel-index.txt", "excel-cells-of-lists.txt", "excel-two-answers.txt", "excel-damaged.txt", "excel-errors-and-lists.txt", "excel-lambda-forms.txt", "excel-blank-cells.txt", "excel-row-in-arrays.txt", .. OnlyAsTyped];
+    static readonly string[] Lists = ["excel-handed-on.txt", "excel-stored-as.txt", "excel-names.txt", "excel-names-contents.txt", "excel-names-everyday.txt", "excel-names-scopes.txt", "excel-index.txt", "excel-cells-of-lists.txt", "excel-two-answers.txt", "excel-damaged.txt", "excel-errors-and-lists.txt", "excel-lambda-forms.txt", "excel-blank-cells.txt", "excel-named-lookups.txt", "excel-row-in-arrays.txt", .. OnlyAsTyped];
 
     static void Recorded()
     {

@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="nist-linear.tsv" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="excel-let-lists.txt;excel-lambda-forms.txt;excel-blank-cells.txt;excel-named-lookups.txt;excel-near-whole.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="excel-let-lists.txt;excel-lambda-forms.txt;excel-blank-cells.txt;excel-named-lookups.txt;excel-near-whole.txt;excel-whole-steps.txt;excel-whole-numbers.txt" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../StatsDirect.Formulas/StatsDirect.Formulas.csproj" />
   </ItemGroup>
   <ItemGroup>

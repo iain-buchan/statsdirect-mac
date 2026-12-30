@@ -26,6 +26,7 @@ static partial class SoundTests
         T.Run("long columns: no answer is for use that turns on a cell for viewing only", LongColumns);
         T.Run("a count over a long column is the sum of the counts over its parts", Parts);
         T.Run("several tests on worksheets of different length", DifferentLengths);
+        T.Run("neither a result nor its standing hangs on how far a worksheet has been used", UsedPart);
         T.Run("windows of many rows follow a change in any of them", Windows);
         T.Run("totals that leave hidden rows out, over a cell for viewing only", HiddenAndUnsure);
         T.Run("what an array formula that is not calculated keeps from its neighbours", Neighbours);
@@ -560,6 +561,103 @@ static partial class SoundTests
         }
         T.Note($"{compared} counts and totals over {n} rows beside their parts: {open} left open by a region's rules, {viewing} for viewing only.");
         T.True(open > 200 && viewing > 20 && compared - open - viewing > 1000, "each kind of answer was met");
+    }
+
+    /// <summary>
+    /// Neither a result nor its standing hangs on how far a worksheet has been used: a cell far below that nobody reads, there now or cleared
+    /// again, changes nothing. x, y and z are ranges of the same rows on one worksheet or on two, which hold numbers, blanks, texts and results for
+    /// viewing only down to rows of their own. (A walk of the page found SUMIFS for use or not by the used part of the worksheet with the amounts.)
+    /// </summary>
+    static void UsedPart()
+    {
+        string[] formulas =
+        [
+            "SUM(x)", "SUM(x,y)", "AVERAGE(x)", "AVERAGEA(x)", "COUNT(x)", "COUNTA(x)", "COUNTBLANK(x)", "MIN(x)", "MAXA(x)", "MEDIAN(x)", "PRODUCT(x)", "STDEV.S(x)", "VARPA(x)", "GEOMEAN(x)", "SKEW(x)", "TRIMMEAN(x,0.4)", "LARGE(x,2)",
+            "PERCENTILE.INC(x,0.3)", "PERCENTRANK.INC(x,2)", "RANK.EQ(2,x)", "MODE.SNGL(x)", "SUMSQ(x)", "DEVSQ(x)", "Z.TEST(x,2)", "NPV(0.1,x)", "IRR(x)", "MIRR(x,0.1,0.2)", "SERIESSUM(0.5,1,1,x)", "SUBTOTAL(9,x)", "SUBTOTAL(103,x)",
+            "AGGREGATE(9,6,x)", "AGGREGATE(14,6,x,1)", "AND(x)", "OR(x)", "XOR(x)", "CONCAT(x)", "TEXTJOIN(\",\",FALSE,x)", "TEXTJOIN(\",\",TRUE,x,y)", "ROWS(x)", "SUM(ROW(x))",
+            "COUNTIF(x,\">1\")", "COUNTIF(x,\"\")", "COUNTIF(x,\"<>x\")", "SUMIF(x,\">1\")", "SUMIF(x,\">1\",y)", "SUMIF(x,\"<>x\",y)", "SUMIF(x,\"\",y)", "AVERAGEIF(x,\">1\",y)", "AVERAGEIF(x,\"<>x\",y)",
+            "COUNTIFS(x,\">1\",y,\">1\")", "COUNTIFS(x,\"<>x\",y,\"<3\")", "COUNTIFS(x,\"\",y,\"\")", "COUNTIFS(x,\">1\",y,\"<>x\",z,\"<4\")", "SUMIFS(y,x,\">1\")", "SUMIFS(y,x,\"<>x\")", "SUMIFS(y,x,\"\")", "SUMIFS(y,x,\">1\",z,\"<4\")",
+            "SUMIFS(y,x,\"<>x\",z,\"<>x\")", "AVERAGEIFS(y,x,\">1\")", "AVERAGEIFS(y,x,\"<>x\",z,\">1\")", "MAXIFS(y,x,\">1\")", "MINIFS(y,x,\"<>x\")", "MAXIFS(y,x,\"\",z,\">0\")",
+            "SUMPRODUCT(x)", "SUMPRODUCT(x,y)", "SUMPRODUCT(x,y,z)", "SUMPRODUCT((x>1)*(y>1))", "SUMPRODUCT(--(x<>\"x\"),y)", "SUM(IF(x>1,y,0))", "SUM(IF(x=\"\",1,0))", "SUMX2MY2(x,y)", "SUMXMY2(x,y)",
+            "CORREL(x,y)", "COVARIANCE.S(x,y)", "SLOPE(y,x)", "INTERCEPT(y,x)", "RSQ(y,x)", "STEYX(y,x)", "FORECAST.LINEAR(2,y,x)", "T.TEST(x,y,2,1)", "T.TEST(x,y,2,2)", "F.TEST(x,y)", "CHISQ.TEST(x,y)", "PROB(x,y,1,2)", "XNPV(0.1,x,y)", "XIRR(x,y)",
+            "SUM(LINEST(y,x))", "SUM(TREND(y,x))", "SUM(LOGEST(y,x))", "SUM(FREQUENCY(x,y))", "SUM(MMULT(TRANSPOSE(x),y))", "SUM(TRANSPOSE(x))",
+            "MATCH(2,x,0)", "MATCH(\"x\",x,0)", "XMATCH(2,x)", "XMATCH(2,x,-1)", "MATCH(2,x,1)", "INDEX(y,MATCH(2,x,0))", "INDEX(y,3)", "XLOOKUP(2,x,y,\"none\")", "XLOOKUP(2,x,y,\"none\",-1)", "XLOOKUP(\"x\",x,y,\"none\",0,-1)", "LOOKUP(2,x,y)", "LOOKUP(2,x)",
+            "SUM(FILTER(y,x>1,0))", "COUNT(FILTER(x,y<>\"x\",0))", "SUM(SORT(x))", "SUM(SORTBY(y,x))", "COUNTA(UNIQUE(x))", "SUM(TAKE(x,3))", "SUM(TAKE(x,-3))", "SUM(DROP(x,2))", "SUM(TOCOL(x,1))", "COUNTA(TOCOL(x))", "SUM(VSTACK(x,y))", "COUNTA(HSTACK(x,y))",
+            "ROWS(TRIMRANGE(x))", "SUM(CHOOSEROWS(x,2,3))", "SUM(OFFSET(x,1,0))", "SUM(EXPAND(x,9,1,0))", "SUM(WRAPROWS(x,2,0))", "SUM(BYROW(x,LAMBDA(r,SUM(r))))", "SUM(MAP(x,y,LAMBDA(a,b,IF(a>1,b,0))))", "REDUCE(0,x,LAMBDA(a,b,a+N(b)))",
+            "DSUM(w,1,w)", "DCOUNT(w,1,w)", "VLOOKUP(2,w,2,FALSE)", "SUM(w)", "SUMIFS(y,x,\">=\"&z)", "SUM(SUMIF(x,z,y))", "SUM(COUNTIF(x,y))",
+        ];
+        int asked = 0, viewing = 0, errors = 0;
+        int rounds = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int more) ? 6 * more : 6, skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int from) ? from : 0;
+        var wrong = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        for (int seed = skip + 1; seed <= skip + rounds; seed++)
+        {
+            var any = new Random(seed);
+            const int n = 7;
+            // Column A and B of two worksheets, each with contents down to a row of its own.
+            var cells = new List<(int Sheet, int Row, int Col, object Held, bool Viewing)>();
+            for (int s = 0; s < 2; s++)
+            {
+                int most = any.Next(1, n + 1);
+                for (int c = 0; c < 2; c++)
+                    for (int r = 0; r < most; r++)
+                        if (any.Next(5) != 0) cells.Add((s, r, c, any.Next(8) switch { 0 => "x", 1 => true, 2 => "", _ => (double)any.Next(0, 5) }, any.Next(5) == 0));
+            }
+            bool wholeColumns = any.Next(4) == 0;
+            string[] ranges = [.. new[] { "Data!A", "Data!B", "Other!A", "Other!B" }.Select(at => wholeColumns ? at + ":" + at[^1] : $"{at}1:{at[^1]}{n}")];
+            var asks = new List<string>();
+            foreach (string formula in formulas)
+            {
+                int x = any.Next(4), y = any.Next(4), z = any.Next(4);
+                string wide = any.Next(2) == 0 ? "Data" : "Other", text = formula;
+                foreach (var (sign, range) in ((char, string)[])[('x', ranges[x]), ('y', ranges[y]), ('z', ranges[z]), ('w', wholeColumns ? wide + "!A:B" : $"{wide}!A1:B{n}")])
+                    text = System.Text.RegularExpressions.Regex.Replace(text, $@"(?<![A-Za-z""]){sign}(?![A-Za-z""(])", range);
+                // A whole column is more than an array of these can hold.
+                if (wholeColumns && System.Text.RegularExpressions.Regex.IsMatch(formula, "ROW\\(|MMULT|TRANSPOSE|EXPAND|OFFSET|TEXTJOIN|CONCAT|WRAPROWS|STACK|BYROW|MAP|REDUCE|TOCOL|SUMIF\\(x,z|COUNTIF\\(x,y|z\\)$|[xy][<>=]|SORT|UNIQUE|LINEST|TREND|LOGEST|FREQUENCY")) continue;
+                asks.Add("=" + text);
+            }
+            Workbook Made(int variant)
+            {
+                var book = new Book();
+                book.W.RenameSheet(book.S, "Data");
+                Sheet[] sheets = [book.S, book.W.AddSheet("Other")];
+                var results = book.W.AddSheet("Results");
+                foreach (var (s, r, c, held, unsure) in cells)
+                {
+                    if (unsure) sheets[s].SetFormula(r, c, held switch { string text => $"=IF(BESSELJ(1,0)>0,\"{text}\",0)", bool => "=IF(BESSELJ(1,0)>0,TRUE,0)", _ => string.Create(CultureInfo.InvariantCulture, $"=IF(BESSELJ(1,0)>0,{held},0)") });
+                    else if (held is string text) sheets[s].SetText(r, c, text);
+                    else if (held is bool logical) sheets[s].SetBoolean(r, c, logical);
+                    else sheets[s].SetNumber(r, c, (double)held);
+                }
+                for (int s = 0; s < 2; s++) if ((variant & 1 << s) != 0) sheets[s].SetNumber(400, 9, 1);
+                for (int i = 0; i < asks.Count; i++) results.SetFormula(i, 0, asks[i]);
+                book.Calc();
+                // The far cell goes, and the worksheet has been used as far as before: everything is worked out again.
+                if ((variant & 4) != 0)
+                {
+                    for (int s = 0; s < 2; s++) sheets[s].Clear(400, 9);
+                    for (int i = 0; i < asks.Count; i++) results.SetFormula(i, 0, asks[i]);
+                    book.Calc();
+                }
+                return book.W;
+            }
+            var plain = Made(0).FindSheet("Results")!;
+            foreach (int variant in (int[])[1, 2, 3, 7])
+            {
+                var other = Made(variant).FindSheet("Results")!;
+                for (int i = 0; i < asks.Count; i++)
+                {
+                    asked++;
+                    Value a = plain.GetValue(i, 0), b = other.GetValue(i, 0);
+                    bool forUse = plain.IsUsable(i, 0), stillForUse = other.IsUsable(i, 0);
+                    if (a.IsError) errors++; else if (!forUse) viewing++;
+                    if (Book.Show(a) == Book.Show(b) && forUse == stillForUse) continue;
+                    wrong.TryAdd(System.Text.RegularExpressions.Regex.Match(asks[i], @"^=[A-Z0-9.(]+").Value + (wholeColumns ? " whole columns" : ""), $"seed {seed}, {asks[i]}: {Book.Show(a)}{(forUse ? "" : " ≈")}, with a far cell in use ({variant}) {Book.Show(b)}{(stillForUse ? "" : " ≈")}");
+                }
+            }
+        }
+        T.Note($"{asked} answers beside those with another used part, {errors} of them errors and {viewing} for viewing only.");
+        T.True(wrong.Count == 0, $"{wrong.Count} kinds: " + string.Join("; ", wrong.Values.Take(40)));
+        T.True(viewing > asked / 20 && asked - errors - viewing > asked / 20, "both standings were met");
     }
 
     static string JsonText(string s) => System.Text.Json.JsonSerializer.Serialize(s);

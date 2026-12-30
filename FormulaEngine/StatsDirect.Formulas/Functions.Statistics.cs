@@ -609,6 +609,12 @@ internal static partial class FunctionTable
         areas[tests] = values;
         int rows = values.Rows, cols = shape.Cols;
         if (what == 0) foreach (var area in areas) rows = Math.Max(rows, area.Rows);
+        else
+            // The worksheet of the values may have been used less far down than that of a test. No row adds anything there, but
+            // a cell for viewing only counts there as it does further up, however far each of the two has been used.
+            foreach (var area in areas)
+                for (int c = area.Col0; c <= area.Col1 && area.Rows > rows; c++)
+                    if (area.Sheet.ColOrNull(c) is { } column && EvalContext.AnyTaint(column, area.Row0 + rows, area.Row1)) rows = area.Rows;
         long looks = rows * (long)cols;
         bool clean = looks >= RangeCache.KeepFrom;
         foreach (var area in areas) clean = clean && NoneForViewing(area);

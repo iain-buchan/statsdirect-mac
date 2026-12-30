@@ -207,11 +207,12 @@ export function sortAction(store,selection,options) {
     for (let i=0;i<size;i++) {
       const r=targets[i], from=sources[i];
       if (r===from) continue;
-      const kind=store.kind(c,from), text=store.get(c,from), number=store.serialAt(c,from);
-      if (kind!==store.kind(c,r) || text!==store.get(c,r) || !Object.is(number,store.serialAt(c,r))) plan.write(c,r,text,kind,number);
+      const kind=store.kind(c,from), text=store.get(c,from), number=store.serialAt(c,from), key=c+','+r, source=c+','+from;
+      // The same value in another format is written too: a time that comes without a format keeps one of its own (GridStore.applyBatches).
+      const format=hasStyle?copiedFormat(store,key,store.formats.get(source)):undefined, other=hasStyle && kind!=='blank' && format!==store.formats.get(key);
+      if (other || kind!==store.kind(c,r) || text!==store.get(c,r) || !Object.is(number,store.serialAt(c,r))) plan.write(c,r,text,kind,number);
       if (hasStyle) {
-        const key=c+','+r, source=c+','+from;
-        plan.move('formats',key,copiedFormat(store,key,store.formats.get(source)));
+        plan.move('formats',key,format);
         plan.move('comments',key,store.comments.get(source));
         if (store.hyperlinks.size) plan.move('hyperlinks',key,store.hyperlinks.get(source));
       }

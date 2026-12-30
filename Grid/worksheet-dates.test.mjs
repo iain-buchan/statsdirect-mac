@@ -134,6 +134,15 @@ test('a value put in a cell stays what it was given as: the cell takes a format 
   p.change(()=>p.store.apply([[0,1,timeText(MOMENT,'datetime'),'datetime',MOMENT]]));
   assert.deepEqual([p.read(0,1),looks()[1]],[['datetime '+timeText(MOMENT,'datetime')],'h:mm']);
 });
+test('a sort that brings a cell the time it has already, without its format, gives it one of its own',()=>{
+  const p=opened({cells:[cell(0,0,2),cell(0,1,1),cell(1,0,PART,'timespan'),cell(1,1,PART,'timespan')],styles:[{col:1,row:0,numberFormat:'h:mm'}]});
+  const time='timespan '+timeText(PART,'timespan'), looks=()=>[0,1].map(r=>p.store.numberFormatAt(1,r));
+  p.run('sort',block(0,0,2,2),{keys:[{key:0}],header:false});
+  assert.deepEqual([p.at(0,0,1),p.read(1,0,1),p.at(1,0,1),looks()],[[1,2],[time,time],[PART,PART],['[h]:mm:ss','h:mm']]);
+  p.change(()=>p.w.undo());
+  assert.deepEqual([p.at(0,0,1),p.read(1,0,1),looks()],[[2,1],[time,time],['h:mm',undefined]]);
+});
+
 test('cells copied in Excel bring the numbers of their dates and times',()=>{
   const p=opened(), text=[timeText(MOMENT,'datetime'),timeText(PART,'timespan'),'5'];
   const copied=knownCells('15/03/2023\t03:25\t5',{excel:{rows:1,columns:3,hiddenRows:[],hiddenColumns:[],formats:['dd/mm/yyyy','hh:mm'],

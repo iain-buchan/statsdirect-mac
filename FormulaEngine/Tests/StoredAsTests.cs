@@ -13,22 +13,23 @@ static class StoredAsTests
 {
     public static void All()
     {
-        T.RunLong("each typed formula in the form in which Excel stores it, and the ordinary ones as array formulas too", () => Asked("excel-stored-as.txt", fewestForUse: 33152, mostOtherwise: 13131));
-        T.RunLong("names that hand on cells, and names whose formulas use such names", () => Asked("excel-names.txt", fewestForUse: 5596, mostOtherwise: 3744));
+        T.RunLong("each typed formula in the form in which Excel stores it, and the ordinary ones as array formulas too", () => Asked("excel-stored-as.txt", fewestForUse: 32768, mostOtherwise: 13719));
+        T.RunLong("names that hand on cells, and names whose formulas use such names", () => Asked("excel-names.txt", fewestForUse: 5566, mostOtherwise: 3770));
         T.RunLong("the names that people give: a range, a range that grows, a rate, a total, a LAMBDA", () => Asked("excel-names-everyday.txt", fewestForUse: 1996, mostOtherwise: 94));
-        T.RunLong("names that hand on cells, with other contents of the cells", () => Asked("excel-names-contents.txt", fewestForUse: 4556, mostOtherwise: 3359));
-        T.RunLong("LET that ends in IF or CHOOSE with a list of tests", () => Asked("excel-let-lists.txt", fewestForUse: 10494, mostOtherwise: 5514));
-        T.RunLong("LAMBDAs written into a formula, with their parameter in every kind of place", () => Asked("excel-lambda-forms.txt", fewestForUse: 4139, mostOtherwise: 154));
+        T.RunLong("names that hand on cells, with other contents of the cells", () => Asked("excel-names-contents.txt", fewestForUse: 4526, mostOtherwise: 3387));
+        T.RunLong("LET that ends in IF or CHOOSE with a list of tests", () => Asked("excel-let-lists.txt", fewestForUse: 10485, mostOtherwise: 5514));
+        T.RunLong("LAMBDAs written into a formula, with their parameter in every kind of place", () => Asked("excel-lambda-forms.txt", fewestForUse: 4137, mostOtherwise: 154));
         T.RunLong("empty cells that a LAMBDA hands on to the function round MAP and its kin", () => Asked("excel-blank-cells.txt", fewestForUse: 533, mostOtherwise: 527));
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));
         T.RunLong("INDEX of cells, single values and lists, with the subscripts 0, 1 and none", () => Asked("excel-index.txt", fewestForUse: 4019, mostOtherwise: 432));
         T.RunLong("COUNTIF and others that need cells, given a list", () => Asked("excel-cells-of-lists.txt", fewestForUse: 797, mostOtherwise: 912));
-        T.RunLong("an error in one place and a list, or three cells, in another", () => Asked("excel-errors-and-lists.txt", fewestForUse: 144, mostOtherwise: 227));
-        T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4333, mostOtherwise: 793));
+        T.RunLong("an error in one place and a list, or three cells, in another", () => Asked("excel-errors-and-lists.txt", fewestForUse: 144, mostOtherwise: 239));
+        T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4329, mostOtherwise: 794));
         T.RunLong("ROW and COLUMN inside functions that work through arrays, and in old array formulas", () => Asked("excel-row-in-arrays.txt", fewestForUse: 2838, mostOtherwise: 233));
         T.RunLong("a list of one value in every place of every function", () => Asked("excel-list-of-one.txt", fewestForUse: 3051, mostOtherwise: 46, asArrays: false));
-        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 3147, mostOtherwise: 680, asArrays: false));
+        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 2961, mostOtherwise: 916, asArrays: false));
         T.Run("nothing for use where Excel for Windows and Excel for Mac have two answers", TwoAnswers);
+        T.Run("nothing for use in any cell of the arrays that Excel for Mac fills otherwise", MacDiffers);
     }
 
     /// <summary>Answers for use that are not Excel's, by their reason.</summary>
@@ -127,5 +128,27 @@ static class StoredAsTests
             }
         }
         T.True(differ >= 392, $"{differ} formulas with two answers were read");
+    }
+
+    static void MacDiffers()
+    {
+        int read = 0;
+        foreach (var section in HandedOnTests.Read(Path.Combine(AppContext.BaseDirectory, "excel-mac-differs.txt")))
+        {
+            var (book, sheet) = HandedOnTests.Fresh(section);
+            foreach (string[] parts in section.Cases)
+            {
+                read++;
+                HandedOnTests.Enter(book, sheet, parts[1], parts[0] == "ordinary" ? FormulaKind.Ordinary : FormulaKind.Dynamic);
+                var (rows, cols) = sheet.GetSpillSize(HandedOnTests.Row, HandedOnTests.Col) ?? (1, 1);
+                bool usable = false;
+                for (int r = 0; r < rows; r++)
+                    for (int c = 0; c < cols; c++)
+                        usable |= sheet.GetState(HandedOnTests.Row + r, HandedOnTests.Col + c).Usable;
+                T.True(!usable, $"={parts[1]}: {HandedOnTests.Shown(sheet)} for use; Excel for Windows {parts[2]}, Excel for Mac {parts[3]}");
+                HandedOnTests.TakeOut(book, sheet);
+            }
+        }
+        T.True(read == 735, $"{read} formulas were read");
     }
 }

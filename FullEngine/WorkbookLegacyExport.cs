@@ -19,6 +19,7 @@ public static partial class WorkbookIO {
         if (request.Snapshot != null) { using var stream = File.OpenRead(request.Snapshot); sheets = ReadSnapshot(stream); }
         else sheets = (request.Sheets ?? new()).Select(p => FromCells(p.Name, p.Cells ?? new())).ToList();
         if (sheets.Count == 0) throw new Exception("There are no worksheets to export.");
+        CheckTabNames(sheets.Select(s => s.Name));
         using var book = new HSSFWorkbook();
         var date = book.CreateCellStyle(); date.DataFormat = book.CreateDataFormat().GetFormat("yyyy-mm-dd hh:mm:ss");
         var duration = book.CreateCellStyle(); duration.DataFormat = book.CreateDataFormat().GetFormat("[h]:mm:ss");

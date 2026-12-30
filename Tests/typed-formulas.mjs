@@ -1442,7 +1442,10 @@ test('a formula typed again reads the worksheet that has the name now, whatever 
   await p.type('A1', '8', 2); await p.type('A1', '45', 1); assert.deepEqual([p.get('B1'), p.get('C1')], ['8', '16']);
   await p.undo(); await p.undo(); await p.undo(); assert.deepEqual([p.get('B1'), p.formula('B1')], ['44', 'IFERROR(S!A1,0)']);
   await p.redo(); await p.redo(); await p.redo(); assert.deepEqual([p.get('B1'), p.get('C1')], ['8', '16']);
-  const q = await reopenedOnce(p); assert.deepEqual([q.get('B1'), q.get('C1')], ['8', '16']);
+  // Excel for Mac takes the two names for one, finds the workbook in need of repair, and reads S in the place of ſ.
+  await assert.rejects(p.save(), /takes the worksheet names S and ſ for the same name.*Rename one of these worksheets, then save again/);
+  await p.run('renameSheet', 0, 0, 1, 1, {name: 'Long'}, 2); assert.equal(p.formula('B1'), 'IFERROR(Long!A1,0)');
+  const q = await reopenedOnce(p); assert.deepEqual([q.get('B1'), q.get('C1'), q.formula('B1')], ['8', '16', 'IFERROR(Long!A1,0)']);
   // The name went to another worksheet, or to a new one after the old one was deleted.
   for (const way of ['renamed', 'deleted']) {
     const p = page(await excelWithResults([{name: 'Home', cells: {B1: ['IFERROR(Study!A1,0)', 999], C1: ['B1*2', 1998]}}, {name: 'Study', cells: {A1: 44, C5: 1}}, {name: 'Other', cells: {A1: 7, C5: 1}}]));

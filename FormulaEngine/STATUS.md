@@ -101,10 +101,10 @@ kinds (SORTBY and AGGREGATE); none of them can be entered now.
 - A formula goes into the file in the form in which Excel stores it: as an ordinary one, or as one that may fill cells. Excel goes by the
   text alone, by the kind of each part and by what each place of each function takes, and never by the values. `Tests/excel-places.txt`
   has that rule in words and a table of 505 functions, from 92,000 formulas typed into Excel for Windows, and `Grid/formula-entry.mjs`
-  follows it. Each of the 81,514 recorded formulas that may be typed gets Excel's form, but for 21. Excel for Windows closes when it works
-  out some ordinary formulas in which IFERROR or IFNA hands on what a LAMBDA was given, such as `=1+@LAMBDA(x,@IFERROR(1/0,x))(A5)`, also when
-  it opens a file of its own. A typed formula with an `@`, a LAMBDA and one of the two goes into the file as an array formula, which reads the
-  same and is safe there.
+  follows it. Each of the 99,086 recorded formulas that may be typed gets Excel's form, but for 252. In the file of an ordinary formula
+  Excel leaves out an `@` before eight functions (ROW, COLUMN, CELL, FORMULATEXT, ISFORMULA, FILTERXML, IFERROR and IFNA), and where
+  such a call is the whole calculation of a LAMBDA, as in `=1+LAMBDA(x,@ROW(x))(A5)`, Excel for Windows closes when it opens the file that
+  it has saved. Typed here, such a formula goes into the file as an array formula, in which each `@` stays: that is safe and reads the same.
 - `@` means what it means in Excel, before a sign too (`=ABS(@-A1:A3)`). An ordinary formula from a file is shown with `@` where Excel
   shows it: 29,979 recorded ones are, and 54 more cannot be edited here (numbers of 17 figures, links to other places and the like).
   Entered again as it is shown an older formula stays as it was; changed, it takes Excel's form for its new text. A file holds no `@`
@@ -186,8 +186,9 @@ All three were put to Excel, and these are the rules that the engine follows:
 - **What IF, CHOOSE, IFS, SWITCH, IFERROR and IFNA hand on** was measured in Excel for Windows (`Functions.HandedOn.cs`,
   `excel-handed-on.txt`). An argument left empty stays one on its way through IF, CHOOSE, IFERROR, IFNA, LET, a LAMBDA, `+` and `@`:
   `=LEN(IF(TRUE,,5))` is 0. IFS and SWITCH make the number 0 of it: `=LEN(IFS(TRUE,))` is 1. IF and CHOOSE hand on the cells themselves,
-  and IFERROR and IFNA their values. Only as the whole formula of a name do these two give the cells, in an ordinary formula; in an array
-  formula the two Excels differ there, and a result is for use only where that makes no difference.
+  and IFERROR and IFNA their values. Only as the whole formula of a name do these two give the cells, in an ordinary formula. In an array
+  formula, and as the calculation of a LAMBDA, they are values in Excel for Windows and the cells in Excel for Mac, and a result is for
+  use only where that makes no difference (`excel-mac-differs.txt`, 732 formulas with both answers).
 - **Emoji** count as one character in LEN, MID, FIND, SEARCH and REPLACE, as this year's Excel counts them. Older ones
   count two, so these results are for viewing only.
 
@@ -203,6 +204,9 @@ Excel offers to repair a workbook, and takes formulas out of it, for spellings t
 - no white space before `!` or round the `:` of whole rows and columns, and apostrophes round a worksheet called TRUE or FALSE;
 - the marks of the names in LET and LAMBDA, of newer functions, and of a function that is handed over (`_xlpm.x`, `_xlfn.SORT`,
   `_xleta.SUM`), which other programs leave out.
+
+A workbook with two worksheets whose names are one name to Excel for Mac, such as S and ſ, is not saved: Excel for Mac would rename one
+of them and change the formulas that read it. The app says so and asks for another name.
 
 Typed formulas get this spelling from the engine (`FormulaEntry.cs`), and those that a file brought from
 `FullEngine/WorkbookSpelling.cs`. Each workbook that the tests of the page save is read once more by a checker that shares no code
@@ -349,7 +353,7 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
 engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 334 on 30 December.
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 334 that there were by the morning of 30 December.
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ
@@ -360,10 +364,16 @@ engine was also run on Windows and compared with Excel 16 for Windows (build 206
   longer goes into a file. Of a second set of 745 it opened every one. Of the 16,277 results for use in them 14,708 were Excel's to the
   last figure and 1,382 within 1E-13 of it; 182 more are differences that this document names, such as exact sums, payments and yields.
   Five were wrong: an `@` before a range in a function of the former Analysis ToolPak, and names that stand for several cells. Both are put
-  right. Of a third set of 850, with many more rare formulas, it repaired none, but it closed while it worked out seven: they held the
-  formulas with LAMBDA and IFERROR named above. Of the 28,150 results for use in this set 26,068 were Excel's to the last figure, 1,895 within
+  right. Of a third set of 850, with many more rare formulas, it repaired none, but it closed while it worked out seven: they held
+  formulas with an `@` in a LAMBDA as named above. Of the 28,150 results for use in this set 26,068 were Excel's to the last figure, 1,895 within
   1E-13 of it and 181 differences that this document names. Of the other six, three stand in those seven workbooks; in three an `@` before a LET
-  that ends in a choice by a list was missing from the file. It stays there now.
+  that ends in a choice by a list was missing from the file. It stays there now. Of a fourth set of 1,028, with every formula of the tests of
+  typing, it repaired none either and closed at one, of the kind that is an array formula now. Of the 54,401 results for use 51,432 were
+  Excel's to the last figure, 2,834 within 1E-9 of it and 135 differences that this document names.
+- **Excel for Mac** (16.118.1) was given the same fourth set. It opened and saved 1,025 as they were, with all of their 75,086 formulas. It
+  closed at two, which hold an IRR over a list of ranges that it cannot work out itself, and repaired the one with two worksheets called S
+  and ſ. Where it gave another answer than Excel for Windows to a result for use, names and LAMBDAs in which IFERROR or IFNA hands on
+  cells were the cause. Such results are not for use now.
 - **Texts that are compared or put in order.** For some characters the two Excels have rules of their own, and this engine has those of
   Excel for Mac, on both platforms. The micro sign (µ, U+00B5) matters most, because it stands in units such as µmol/L: Excel for Windows
   puts it before the digits and letters and does not take it for the Greek letter μ (U+03BC), as Excel for Mac does. The no-break space is a

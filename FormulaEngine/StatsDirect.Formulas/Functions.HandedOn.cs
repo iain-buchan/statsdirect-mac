@@ -259,12 +259,19 @@ internal static partial class FunctionTable
             return use == Use.Reference ? v : ctx.CellsFor(area, Use.Whole);
         }
         Value values = area.IsSingleCell ? ctx.CellsFor(area, Use.Whole) : Value.Arr(ctx.ToArray(v));
+        if (values.Kind == ValueKind.Array) values.AsArray.OfCells = true;
         // One number is the same to every function that gives an answer, as a value or in its cell. Several are not: BASE and its
         // kin answer for each number of a list, and refuse cells.
         bool same = use != Use.Reference || values.Kind == ValueKind.Number;
         ctx.NumberForCell |= use == Use.Reference;
         return ctx.Blocked || same && hands != Handing.Neither ? Gave(ctx, asItIs: true, values) : ctx.Decline("cells that IFERROR or IFNA hands on as the formula of a name or of a LAMBDA");
     }
+
+    /// <summary>
+    /// A name for IFERROR or IFNA in a dynamic formula, where it stands as if it were written there, that may be several cells: in Excel for
+    /// Mac it gives the cells. (Of one cell the two Excels make the same.)
+    /// </summary>
+    static bool HandsCells(Node node) => (node is ValueOnlyNode only ? only.Inner : node) is FuncNode { Hands: not Handing.Plain } && !Shape.OneValue(node);
 
     /// <summary>
     /// What a function takes of the cells that a call of a LAMBDA hands on as its last argument (CallNode.Takes). Excel for

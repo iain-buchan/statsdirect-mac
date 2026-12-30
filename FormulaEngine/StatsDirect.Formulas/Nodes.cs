@@ -158,6 +158,7 @@ internal sealed class SingleNode(Node inner) : Node
                 // own row. The same formula from a file is a dynamic one and gives the first cell.
                 if (ctx.OfCells && ctx.Kind != FormulaKind.Fixed && (Inner is ValueOnlyNode only ? only.Inner : Inner) is FuncNode { Def.Name: "IFERROR" or "IFNA" })
                     return ctx.Decline("an @ before IFERROR or IFNA that hands on cells");
+                if (v.AsArray.OfCells) return ctx.FirstOf(v);
                 if (OfReferences) ctx.TaintedByFunction = true;
                 return v.AsArray.Count > 0 ? v.AsArray.Get(0) : Value.Empty;
             }
@@ -412,8 +413,9 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
         // each value in an array formula: =SUM(IFERROR(COUNTIF(INDEX({1,2},1,0),1),-1)) is -2. Excel for Mac gave one error where
         // the list came of a name for IFERROR (30 December 2026), and has not been asked about others. What a formula makes of
         // such an error is for viewing only, even if a file has the same: the first value says nothing of how many there are.
-        // Nor is the error certain that is made of a number standing for a cell (NumberForCell): of the cell =ROW(F(A1)) is its row.
-        if ((ctx.ListForCells && !ctx.Ordinary || ctx.NumberForCell) && result.Kind == ValueKind.Error && FunctionTable.AsksAboutCells(Def)) ctx.TaintedByInput = true;
+        // Nor is the error certain that is made of a number standing for a cell (NumberForCell): of the cell =ROW(F(A1)) is its row, and
+        // =ISREF(F(A1)), with F for LAMBDA(x,IFERROR(1/0,x)), is FALSE in Excel for Windows and TRUE in Excel for Mac.
+        if ((ctx.ListForCells && !ctx.Ordinary || ctx.NumberForCell) && (result.Kind == ValueKind.Error || Def.Name == "ISREF") && FunctionTable.AsksAboutCells(Def)) ctx.TaintedByInput = true;
         ctx.ListForCells = list;
         // Excel has no infinity: a number too large to hold is #NUM! where it arises, alone or in an array, so that no
         // later step of the formula makes an ordinary number of it again (1 divided by it is 0).
@@ -734,8 +736,12 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         if (Blocked || v.Kind < ValueKind.Range) return v;
         if (v.Kind == ValueKind.Range) return CellsFor(v.AsRange.Area, Use.One);
         var array = v.AsArray;
+        // Excel for Mac takes the cell in the formula's own row there: =F(A1:A6) in an ordinary formula, with F for LAMBDA(x,IFERROR(1/0,x)) in a name.
+        if (array.OfCells && array.Count > 1) return Decline(CellsOrValues);
         return array.Count == 0 ? Value.Empty : array.Get(0);
     }
+
+    internal const string CellsOrValues = "cells that IFERROR or IFNA hands on in a name or in a LAMBDA, of which Excel for Windows takes the values and Excel for Mac the cells";
 
     /// <summary>The first value of an array, and the first cell of a range that a function handed on to an ordinary formula.</summary>
     public Value First(in Value v)

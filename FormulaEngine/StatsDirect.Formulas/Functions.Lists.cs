@@ -102,6 +102,8 @@ internal static partial class FunctionTable
             }
             Value v = Listed(ctx, arg);
             if (ctx.Blocked) return Value.Empty;
+            // Cells and their values are two things here, and which of them a name for IFERROR hands on the two Excels do not agree on.
+            if ((reference >> BitOf(i) & 1) != 0 && v.Kind == ValueKind.Array && v.AsArray.OfCells) return ctx.Decline(EvalContext.CellsOrValues);
             if (v.Kind >= ValueKind.Range && !every)
             {
                 var hands = HandsOn(arg);

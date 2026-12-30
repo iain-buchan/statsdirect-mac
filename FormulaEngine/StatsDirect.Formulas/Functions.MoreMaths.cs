@@ -167,7 +167,9 @@ internal static partial class FunctionTable
                 }
                 if ((refused >> Math.Min(i, 30) & 1) == 0) continue;
                 // What a function hands on is looked at once, and goes to the function as what it turned out to be.
-                bool handed = MayRefer(arg);
+                // (Of a name for =IFERROR(1/0,A1:A9) Excel for Windows takes the values in a dynamic formula, and gives nine answers; Excel for Mac
+                // takes the cells, and gives one #VALUE!: not calculated.)
+                bool handed = MayRefer(arg) || HandsCells(arg);
                 RangeArea area;
                 Value v = default;
                 bool cells = handed ? ctx.AreaOf(arg, out area, out v) : arg.TryArea(ctx, out area);

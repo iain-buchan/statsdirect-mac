@@ -50,6 +50,10 @@ function lettersOf(key,places,i,count=Infinity) {
   return places.slice(1+2*i,3+2*i);
 }
 const isMany=kind=>kind!=='one' && kind!=='maybe';
+// In the file of an ordinary formula Excel itself leaves out an @ before these functions, and keeps it before all others. Where such a call is the whole
+// calculation of a LAMBDA, =1+LAMBDA(x,@ROW(x))(A1), Excel closes when it opens the file that it has saved. Such a formula is stored as an array
+// formula here, in which each @ stays: that is safe, gives the same and reads the same (measured by typing 1,101 formulas into Excel for Windows).
+const unmarked=/^(?:ROW|COLUMN|CELL|FORMULATEXT|ISFORMULA|FILTERXML|IFERROR|IFNA)$/;
 // What a call gives, in these words.
 function kindOfCall(key,gives,parts,maybe) {
   if(gives!=='x') return gives==='1' && maybe ? 'maybe' : kindGiven[gives];
@@ -246,7 +250,7 @@ function read(text,sheets,names) {
   // (The engine reads a name by UTF-16 units, in which a rare letter is two halves and none a letter.)
   if(/[\u{10000}-\u{10ffff}]/u.test(body.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g,''))) throw new Error('Put text and symbols in quotation marks.');
   const start=text.indexOf(body[0],1);
-  let pos=0, level=0, around=PLAIN, fills=false, signs=false, lambdas=false, caught=false, length=body.length, sheetIndex;
+  let pos=0, level=0, around=PLAIN, fills=false, closes=false, length=body.length, sheetIndex;
   const locals=[];
 
   const fail=reason=>{throw new Error(reason+' Check character '+(start+pos+1)+'.');};
@@ -318,7 +322,6 @@ function read(text,sheets,names) {
         around=/[\p{L}_\\][\p{L}\p{Nd}_.\\?]* *\(/uy.exec(body.slice(pos)) ? CALLED : PLAIN;
         part={...cell, by:'@', args:[/[+-]/.test(body[pos]) ? signed() : called()], brackets};
         around=outer;
-        signs=true;
         mark('_xlfn.SINGLE()');
       } else part=called();
       while(take(/%/y)) part=operation(from,part);
@@ -513,7 +516,6 @@ function read(text,sheets,names) {
     }
     mark(marks[def[MARK]]);
     const {parts,maybe}=givenArguments(key,def);
-    if(key==='IFERROR' || key==='IFNA') caught=true;
     const least=def[LEAST], most=def[MOST];
     if(parts.length<least || parts.length>most)
       throw new Error(key+' needs '+(least===most ? least : least+' to '+most)+(most===1 ? ' argument.' : ' arguments.'));
@@ -575,7 +577,6 @@ function read(text,sheets,names) {
   }
   function lambda() {
     mark('_xlfn.');
-    lambdas=true;
     const within=around, seen=locals.length, given=[];
     for(let entry; (entry=declared());) {
       if(entry.name.includes('.') || given.some(other=>other.key===entry.key)) fail('Give each parameter of LAMBDA a name of its own, without a dot.');
@@ -585,10 +586,11 @@ function read(text,sheets,names) {
     if(next(')') || next(',')) fail('End LAMBDA with its calculation. A parameter cannot look like a cell.');
     locals.push(...given);
     around=PLAIN;
-    const args=[comparison()];
+    const sign=next('@'), args=[comparison()], [made]=args;
     around=within;
     locals.length=seen;
     if(!take(/\)/y)) fail('Separate arguments with commas and close LAMBDA with ).');
+    if(sign && made.by==='@' && unmarked.test(made.args[0].by)) closes=true;
     return {kind:'one', call:true, closed:true, by:'lambda', args};
   }
 
@@ -598,9 +600,7 @@ function read(text,sheets,names) {
   if(pos<body.length) fail(/^[A-Za-z$'"\d({]/.test(body.slice(pos).trimStart()) ? 'Put an operator or a comma between the two parts.' :
     /\d$/.test(body.slice(0,pos)) && /^,\d/.test(body.slice(pos)) ? 'Write decimals with a point, such as 1.5.' : 'Check the operator or reference.');
   if(bytes(body)>mostBytes) throw new Error('Split the formula across several cells: Excel cannot hold one this long.');
-  // Excel closes when it works out an ordinary formula in which IFERROR or IFNA hands on what a LAMBDA was given, =1+@LAMBDA(x,@IFERROR(1/0,x))(A1),
-  // also when it opens its own file. As an array formula, in which each @ stays, the same formula is safe there and reads the same.
-  return {body, dynamic:fills || signs && lambdas && caught, formula:result};
+  return {body, dynamic:fills || closes, formula:result};
 }
 
 /**

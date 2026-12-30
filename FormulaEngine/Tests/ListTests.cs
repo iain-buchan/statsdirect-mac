@@ -19,7 +19,7 @@ static class ListTests
     static readonly Dictionary<EdgeTests.Judged, int> Most = new()
     {
         // The last three of the others: YIELDMAT at 100.0123 without interest, of which Excel keeps eleven figures.
-        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 426, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 26,
+        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 430, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 26,
     };
     static readonly Dictionary<EdgeTests.Judged, int> MostNested = new()
     {

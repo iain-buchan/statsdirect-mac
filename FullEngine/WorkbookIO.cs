@@ -2063,6 +2063,7 @@ public static partial class WorkbookIO {
             if (request.GraphicalModels is JsonElement models)
                 WriteGraphicalModels(temporary, models, request.GraphicalAnchors);
             if (opened != null) SpellWorkbook(temporary, Path.Combine(staging, "spelling.xlsx"), originals[request.Id].calculation);
+            CheckTabNames(temporary);
             if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, chosen);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);

@@ -84,16 +84,30 @@ test('typed in the page, a formula gives what it gives in Excel, or is for viewi
 });
 
 /** What the engine tells the page of the names. */
-const told = async names => page(await excelWithResults([{name: 'S1', cells: {A1: 1}}], names)).w.sheets[0].store.formulaNames;
+const told = async names => page(await excelWithResults([{name: 'S1', cells: {A1: 1}}, {name: 'Data', cells: {A1: 1}}], names)).w.sheets[0].store.formulaNames;
 const sheets = ['S1', 'Sheet1'];
 
 test('a formula is stored in the form in which Excel stores it, and what Excel does not take is refused', async () => {
-  // Excel closes when it works out some of the ordinary formulas in which IFERROR or IFNA hands on what a LAMBDA was given. Typed with an @, one
-  // that has both goes into the file as an array formula, which reads the same.
-  const closes = formula => { const text = formula.replace(/"(?:[^"]|"")*"/g, ''); return text.includes('@') && /\bLAMBDA\(/.test(text) && /\bIF(?:ERROR|NA)\(/.test(text); };
+  // Excel closes when it opens an ordinary formula of its own in which the whole calculation of a LAMBDA is one of these functions with an @ before
+  // it, which Excel does not write into the file. Such a formula goes into the file as an array formula, which reads the same.
+  const closes = formula => {
+    const text = formula.replace(/"(?:[^"]|"")*"/g, given => '"'.padEnd(given.length, '_'));
+    return [...text.matchAll(/\bLAMBDA\(/g)].some(({index}) => {
+      let depth = 1, from = index + 7, at = from;
+      for (; at < text.length; at++) {
+        if (/[({]/.test(text[at])) depth++; else if (/[)}]/.test(text[at])) { if (--depth === 0) break; } else if (text[at] === ',' && depth === 1) from = at + 1;
+      }
+      const call = /^ *@ *(?:ROW|COLUMN|CELL|FORMULATEXT|ISFORMULA|FILTERXML|IFERROR|IFNA)(?=\()/.exec(text.slice(from, at));
+      if (!call) return false;
+      let inner = 0, end = from + call[0].length;
+      do { if (text[end] === '(') inner++; else if (text[end] === ')') inner--; end++; } while (inner);
+      return !text.slice(end, at).trim();
+    });
+  };
   const count = {array: 0, ordinary: 0, refused: 0}, wrong = [], taken = [];
   let safe = 0;
-  for (const list of ['excel-stored-as.txt', 'excel-stored-places.txt', 'excel-shown.txt', 'excel-shown-5.txt', 'excel-shown-6.txt', 'excel-at.txt'])
+  for (const list of ['excel-stored-as.txt', 'excel-stored-places.txt', 'excel-shown.txt', 'excel-shown-5.txt', 'excel-shown-6.txt', 'excel-at.txt',
+    'excel-errors-and-lists.txt', 'excel-inside-others.txt', 'excel-row-in-arrays.txt', 'excel-list-of-one.txt', 'excel-lambda-forms.txt'])
     for (const {names, asked} of recorded(list)) {
       const known = await told(names);
       for (const [what, formula, , form] of asked) {
@@ -113,9 +127,9 @@ test('a formula is stored in the form in which Excel stores it, and what Excel d
   assert.deepEqual(wrong.slice(0, 20), [], wrong.length + ' otherwise');
   assert.deepEqual(taken, []);
   // Refused with the reason: numbers of 17 figures, links to other places, unions and the like.
-  assert.ok(count.array > 38000 && count.ordinary > 35000 && count.refused < 2200, JSON.stringify(count));
-  assert.ok(safe > 20 && safe < 40, safe + ' as array formulas, for Excel\'s sake');
-  console.log(`the form of ${count.array + count.ordinary} formulas is Excel's`);
+  assert.ok(count.array > 53000 && count.ordinary > 45700 && count.refused < 2300, JSON.stringify(count));
+  assert.ok(safe > 240 && safe < 260, safe + ' as array formulas, for Excel\'s sake');
+  console.log(`the form of ${count.array + count.ordinary} formulas is Excel's, but for ${safe}`);
 });
 
 test('an older formula is shown for editing as Excel shows it', async () => {

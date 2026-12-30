@@ -413,9 +413,10 @@ internal static partial class FunctionTable
         choice = usual;
         error = Value.Empty;
         if (index >= call.Args.Length || call.Args[index] is MissingNode) return true;
-        // Of a range the first cell (in an ordinary formula the cell in its own row or column).
+        // Of several cells the first counts where the function is the whole formula. In another function Excel for Windows does not keep to that
+        // in every row of the answer, and Excel for Mac does (30 December 2026): not calculated.
         Value v = Listed(ctx, call.Args[index]);
-        if (v.Kind == ValueKind.Range && !ctx.Blocked) v = FirstCell(ctx, v);
+        if (v.Kind == ValueKind.Range && !ctx.Blocked) v = Lone(ctx, v, SeveralForOne);
         if (ctx.Blocked) { error = Value.Empty; return false; }
         if (v.Kind == ValueKind.Array) v = Lone(ctx, v, SeveralForOne);
         if (v.IsError) { error = v; return false; }

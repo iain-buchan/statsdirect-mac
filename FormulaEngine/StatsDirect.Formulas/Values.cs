@@ -626,6 +626,11 @@ public sealed class ArrayValue
     internal string?[]? Texts;
     /// <summary>Every element is a number, so loops need not look at <see cref="Kinds"/>.</summary>
     internal bool AllNumbers;
+    /// <summary>
+    /// The values of cells that IFERROR or IFNA hands on as the formula of a name or as the calculation of a LAMBDA. Excel for Mac hands the
+    /// cells themselves on there: whoever would treat those otherwise does not calculate (FunctionTable.HandedOn).
+    /// </summary>
+    internal bool OfCells;
 
     public const string TooLarge = "an array of more values than sixteen whole columns hold";
     public const string TooManyToFill = "an array formula that would fill more cells than a whole column has";

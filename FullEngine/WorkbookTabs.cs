@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using System.Xml.Linq;
 
 public static partial class WorkbookIO {
@@ -23,6 +24,23 @@ public static partial class WorkbookIO {
                 throw new Exception("Use a valid and unique worksheet name.");
         }
         return edits.Any(e => e.Name != e.SourceName) || !opened.SequenceEqual(edits.Select(e => e.Name));
+    }
+
+    // The long ſ is a letter of its own to Excel for Windows, and here, and an s to Excel for Mac. A workbook with the worksheets S and ſ
+    // needs a repair there, after which =ſ!A1 reads S!A1 (30 December 2026). Every tab counts, a hidden one and a chart too.
+    static void CheckTabNames(string file) {
+        using var zip = ZipFile.OpenRead(file);
+        using var stream = Entry(zip, "xl/workbook.xml").Open();
+        CheckTabNames(XDocument.Load(stream).Root.Elements(S + "sheets").Elements(S + "sheet").Select(s => (string)s.Attribute("name") ?? ""));
+    }
+    static void CheckTabNames(IEnumerable<string> names) {
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in names) {
+            // One letter for one: ß is not ss, Straße and Strasse are two names in both.
+            var key = string.Concat(name.Normalize().Replace('ſ', 's').Replace('ẛ', 'ṡ').EnumerateRunes().Select(r => Rune.ToLowerInvariant(Rune.ToUpperInvariant(r)).ToString()));
+            if (!seen.TryAdd(key, name))
+                throw new InvalidDataException($"Excel for Mac takes the worksheet names {seen[key]} and {name} for the same name, and would change formulas when it opens this workbook. Rename one of these worksheets, then save again.");
+        }
     }
 
     static void RewriteTabs(ZipArchive source, Package package, XDocument book, XDocument relationships,

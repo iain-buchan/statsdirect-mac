@@ -399,6 +399,89 @@ internal static partial class FunctionTable
         return false;
     }
 
+    /// <summary>
+    /// Is there one line compatible with the rounding of every row? Only called for statistics which
+    /// would otherwise be refused. A large observation cannot pay for a discrepancy in a small one.
+    /// Work in the same power-of-two units as Fit. The displayed coefficients are never replaced.
+    /// </summary>
+    static bool FitsCellPrecision(KnownData d, LineFit fit, bool log)
+    {
+        int n = d.N, k = d.K;
+        if (!double.IsFinite(fit.SsResid) || !(fit.SsResid > 0) || fit.Tiny) return false;
+        double logUnit = log ? Math.ScaleB(1.0, -d.UnitY) : 0;
+        // Each input can be off by one part in 2^53. For log(y), allow the relative error of y
+        // as an absolute error in its log, plus the rounding of the logarithm.
+        double Scale(int i, Wide[] m)
+        {
+            double s = log ? logUnit + 2 * Math.Abs(d.Y[i]) : Math.Abs(d.Y[i]);
+            for (int j = 0; j < k; j++) s += Math.Abs((m[j] * d.X[j][i]).Value);
+            return s;
+        }
+        Wide Difference(int i, Wide[] m, Wide b)
+        {
+            Wide r = d.Y[i] - b;
+            for (int j = 0; j < k; j++) r -= m[j] * d.X[j][i];
+            return r;
+        }
+        bool Covers(Wide[] m, Wide b)
+        {
+            // With an intercept, every row gives an interval for a change in that intercept.
+            // A common point of all the intervals suffices. Recheck in Wide after moving it.
+            double low = fit.Constant ? double.NegativeInfinity : 0;
+            double high = fit.Constant ? double.PositiveInfinity : 0;
+            for (int i = 0; i < n; i++)
+            {
+                double s = Math.ScaleB(Scale(i, m), -53);
+                Wide r = Difference(i, m, b);
+                if (!double.IsFinite(s) || !double.IsFinite(r.Value)) return false;
+                low = Math.Max(low, (r - s).Value);
+                high = Math.Min(high, (r + s).Value);
+                if (low > high) return false;
+            }
+            if (low <= 0 && high >= 0) return true;
+            b += (low + high) / 2;
+            for (int i = 0; i < n; i++)
+                if (!(Math.Abs(Difference(i, m, b).Value) <= Math.ScaleB(Scale(i, m), -53))) return false;
+            return true;
+        }
+        if (Covers(fit.M, fit.B)) return true;
+
+        // Ordinary least squares can move a residual onto a small row. Seek a witness by fitting
+        // the residuals with each row weighted in its own units. This is only a check. A poor
+        // second fit or a single row outside the allowance still means no result.
+        if ((long)n * (k + 2) * (k + 2) > MostProducts || k > MostVariables) return false;
+        bool adjustConstant = fit.Constant;
+        double budget = 0;
+        for (int i = 0; i < n; i++)
+        {
+            double s = Scale(i, fit.M);
+            budget += s * s;
+            // A zero at the origin fixes the intercept exactly.
+            if (s == 0) adjustConstant = false;
+        }
+        if (!double.IsFinite(budget) || fit.SsResid > Math.ScaleB(budget, -106)) return false;
+        int p = k + (adjustConstant ? 1 : 0);
+        var test = new KnownData { N = n, K = p, X = new double[p][], Y = new double[n], UnitX = new int[p] };
+        for (int j = 0; j < p; j++) test.X[j] = new double[n];
+        Wide offset = adjustConstant ? fit.B : default;
+        for (int i = 0; i < n; i++)
+        {
+            double s = Scale(i, fit.M);
+            if (s == 0) continue;
+            test.Y[i] = Difference(i, fit.M, offset).Value / s;
+            for (int j = 0; j < k; j++) test.X[j][i] = d.X[j][i] / s;
+            if (adjustConstant) test.X[k][i] = 1 / s;
+        }
+        if (!InUnits(test.Y, out test.UnitY)) return false;
+        for (int j = 0; j < p; j++) if (!InUnits(test.X[j], out test.UnitX[j])) return false;
+        LineFit? change = Fit(test, false);
+        if (change == null || change.Flat || change.Tiny) return false;
+        var slopes = new Wide[k];
+        for (int j = 0; j < k; j++) slopes[j] = fit.M[j] + change.M[j].Times(test.UnitY - test.UnitX[j]);
+        if (adjustConstant) offset += change.M[k].Times(test.UnitY - test.UnitX[k]);
+        return Covers(slopes, offset);
+    }
+
     /// <summary>LINEST and LOGEST: the coefficients, last variable first, then the constant; with statistics, four rows more.</summary>
     static Value LineEstimate(EvalContext ctx, FuncNode call, bool log)
     {
@@ -421,12 +504,17 @@ internal static partial class FunctionTable
         Wide alone = fit.Flat ? fit.Mean : fit.InWhole is { } all ? all.Constant(data.UnitY) : fit.B.Times(data.UnitY);
         Value InUnitsOfY(double x, int times) => Real(Value.Scaled(x, times * data.UnitY));
         // With statistics: a line through every point leaves nothing over; the errors are 0, the share explained is 1
-        // and F is #NUM!. Excel gives that, or what its own rounding leaves (F of 1E+31): for viewing only. What the
-        // rounding of the data leaves, less than 1 part in 10^12 of the spread of y, is not calculated, nor what Excel
-        // makes of a variable that does not vary.
+        // and F is #NUM!. Excel gives that or what its rounding leaves. An otherwise refused
+        // near-fit may be shown this way only if a common line agrees with every cell to its
+        // rounding allowance. Neither form of these statistics may enter an analysis.
         if (statistics)
         {
-            if (fit.Flat && fit.N > 1 || !fit.Exact && !(fit.SsResid > 1e-24 * total)) return NotCalculatedHere;
+            if (fit.Flat && fit.N > 1) return NotCalculatedHere;
+            if (!fit.Exact && !(fit.SsResid > 1e-24 * total))
+            {
+                if (!FitsCellPrecision(data, fit, log)) return NotCalculatedHere;
+                fit.Exact = true;
+            }
             if (fit.Exact)
             {
                 Value.Unsure++;

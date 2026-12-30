@@ -411,7 +411,7 @@ internal static partial class FunctionTable
 
     /// <summary>
     /// STEYX. Of numbers that lie on a line it is 0. Where they do but for their own rounding, it is what that rounding left: Excel shows
-    /// what its arithmetic leaves, which is another number, so this one is for viewing only (LINEST does not give it at all).
+    /// what its arithmetic leaves, which is another number, so this one is for viewing only (LINEST may show zero when every row agrees to cell precision).
     /// </summary>
     static Value AboutLine(PairStats p)
     {

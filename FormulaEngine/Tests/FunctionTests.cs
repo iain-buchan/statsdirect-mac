@@ -1493,6 +1493,78 @@ static class FunctionTests
         b.F("AC1", "=LINEST(B1:B40,W1:X40)");
         b.Calc();
         T.True(b.Usable("Q1") && b.Usable("S2") && b.Usable("Q17") && b.Usable("U15") && !b.Usable("AC1"), "the fits are usable; one that is not calculated is not");
+        LinesThatNoCellHolds();
+    }
+
+    /// <summary>
+    /// Data that lie on a line exactly but for the rounding of the cells: 0.1 and 0.3 cannot be held exactly. The fit is
+    /// exact, as one of whole numbers is. The last block is NIST's Wampler 2 (y = 1 + x/10 + (x/10)^2 + ... + (x/10)^5),
+    /// certified with standard errors of 0 and an r squared of 1: https://www.itl.nist.gov/div898/strd/lls/data/Wampler2.shtml
+    /// </summary>
+    static void LinesThatNoCellHolds()
+    {
+        const ErrorCode ask = ErrorCode.Unsupported;
+        var b = new Book();
+        for (int i = 1; i <= 10; i++)
+        {
+            decimal x = i;
+            b.Set($"A{i}", i); b.Set($"B{i}", (double)(x / 10)); b.Set($"C{i}", (double)(32 + 1.8m * x)); b.Set($"D{i}", 3.0 * Math.Pow(2, i));
+            b.Set($"E{i}", (double)(x / 10 * (1 + (i % 2 == 0 ? 1e-13m : -1e-13m)))); b.Set($"F{i}", (double)(x / 10 * (1 + (i % 2 == 0 ? 1e-9m : -1e-9m))));
+        }
+        for (int i = 0; i <= 20; i++)
+        {
+            decimal x = i, p = 1, y = 0;
+            for (int k = 0; k <= 5; k++, p *= x / 10) y += p;
+            b.Set($"L{i + 1}", (double)y);
+            for (int k = 1; k <= 5; k++) b.Set($"{"MNOPQ"[k - 1]}{i + 1}", Math.Pow(i, k));
+        }
+        void Exact(string fit, int errors, double tolerance, params double[] coefficients)
+        {
+            for (int c = 1; c <= coefficients.Length; c++) b.IsNear($"=INDEX({fit},1,{c})", coefficients[c - 1], tolerance);
+            for (int c = 1; c <= errors; c++) b.IsNumber($"=INDEX({fit},2,{c})", 0);
+            b.IsNumber($"=INDEX({fit},3,1)", 1); b.IsNumber($"=INDEX({fit},3,2)", 0); b.IsError($"=INDEX({fit},4,1)", ErrorCode.Num); b.IsNumber($"=INDEX({fit},5,2)", 0);
+        }
+        Exact("LINEST(B1:B10,A1:A10,TRUE,TRUE)", 2, 1e-14, 0.1);
+        Exact("LINEST(B1:B10,A1:A10,FALSE,TRUE)", 1, 1e-14, 0.1);
+        Exact("LINEST(C1:C10,A1:A10,TRUE,TRUE)", 2, 1e-14, 1.8, 32);
+        Exact("LINEST(TRANSPOSE(C1:C10),TRANSPOSE(A1:A10),TRUE,TRUE)", 2, 1e-14, 1.8, 32);
+        Exact("LOGEST(D1:D10,A1:A10,TRUE,TRUE)", 2, 1e-14, 2, 3);
+        // The best that can be had of cells: the last figures of the coefficients come from the rounding of y.
+        Exact("LINEST(L1:L21,M1:Q21,TRUE,TRUE)", 6, 1e-13, 0.00001, 0.0001, 0.001, 0.01, 0.1, 1);
+        b.IsNear("=INDEX(LINEST(L1:L21,M1:Q21,TRUE,TRUE),5,1)", 6602.91858365167, 1e-14); b.IsNumber("=INDEX(LINEST(L1:L21,M1:Q21,TRUE,TRUE),4,2)", 15);
+        // More than rounding can leave, but too little to be sure of: not calculated. More than that: calculated.
+        b.IsError("=INDEX(LINEST(E1:E10,A1:A10,TRUE,TRUE),2,1)", ask); b.IsNear("=INDEX(LINEST(E1:E10,A1:A10),1,1)", 0.1, 1e-12);
+        b.IsNear("=INDEX(LINEST(F1:F10,A1:A10,TRUE,TRUE),2,1)", 7.5210e-11, 1e-4);
+        // An exact fit stays for viewing only: Excel shows what its own rounding leaves.
+        b.F("S1", "=LINEST(C1:C10,A1:A10,TRUE,TRUE)").F("V1", "=LINEST(C1:C10,A1:A10)"); b.Calc();
+        T.True(!b.Usable("S1") && b.Usable("V1"), "with the statistics for viewing only, without them for use");
+        b.F("Y1", "=IFERROR(INDEX(S1#,3,2),9)").F("Y2", "=IFERROR(INDEX(S1#,5,2),9)"); b.Calc();
+        T.True(!b.Usable("T3") && !b.Usable("T5") && !b.Usable("Y1") && !b.Usable("Y2"),
+            "a zero from a rounded fit is for viewing even through a spill and IFERROR");
+
+        // A large point must not hide a real discrepancy among much smaller ones.
+        var cases = new Book();
+        double[] xx = [0, 0, 1e15], yy = [0, 0.25, 1e15];
+        double[] zz = [0, 0, 1], exp = [1, 1.00000000000001, 1e100];
+        for (int i = 0; i < 3; i++)
+        {
+            cases.Set($"A{i+1}", xx[i]); cases.Set($"B{i+1}", yy[i]);
+            cases.Set($"C{i+1}", zz[i]); cases.Set($"D{i+1}", exp[i]);
+        }
+        cases.IsError("=INDEX(LINEST(B1:B3,A1:A3,TRUE,TRUE),5,2)", ask);
+        cases.IsError("=INDEX(LOGEST(D1:D3,C1:C3,TRUE,TRUE),5,2)", ask);
+        cases.IsNear("=INDEX(LINEST(B1:B3,A1:A3),1,2)", 0.125, 1e-14);
+        cases.Set("A2", 1); cases.Set("B2", 1); cases.Set("A3", 2); cases.Set("B3", 2.125);
+        cases.Set("A4", 1e15); cases.Set("B4", 1e15);
+        cases.IsError("=INDEX(LINEST(B1:B4,A1:A4,TRUE,TRUE),5,2)", ask);
+        for (int i = 1; i <= 100; i++)
+        {
+            cases.Set($"G{i}", i); cases.Set($"H{i}", Math.Exp(i / 100.0));
+            cases.Set($"I{i}", (double)(32m + i * 1.8m));
+        }
+        cases.IsNumber("=INDEX(LINEST(I1:I100,G1:G100,TRUE,TRUE),5,2)", 0);
+        cases.IsNumber("=INDEX(LOGEST(H1:H100,G1:G100,TRUE,TRUE),5,2)", 0);
+
     }
 
     /// <summary>

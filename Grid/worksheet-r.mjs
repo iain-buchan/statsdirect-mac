@@ -373,7 +373,19 @@ function entirePlan(store, axes) {
   const bounds = populatedBounds(store,null,0,axes);
   if (!bounds) return null;
   const all = axes.rows.any || axes.columns.any ? populatedBounds(store) : bounds;
-  return visiblePlan(axes,span(bounds.left,bounds.right),bounds.first,bounds.last,{columns:span(all.left,all.right),first:all.first,last:all.last});
+  // A hidden anchor may still fill visible cells before the first stored value. Keep those
+  // cells in the plan so the ordinary check can name the first one before sending data to R.
+  let {left, first} = bounds;
+  for (let c = 0; c <= bounds.right && (c < left || first > 0); c++) {
+    if (axes.columns.hidden(c)) continue;
+    const r = doubtInView(store, c, axes.rows, 0, c < left ? bounds.last : first - 1);
+    if (r >= 0) {
+      left = Math.min(left, c);
+      first = Math.min(first, r);
+    }
+  }
+  return visiblePlan(axes, span(left, bounds.right), first, bounds.last,
+    {columns: span(Math.min(left, all.left), all.right), first: Math.min(first, all.first), last: all.last});
 }
 function selectedPlan(store, selection, axes) {
   const chosen = clipped(store, selection);

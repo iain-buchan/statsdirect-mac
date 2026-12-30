@@ -13,6 +13,7 @@ import {hiddenAxes} from '../Grid/analysis-visibility.mjs';
 import {analysisMetadata, checkColumnData, columnValues, pickedGroupRanges, readRevision} from '../Grid/analysis-source.mjs';
 import {worksheetInput, worksheetRows} from '../Grid/operation-data.mjs';
 import {selectionFingerprint} from '../Grid/ai-selection.mjs';
+import {worksheetRImport} from '../Grid/worksheet-r.mjs';
 
 const {WALK = 1, WALKS = 240} = process.env, HEIGHT = 12;
 const random = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -156,4 +157,30 @@ test('every reader of a selection gives the same data or refuses it, in every st
   }
   for (const state of ['ready, given', 'ready, refused', 'review, given', 'review, refused', 'awaited, given', 'awaited, refused', 'taken, given', 'taken, refused', 'blocked, refused', 'stopped, given', 'stopped, refused', 'old request, refused', 'old request, given'])
     if (+WALKS >= 60) assert.ok(seen[state], `no worksheet came to this: ${state} (${JSON.stringify(seen)})`);
+});
+
+test('R checks visible cells above and to the left of the data even when the array starts out of sight', async () => {
+  for (const hideColumn of [true, false]) {
+    const cells = hideColumn
+      ? {A1: ['_xlfn.SEQUENCE(3,3)', 1, 'A1:A3'], A2: 2, A3: 3, B4: 20, C4: 1, B5: 25, C5: 2}
+      : {A1: ['_xlfn.SEQUENCE(3,3)', 1, 'A1:C1'], B1: 2, C1: 3, D2: 20, E2: 1, D3: 25, E3: 2};
+    const p = page(await excelWithResults([{name: 'Data', cells}]));
+    await p.settled();
+    await p.run(hideColumn ? 'hideColumns' : 'hideRows', 0, 0, 1, 1);
+    const q = page((await p.save()).opened);
+    await q.settled();
+    for (const sheet of [p, q]) {
+      const s = sheet.w.sheets[0].store;
+      s.headerRow = false;
+      const grid = {range: {x: 0, y: 0, width: s.columns.length, height: s.rows}};
+      const read = (selection, list) => worksheetRImport(sheet.w, 0, selection ?? {}, selection ? 'selected' : 'entire', {list, headings: false});
+      for (const selection of [null, grid, {...grid, all: true}]) for (const list of [false, true])
+        assert.throws(() => read(selection, list), hideColumn ? /\bB1\b/ : /\bA2\b/);
+      assert.equal(sheet.calc.accept(sheet.calc.state.generation), true);
+      await sheet.settled();
+      const result = read(null, false);
+      assert.deepEqual(result.columns.map(c => c.values.map(Number)), hideColumn
+        ? [[2, 5, 8, 20, 25], [3, 6, 9, 1, 2]] : [[4, 7], [5, 8], [6, 9], [20, 25], [1, 2]]);
+    }
+  }
 });

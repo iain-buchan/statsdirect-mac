@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -23,7 +24,7 @@ public static class CalculatorIO {
                     if (!string.IsNullOrEmpty(request.Culture)) CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(request.Culture);
                     var calculator = new Calcit(request.Expression, Array.Empty<DataType>(), false);
                     object value = calculator.EvaluateObject<object>(null);
-                    string result = value is double number && number == Constant.MISSING ? "error" : value?.ToString() ?? "";
+                    string result = value is double number && number == Constant.MISSING ? "error" : RoundTripNumber.ObjectText(value, CultureInfo.CurrentCulture);
                     return JsonSerializer.Serialize(new { expression = request.Expression, result, type = calculator.OutputType.ToString() });
                 } finally { CultureInfo.CurrentCulture = previous; }
             }

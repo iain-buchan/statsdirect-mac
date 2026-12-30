@@ -127,7 +127,7 @@ internal static class PropensityRecord
             version = RunRecord.Version, operation = Operation, rootOperation = Operation,
             title = Title, run = DateTime.Now.ToString("o", CultureInfo.InvariantCulture),
             source, inputs = new[] { frame }, parameters = p, values = new { }
-        });
+        }, new JsonSerializerOptions { Converters = { new StatsDirect.Formulas.RoundTripNumber.Converter() } });
     }
 
     // The columns of a record as the worksheet holds them now, from the frame the host supplies:

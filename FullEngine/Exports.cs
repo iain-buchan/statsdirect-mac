@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text;
@@ -55,10 +56,10 @@ public static unsafe class Exports {
             if (!double.IsFinite(firstDifference) || Enumerable.Range(0,left.Count).Any(i=>!double.IsFinite(left[i]-right[i])) || Enumerable.Range(0,left.Count).All(i=>left[i]-right[i]==firstDifference)) return 3;
             _ = SdApplication.SoleInstance;
             var csv = new StringBuilder("\"" + first.Replace("\"", "\"\"") + "\",\"" + second.Replace("\"", "\"\"") + "\"\n");
-            for (int i=0;i<left.Count;i++) csv.Append(left[i].ToString("R", CultureInfo.InvariantCulture)).Append(',').Append(right[i].ToString("R", CultureInfo.InvariantCulture)).Append('\n');
+            for (int i=0;i<left.Count;i++) csv.Append(RoundTripNumber.Text(left[i])).Append(',').Append(RoundTripNumber.Text(right[i])).Append('\n');
             var host = new ViewerHost(new List<OperationTestInputParameter> {
                 new() { Name="data", Value=csv.ToString() },
-                new() { Name="gamma", Value=confidence.ToString("R", CultureInfo.InvariantCulture) },
+                new() { Name="gamma", Value=RoundTripNumber.Text(confidence) },
                 new() { Name="doAgreement", Value=agreement.ToString() }
             });
             var result = ((ITemplateProcessor)new TemplateProcessor(host)).Execute(TemplateFactory.Operations["TPaired"], new ParameterBag()).ParameterBag;

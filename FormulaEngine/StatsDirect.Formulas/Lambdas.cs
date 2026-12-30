@@ -230,7 +230,7 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
         ctx.OuterZone = outer;
         if (ctx.Blocked) return Value.Empty;
         bool named = callee is LocalNode;
-        bool cells = f.AsFunction.Lambda?.Body is FuncNode { Hands: Handing.OfLambda };
+        bool cells = f.AsFunction.Lambda?.Body is FuncNode { Hands: Handing.OfLambda }, forCell = use == Use.Reference && ctx.Ordinary;
         if (cells)
         {
             ctx.Takes = named ? Handing.Values : Takes;
@@ -239,6 +239,7 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
         ctx.OfCells = false;
         Value v = ctx.Call(f.AsFunction, given, use);
         ctx.Takes = Handing.Values;
+        if (cells && forCell && ctx.OfCells) ctx.NumberForCell = true;
         // Excel makes a dynamic formula of each that has such a call. What it gives of the cells in an ordinary one is not known.
         if (cells && ctx.Ordinary && ctx.OfCells && !ctx.Blocked && v.Kind != ValueKind.Number) return ctx.Decline("cells that IFERROR or IFNA hands on in a LAMBDA, in a formula that is not an array formula");
         ctx.AsItIs &= f.AsFunction.Lambda is { Chooses: true };

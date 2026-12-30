@@ -21,11 +21,59 @@ static class RandomTests
 
     public static void All()
     {
+        T.Run("random edits controls: chains and conditional cycles", Chains);
         // FORMULA_TEST_MORE=20 runs twenty times as many workbooks, for a longer search, and FORMULA_TEST_SKIP=1000 passes over the first thousand.
         int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
         T.RunLong("random edits: recalculation equals calculation from scratch", () => Run(seeds: 60 * more, steps: 250, loops: false));
         T.RunLong("random edits with formulas that may read themselves", () => Run(seeds: 30 * more, steps: 200, loops: true));
     }
+
+    // A direct or named LAMBDA and LET can wait for every earlier cell in a chain.
+    // Exercise both scheduling orders and change a branch without replacing its formula.
+    static void Chains()
+    {
+        const int links = 256;
+        foreach (bool reverse in new[] { false, true })
+        {
+            var b = new Book();
+            var other = b.W.AddSheet("Other");
+            b.W.DefineName("Forward", "LAMBDA(item,IFERROR(item+1,0))");
+            for (int i = 0; i < links; i++)
+            {
+                int n = reverse ? links - i : 1 + i;
+                string x = n == 1 ? "A1" : $"B{n - 1}";
+                string body = (n % 3) switch
+                {
+                    0 => $"=LET(v,{x},Forward(v))",
+                    1 => $"=LAMBDA(item,IF(item>0,item+1,0))({x})",
+                    _ => $"=IFERROR({x}+1,0)",
+                };
+                b.F($"B{n}", body);
+            }
+            b.F("A1", "=IFERROR(Sheet1!B256+1,0)", other);
+            foreach (int flag in new[] { 1, 7, 2 })
+            {
+                b.Set("A1", flag).Calc();
+                for (int i = 1; i <= links; i++)
+                    T.True(b.Usable($"B{i}") && b.V($"B{i}").Number == flag + i, "handed-on chain");
+                T.True(b.Usable("A1", other) && b.V("A1", other).Number == flag + links + 1, "last cell");
+            }
+            b.F("A1", "=IF(C1=1,12,A1)");
+            foreach (int flag in new[] { 1, 0, 1 })
+            {
+                b.Set("C1", flag).Calc();
+                // A conservative circular refusal of an untaken branch is allowed. Never permit the loop.
+                bool ready = b.Usable("A1");
+                T.True(!ready || flag == 1 && b.V("A1").Number == 12, "guarded self");
+                for (int i = 1; i <= links; i++)
+                    T.True(b.Usable($"B{i}") == ready && (!ready || b.V($"B{i}").Number == 12 + i), "chain following the choice");
+                T.True(b.Usable("A1", other) == ready && (!ready || b.V("A1", other).Number == 12 + links + 1), "end of chain");
+            }
+            b.Set("A1", 9).Calc();
+            T.True(b.Usable("A1", other) && b.V("A1", other).Number == 9 + links + 1, "recovery");
+        }
+    }
+
 
     enum Kind : byte { Number, Text, Formula }
 
@@ -61,6 +109,9 @@ static class RandomTests
         foreach (string name in SheetNames) book.AddSheet(name);
         book.DefineName("Inputs", "S1!$A$1:$A$40");
         book.DefineName("Rate", "'Other Data'!$B$2");
+        book.DefineName("Fallback", "IFERROR(1/0,S1!$A$5)");
+        book.DefineName("WhenPresent", "LAMBDA(item,IF(item=\"\",,5))");
+        book.DefineName("Otherwise", "LAMBDA(item,IFERROR(1/0,item))");
         return book;
     }
 
@@ -80,7 +131,7 @@ static class RandomTests
     static string On(int sheet, int own) => sheet == own ? "" : sheet == 0 ? "S1!" : "'Other Data'!";
 
     /// <summary>Writes formulas. Without loops a formula reads only cells that come before its own: other sheets' inputs, earlier columns, or rows above in its own column.</summary>
-    sealed class Writer(Random random, bool loops)
+    sealed class Writer(Random random, bool loops, Random handed)
     {
         int sheet, row, col;
 
@@ -88,6 +139,26 @@ static class RandomTests
         {
             sheet = atSheet; row = atRow; col = atCol;
             string x = One(), y = One(), z = One();
+            // Draw the original formula first, so the existing seeds still exercise the same edits,
+            // ranges and spills. Replace one fifth of the scalars from an independent random stream.
+            string original = Scalar(x, y, z);
+            int form = handed.Next(60);
+            if (form >= 12) return original;
+            string arg = (form % 6) switch
+            {
+                0 => $"IF({x}=\"\",,5)",
+                1 => "Fallback",
+                2 => $"LAMBDA(item,IF(item=\"\",,5))({x})",
+                3 => $"LAMBDA(item,IFERROR(1/0,item))({x})",
+                4 => $"WhenPresent({x})",
+                _ => $"Otherwise({x})",
+            };
+            if (form >= 6) arg = $"LET(v,{arg},v)";
+            return form % 2 == 0 ? $"PRODUCT({arg},3)" : $"COUNTA({arg})";
+        }
+
+        string Scalar(string x, string y, string z)
+        {
             int s = random.Next(2);
             string table = On(s, sheet) + "$A$1:$C$40", keys = On(s, sheet) + "A1:A40", values = On(s, sheet) + "B1:B40", third = On(s, sheet) + "C1:C40";
             switch (random.Next(34))
@@ -222,13 +293,15 @@ static class RandomTests
     static void Run(int seeds, int steps, bool loops)
     {
         long compared = 0, checkedAsFiles = 0;
+        deferred = 0;
+        heldMarkers = 0;
         int only = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SEED"), out int one) ? one : 0;
         int skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int passed) ? passed : 0;
         if (only > 0) (skip, seeds) = (only - 1, 1);
         for (int seed = skip + 1; seed <= skip + seeds; seed++)
         {
             var random = new Random((ulong)seed + (loops ? 1000UL : 0));
-            var writer = new Writer(random, loops);
+            var writer = new Writer(random, loops, new Random((ulong)seed + (loops ? 5000UL : 3000UL)));
             var model = new Model();
             var log = new List<string>();
 
@@ -277,7 +350,7 @@ static class RandomTests
             }
         }
         T.True(compared == (long)seeds * steps, "every step was compared");
-        Console.WriteLine($"      {compared} edits compared with a calculation from scratch; {checkedAsFiles} workbooks reloaded as files.");
+        Console.WriteLine($"      {compared} edits compared with a calculation from scratch; {checkedAsFiles} workbooks reloaded as files. {deferred} unavailable cells before verification, all checked afterwards. {heldMarkers} internal differences held.");
     }
 
     static Workbook Fresh(Model model)
@@ -350,13 +423,9 @@ static class RandomTests
 
     static string Tail(List<string> log) => string.Join("\n        ", log.Skip(Math.Max(0, log.Count - 6)));
 
-    /// <summary>
-    /// Every cell of two workbooks: value, formula, whether it may enter an analysis, whether an array filled it. With
-    /// <paramref name="mayWait"/> the first may have cells that are not calculated yet; gives how many.
-    /// </summary>
-    static int Same(Workbook a, Workbook b, int seed, int step, List<string> log, bool loops, bool valuesOnly = false, string what = "recalculated and fresh", bool mayWait = false)
+    /// <summary>Every cell of two workbooks: value, formula, whether it may enter an analysis, whether an array filled it.</summary>
+    static void Same(Workbook a, Workbook b, int seed, int step, List<string> log, bool loops, bool valuesOnly = false, string what = "recalculated and fresh", bool extraHolds = false)
     {
-        int waiting = 0;
         for (int s = 0; s < a.Sheets.Count; s++)
         {
             Sheet x = a.Sheets[s], y = b.Sheets[s];
@@ -366,9 +435,22 @@ static class RandomTests
                 {
                     Value v = x.GetValue(r, c), w = y.GetValue(r, c);
                     bool same = SameValue(v, w) && x.HasFormula(r, c) == y.HasFormula(r, c);
-                    if (same && !valuesOnly) same = x.IsUsable(r, c) == y.IsUsable(r, c) && x.GetState(r, c).Spilled == y.GetState(r, c).Spilled;
+                    if (same && !valuesOnly) same = (x.IsUsable(r, c) == y.IsUsable(r, c) || extraHolds && !x.IsUsable(r, c)) &&
+                        x.GetState(r, c).Spilled == y.GetState(r, c).Spilled;
+                    if (same && valuesOnly && !v.IsEmpty && x.IsUsable(r, c) && !y.IsUsable(r, c)) same = false;
                     if (same) continue;
-                    if (mayWait && v is { IsError: true, Error: ErrorCode.Unsupported or ErrorCode.Circular } && !x.IsUsable(r, c)) { waiting++; continue; }
+                    // Before VerifySaved another array may reach through cells of an unconfirmed spill
+                    // (Calculator.Loaded). Readers, including transitive dependants, can therefore decline.
+                    // Permit a refusal only on the unchecked side. Compare it again with a fresh unverified copy.
+                    // After verification both paths below must agree exactly, eligibility and ownership included.
+                    if (valuesOnly && v.IsError &&
+                        (v.Error == ErrorCode.Unsupported || (v.Error == ErrorCode.Circular && NewCircularDoubt(a, b, s, r, c))) &&
+                        !x.IsUsable(r, c) && x.HasFormula(r, c) && y.HasFormula(r, c) &&
+                        x.GetFormula(r, c) == y.GetFormula(r, c))
+                    {
+                        deferred++;
+                        continue;
+                    }
                     // Where formulas read themselves, which cell of a ring is named as the culprit depends on where the
                     // calculation started. Both workbooks must still show an error there.
                     Dump(a, b);
@@ -377,8 +459,29 @@ static class RandomTests
                 }
         }
         T.Checks++;
-        return waiting;
     }
+
+    // A circular array can reach farther through an unchecked spill. Require a real blank in
+    // this formula's references that only the unchecked copy sees in that circular footprint.
+    static bool NewCircularDoubt(Workbook pending, Workbook complete, int s, int row, int col)
+    {
+        var x = pending.Sheets[s];
+        if (!x.HasFormula(row, col) || !pending.Calc.RoomsRead) return false;
+        var definition = pending.Formulas.Definition(x.Columns[col]!.Formulas![row] - 1);
+        foreach (var reference in definition.Refs)
+        {
+            if (!reference.Resolve(x, row, col, out var area)) continue;
+            var y = complete.Sheets[area.Sheet.Index];
+            for (int c = area.Col0; c <= Math.Min(Width - 1, area.Col1); c++)
+                for (int r = area.Row0; r <= Math.Min(Deep - 1, area.Row1); r++)
+                    if (area.Sheet.GetValue(r, c).IsEmpty && y.GetValue(r, c).IsEmpty &&
+                        (pending.Calc.DoubtAt(area.Sheet, r, c, null) & Doubt.Circular) != 0 &&
+                        (complete.Calc.DoubtAt(y, r, c, null) & Doubt.Circular) == 0) return true;
+        }
+        return false;
+    }
+
+    static int deferred, heldMarkers;
 
     static string Marks(Sheet sheet, int r, int c)
     {
@@ -491,9 +594,6 @@ static class RandomTests
 
     static void AsAFile(Workbook book, Model model, Random random, int seed, int step, List<string> log)
     {
-        // How far a formula would reach that the file shows as #SPILL!, or that is not calculated, is known only once the check
-        // has worked it out: until then what reads the empty cells beside it is not calculated.
-        bool unknown = model.Cells.Any(p => p.Value.Kind == Kind.Formula && book.Sheets[p.Key.Sheet].GetValue(p.Key.Row, p.Key.Col) is { IsError: true, Error: ErrorCode.Spill or ErrorCode.Unsupported });
         // Loaded with its saved results and checked: nothing differs, and every cell stands as it does in the original.
         foreach (bool markArrays in new[] { false, true })
         {
@@ -505,19 +605,34 @@ static class RandomTests
                 // Without the arrays marked the check has to come first: an array worked out again before it has been
                 // recognised finds its own saved cells in its way.
                 loaded.Recalculate();
-                Same(loaded, book, seed, step, log, loops: false, valuesOnly: true, what: "as loaded", mayWait: unknown);
+                int before = deferred;
+                Same(loaded, book, seed, step, log, loops: false, valuesOnly: true, what: "as loaded");
+                if (deferred != before)
+                {
+                    var uncheckedTwin = Load(Fresh(model), model, markArrays: true);
+                    uncheckedTwin.Recalculate();
+                    Same(loaded, uncheckedTwin, seed, step, log, loops: false, what: "both unchecked at opening");
+                }
             }
             var differences = loaded.VerifySaved();
-            // (Arrays without a result that read the empty cells in one another's reach can keep each other from being worked out
-            // until the workbook is opened again. A file of the app holds no result for them.)
-            if (differences.Count > 0 && differences.All(d => d.Saved is { IsError: true, Error: ErrorCode.Unsupported })) continue;
-            if (differences.Count != 0)
+            // An unsupported marker can be disputed while other arrays are settling. Even then
+            // every permitted value must agree. Require the same refusals after recalculation.
+            if (differences.Count != 0 && differences.All(d => d.Saved is { IsError: true, Error: ErrorCode.Unsupported }))
+            {
+                foreach (var d in differences)
+                    T.True(!d.Sheet.IsUsable(d.Row, d.Col) && d.Sheet.GetState(d.Row, d.Col).Held, "no answer in file");
+                heldMarkers += differences.Count;
+                Same(loaded, book, seed, step, log, loops: false, what: "held internal markers", extraHolds: true);
+                loaded.ReleaseHolds();
+                loaded.RecalculateAll();
+            }
+            else if (differences.Count != 0)
             {
                 var d = differences[0];
                 Dump(loaded, book);
                 throw new Failed($"seed {seed}, step {step}: {differences.Count} differences {what}; first {d.Sheet.Name}!{Cell(d.Row, d.Col)} ={d.Sheet.GetFormula(d.Row, d.Col)} at {Cell(d.AtRow, d.AtCol)}: saved {Book.Show(d.Saved)}, here {Book.Show(d.Local)}\n        {Tail(log)}");
             }
-            Same(loaded, book, seed, step, log, loops: false, what: what);
+            Same(loaded, book, seed, step, log, loops: false, what: what, extraHolds: differences.Count > 0);
 
             // The checked copy then follows an edit exactly as the original does.
             var probe = new Random((ulong)(seed * 7919 + step));
@@ -529,17 +644,42 @@ static class RandomTests
             twin.Recalculate();
             Put(loaded, at, entry);
             loaded.Recalculate();
-            Same(loaded, twin, seed, step, log, loops: false, what: what + ", then " + Describe(at, entry));
+            Same(loaded, twin, seed, step, log, loops: false, what: what + ", then " + Describe(at, entry), extraHolds: differences.Count > 0);
 
             // A file that is not checked at all still follows the edit: results nothing touched stay as saved.
             if (!markArrays) continue;
             var lazy = Load(book, model, markArrays: true);
             Put(lazy, at, entry);
             lazy.Recalculate();
-            string untested = "loaded, not checked, then " + Describe(at, entry);
-            if (Same(lazy, twin, seed, step, log, loops: false, valuesOnly: true, what: untested, mayWait: unknown) == 0) continue;
-            lazy.VerifySaved();
-            Same(lazy, twin, seed, step, log, loops: false, valuesOnly: true, what: untested + ", and checked then");
+            int prior = deferred;
+            Same(lazy, twin, seed, step, log, loops: false, valuesOnly: true, what: "loaded, not checked, then " + Describe(at, entry));
+            if (deferred != prior)
+            {
+                var uncheckedTwin = Load(Fresh(model), model, markArrays: true);
+                Put(uncheckedTwin, at, entry);
+                uncheckedTwin.Recalculate();
+                Same(lazy, uncheckedTwin, seed, step, log, loops: false, what: "both unchecked, then " + Describe(at, entry));
+            }
+            var lazyChecks = lazy.VerifySaved();
+            if (lazyChecks.Count > 0 && lazyChecks.All(d => d.Saved is { IsError: true, Error: ErrorCode.Unsupported }))
+            {
+                foreach (var d in lazyChecks)
+                    T.True(!d.Sheet.IsUsable(d.Row, d.Col) && d.Sheet.GetState(d.Row, d.Col).Held, "no answer in file on editing");
+                heldMarkers += lazyChecks.Count;
+                Same(lazy, twin, seed, step, log, loops: false, what: "held internal markers on editing", extraHolds: true);
+                lazy.ReleaseHolds();
+                lazy.RecalculateAll();
+            }
+            else if (lazyChecks.Count > 0) throw new Failed($"seed {seed}, step {step}: {lazyChecks.Count} differences verifying after the edit");
+            if (lazy.Calc.RoomsRead)
+            {
+                // Two unchecked arrays can keep each other in doubt via the blanks each could fill.
+                // Check every answer before the full calculation that clears those doubts (ForgetDoubts).
+                // No value that the checked twin excludes may be usable in this copy.
+                Same(lazy, twin, seed, step, log, loops: false, what: "edited, during verification", extraHolds: true);
+                lazy.RecalculateAll();
+            }
+            Same(lazy, twin, seed, step, log, loops: false, what: "loaded, edited then checked " + Describe(at, entry), extraHolds: lazyChecks.Count > 0);
         }
 
         // One saved result altered: the check finds it, puts it on hold and keeps the file's value.

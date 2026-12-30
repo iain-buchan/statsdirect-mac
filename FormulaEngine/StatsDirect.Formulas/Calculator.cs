@@ -1443,6 +1443,9 @@ internal sealed partial class Calculator
             spill = null;
             noRoom = true;
         }
+        // One value, #SPILL! read from elsewhere: it is no array that wants room.
+        else if (spill == null && local is { IsError: true, Error: ErrorCode.Spill } && wantingAt.TryGetValue((sheet, row, col), out var pending) && !pending.Sized)
+            TakeWanting(sheet, row, col);
         bool agrees = unjudged || Agrees(saved, local) || WithinRounding(definition, sheet, row, col, 0, saved, local);
         int secondLooks = 0;
         bool recognisedHere = false;

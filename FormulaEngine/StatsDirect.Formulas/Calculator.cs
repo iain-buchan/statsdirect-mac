@@ -741,18 +741,18 @@ internal sealed partial class Calculator
                     // Two arrays that want the same cells are looked for in the same place, when all of them are written,
                     // and an array that is for viewing only from now on, or no longer, has such readers too. Before
                     // that, the cells that were kept for an array are kept no longer (Holders.cs).
-                    bool more = kept.Count != 0 && LetGo() || SettleContests();
+                    bool more = kept.Count != 0 && LetGo() || SettleContests(), marked = false;
                     if (Rederive())
                     {
-                        more = true;
+                        more = marked = true;
+                        shapesChanged = false;
                         count += Reopened();
                     }
-                    if ((shapesChanged || more) && book.Formulas.RunTimeReaders.Count != 0)
+                    if ((shapesChanged || more && !marked) && book.Formulas.RunTimeReaders.Count != 0)
                     {
                         shapesChanged = false;
                         more = true;
-                        foreach (var definition in book.Formulas.RunTimeReaders)
-                            foreach (var p in definition.Placements) MarkRows(p, 0, Sheet.MaxRows - 1);
+                        MarkRunTimeReaders();
                     }
                     if (!more) break;
                     Propagate();

@@ -765,9 +765,18 @@ internal sealed partial class Calculator
             MarkCell(p, room.Row);
             reopened.Add((room.Sheet, room.Row, room.Col));
         }
+        // INDIRECT and OFFSET may read those arrays too, and a ring may go through them: =COUNTBLANK(INDIRECT("E12:F12")).
+        MarkRunTimeReaders();
         Propagate();
         opening = false;
         return true;
+    }
+
+    /// <summary>The formulas that make their references as they are worked out: nothing says which cells they read.</summary>
+    void MarkRunTimeReaders()
+    {
+        foreach (var definition in book.Formulas.RunTimeReaders)
+            foreach (var p in definition.Placements) MarkRows(p, 0, Sheet.MaxRows - 1);
     }
 
     internal int MostRederived = 5;

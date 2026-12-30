@@ -32,6 +32,7 @@ static class RoomTests
         T.Run("an array of unknown size could have the cells that another one fills, and the blanks behind them", ReachedPast);
         T.Run("an array that one of unknown size could reach is for viewing only, whichever of the two was entered first", ReachedInAnyOrder);
         T.Run("arrays that read each other's cells: no doubt stays that rests on nothing but itself", NoDoubtOfItsOwn);
+        T.Run("arrays that read each other's cells by INDIRECT: no doubt stays that rests on nothing but itself", RingByIndirect);
         T.Run("an array whose size its ranges alone decide puts no cell beside it in doubt", CertainSizes);
         T.Run("an @ takes the first of a list of references, with all its cells", FirstOfReferences);
         T.Run("the cells such an array fills carry its own marks, and not another array's", FilledCellsOnTheWay);
@@ -55,6 +56,7 @@ static class RoomTests
             foreach (int seed in new[] { 21082, 22772, 40065, 40618, 41401, 43434, 60837, 61035, 81237, 102064, 102360, 103572, 120196, 121370,
                                          140210, 140502, 141252, 141451, 161561, 201355, 202724, 220880, 221410, 222429, 241627, 1092321 }) Crowded(seed, seed, 24, 16, tell: false);
             foreach (int seed in new[] { 520095, 680350 }) Crowded(seed, seed, 20, 0, tell: false);
+            TakenBack(2731130, 2731130, 30, tell: false);
         });
     }
 
@@ -927,6 +929,27 @@ static class RoomTests
     }
 
     /// <summary>
+    /// While F11 is empty E11 wants the cells that D12 fills, and both are for viewing only, with C7, which counts blanks among those cells, F5,
+    /// which sorts C7, and so E11, which begins with F5. When F11 is filled again E11 has no room, whatever it holds: nothing is in doubt. (Nothing
+    /// tells which cells INDIRECT reads: C7 was looked at only after E11 had been found in doubt once more. Crowded worksheet 2731130.)
+    /// </summary>
+    static void RingByIndirect()
+    {
+        var b = new Book();
+        b.F("C7", "=COUNTBLANK(INDIRECT(\"E12:F12\"))"); b.F("F5", "=SORT(C5:C10)"); b.F("D12", "=SEQUENCE(1,2)");
+        b.F("F11", "=SEQUENCE(2,2,C4)"); b.F("E11", "=SEQUENCE(2,2,F5)");
+        b.Calc();
+        T.True(b.Usable("C7") && b.Usable("F5") && b.Usable("E12"), "with no room for E11 nothing is in doubt");
+        for (int i = 0; i < 2; i++)
+        {
+            b.Clear("F11"); b.Calc();
+            T.True(!b.Usable("E12") && !b.Usable("C7") && !b.Usable("F5"), "two arrays want E12");
+            b.F("F11", "=SEQUENCE(2,2,C4)"); b.Calc();
+            T.True(b.Usable("E12") && b.Usable("C7") && b.Usable("F5"), "and when E11 has no room again nothing is in doubt");
+        }
+    }
+
+    /// <summary>
     /// Excel for Windows fills three cells with each of the first formulas, as many as the first of the references has (30 December 2026). Here
     /// they are not calculated, or give one value: that is for viewing only, and so are the blanks below. (The app's own saved workbooks,
     /// opened in Excel, showed it.)
@@ -1225,7 +1248,7 @@ static class RoomTests
     /// (Calculator.GiveBack), and the worksheet shows what it showed then, cell for cell, for use or for viewing. The two
     /// exceptions are those of SameShown.
     /// </summary>
-    static void TakenBack(int from, int to, int moves)
+    static void TakenBack(int from, int to, int moves, bool tell = true)
     {
         int back = 0, contested = 0, apart = 0, moved = 0;
         for (int seed = from; seed <= to; seed++)
@@ -1277,7 +1300,7 @@ static class RoomTests
                 now++;
             }
         }
-        T.Note($"{back} changes of crowded worksheets taken back or made again, {contested} of them to arrays that want the same cells, " +
+        if (tell) T.Note($"{back} changes of crowded worksheets taken back or made again, {contested} of them to arrays that want the same cells, " +
                $"{moved} arrays that did not fill the cells they had filled; {apart} cells in doubt then or now that showed something else.");
         if (from == 1) T.True(contested > 300 && moved > 300, $"the worksheets have arrays that want the same cells ({contested}) and that go and come back ({moved})");
     }

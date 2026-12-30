@@ -8,23 +8,24 @@ namespace StatsDirect.Formulas;
 /// What IFERROR and IFNA hand on of the cells that their second argument refers to. In a cell's formula it is their values:
 /// =ISREF(IFERROR(1/0,A5)) is FALSE. As the whole formula of a name it is, in an ordinary formula, the cells themselves, as a
 /// reference: where Fallback stands for =IFERROR(1/0,A5) and A5 is empty, =COUNTA(Fallback) is 0 and =ISREF(Fallback) TRUE.
-/// In a dynamic array formula it is their values there too, and COUNTA counts 1. (Excel stores =COUNTA(Fallback) as an
-/// ordinary formula and =LEN(Fallback) as an array formula: Tests/excel-places.txt.)
+/// In a dynamic array formula Excel for Windows takes their values there too, and COUNTA counts 1, but Excel for Mac the
+/// cells (30 December 2026: ISREF, COUNT, COUNTA, PRODUCT and AVERAGEA of an empty cell). There it is calculated only
+/// where that makes no difference: for one number, and in a place that takes values. (Excel for Windows stores
+/// =COUNTA(Fallback) as an ordinary formula and =LEN(Fallback) as an array formula: Tests/excel-places.txt.)
 /// </summary>
 internal enum Handing : byte
 {
     /// <summary>Not the whole formula of a name or of a LAMBDA, or one that cannot give cells.</summary>
     Plain,
-    /// <summary>A name in a dynamic formula: the values.</summary>
+    /// <summary>A name in a dynamic formula: calculated where the values and the cells make no difference.</summary>
     Values,
     /// <summary>A name in an ordinary formula: the cells themselves.</summary>
     Cells,
     /// <summary>
-    /// The values or the cells: calculated only where that makes no difference. Of a name that a dynamic formula uses twice, or
-    /// through LET or through another name, Excel for Windows and Excel for Mac take one the values and the other the cells.
+    /// The same, of a name that a dynamic formula uses twice, or through LET or through another name, and of a LAMBDA.
     /// </summary>
     Unsure,
-    /// <summary>The calculation of a LAMBDA: the values, but the cells where a call of it is the last argument of a function (CallNode.Takes).</summary>
+    /// <summary>The calculation of a LAMBDA. What is known of it depends on where the call of it stands (CallNode.Takes).</summary>
     OfLambda,
     /// <summary>The same as Unsure where a function asks about the cells, or inside a LAMBDA: not calculated.</summary>
     Neither,
@@ -175,6 +176,7 @@ internal static partial class FunctionTable
         Use use = ctx.Use;
         Zone zone = ctx.Zone;
         Node[]? read = null;
+        if (call.Def.Name == "TRIMRANGE" && TrimsInstead(ctx, call)) return Value.Empty;
         for (int i = 0; i < call.Args.Length; i++)
         {
             var arg = call.Args[i];
@@ -207,6 +209,14 @@ internal static partial class FunctionTable
         ctx.Among = false;
         return fn(ctx, read == null ? call : new FuncNode(call.Def, read) { AtTop = call.AtTop, Alone = call.Alone });
     };
+
+    /// <summary>In an ordinary formula Excel takes all three values of =TRIMRANGE(IFERROR(1/0,A1:A3)), where IFERROR gives one here: not calculated.</summary>
+    static bool TrimsInstead(EvalContext ctx, FuncNode call)
+    {
+        if (!ctx.Ordinary || call.Args[0] is not FuncNode { Def.Name: "IFERROR" or "IFNA" }) return false;
+        ctx.Decline("IFERROR or IFNA in TRIMRANGE, in a formula that is not an array formula");
+        return true;
+    }
 
     /// <summary>IFERROR or IFNA that is the whole formula of a name, or the calculation of a LAMBDA, and may give cells; any other node as it is.</summary>
     internal static Node AsWhole(Node node, Handing hands) => node switch
@@ -243,18 +253,15 @@ internal static partial class FunctionTable
         Value values = area.IsSingleCell ? ctx.CellsFor(area, Use.Whole) : Value.Arr(ctx.ToArray(v));
         // One number is the same to every function that gives an answer, as a value or in its cell. Several are not: BASE and its
         // kin answer for each number of a list, and refuse cells.
-        bool same = hands == Handing.Values || use != Use.Reference || values.Kind == ValueKind.Number;
+        bool same = use != Use.Reference || values.Kind == ValueKind.Number;
         return ctx.Blocked || same && hands != Handing.Neither ? Gave(ctx, asItIs: true, values) : ctx.Decline("cells that IFERROR or IFNA hands on as the formula of a name or of a LAMBDA");
     }
 
     /// <summary>
-    /// What a function takes of the cells that a call of a LAMBDA hands on as its last argument (CallNode.Takes): SUM and the
-    /// others that pass over what is no number in a cell have the cells; of the rest it is not known.
+    /// What a function takes of the cells that a call of a LAMBDA hands on as its last argument (CallNode.Takes). Excel for
+    /// Windows gives SUM and the others that pass over what is no number in a cell the cells; Excel for Mac has not been asked.
     /// </summary>
-    internal static Handing AsLast(FunctionDef def) => def.Name is
-        "SUM" or "SUMSQ" or "PRODUCT" or "COUNT" or "COUNTA" or "AVERAGE" or "AVERAGEA" or "MAX" or "MAXA" or "MIN" or "MINA" or "AND" or "OR" or "XOR" or
-        "MEDIAN" or "GEOMEAN" or "HARMEAN" or "AVEDEV" or "DEVSQ" or "KURT" or "SKEW" or "SKEW.P" or "GCD" or "LCM" or "MULTINOMIAL" or "PERCENTOF" or
-        "STDEV" or "STDEV.S" or "STDEV.P" or "STDEVP" or "STDEVA" or "STDEVPA" or "VAR" or "VAR.S" or "VAR.P" or "VARP" or "VARA" or "VARPA" ? Handing.Cells : Handing.Unsure;
+    internal static Handing AsLast(FunctionDef def) => Handing.Unsure;
 
     /// <summary>The functions that ask about cells, or take nothing else: a number is not the same to them in its cell and as a value.</summary>
     internal static bool AsksAboutCells(FunctionDef def) => def.Name is "ISREF" or "SHEET" or "SHEETS" or "AREAS" or "ROW" or "COLUMN" or "CELL" or "FORMULATEXT" or "ISFORMULA" or

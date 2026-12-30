@@ -392,11 +392,19 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
         }
         else ctx.Zone = Zone.Arrays;
         long held = ctx.Holding.Bytes;
+        bool list = ctx.ListForCells;
+        ctx.ListForCells = false;
         ctx.Depth++;
         ctx.Use = use;
         ctx.Among = false;
         Value result = ctx.Nudge != 0 && Def.Inexact ? Moved(ctx, Def.Call) : Def.Call(ctx, this);
         ctx.Depth--;
+        // COUNTIF and its kin need cells. Of a list, which INDEX, IF or CHOOSE may hand them, Excel for Windows gives an error for
+        // each value in an array formula: =SUM(IFERROR(COUNTIF(INDEX({1,2},1,0),1),-1)) is -2. Excel for Mac gave one error where
+        // the list came of a name for IFERROR (30 December 2026), and has not been asked about others. What a formula makes of
+        // such an error is for viewing only.
+        if (ctx.ListForCells && result.Kind == ValueKind.Error && !ctx.Ordinary && FunctionTable.AsksAboutCells(Def)) ctx.TaintedByFunction = true;
+        ctx.ListForCells = list;
         // Excel has no infinity: a number too large to hold is #NUM! where it arises, alone or in an array, so that no
         // later step of the formula makes an ordinary number of it again (1 divided by it is 0).
         if (result.Kind == ValueKind.Number) { if (!double.IsFinite(result.Number)) result = Value.Err(ErrorCode.Num); }
@@ -501,6 +509,8 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public bool OfCells;
     /// <summary>A name in an ordinary formula has handed on cells of IFERROR or IFNA (Handing.Cells).</summary>
     public bool CellsOfName;
+    /// <summary>An argument of the function being worked out was to be cells, and is a list of several values (AreaOf). Kept by FuncNode.As.</summary>
+    public bool ListForCells;
     /// <summary>What is taken of the cells that the LAMBDA being called hands on (CallNode.Takes).</summary>
     public Handing Takes = Handing.Values;
     /// <summary>What IF, CHOOSE, IFERROR or IFNA gave last is one of its arguments as it is, not an answer to each value of a list (CallNode.First).</summary>
@@ -624,7 +634,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Refused = false;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
         ReadBeyond = false; Lost = false;
-        OfCells = false; AsItIs = false; CellsOfName = false; Takes = Handing.Values;
+        OfCells = false; AsItIs = false; CellsOfName = false; ListForCells = false; Takes = Handing.Values;
         Locals = null;
         CallDepth = 0;
         Depth = 0;
@@ -747,7 +757,11 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         v = default;
         if (arg.TryArea(this, out area)) return true;
         v = arg.As(this, Use.Reference);
-        if (Blocked || v.Kind != ValueKind.Range) return false;
+        if (Blocked || v.Kind != ValueKind.Range)
+        {
+            ListForCells |= Several(v);
+            return false;
+        }
         area = v.AsRange.Area;
         return true;
     }

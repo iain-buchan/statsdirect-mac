@@ -23,7 +23,7 @@ static class ListTests
     };
     static readonly Dictionary<EdgeTests.Judged, int> MostNested = new()
     {
-        [EdgeTests.Judged.OtherError] = 19, [EdgeTests.Judged.NotCalculated] = 517, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        [EdgeTests.Judged.OtherError] = 19, [EdgeTests.Judged.NotCalculated] = 537, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
     };
     /// <summary>The most cells of the array formulas over several cells that are not calculated: as many as there are now.</summary>
     const int MostOfAreas = 15;

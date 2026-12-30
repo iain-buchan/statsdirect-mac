@@ -191,9 +191,10 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
     public Node[] Args => args;
     /// <summary>
     /// What a function takes of cells that IFERROR or IFNA hands on as the whole calculation of the LAMBDA. As its last argument
-    /// Excel gives it the cells themselves: with A5 empty =COUNTA(1,LAMBDA(x,IFERROR(1/0,x))(A5)) is 1, and with the arguments
-    /// the other way round 2. SUM and its kin have them so here (Handing.Cells); for other functions it is not calculated
-    /// (Unsure). Everywhere else it is their values, and there too where the LAMBDA has a name in LET.
+    /// Excel for Windows gives it the cells themselves: with A5 empty =COUNTA(1,LAMBDA(x,IFERROR(1/0,x))(A5)) is 1, and with the
+    /// arguments the other way round 2. Everywhere else it is their values, and there too where the LAMBDA has a name in LET.
+    /// Excel for Mac may take them otherwise, as it does of a name (Handing), so nothing but one number is calculated for a last
+    /// argument (Unsure), and elsewhere for an argument that may be cells.
     /// </summary>
     public Handing Takes = Handing.Values;
     /// <summary>
@@ -233,7 +234,7 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
         if (cells)
         {
             ctx.Takes = named ? Handing.Values : Takes;
-            use = ctx.Takes == Handing.Values ? Use.Whole : Use.Reference;
+            if (ctx.Takes != Handing.Values) use = Use.Reference;
         }
         ctx.OfCells = false;
         Value v = ctx.Call(f.AsFunction, given, use);

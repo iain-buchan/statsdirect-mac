@@ -127,7 +127,10 @@ public static partial class WorkbookIO {
 
     static void SpellSheet(Stream input, Stream output, Dictionary<string, MasterFormula> masters) {
         using var reader = XmlReader.Create(input);
-        using var writer = XmlWriter.Create(output, PartSettings());
+        // Each formula is read as an element of its own, which would declare the worksheet's namespace again.
+        var settings = PartSettings();
+        settings.NamespaceHandling = NamespaceHandling.OmitDuplicates;
+        using var writer = XmlWriter.Create(output, settings);
         int row = 0, col = 0;
         while (reader.Read()) {
             if (reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == MainNs) {

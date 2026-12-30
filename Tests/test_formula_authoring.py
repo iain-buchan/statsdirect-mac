@@ -158,7 +158,9 @@ class WorkbookFormulaTest(unittest.TestCase):
                     sheets[int(action == 'other sheet')]['cells'].append(dict(col=6, row=7, kind='number', number=14))
                 self.save(id=source['id'], sheets=sheets)
                 with ZipFile(self.saved) as z:
-                    sheet = ET.fromstring(z.read('xl/worksheets/sheet1.xml'))
+                    part = z.read('xl/worksheets/sheet1.xml')
+                    self.assertNotRegex(part, rb'<(\w+:)?f\s[^>]*xmlns')
+                    sheet = ET.fromstring(part)
                     for at, (_, expected) in examples.items():
                         self.assertEqual(sheet.find(f'.//{NS}c[@r="{at}"]/{NS}f').text, expected, at)
                     for row in (1,2):

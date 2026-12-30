@@ -30,9 +30,10 @@ if [[ "$parts" -gt 1 ]]; then
 fi
 library="$root/FullEngine/publish/StatsDirectEngine.dylib"
 if [[ -f "$library" ]]; then
-  clang++ -std=c++17 -arch arm64 "$root/Tests/workbook-driver.cpp" -o "$work/workbook-driver"
+  for name in workbook engine; do clang++ -std=c++17 -arch arm64 "$root/Tests/$name-driver.cpp" -o "$work/$name-driver"; done
   for name in array_metadata formula_authoring spill_authoring held_results precision_text saved_formulas; do
-    python3 "$root/Tests/test_$name.py" "$work/workbook-driver" "$library" > "$work/$name.log" 2>&1 || { failed=1; tail -n 60 "$work/$name.log"; }
+    case $name in precision_text) with=("$work/engine-driver" "$library");; saved_formulas) with=();; *) with=("$work/workbook-driver" "$library");; esac
+    python3 "$root/Tests/test_$name.py" ${with[@]+"${with[@]}"} > "$work/$name.log" 2>&1 || { failed=1; tail -n 60 "$work/$name.log"; }
     echo "test_$name: $(grep -E '^Ran |^OK|^FAILED|^PASS' "$work/$name.log" | tr '\n' ' ')"
   done
   for name in typed-formulas formula-history formula-walks formula-spellings formula-readers formula-precision; do

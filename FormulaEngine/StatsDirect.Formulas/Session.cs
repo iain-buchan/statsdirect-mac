@@ -232,7 +232,7 @@ public sealed class FormulaSession
     {
         switch (value.Kind)
         {
-            case ValueKind.Number when double.IsFinite(value.Number): writer.WriteNumberValue(value.Number); break;
+            case ValueKind.Number when double.IsFinite(value.Number): RoundTripNumber.Write(writer, value.Number); break;
             case ValueKind.Text: writer.WriteStringValue(value.Text); break;
             case ValueKind.Boolean: writer.WriteBooleanValue(value.Boolean); break;
             case ValueKind.Error:
@@ -289,7 +289,7 @@ public sealed class FormulaSession
     ///     were until "release". A save carries both, so that a hold outlasts it: the user's choice of the results
     ///     worked out here is for the session, and vouches for nothing in the file.
     ///   {"action":"counts"}: how many formula results are confirmed, for viewing only, and on hold; and "changes", how
-    ///     many requests have changed the workbook since it was opened.
+    ///     many requests have changed the workbook since it was opened. "arrays" names the ranges as in "all".
     ///   {"action":"lines","sheet":s,"of":"rows"|"columns","put":true|false,"at":n,"count":k,"how":"new"|"undo"|"redo"}:
     ///     whole rows or columns of one worksheet, counted from zero, put in ("put": true) or taken out. "new" makes
     ///     the change. "undo" takes back the worksheet's latest change that stands, and "redo" makes again the one last
@@ -436,6 +436,7 @@ public sealed class FormulaSession
                     writer.WriteStartObject();
                     WriteCounts(writer, Count());
                     writer.WriteNumber("changes"u8, Changes);
+                    WriteArrays(writer);
                     writer.WriteEndObject();
                     break;
                 case "window":

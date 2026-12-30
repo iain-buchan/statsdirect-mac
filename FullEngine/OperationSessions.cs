@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Globalization;
@@ -19,7 +20,7 @@ using StatsDirect.Utilities;
 // A running operation is suspended at the original host's input boundary, not replayed.
 // In particular, answering a follow-up never reruns randomisation or earlier calculations.
 public static class OperationSessions {
-    internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+    internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, Converters = { new RoundTripNumber.Converter() } };
     static readonly ConcurrentDictionary<string, OperationJob> jobs = new();
     static readonly object gate = new();
     public sealed record Request(string Action, string Id, string Operation, int Token, JsonElement Value, JsonElement Preferences, string Parent, bool InteractiveForms = false, string Script = null, string Language = null);
@@ -243,7 +244,7 @@ internal sealed class OperationJob {
             var available = Suggestions(processor, Operation, result.ParameterBag, suggestionNames);
             if (Operation.Name is "AnalysisOptions" or "MetaCalculationOptions" or "MetaPlotOptions") {
                 analysisOptions = AnalysisDefaults.Values(host.Preferences);
-                AnalysisDefaults.Restore(SdApplication.SoleInstance.Preferences, JsonSerializer.SerializeToElement(analysisOptions));
+                AnalysisDefaults.Restore(SdApplication.SoleInstance.Preferences, JsonSerializer.SerializeToElement(analysisOptions, OperationSessions.Json));
             }
             if (Operation.Name == "GraphicsOptions") graphicsOptions = GraphicsDefaults.Values();
             lock (sync) {
@@ -373,7 +374,7 @@ internal sealed partial class OperationHost : ITemplateHost {
             // Match the Windows ImmediateParameterFiller: only parameters which
             // permit defaulting use the saved CI without displaying another form.
             bool useDefault = error == null && p is ConfidenceIntervalParameter ci && ci.CanDefault && Preferences.CanDefaultConfidenceInterval;
-            var input = useDefault ? JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100) : job.Ask(descriptor);
+            var input = useDefault ? JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100, OperationSessions.Json) : job.Ask(descriptor);
             try {
                 var filled = HostParameters.Parse(p, input, processor, context, this);
                 if (p is FrameParameter pivotable && descriptor.ContainsKey("groupIdentifiers")) GroupsByIdentifier = HostParameters.IsLongLayout(input);

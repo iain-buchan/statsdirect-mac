@@ -118,7 +118,7 @@ internal static partial class FunctionTable
             t = difference / error;
             if (error < RoundingOfData * Math.Max(Math.Abs(one.Mean.Times(one.Power - power).Hi), Math.Abs(two.Mean.Times(two.Power - power).Hi))) Value.Unsure++;
         }
-        return Worked(tails * PDF.TProbability(Math.Abs(t), df));
+        return Worked(tails * PDF.TProbability(Math.Abs(t), df), above: true);
     }
 
     static Value FTest(EvalContext ctx, FuncNode call)
@@ -134,10 +134,10 @@ internal static partial class FunctionTable
         double ratio = (one.Squares / (x.Count - 1) / (two.Squares / (y.Count - 1))).Value;
         int power = 2 * (one.Power - two.Power);
         double f = Math.ScaleB(ratio, power);
-        if (f <= 1e-250) return Worked(2 * FarBelow(ratio, power, x.Count - 1, y.Count - 1));
-        if (f >= 1e250) return Worked(2 * FarBelow(1 / ratio, -power, y.Count - 1, x.Count - 1));
+        if (f <= 1e-250) return Worked(2 * FarBelow(ratio, power, x.Count - 1, y.Count - 1), above: true);
+        if (f >= 1e250) return Worked(2 * FarBelow(1 / ratio, -power, y.Count - 1, x.Count - 1), above: true);
         double above = PDF.FProbability(f, x.Count - 1, y.Count - 1), below = PDF.FProbability(f, x.Count - 1, y.Count - 1, lowerTail: true);
-        return Worked(2 * Math.Min(above, below));
+        return Worked(2 * Math.Min(above, below), above: true);
     }
 
     /// <summary>
@@ -176,7 +176,7 @@ internal static partial class FunctionTable
         // The degrees of freedom come from the shape in which the counts are written, whatever that of the expected ones.
         int rows = written.Rows, cols = written.Cols;
         double df = rows > 1 && cols > 1 ? (rows - 1.0) * (cols - 1) : written.Count - 1;
-        return Worked(PDF.chivalp(sum.Value, df));
+        return Worked(PDF.chivalp(sum.Value, df), above: true);
     }
 
     static Value ZTest(EvalContext ctx, FuncNode call)
@@ -201,8 +201,8 @@ internal static partial class FunctionTable
         double from = m.From(x).Value;
         // A spread that is given may be next to nothing beside the numbers, and so may what is left of them (second review of 1.4.0, finding 11).
         if (given && (m.Power != 0 || Exact.Doubtful(from, Math.Max(Math.Abs(x), Math.Max(Math.Abs(sample.A.Min), Math.Abs(sample.A.Max))), (int)n)))
-            return Worked(PDF.alnorm(-Exact.FromMean(sample.Values, x, sigma)));
-        return Worked(PDF.alnorm(from == 0 ? 0 : from / (sigma / Math.Sqrt(n))));
+            return Worked(PDF.alnorm(-Exact.FromMean(sample.Values, x, sigma)), above: true);
+        return Worked(PDF.alnorm(from == 0 ? 0 : from / (sigma / Math.Sqrt(n))), above: true);
     }
 
     static void RegisterHypothesisTests()

@@ -52,6 +52,31 @@ internal readonly struct Written(BigInteger figures, int power)
 
     public static readonly Written One = new(BigInteger.One, 0);
 
+    public int Sign => figures.Sign;
+
+    /// <summary>The whole part of a number from 0 on, and what is left of it.</summary>
+    public BigInteger Whole(out Written part)
+    {
+        part = default;
+        if (power >= 0) return figures * Ten(power);
+        BigInteger whole = BigInteger.DivRem(figures, Ten(-power), out BigInteger rest);
+        part = new(rest, power);
+        return whole;
+    }
+
+    /// <summary>
+    /// What is left of numbers that all but cancel out, worked out in full. Where it is no more than the numbers themselves may be out by
+    /// (<paramref name="doubt"/>), it may be nothing, unless each of them is just the double of the decimal that it reads as. As with totals
+    /// (Added.Of) it is 0 for viewing only then: nothing tells.
+    /// </summary>
+    public static double Left(double exact, double doubt, ReadOnlySpan<double> numbers)
+    {
+        if (exact == 0 || !(Math.Abs(exact) <= 16 * doubt)) return exact;
+        foreach (double x in numbers)
+            if (!WrittenTotal.Reads(x)) { Value.Unsure++; return 0; }
+        return exact;
+    }
+
     /// <summary>The number as a double, rounded once.</summary>
     public double Rounded() => Ratio(this, One);
 
@@ -64,10 +89,21 @@ internal readonly struct Written(BigInteger figures, int power)
         // Far beyond what a double holds the size alone gives the answer.
         double size = (a.Bits - b.Bits) * 0.30103 + power;
         if (size > 400) return over.Sign < 0 ? double.NegativeInfinity : double.PositiveInfinity;
-        if (size < -400) return 0;
+        if (size < -400) return Value.Kept(0, over.Sign);
         if (power > 0) over *= Ten((int)power);
         else if (power < 0) under *= Ten((int)-power);
         return Exact.Ratio(over, under, 0);
+    }
+
+    /// <summary>a / b, b not 0, to 32 figures and whatever its size.</summary>
+    public static Far Quotient(Written a, Written b)
+    {
+        if (a.IsZero) return default;
+        // 10^n is 5^n × 2^n.
+        int power = a.power - b.power;
+        BigInteger over = b.figures.Sign < 0 ? -a.figures : a.figures, under = BigInteger.Abs(b.figures), five = BigInteger.Pow(5, Math.Abs(power));
+        var (first, by) = Exact.Quotient(power > 0 ? over * five : over, power < 0 ? under * five : under);
+        return new(first, (double)by + power);
     }
 
     /// <summary>
@@ -89,10 +125,10 @@ internal readonly struct Written(BigInteger figures, int power)
     }
 
     /// <summary>
-    /// The sum of factors[i] × x^powers[i], rounded once. Null where a power is not whole or x is 0, and where it takes numbers that are too
-    /// long, or too many of them.
+    /// The sum of factors[i] × x^powers[i], as the quotient of two numbers. Null where a power is not whole or x is 0, and where it takes
+    /// numbers that are too long, or too many of them.
     /// </summary>
-    public static double? Sum(Written x, double[] factors, double[] powers)
+    public static (Written Over, Written Under)? Sum(Written x, double[] factors, double[] powers)
     {
         const double most = 1 << 26;
         if (factors.Length == 0 || x.IsZero) return null;
@@ -113,7 +149,7 @@ internal readonly struct Written(BigInteger figures, int power)
             at = sorted[i];
         }
         if (!Power(x, Math.Abs(low), out by)) return null;
-        return low >= 0 ? (total * by).Rounded() : Ratio(total, by);
+        return low >= 0 ? (total * by, One) : (total, by);
     }
 
     /// <summary>A complex number times another; false where the product has become too long.</summary>

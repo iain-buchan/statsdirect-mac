@@ -193,6 +193,15 @@ the same worksheets.
   turns on a hyphen, an apostrophe or an accent written as a character of its own, two texts that are the same but for
   a soft hyphen or a character of no width, what µ or a no-break space changes in Excel for Windows, and the capitals of
   small Greek letters with an accent and of rare alphabets.
+- An answer that is not 0 and is less than any number (2.2E-308) shows as 0, as in Excel, and is for viewing only with all that reads
+  it, however large the numbers after it are: `=1E-300*1E-20=0`. So is what reads a number of that size in a file.
+- Depreciation, bonds, bills, RATE, IRR and XIRR with an amount below 1E-60 or above 1E60 are for viewing only, and so are distributions
+  with a shape, a mean or a count above ten thousand million, where the routines lose figures.
+- What is left of parts that have roundings of their own behind them, and is less than a millionth of them, may be nothing: a quantile
+  next to 0 of a normal curve about 1, the price of a bill that is discounted to nearly nothing, a rate of return that a search finds next
+  to 0. It is for viewing only. So are payments at a rate that takes all but a millionth in a period, which has lost its figures.
+- An element of an inverse that comes to nothing is given where it is proved to be 0, and otherwise the inverse is refused.
+- PERCENTRANK where the numbers as they are written cut down to another place than doubles do: 0.3, and 0.299 in Excel.
 - Rows of height nothing in a file that does not mark them as hidden: StatsDirect's reader takes them as hidden, Excel
   shows them. Excel itself marks every row it hides, so its own files read alike.
 
@@ -207,16 +216,25 @@ Each was held to exact arithmetic or to R before it was listed.
 - A total no larger than what the numbers themselves were rounded by is 0 where they cancel out as decimals: `=SUM(0.1,0.2,-0.3)`,
   for which Excel gives 0 or 2.8E-17, as the order has it. Where they leave something as decimals it is what they leave as they are
   held. Where they are not decimals nobody can tell whether it is 0, and it is 0 for viewing only: thirds and
-  `=SUM(A1:A3,-1)`, or the distances of measurements from their mean.
-- PV, FV, PMT, IPMT, CUMIPMT, NPER, EFFECT, NOMINAL and their kin keep their figures at rates close to nothing or to
-  -100 %, and over very many periods. PDURATION and RRI do not: they are worked out as in Excel, and at a rate of 1E-9 a
-  period they are right to seven figures or so, as there.
+  `=SUM(A1:A3,-1)`, or the distances of measurements from their mean. A number is a decimal here where it is the double nearest to one of
+  up to fifteen figures.
+- PV, FV, PMT, IPMT, CUMIPMT, NPER, EFFECT, NOMINAL, PDURATION, RRI and their kin keep their figures at rates close to nothing, over
+  very many periods, and for amounts and growths beyond the range of a double. RRI over 1E15 periods is 0 in Excel. NPER is `#NUM!` where
+  the payment only covers the interest: Excel gives 143.88 periods for `=NPER(0.29,-29,100)`.
 - FV, PV, PMT, IPMT, PPMT, NPV, XNPV and SERIESSUM where their parts nearly cancel out: what is left is worked out with nothing
   rounded on the way. `=NPV(0.1,-100,230,-132)` is 0, where Excel shows -1.42E-14, and `=SERIESSUM(100000001,0,1,{1E16,-2E8,1})`
   is 1, where it shows 0. That takes whole powers. Without them (XNPV over days that are no whole years) an answer that may be out
   in the ninth figure is for viewing only.
+- SLN, SYD, DB, DDB, VDB, AMORLINC, DISC, INTRATE, YIELDDISC, TBILLYIELD, and YIELDMAT without interest, where two amounts are nearly
+  equal: their difference is that of the numbers as they are written. `=SLN(1000,999.999999,4)` is 2.5E-7, and 2.499999993688E-7 in Excel,
+  and `=DDB(1000,512,10,4,2)` is 0. AMORDEGRC rounds each amount to a whole number, and does so only where exact arithmetic agrees.
+- Temperatures (CONVERT) are rounded once: `=CONVERT(-218.52,"Reau","K")` is 0.
+- RATE, IRR and XIRR are 0 where the payments add up to nothing. Excel shows how far off its search ended, as -4.3E-10.
+- PERCENTILE, QUARTILE and MEDIAN place a share as it is written: 0.29 of the way from 1 to 101 is 30, and 29.999999999999996 in Excel.
+  TRIMMEAN takes away as many numbers as the share says: 58 of 100 for 0.58, where Excel multiplies to 57.99999999999999 and takes 56.
+- GAMMA is right to the last figure or two at every size.
 - T.INV, F.INV and BETA.INV for very many degrees of freedom; T.INV.2T of a probability above 1, where Excel shows a
-  number and there is none; WEIBULL.DIST, NPV and XNPV of numbers next to nothing.
+  number and there is none; WEIBULL.DIST, NPV and XNPV of numbers next to nothing or very large.
 - CHISQ.INV.RT and CHIINV of very small chances. For 1E-15 and one degree of freedom the answer is 64.43046352012366,
   and Excel for Windows gives 64.43203896936353. From 5E-17 down it gives #NUM!; here 1E-300 is still right.
 - ERF between two limits far out or close together; FISHER, FISHERINV, GAUSS and ASINH next to nothing; CONFIDENCE next to 0 and 1.

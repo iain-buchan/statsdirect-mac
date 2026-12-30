@@ -1686,7 +1686,8 @@ static class ReviewTests
         {
             Value v = b.Eval(formula, "H1");
             string shown = formula.Length > 40 ? formula[..40] + "..." : formula;
-            T.True((v.IsNumber && v.Number == right && b.Usable("H1")) || (v.IsError && v.Error == ErrorCode.Unsupported && !b.Usable("H1")),
+            // A hundredth of a hundredth 5,000 times over is less than any number: 0 for viewing only.
+            T.True((v.IsNumber && v.Number == right && b.Usable("H1") == (right != 0)) || (v.IsError && v.Error == ErrorCode.Unsupported && !b.Usable("H1")),
                 $"{shown} ({formula.Length} characters): the answer {right}, or not calculated; got {Book.Show(v)}");
             b.F("H2", "=H1+1");
             b.Calc();

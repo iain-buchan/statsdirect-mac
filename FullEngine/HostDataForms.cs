@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
@@ -23,7 +24,7 @@ internal static class HostDataForms {
         var valid=options.Data.Data.Where(n=>n!=Constant.MISSING).ToArray();
         if(valid.Length==0)throw new ArgumentException("Select at least one observed value.");
         double[] boundaries=null;
-        HostAmendments.Form(job,"Category boundaries",new[]{HostAmendments.Field("boundaries","Upper boundaries, separated by commas",valid.Average().ToString(CultureInfo.InvariantCulture),"text")},a=>{
+        HostAmendments.Form(job,"Category boundaries",new[]{HostAmendments.Field("boundaries","Upper boundaries, separated by commas",RoundTripNumber.Text(valid.Average()),"text")},a=>{
             if(!a.GetProperty("boundaries").GetString().Split(',').All(s=>double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out var n)&&double.IsFinite(n)))throw new ArgumentException("Enter numeric boundaries separated by commas.");
             boundaries=a.GetProperty("boundaries").GetString().Split(',').Select(s=>double.Parse(s,CultureInfo.InvariantCulture)).ToArray();
             if(boundaries.Length>1000||boundaries.Zip(boundaries.Skip(1),(x,y)=>x<y).Any(ok=>!ok))throw new ArgumentException("Use strictly increasing boundaries.");
@@ -48,9 +49,9 @@ internal static class HostDataForms {
             double c=HostParameters.Number(v.GetProperty("column")),d=HostParameters.Number(v.GetProperty("descending"));if(c<1||c>data.VariableCount||c!=Math.Truncate(c)||d!=0&&d!=1)throw new ArgumentException("Choose a valid column and sort direction.");
         },"StatsDirect for Mac opens a sorted copy of the selected columns in a new worksheet; the original stays as it is. Include every column that must stay aligned.");
         var key=data.Variables[(int)HostParameters.Number(a.GetProperty("column"))-1];
-        var indices=Enumerable.Range(0,data.MaxRows);bool numeric=indices.All(r=>r>=key.Length||double.TryParse(Convert.ToString(key.DataAsObject(r)),NumberStyles.Float,CultureInfo.InvariantCulture,out _));
+        var indices=Enumerable.Range(0,data.MaxRows);bool numeric=indices.All(r=>r>=key.Length||double.TryParse(RoundTripNumber.ObjectText(key.DataAsObject(r),CultureInfo.CurrentCulture),NumberStyles.Float,CultureInfo.InvariantCulture,out _));
         var comparer=System.Collections.Generic.Comparer<int>.Create((x,y)=>{
-            string l=x<key.Length?Convert.ToString(key.DataAsObject(x)):"",r=y<key.Length?Convert.ToString(key.DataAsObject(y)):"";
+            string l=x<key.Length?RoundTripNumber.ObjectText(key.DataAsObject(x),CultureInfo.CurrentCulture):"",r=y<key.Length?RoundTripNumber.ObjectText(key.DataAsObject(y),CultureInfo.CurrentCulture):"";
             return numeric&&double.TryParse(l,NumberStyles.Float,CultureInfo.InvariantCulture,out var ln)&&double.TryParse(r,NumberStyles.Float,CultureInfo.InvariantCulture,out var rn)?ln.CompareTo(rn):StringComparer.CurrentCulture.Compare(l,r);
         });
         var rows=(HostParameters.Number(a.GetProperty("descending"))==1?indices.OrderByDescending(i=>i,comparer):indices.OrderBy(i=>i,comparer)).ToArray();
@@ -62,14 +63,14 @@ internal static class HostDataForms {
             double c=HostParameters.Number(v.GetProperty("column"));if(c<1||c>data.VariableCount||c!=Math.Truncate(c))throw new ArgumentException("Choose a valid column.");
         },"StatsDirect for Mac opens the matching rows in a new worksheet; the original stays as it is, and no rows are hidden.");
         var key=data.Variables[(int)HostParameters.Number(a.GetProperty("column"))-1];string match=a.GetProperty("match").GetString();
-        var rows=Enumerable.Range(0,data.MaxRows).Where(r=>(r<key.Length?Convert.ToString(key.DataAsObject(r)):"").Contains(match,StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        var rows=Enumerable.Range(0,data.MaxRows).Where(r=>(r<key.Length?RoundTripNumber.ObjectText(key.DataAsObject(r),CultureInfo.CurrentCulture):"").Contains(match,StringComparison.CurrentCultureIgnoreCase)).ToArray();
         host.Frames.Add(HostParameters.FrameOutput(TakeRows(data,rows,"Filtered data"),false));return context;
     }
     static DataFrame TakeRows(DataFrame data,int[] rows,string name) {
         var output=new DataFrame{Name=name};
         foreach(var v in data.Variables) {
             if(v is DoubleVariable numbers)output.Variables.Add(new DoubleVariable(rows.Select(r=>r<v.Length?numbers.Data[r]:Constant.MISSING).ToArray(),v.Title));
-            else output.Variables.Add(new StringVariable(rows.Select(r=>r<v.Length?Convert.ToString(v.DataAsObject(r),CultureInfo.InvariantCulture):"").ToArray(),v.Title));
+            else output.Variables.Add(new StringVariable(rows.Select(r=>r<v.Length?RoundTripNumber.ObjectText(v.DataAsObject(r),CultureInfo.InvariantCulture):"").ToArray(),v.Title));
         }
         return output;
     }

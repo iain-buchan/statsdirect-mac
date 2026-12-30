@@ -166,11 +166,11 @@ internal sealed class PairStats
     public bool NoSlope => N == 0 || X.Squares.Hi == 0;
     public bool NoCorrelation => NoSlope || Y.Squares.Hi == 0;
     public double Correlation => exact?.Correlation ?? Math.Clamp((products / Wide.Sqrt(X.Squares * Y.Squares)).Value, -1, 1);
-    public double Explained => exact?.Explained ?? Math.Min((products / X.Squares * (products / Y.Squares)).Value, 1);
-    public double Covariance(long by) => exact?.Covariance(by) ?? Math.ScaleB((products / by).Value, X.Power + Y.Power);
-    public double Slope => exact?.Slope ?? Math.ScaleB(slope.Value, Y.Power - X.Power);
+    public double Explained => exact?.Explained ?? Value.Kept(Math.Min((products / X.Squares * (products / Y.Squares)).Value, 1), Math.Abs(products.Hi));
+    public double Covariance(long by) => exact?.Covariance(by) ?? Value.Scaled((products / by).Value, X.Power + Y.Power);
+    public double Slope => exact?.Slope ?? Value.Scaled(slope.Value, Y.Power - X.Power);
     /// <summary>The standard error of y about the line.</summary>
-    public double AboutLine => exact?.AboutLine ?? Math.ScaleB(Math.Sqrt((left / (N - 2)).Value), Y.Power);
+    public double AboutLine => exact?.AboutLine ?? Value.Scaled(Math.Sqrt((left / (N - 2)).Value), Y.Power);
 
     /// <summary>
     /// The line's y at an x. Where little is left of the two parts it is made of, down to nothing at all, it is worked out in whole numbers.
@@ -181,7 +181,7 @@ internal sealed class PairStats
         Wide part = slope * X.From(x), value = Y.Mean + part;
         // What the mean of y, the distance from the mean of x and the slope may be off by, all taken together.
         double off = (Math.Abs(Y.Mean.Hi) + Math.Sqrt(Y.Squares.Hi) + Math.Abs(part.Hi) * (1 + doubt)) * N * Last;
-        if (Math.Abs(value.Hi) > off * (1L << 53)) return Math.ScaleB(value.Value, Y.Power);
+        if (Math.Abs(value.Hi) > off * (1L << 53)) return Value.Scaled(value.Value, Y.Power);
         if (inFull == null)
         {
             var (xs, ys) = lists();

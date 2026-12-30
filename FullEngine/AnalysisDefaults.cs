@@ -17,7 +17,7 @@ internal static class AnalysisDefaults {
         ["meta-exact"]=p.MetaExact, ["meta-delay"]=p.DelayContinuityCorrection, ["meta-cc"]=p.MetaCC,
         ["meta-plot-ci"]=p.MetaPlotCI, ["meta-plot-method"]=p.MetaPlotMethod,
         ["use-default-ci"]=p.CanDefaultConfidenceInterval,
-        ["default-ci"]=(p.DefaultConfidenceInterval*100).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ["default-ci"]=StatsDirect.Formulas.RoundTripNumber.Text(p.DefaultConfidenceInterval*100),
         ["selectGroupsByIdentifier"]=p.SelectGroupsByIdentifier,
         ["decp"]=p.DisplayDecimalPlaces.ToString(), ["pdecp"]=p.PDecimalPlaces.ToString(),
         ["use-scientific-notation-for-small-p-values"]=p.UseScientificNotationForSmallPValues

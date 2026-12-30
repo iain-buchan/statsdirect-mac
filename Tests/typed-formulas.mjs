@@ -115,7 +115,7 @@ test('what cannot be used in an analysis is refused by its cell, with the reason
     await p.type('C1', text);
     assert.throws(() => checkColumnData(p.values(2, 1, 1)), {message: reason}, text);
   };
-  await refused('=TODAY()', 'Cell C1 is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.');
+  await refused('=TODAY()', 'Cell C1 is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.');
   assert.match(worksheetPrintHTML(p.w.sheets[0].store), /<td>≈ \d{5}<\/td>/, 'it can be printed, with its mark');
   assert.throws(() => p.w.sheets[0].store.csvFile(), /^Error: Cell C1 is for viewing only/);
   await refused('=A1/A2', 'Cell C1 shows the error #DIV/0!. Correct its formula or the cells that it reads.');
@@ -1108,6 +1108,53 @@ test('an array that another keeps out without a word has its cells again by Undo
   const recovered = page(loose('Untitled', [{name: 'Data', cells: {A1: 5, H5: 'x'}}]), undefined, p.steps);
   await recovered.settled(); assert.deepEqual(recovered.state(), blocked);
   await recovered.undo(); assert.deepEqual(recovered.state(), before);
+});
+
+test('the first Undo, even before the opening reply or during recovery, restores the saved array owner and its holds', async () => {
+  // H5 keeps B5 out. Once D3 has D5, it keeps it when B5 needs only five cells. Without that history, G1 would give a usable 4.
+  const p = page(loose('Untitled', [{name: 'Data', cells: {A1: 7, G2: 7, H5: 'x'}}, {name: 'Other', cells: {A2: 9}}]));
+  await p.type('B5', '=SEQUENCE(1,A1)'); await p.type('D3', '=IFERROR(B5,SEQUENCE(5,1,21))');
+  await p.type('G1', '=D5+1'); await p.type('A1', '=IFERROR(Data!G1,654)', 1); await p.type('A1', '5');
+  const opened = async () => (await p.save()).opened;
+  const check = async (q, where) => {
+    await q.settled();
+    const shown = q.state();
+    assert.deepEqual(q.winners(), ['Data!D3'], where);
+    assert.deepEqual([q.get('B5'), shown['Data!D5'], shown['Data!G1'], shown['Other!A1']],
+      ['#SPILL!', '(array) 23 unchecked', '=D5+1 24 unchecked', '=IFERROR(Data!G1,654) 24 unchecked'], where);
+    assert.deepEqual([q.values(3, 5, 5).uncached, q.values(6, 1, 2).uncached, q.values(0, 1, 1, 1).uncached], [1, 1, 1], where);
+    assert.throws(() => worksheetRImport(q.w, 0, {range: {x: 6, y: 0, width: 1, height: 2}}, 'selected'), /Cell G1 is for viewing only/, where);
+  };
+  const q = page(await opened()); await check(q, 'opened');
+  await q.type('A1', '1'); assert.equal(q.get('G1'), '1'); assert.equal(q.values(6, 1, 2).uncached, 0);
+  const edit = q.steps;
+  await q.undo(); await check(q, 'settled Undo');
+  const recovered = page(await opened(), undefined, q.steps);
+  await check(recovered, 'recovered edit and Undo');
+  await recovered.type('G2', '8'); await check(await reopenedOnce(recovered), 'recovered, edited and reopened');
+  const changed = page(await opened(), undefined, edit);
+  await changed.settled(); await changed.undo(); await check(changed, 'Undo after recovery');
+  const early = page(await opened());
+  early.w.sheets[0].store.type([[0, 0, '1']]); early.changed();
+  assert.equal(early.calc.state.status, 'pending'); assert.equal(early.values(6, 1, 2).uncached, 1);
+  await early.settled(); await early.undo(); await check(early, 'edit before the first reply');
+});
+
+test('Undo restores a contested array on a later worksheet even after two thousand other contests', async () => {
+  const cells = {};
+  for (let row = 1; row < 6001; row += 3) {
+    cells['B' + row] = ['_xlfn.SEQUENCE(2,1,10)', undefined, 'B' + row + ':B' + (row + 1)];
+    cells['A' + (row + 1)] = ['_xlfn.SEQUENCE(1,2,4)', undefined, 'A' + (row + 1)];
+  }
+  const p = page(await excelWithResults([{name: 'First', cells}, {name: 'Data', cells: {A1: 5,
+    B5: ['_xlfn.SEQUENCE(1,A1)', undefined, 'B5'], D3: ['IFERROR(B5,_xlfn.SEQUENCE(5,1,21))', undefined, 'D3:D7'], G1: ['D5+1']}}]));
+  await p.settled();
+  const before = p.winners();
+  assert.equal(before.length, 2001); assert.ok(before.includes('Data!D3'));
+  await p.type('A1', '1', 1); assert.equal(p.get('G1', 1), '1');
+  await p.undo();
+  assert.equal(p.values(6, 1, 1, 1).uncached, 1);
+  assert.deepEqual(p.winners(), before);
 });
 
 test('who has the cells of two arrays stays in the file also when the calculation stops before its first answer, in a recovery as well', async () => {

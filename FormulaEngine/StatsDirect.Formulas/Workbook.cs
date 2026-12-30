@@ -334,8 +334,22 @@ internal sealed class Column(Workbook book)
         _ => Value.Empty,
     };
 
+    /// <summary>
+    /// Some cell here has held a number less than the least that keeps all its figures (Value.SmallestKept). Excel takes it for 0. What reads such a
+    /// cell is for viewing only: what is left of the number may be wrong in every figure.
+    /// </summary>
+    public bool HasLeast;
+
+    public static bool IsLeast(double x) => x != 0 && Math.Abs(x) < Value.SmallestKept;
+    public bool IsLeast(int row) => Kinds[row] == (byte)ValueKind.Number && IsLeast(Numbers[row]);
+
+    /// <summary>Whether any cell of the column can make what reads it one for viewing only, and whether this one does.</summary>
+    public bool AnyDoubt => TaintCount != 0 || HasLeast;
+    public bool InDoubt(int row) => (Flags != null && (Flags[row] & TaintMask) != 0) || (HasLeast && IsLeast(row));
+
     public void Write(int row, in Value v)
     {
+        if (v.Kind == ValueKind.Number && IsLeast(v.Number)) HasLeast = true;
         if (CircularCount != 0 && IsCircular(row)) CountCircular(row, -1);
         if (NotCalculatedCount != 0 && IsNotCalculated(row)) CountNotCalculated(row, -1);
         if (Texts != null && Kinds[row] == (byte)ValueKind.Text) Texts[row] = null;

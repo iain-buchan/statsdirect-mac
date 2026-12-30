@@ -18,7 +18,8 @@ static class ListTests
     /// <summary>The most answers that may be otherwise than Excel's among those that are not for use: as many as there are now.</summary>
     static readonly Dictionary<EdgeTests.Judged, int> Most = new()
     {
-        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 422, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 23,
+        // The last three of the others: YIELDMAT at 100.0123 without interest, of which Excel keeps eleven figures.
+        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 422, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 26,
     };
     static readonly Dictionary<EdgeTests.Judged, int> MostNested = new()
     {
@@ -33,10 +34,6 @@ static class ListTests
         [
             "INDEX(LINEST(O1:O6,I1:I6),2)", "INDEX(LINEST(O1:O6,I1:I6^{1,2}),1)", "INDEX(LINEST(O1:O6,I1:I6^{1,2}),1,3)", "LINEST(O1:O6,I1:I6^{1,2})",
             "ARRAYTOTEXT(LINEST(O1:O6,I1:I6,{TRUE,FALSE}),1)",
-        ]),
-        ("the rate itself: Excel stops its search a little before it",
-        [
-            "XIRR(C1:C3,I1:I3)", "XIRR(C1:C3*1,I1:I3)", "XIRR(C1:C3,I1:I3*1)", "XIRR(IF(TRUE,C1:C3),IF(TRUE,A1:A3))",
         ]),
         ("a list that does not vary has no correlation: Excel divides what its rounding leaves",
         [

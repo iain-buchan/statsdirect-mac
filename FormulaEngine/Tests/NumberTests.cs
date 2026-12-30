@@ -13,7 +13,11 @@ static class NumberTests
     /// <summary>The most answers that may be otherwise than Excel's among those that are not for use: as many as there are now.</summary>
     static readonly Dictionary<EdgeTests.Judged, int> Most = new()
     {
-        [EdgeTests.Judged.OtherError] = 5, [EdgeTests.Judged.NotCalculated] = 89, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        [EdgeTests.Judged.OtherError] = 5, [EdgeTests.Judged.NotCalculated] = 89,
+        // PMT, IPMT and PPMT at a rate of -0.9999999: 1 + the rate has lost nine of its figures, here as in Excel.
+        [EdgeTests.Judged.Other] = 3,
+        // Quantiles and densities of next to nothing, less than any number, where a power runs over in Excel.
+        [EdgeTests.Judged.Viewing] = 22,
     };
 
     static readonly Dictionary<EdgeTests.Judged, int> MostEveryday = new()
@@ -57,13 +61,9 @@ static class NumberTests
             .. At("T.INV.2T(~,10)", "1.0000001 1.5 1.9999999"),
             .. At("TINV(~,10)", "1.0000001 1.5 1.9999999"),
         ]),
-        ("a quantile, a density or a present value next to nothing, where a power runs over in Excel",
+        ("a density or a present value next to nothing, where a power runs over in Excel",
         [
-            .. At("BETA.INV(0.3,~,3,0,1)", "0.0000001"),
-            .. At("BETAINV(0.3,~,3,0,1)", "0.0000001"),
-            .. At("WEIBULL(~,2,3,0)", "1E300"),
-            .. At("WEIBULL(1.5,~,3,0)", "1000.5 32766 32767 32767.5 32768 65535 65536 1000000 2147483646 2147483647 2147483647.5 2147483648 4294967296 1E10 1E15 9007199254740992 1E16 1E100 1E300"),
-            .. At("WEIBULL(1.5,2,~,0)", "1E300"),
+            .. At("WEIBULL(1.5,~,3,0)", "1000.5"),
             .. At("NPV(~,-10000,3000,4200)", "1E300 -1E300"),
             .. At("XNPV(~,{-100,60,70},{45000,45100,45400})", "1E300"),
         ]),
@@ -71,22 +71,22 @@ static class NumberTests
         [
             .. At("TREND(L1:L5,I1:I5,~,1)", "1000000 2147483646 2147483647 2147483647.5 2147483648 -2147483648 -2147483649 4294967296 1E10 1E15 9007199254740992 1E16 1E100 1E300 -1E10 -1E300"),
         ]),
-        ("the amount itself, by exact arithmetic: Excel loses figures to a rate close to nothing or to -1, and over very many periods",
+        ("the amount itself, by exact arithmetic: Excel loses figures to a rate close to nothing, and over very many periods",
         [
             .. At("FV(~,10,-200,-500,1)", "-0.0000001 0.0000001"),
             .. At("PV(~,20,500,0,0)", "-0.0000001 0.0000001"),
             .. At("PV(0.08,~,500,0,0)", "-0.0000001 0.0000001"),
-            .. At("PMT(~,10,10000,500,1)", "-0.9999999"),
             .. At("NPER(~,-100,-1000,10000,1)", "-0.0000001 0.0000001"),
             .. At("NPER(0.01,-100,-1000,~,1)", "1000.5"),
-            .. At("IPMT(~,2,3,8000,0,1)", "-0.9999999"),
             .. At("IPMT(0.1,2,~,8000,0,1)", "1.0000001"),
-            .. At("PPMT(~,2,3,8000,0,1)", "-0.9999999"),
             .. At("EFFECT(~,4)", "0.0000001"),
+            .. At("YIELDMAT(43100,43500,43000,0,~,0)", "100.0123"),
             .. At("EFFECT(0.0525,~)", "32766 32767 32767.5 32768 65535 65536 1000000 2147483646 2147483647 2147483647.5 2147483648 4294967296 1E10 1E15 9007199254740992 1E16 1E100 1E300"),
             .. At("NOMINAL(~,4)", "0.0000001"),
             .. At("NOMINAL(0.053543,~)", "1000.5 32766 32767 32767.5 32768 65535 65536 1000000 2147483646 2147483647 2147483647.5 2147483648 4294967296 1E10 1E15 9007199254740992 1E16 1E100 1E300"),
             .. At("CUMIPMT(~,360,125000,13,24,0)", "0.0000001"),
+            .. At("RRI(~,10000,11000)", "32767 32767.5 32768 65535 65536 1000000 2147483646 2147483647 2147483647.5 2147483648 4294967296 1E10 1E15 9007199254740992 1E16 1E100 1E300"),
+            .. At("PDURATION(~,2000,2200)", "0.0000001"),
         ]),
         ("the power itself: Excel goes by an angle, and shows what its rounding leaves of the imaginary part",
         [
@@ -124,16 +124,12 @@ static class NumberTests
         ]),
         ("the interest, the periods and the rate themselves: Excel loses figures in 1 + a small rate",
         [
-            "CUMIPMT(1E-12,10,1000,1,5,0)", "CUMIPMT(1E-9,10,1000,1,5,1)", "NPER(1E-12,-100,1000)", "EFFECT(0.1,1E10)", "NOMINAL(0.1,1E10)",
+            "CUMIPMT(1E-12,10,1000,1,5,0)", "CUMIPMT(1E-9,10,1000,1,5,1)", "PDURATION(0.1268,253208.04,253471.33)", "PDURATION(1E-12,100,200)", "NPER(1E-12,-100,1000)", "EFFECT(0.1,1E10)", "NOMINAL(0.1,1E10)",
         ]),
         ("the power itself: Excel multiplies step by step, and what it rounds off adds up",
         [
             "(-1.0000001)^(1E6)", "(-1.0000001)^(1E9)", "(-1.0000001)^(-1E9)", "(-1.0000001)^(2147483649)", "(-0.999999999)^4294967294",
             "IMPOWER(\"-1\",42722829)", "IMPOWER(\"1+i\",1000)", "IMPOWER(\"1+i\",2000)",
-        ]),
-        ("nothing, where Excel shows what its rounding leaves",
-        [
-            "MIRR({-100,100},0.1,0.12)",
         ]),
         ("a chance 6E-17 below 1, which Excel takes for 1",
         [

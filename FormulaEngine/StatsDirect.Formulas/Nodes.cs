@@ -40,10 +40,25 @@ internal abstract class Node
     public virtual bool TryArea(EvalContext ctx, out RangeArea area) { area = default; return false; }
 }
 
-internal sealed class ConstNode(Value value) : Node
+internal sealed class ConstNode : Node
 {
-    public readonly Value Value = value;
-    public override Value Eval(EvalContext ctx) => Value;
+    public readonly Value Value;
+    /// <summary>It is written as a number less than any that keeps its figures. Excel takes that for 0, which is for viewing only here (Value.Vanished).</summary>
+    readonly bool lost;
+
+    public ConstNode(Value value)
+    {
+        Value = value;
+        if (value.IsNumber && Column.IsLeast(value.Number)) (Value, lost) = (Value.Num(0), true);
+        else if (value.Kind == ValueKind.Array)
+            foreach (ref double x in value.AsArray.Numbers.AsSpan()) if (Column.IsLeast(x)) (x, lost) = (0, true);
+    }
+
+    public override Value Eval(EvalContext ctx)
+    {
+        if (lost) Value.Unsure++;
+        return Value;
+    }
 }
 
 /// <summary>An argument left out, as the second one in IF(A1,,0).</summary>
@@ -218,7 +233,7 @@ internal sealed class UnaryNode(char op, Node operand) : Node
     {
         if (v.IsError) return v;
         if (!v.TryNumber(out double x)) return Value.NotANumber(v);
-        return Value.Num(op == '-' ? -x : x / 100);
+        return op == '-' ? Value.Num(-x) : Value.Quotient(x, 100);
     }
 }
 
@@ -248,8 +263,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             {
                 case '+': return Value.Result(Last ? ctx.LastSum(x, x + y) : x + y);
                 case '-': return Value.Result(Last ? ctx.LastSum(x, x - y) : x - y);
-                case '*': return Value.Result(x * y);
-                case '/': return Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Result(x / y);
+                case '*': return Value.Product(x, y);
+                case '/': return Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y);
             }
         }
         // p and m stand for the last + and - of a formula, P and M for the same further from 0 (Value.Further).
@@ -285,8 +300,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
                     'm' => Value.Result(Value.NearZero(x, x - y)),
                     'P' => Value.Result(Value.Further(x, x + y)),
                     'M' => Value.Result(Value.Further(x, x - y)),
-                    '*' => Value.Result(x * y),
-                    '/' => Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Result(x / y),
+                    '*' => Value.Product(x, y),
+                    '/' => Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y),
                     _ => Power(x, y),
                 };
             case '&':
@@ -319,10 +334,10 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         }
         if (TooLargeFor(x, y)) return Value.Err(ErrorCode.Num);
         if (y < 0 && VanishesUnder(x, y)) return Value.Err(ErrorCode.Div0);
-        if (x >= 0 || y == Math.Truncate(y)) return Value.Result(Math.Pow(x, y));
+        if (x >= 0 || y == Math.Truncate(y)) return x == 0 ? Value.Result(Math.Pow(x, y)) : Value.NotNothing(Math.Pow(x, y));
         double root = Value.To15(1 / y);
         return Math.Abs(1 / y) < 2147483646.5 && root == Math.Truncate(root) && root % 2 != 0
-            ? Value.Result(-Math.Exp(y * Math.Log(-x))) : Value.Err(ErrorCode.Num);
+            ? Value.NotNothing(-Math.Exp(y * Math.Log(-x))) : Value.Err(ErrorCode.Num);
     }
 
     /// <summary>A power Excel does not take of a negative number, though it is a whole number.</summary>
@@ -555,6 +570,15 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Scale = Math.Max(Scale, Math.Max(Math.Abs(min), Math.Abs(max)));
     }
 
+    /// <summary>
+    /// Called, once what was read is noted, by a function whose answer is made of other numbers than those: payments at what they are worth
+    /// now, the two numbers that a percentile lies between. A rounding is a share of these.
+    /// </summary>
+    public void MadeOf(double a, double b)
+    {
+        if (Nudge != 0) Scale = Math.Max(Math.Abs(a), Math.Abs(b));
+    }
+
     /// <summary>Whether this is the second look: a kept answer is that of the first.</summary>
     public bool Looking => Nudge != 0 || SumsAs != 0;
     /// <summary>A look in which the cells hold the file's own numbers (Calculator.PutTheirs): nothing that was worked out before it is true, and nothing in it is kept.</summary>
@@ -774,6 +798,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
             }
         }
         byte kind = column.Kinds[row];
+        if (column.HasLeast && column.IsLeast(row)) TaintedByInput = true;
         if (kind == (byte)ValueKind.Number)
             return Nudge != 0 && Calc.Rounded != null ? Value.Num(Calc.TowardsFile(this, sheet, row, col, column.Numbers[row])) : Value.Num(column.Numbers[row]);
         if (kind == 0) return Book.Calc.Rooms == 0 ? Value.Empty : EmptyAt(sheet, row, col);
@@ -811,11 +836,10 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     /// <summary>Whether any cell in these rows is for viewing only. Whoever reads a range asks this once for what it read.</summary>
     public static bool AnyTaint(Column column, int row0, int row1)
     {
-        if (column.TaintCount == 0) return false;
-        var flags = column.Flags!;
-        if (row1 >= flags.Length) row1 = flags.Length - 1;
+        if (!column.AnyDoubt) return false;
+        row1 = Math.Min(row1, column.Capacity - 1);
         for (int r = row0; r <= row1; r++)
-            if ((flags[r] & Column.TaintMask) != 0) return true;
+            if (column.InDoubt(r)) return true;
         return false;
     }
 
@@ -1014,10 +1038,10 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
                     case 'm': v = Value.NearZero(p, p - q); break;
                     case 'P': v = Value.Further(p, p + q); break;
                     case 'M': v = Value.Further(p, p - q); break;
-                    case '*': v = p * q; break;
+                    case '*': v = p * q; if (v == 0 && p != 0 && q != 0) Value.Unsure++; break;
                     case '/':
                         if (Math.Abs(q) < Value.SmallestKept) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Div0; clean = false; continue; }
-                        v = p / q; break;
+                        v = p / q; if (v == 0 && p != 0) Value.Unsure++; break;
                     case '=': v = Value.Order15(p, q) == 0 ? 1 : 0; break;
                     case 'N': v = Value.Order15(p, q) != 0 ? 1 : 0; break;
                     case '<': v = Value.Order15(p, q) < 0 ? 1 : 0; break;
@@ -1026,7 +1050,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
                     default: v = Value.Order15(p, q) >= 0 ? 1 : 0; break;
                 }
                 if (!double.IsFinite(v)) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Num; clean = false; continue; }
-                if (Math.Abs(v) < Value.SmallestKept) v = 0;
+                if (Math.Abs(v) < Value.SmallestKept) v = Value.Vanished(v);
                 to[k] = v;
                 kinds[k] = comparison ? (byte)ValueKind.Boolean : (byte)ValueKind.Number;
             }

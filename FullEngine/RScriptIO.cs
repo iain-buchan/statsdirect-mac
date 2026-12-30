@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -35,7 +36,7 @@ using StatsDirect.Utilities;
 // follow-ons) has one only when its record names that analysis or lets the writer infer it, so a saved result that does not is offered
 // its data and settings rather than a continuation, as the Windows report's menu offers it. A record that cannot be read has none.
 public static partial class RScriptIO {
-    static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+    static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, Converters = { new RoundTripNumber.Converter() } };
     public static string Execute(string text) {
         try {
             using var request = JsonDocument.Parse(text);
@@ -265,7 +266,7 @@ public static partial class RScriptIO {
     // A cell as the grid's text: a string as it is; a number, a flag or nothing given typed is written as the grid would show it.
     static string Cell(JsonElement value) => value.ValueKind switch {
         JsonValueKind.String => value.GetString(),
-        JsonValueKind.Number => value.TryGetDouble(out double d) ? d.ToString("R", CultureInfo.InvariantCulture) : value.GetRawText(),
+        JsonValueKind.Number => value.TryGetDouble(out double d) ? RoundTripNumber.Text(d) : value.GetRawText(),
         JsonValueKind.True => "TRUE",
         JsonValueKind.False => "FALSE",
         _ => ""

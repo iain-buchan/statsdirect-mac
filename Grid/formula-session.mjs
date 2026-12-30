@@ -297,16 +297,24 @@ export class FormulaSession {
       entry.spans = entry.store.hiddenSpans; entry.filter = entry.store.autoFilter; entry.told = this.hiddenOf(sheet);
     });
     this.told = {state: this.state, stores: this.sheets.map(e => e.store)};
-    const revision = this.workbook.revision;
+    const revision = this.workbook.revision, {run} = this;
     this.note({event: 'opened', revision, ...info});
     // The session must hold the workbook as it was read. One that an earlier page has edited (the app gives a page
     // that had to be loaded again the same workbook) holds changes this page knows nothing of: it is left alone.
     this.queue = this.queue.then(async () => {
-      let answer;
-      try { answer = await this.ask({action: 'counts'}); }
-      catch (e) { return this.stop('the session did not answer: ' + (e?.message ?? e)); }
-      if (answer.reply.error) return this.stop('the session is not there: ' + answer.reply.error);
-      if (answer.reply.changes !== 0) return this.stop('the session was changed before this page was loaded');
+      if (run !== this.run) return;
+      try {
+        const {reply} = await this.ask({action: 'counts'});
+        if (run !== this.run) return;
+        if (reply.error) return this.stop('the session is not there: ' + reply.error);
+        if (reply.changes !== 0) return this.stop('the session was changed before this page was loaded');
+        // An edit (also one in a recovery) can already have overtaken the opening. Its results must not be shown,
+        // but the first Undo still needs the ranges the engine found. The queue still has the opening as this.told.
+        this.remember(reply);
+      } catch (e) {
+        if (run === this.run) this.stop('the session did not answer: ' + (e?.message ?? e));
+        return;
+      }
       if (this.answered < revision) this.answered = revision;
       await this.decider?.answered(revision, null);
     });
@@ -449,7 +457,7 @@ export class FormulaSession {
   // ("arrays"): for an Undo or a Redo that comes back to that state.
   remember({arrays = []}) {
     const {state, stores} = this.told, {latest} = this;
-    const list = arrays.length > MOST_ARRAYS ? arrays.filter(a => a.length > 5).slice(0, MOST_ARRAYS) : arrays, text = JSON.stringify(list);
+    const list = arrays.length > MOST_ARRAYS ? arrays.filter(a => a.length > 5) : arrays, text = JSON.stringify(list);
     state.arrays = latest?.text === text && latest.stores.length === stores.length && latest.stores.every((store, i) => store === stores[i]) ? latest.arrays :
       list.map(a => ({store: stores[a[0]], column: a[1], row: a[2], columns: a[3], rows: a[4], wanted: a.length > 5}));
     this.latest = {text, stores, arrays: state.arrays};

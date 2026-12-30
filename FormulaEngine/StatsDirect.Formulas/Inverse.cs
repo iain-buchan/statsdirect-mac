@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Numerics;
 
 namespace StatsDirect.Formulas;
 
@@ -17,8 +19,8 @@ internal enum MatrixKind { Sound, Singular, Doubtful }
 /// Two questions are then asked, each by itself.
 /// Is the arithmetic right? The matrix times the inverse found is taken from the unit matrix without any rounding. What is left corrects
 /// the inverse once more, and says how far each element may still be off: if AX = I - R, then the inverse of A is X(I + R) but for what
-/// |X||R||R| and the products after it come to. An element that comes to nothing is 0 where that is so in whole numbers, too (Nothing). For the determinant the
-/// bound is the usual one for the errors of the elimination (Higham 2002, theorem 9.3).
+/// |X||R||R| and the products after it come to. An element that comes to nothing is 0 where that can be proved (AreNothing). For the
+/// determinant the bound is the usual one for the errors of the elimination (Higham 2002, theorem 9.3).
 /// Do the cells tell the answer? Where the twelfth figure of a cell would change the first of the answer, they do not.
 /// If either answer is no, the matrix is Doubtful, and nothing is given.
 /// </summary>
@@ -107,8 +109,8 @@ internal static class Inverse
             for (int i = 0; i < n; i++) enough &= (further[i] *= 2 * worst) <= least[i] * Settled / 16;
             if (enough) break;
         }
-        ulong[]? whole = null;
         var found = new double[n * n];
+        List<(int Row, int Column, double Size)> nothing = [];
         var more = new Wide[n];
         for (int c = 0; c < n; c++)
         {
@@ -128,8 +130,8 @@ internal static class Inverse
                 if (m.Lost) off += rows[i] * columns[c] * Least;
                 if (!(off <= size * Settled))
                 {
-                    whole ??= Nothing(matrix, n);
-                    if (whole == null || whole[i * n + c] != 0 || !(size <= 2 * off)) return MatrixKind.Doubtful;
+                    if (!(size <= 2 * off)) return MatrixKind.Doubtful;
+                    nothing.Add((i, c, size + off));
                     continue;
                 }
                 double x = Math.ScaleB(element.Value, -(m.Column[i] + m.Row[c]));
@@ -137,6 +139,7 @@ internal static class Inverse
                 found[i * n + c] = Value.Result(x).Number;
             }
         }
+        if (nothing.Count > 0 && !AreNothing(m, nothing)) return MatrixKind.Doubtful;
         inverse = found;
         return MatrixKind.Sound;
     }
@@ -199,7 +202,7 @@ internal static class Inverse
             product = product.Times(-shift);
             power += e + shift + m.Row[i] + m.Column[i];
         }
-        determinant = Math.ScaleB(product.Value, Math.Clamp(power, -3000, 3000));
+        determinant = Value.Scaled(product.Value, power);
         return double.IsFinite(determinant) ? MatrixKind.Sound : MatrixKind.Doubtful;
     }
 
@@ -338,25 +341,160 @@ internal static class Inverse
     }
 
     /// <summary>
-    /// The inverse in the whole numbers up to 2^61 - 1, a prime: 0 stands where the inverse holds 0, and elsewhere only by a chance of 1 in
-    /// 10^18. (Every double has a place among them, as every power of two has.) Null when these numbers hold no inverse.
+    /// Whether elements of the inverse of A that come to next to nothing are 0; <paramref name="elements"/> says how large each may be. A 0
+    /// modulo one prime does not prove it (fourth review of 1.4.0, finding 6: an element of 2^61 - 1 units is 0 modulo that number). These do:
+    /// 1. The zeros of A alone leave nothing there, as in a triangle. With the columns in an order in which no row holds 0 on the diagonal,
+    ///    the inverse is a sum of powers of the matrix, and a power holds a number only where a way leads from cell to cell.
+    /// 2. An element is a determinant of the other rows and columns over that of A. In units of the last figure of each row it is a whole
+    ///    number. One that is less than 1 is 0, and so is one that is less than the product of some primes and a multiple of each.
     /// </summary>
-    static ulong[]? Nothing(double[] matrix, int n)
+    static bool AreNothing(Taken m, List<(int Row, int Column, double Size)> elements)
     {
-        const ulong prime = (1UL << 61) - 1;
-        static ulong Times(ulong a, ulong b)
+        int n = m.Row.Length, words = (n + 63) / 64, steps = 0;
+        if (Matched(m.A, n) is { } rowOf)
         {
-            ulong high = Math.BigMul(a, b, out ulong low), sum = (low & prime) + (low >> 61 | high << 3);
-            return sum >= prime ? sum - prime : sum;
+            var ways = new ulong[n * words];
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) if (m.A[i * n + j] != 0) ways[i * words + rowOf[j] / 64] |= 1UL << rowOf[j];
+            for (int k = 0; k < n; k++)
+            {
+                EvalContext.Steps(ref steps, n * words);
+                for (int i = 0; i < n; i++)
+                    if (i != k && (ways[i * words + k / 64] >> k & 1) != 0) for (int w = 0; w < words; w++) ways[i * words + w] |= ways[k * words + w];
+            }
+            elements.RemoveAll(x => x.Column != rowOf[x.Row] && (ways[rowOf[x.Row] * words + x.Column / 64] >> x.Column & 1) == 0);
         }
+        if (elements.Count == 0) return true;
+        // In a matrix that has lost figures the units say nothing of the cells.
+        if (m.Lost) return false;
+        var units = new int[n];
+        double all = 2;                     // a little more than the logarithm to base 2 of the determinant in these units
+        for (int i = 0; i < n; i++)
+        {
+            units[i] = Exact.Unit(m.A.AsSpan(i * n, n));
+            all += Math.Log2(Math.Abs(m.Parts[i * n + i].Hi)) - units[i];
+        }
+        double most = double.NegativeInfinity;
+        foreach (var x in elements) most = Math.Max(most, all + units[x.Column] + Math.Log2(x.Size));
+        if (most < 0) return true;
+        const double bits = 61.9;
+        double primes = Math.Floor(most / bits) + 1;
+        if (!(primes * n * n * n <= MostResidues)) return false;
+        var number = (UInt64)1 << 62;
+        for (int found = 0; found < primes; )
+        {
+            do number--; while (!Residues.IsPrime(number));
+            var inverse = InverseIn(new Residues(number), m.A, n);
+            if (inverse == null) continue;  // the prime divides the determinant
+            foreach (var x in elements) if (inverse[x.Row * n + x.Column] != 0) return false;
+            found++;
+        }
+        return true;
+    }
+
+    /// <summary>More steps than these, about a second, are not taken for a proof that some elements are 0.</summary>
+    const double MostResidues = 3e8;
+
+    /// <summary>For each column a row of its own that holds a number there, or null where that cannot be had (Berge's ways to one more).</summary>
+    static int[]? Matched(double[] a, int n)
+    {
+        int[] rowOf = new int[n], columnOf = new int[n], reached = new int[n], queue = new int[n];
+        Array.Fill(rowOf, -1);
+        Array.Fill(columnOf, -1);
+        for (int start = 0; start < n; start++)
+        {
+            Array.Fill(reached, -1);
+            int end = -1, tail = 1;
+            queue[0] = start;
+            for (int head = 0; head < tail && end < 0; head++)
+                for (int row = queue[head], j = 0; j < n; j++)
+                {
+                    if (a[row * n + j] == 0 || reached[j] >= 0) continue;
+                    reached[j] = row;
+                    if (rowOf[j] < 0) { end = j; break; }
+                    queue[tail++] = rowOf[j];
+                }
+            if (end < 0) return null;
+            for (int j = end; j >= 0; )
+            {
+                int row = reached[j], next = columnOf[row];
+                (columnOf[row], rowOf[j]) = (j, row);
+                j = next;
+            }
+        }
+        return rowOf;
+    }
+
+    /// <summary>
+    /// The whole numbers modulo a prime below 2^62, each kept times 2^64 (Montgomery 1985). Every double has a place among them, as every
+    /// power of two has.
+    /// </summary>
+    readonly struct Residues
+    {
+        readonly ulong prime, inverse, square;
+
+        public Residues(ulong number)
+        {
+            prime = inverse = number;                                       // one over it modulo 2^64: right to 3 bits
+            for (int i = 0; i < 5; i++) inverse *= 2 - number * inverse;    // and to twice as many
+            square = (ulong)((UInt128.MaxValue % number + 1) % number);
+        }
+
+        public ulong Of(ulong x) => Times(x % prime, square);
+        public ulong Minus(ulong x) => x == 0 ? 0 : prime - x;
+        public ulong Plus(ulong a, ulong b) { ulong sum = a + b; return sum >= prime ? sum - prime : sum; }
+
+        public ulong Times(ulong a, ulong b)
+        {
+            ulong high = Math.BigMul(a, b, out ulong low), less = Math.BigMul(low * inverse, prime, out _);
+            return high >= less ? high - less : high - less + prime;
+        }
+
+        ulong Power(ulong x, ulong n)
+        {
+            ulong power = Of(1);
+            for (; n != 0; n >>= 1, x = Times(x, x)) if ((n & 1) != 0) power = Times(power, x);
+            return power;
+        }
+
+        /// <summary>One over x, which is x to the power of the prime less 2.</summary>
+        public ulong Over(ulong x) => Power(x, prime - 2);
+
+        /// <summary>Whether a number below 2^64 is prime: no more than the first twelve primes need be asked (Sorenson and Webster 2015).</summary>
+        public static bool IsPrime(ulong number)
+        {
+            if (number % 2 == 0) return false;
+            var r = new Residues(number);
+            ulong one = r.Of(1), last = r.Minus(one);
+            int twos = BitOperations.TrailingZeroCount(number - 1);
+            foreach (ulong a in (ReadOnlySpan<ulong>)[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37])
+            {
+                ulong x = r.Power(r.Of(a), number - 1 >> twos);
+                if (x == one) continue;
+                for (int i = 1; i < twos && x != last; i++) x = r.Times(x, x);
+                if (x != last) return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>The inverse of a matrix of numbers up to 2 in size, modulo a prime; null where it has none there.</summary>
+    static ulong[]? InverseIn(Residues r, double[] matrix, int n)
+    {
+        // The powers of a half.
+        var halves = new ulong[1100];
+        halves[0] = r.Of(1);
+        ulong half = r.Over(r.Of(2));
+        for (int i = 1; i < halves.Length; i++) halves[i] = r.Times(halves[i - 1], half);
         var m = new ulong[n * n];
         for (int i = 0; i < m.Length; i++)
         {
             if (matrix[i] == 0) continue;
-            ulong bits = BitConverter.DoubleToUInt64Bits(matrix[i]), whole = bits & ((1UL << 52) - 1) | 1UL << 52;
-            int power = (((int)(bits >> 52) & 0x7FF) - 1075) % 61;
-            whole = Times(whole, 1UL << (power < 0 ? power + 61 : power));
-            m[i] = matrix[i] < 0 ? prime - whole : whole;
+            ulong bits = BitConverter.DoubleToUInt64Bits(matrix[i]), whole = bits & (1UL << 52) - 1;
+            int power = (int)(bits >> 52) & 0x7FF;
+            if (power == 0) power = 1; else whole |= 1UL << 52;
+            whole = r.Times(r.Of(whole), halves[1075 - power]);
+            m[i] = matrix[i] < 0 ? r.Minus(whole) : whole;
         }
         var from = new int[n];
         int steps = 0;
@@ -367,26 +505,19 @@ internal static class Inverse
             if (row == n) return null;
             from[k] = row;
             if (row != k) for (int j = 0; j < n; j++) (m[k * n + j], m[row * n + j]) = (m[row * n + j], m[k * n + j]);
-            // One over the pivot is the pivot to the power of the prime less 2.
-            ulong one = 1, square = m[k * n + k];
-            for (ulong e = prime - 2; e != 0; e >>= 1, square = Times(square, square)) if ((e & 1) != 0) one = Times(one, square);
-            m[k * n + k] = 1;
+            ulong one = r.Over(m[k * n + k]);
+            m[k * n + k] = halves[0];
             var pivot = m.AsSpan(k * n, n);
-            for (int j = 0; j < n; j++) pivot[j] = Times(pivot[j], one);
+            for (int j = 0; j < n; j++) pivot[j] = r.Times(pivot[j], one);
             for (int i = 0; i < n; i++)
             {
                 EvalContext.Steps(ref steps, n);
                 ulong by = m[i * n + k];
                 if (i == k || by == 0) continue;
-                by = prime - by;
+                by = r.Minus(by);
                 m[i * n + k] = 0;
                 var other = m.AsSpan(i * n, n);
-                for (int j = 0; j < other.Length; j++)
-                {
-                    if (pivot[j] == 0) continue;
-                    ulong sum = other[j] + Times(pivot[j], by);
-                    other[j] = sum >= prime ? sum - prime : sum;
-                }
+                for (int j = 0; j < other.Length; j++) if (pivot[j] != 0) other[j] = r.Plus(other[j], r.Times(pivot[j], by));
             }
         }
         for (int k = n - 1; k >= 0; k--)

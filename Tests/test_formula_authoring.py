@@ -105,6 +105,89 @@ class WorkbookFormulaTest(unittest.TestCase):
         self.assertEqual(self.saved.read_bytes(), b'existing destination')
         self.assertFalse(list(self.root.glob('.statsdirect-save-*')))
 
+    def test_foreign_spelling_and_shared_sheet_references(self):
+        wb = Workbook()
+        s = wb.active
+        s.title = 'Study'
+        wb.create_sheet('Source A')['A1'] = 7
+        examples = {
+            'A1': ("'Source A' \n! A1 + 2", "'Source A'! A1 + 2"),
+            'A2': ("SUM( $1 \n: $2, A \t: B )", "SUM( $1:$2, A:B )"),
+            'A3': ('SUM( D1 : E2,\n 3 + 4 )', 'SUM( D1 : E2,\n 3 + 4 )'),
+            'A4': ('SEQUENCE(4,1,31)', '_xlfn.SEQUENCE(4,1,31)'),
+            'A5': ('SORT(FILTER(E1:E3,E1:E3>0))', '_xlfn._xlws.SORT(_xlfn._xlws.FILTER(E1:E3,E1:E3>0))'),
+            'A6': ('"x \t!\u00a0A : B ""SORT("" " & "!"', '"x \t!\u00a0A : B ""SORT("" " & "!"'),
+            'A7': ('_xlfn.STDEV.S(1,2)\u00a0+\tstdev.s(3,4)', '_xlfn.STDEV.S(1,2) + _xlfn.stdev.s(3,4)'),
+            'A8': ('SUM(Trial[First \t! A : B])', 'SUM(Trial[First \t! A : B])'),
+            'A10': ("SUM('Source A'!  1  :00000001)", "SUM('Source A'!  1:1)"),
+            'A11': ("SUM('Source A'!$00000002 : 3)", "SUM('Source A'!$2:3)"),
+            'A12': ("IFERROR(@ 'Source A' ! A1 : A3, 7)", "IFERROR(_xlfn.SINGLE('Source A'! A1 : A3), 7)"),
+            'A13': ('_xlfn._xlfn.SEQUENCE(1)', '_xlfn.SEQUENCE(1)'),
+            'A14': ('IFERROR(#REF!$A1:$B$2,4)', 'IFERROR(#REF!,4)'),
+            'A15': ('IFERROR(#REF!B2,4)&"#REF!$B$1"', 'IFERROR(#REF!,4)&"#REF!$B$1"'),
+            'A9': ('IFERROR(#REF!,4)', 'IFERROR(#REF!,4)'),
+            # Excel removes a LET whose function alone has its mark. All the marks are added, or none where a name is not certain.
+            'A16': ('LET(n,3,n*2)', '_xlfn.LET(_xlpm.n,3,_xlpm.n*2)'),
+            'A17': ('_xlfn.LET( Both,3, both2 , both+1,IF({1,2},Both*BOTH2,"both, 1")) ', '_xlfn.LET( _xlpm.Both,3, _xlpm.both2 , _xlpm.both+1,IF({1,2},_xlpm.Both*_xlpm.BOTH2,"both, 1")) '),
+            'A18': ('_xlfn.LET(_xlpm.n,3,n*2)', '_xlfn.LET(_xlpm.n,3,_xlpm.n*2)'),
+            'A19': ('SUM(MAP(E1:E3,LAMBDA(x,x*2)))', 'SUM(_xlfn.MAP(E1:E3,_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)))'),
+            'A20': ("LET(sum,m,add,LAMBDA(a,b,a+b),SUM(sum,add (m!A1,Sum))+LET(m,2,m))", "_xlfn.LET(_xlpm.sum,m,_xlpm.add,_xlfn.LAMBDA(_xlpm.a,_xlpm.b,_xlpm.a+_xlpm.b),SUM(_xlpm.sum,_xlpm.add (m!A1,_xlpm.Sum))+_xlfn.LET(_xlpm.m,2,_xlpm.m))"),
+            'A21': ('LET(a,E1,b,E3,SUM(a:b))', 'LET(a,E1,b,E3,SUM(a:b))'),
+            'A22': ('LET(x1,2,x1+SEQUENCE(1))', 'LET(x1,2,x1+_xlfn.SEQUENCE(1))'),
+            'A23': ('LAMBDA(x,[y],x)(1)', 'LAMBDA(x,[y],x)(1)'),
+            # A function handed over by its name has a mark of its own, and a name of the workbook has none.
+            'A24': ('SUM(BYROW(A1:B2, sum ))+REDUCE(0,E1:E3,Twice)+LET(f,MAX,f(1,2))', 'SUM(_xlfn.BYROW(A1:B2, _xleta.sum ))+_xlfn.REDUCE(0,E1:E3,Twice)+_xlfn.LET(_xlpm.f,_xleta.MAX,_xlpm.f(1,2))'),
+            'A25': ('SUM(MAP(E1:E3,Median))+Median+SUM(MAP(E1:E3,ABS))', 'SUM(_xlfn.MAP(E1:E3,Median))+Median+SUM(_xlfn.MAP(E1:E3,_xleta.ABS))'),
+            # The one kind of worksheet's name that Excel does not read without its apostrophes.
+            'A26': ("TRUE!A1+SUM(false !$A$1:B2)+Q1!A1+TRUE", "'TRUE'!A1+SUM('false'!$A$1:B2)+Q1!A1+TRUE"),
+        }
+        for address, (before, _) in examples.items():
+            s[address] = '=' + before
+        for address in ('B1','C1','B2','C2'):
+            s[address] = '=1'
+        wb.save(self.inputs)
+        def share(parts):
+            key = 'xl/worksheets/sheet1.xml'
+            xml = ET.fromstring(parts[key])
+            for at in ('B1','C1','B2','C2'):
+                f = xml.find(f'.//{NS}c[@r="{at}"]/{NS}f')
+                f.attrib.update(t='shared', si='11')
+                f.text = None
+                if at == 'B1':
+                    f.set('ref', 'B1:C2')
+                    f.text = "SUM('Source A' !A1,'Source A'!$B1,'Source A'!A$2)"
+            parts[key] = ET.tostring(xml)
+            b = ET.fromstring(parts['xl/workbook.xml'])
+            names = b.find(NS+'definedNames')
+            if names is None:
+                names = ET.SubElement(b, NS+'definedNames')
+            ET.SubElement(names, NS+'definedName', name='Observations').text = "SUM('Source A' \t!$A : $C)"
+            ET.SubElement(names, NS+'definedName', name='Twice').text = 'LAMBDA(x,x*2)'
+            ET.SubElement(names, NS+'definedName', name='MEDIAN').text = '3'
+            parts['xl/workbook.xml'] = ET.tostring(b)
+        patch_xml(self.inputs, share)
+        source = self.read(self.inputs)
+        for action in ['unchanged', 'other sheet', 'same sheet']:
+            with self.subTest(action=action):
+                sheets = [dict(name=name, cells=[]) for name in ['Study','Source A']]
+                if action != 'unchanged':
+                    sheets[int(action == 'other sheet')]['cells'].append(dict(col=6, row=7, kind='number', number=14))
+                self.save(id=source['id'], sheets=sheets)
+                with ZipFile(self.saved) as z:
+                    part = z.read('xl/worksheets/sheet1.xml')
+                    self.assertNotRegex(part, rb'<(\w+:)?f\s[^>]*xmlns')
+                    sheet = ET.fromstring(part)
+                    for at, (_, expected) in examples.items():
+                        self.assertEqual(sheet.find(f'.//{NS}c[@r="{at}"]/{NS}f').text, expected, at)
+                    for row in (1,2):
+                        for col, shifted in [('B','A'), ('C','B')]:
+                            f = sheet.find(f'.//{NS}c[@r="{col}{row}"]/{NS}f')
+                            self.assertTrue(set(f.attrib).isdisjoint({'si','t','ref'}))
+                            self.assertEqual(f.text, f"SUM('Source A'!{shifted}{row},'Source A'!$B{row},'Source A'!{shifted}$2)")
+                    book = ET.fromstring(z.read('xl/workbook.xml'))
+                    self.assertEqual(book.find(f'.//{NS}definedName[@name="Observations"]').text, "SUM('Source A'!$A:$C)")
+                    self.assertEqual(book.find(f'.//{NS}definedName[@name="Twice"]').text, '_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)')
+
     def test_new_json(self):
         expr = ['SUM(A1:A2)', 'IFERROR(1/0,0)', 'A2&"<☃>&""test"""', "'O''Brien'!$A$1",
                 'ISFORMULA(A2)', 'IF(TRUE,F.DIST.RT(1,2,3),CHISQ.DIST.RT(2,3))',

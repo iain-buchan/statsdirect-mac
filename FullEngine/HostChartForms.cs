@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -72,7 +73,7 @@ internal static class HostChartForms {
             Add("minimum", "Value axis minimum (empty = automatic)", "", "number", "Axes", optional: true);
             Add("maximum", "Value axis maximum (empty = automatic)", "", "number", "Axes", optional: true);
             Add("valueGrid", "Value axis grid lines", chart.ScaleParameters.X.HasGridLines, "boolean", "Axes");
-            Add("valueMarker", "Value axis reference line (empty = none)", chart.ScaleParameters.X.MarkerLineValue?.ToString(CultureInfo.InvariantCulture) ?? "", "number", "Axes", optional: true);
+            Add("valueMarker", "Value axis reference line (empty = none)", RoundTripNumber.ObjectText(chart.ScaleParameters.X.MarkerLineValue, CultureInfo.InvariantCulture), "number", "Axes", optional: true);
         }
         JsonElement? initial = null; string error = null;
         while (true) {

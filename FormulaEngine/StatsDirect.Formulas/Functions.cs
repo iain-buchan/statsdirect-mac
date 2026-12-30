@@ -633,7 +633,7 @@ internal static partial class FunctionTable
     {
         double total = 0;
         bool sure = ctx.SumsAs == 0 && (mean ? Added.QuickMean(agg.Sum, agg.Low, agg.Off, agg.Count, agg.Size, out total) : Added.Quick(agg.Sum, agg.Low, agg.Off, 0, agg.Count, agg.Size, out total));
-        answer = Real(total);
+        answer = sure ? Real(total) : default;
         return sure;
     }
 
@@ -654,7 +654,7 @@ internal static partial class FunctionTable
             product *= by;
             if (Math.Abs(product) is > large or < small) { int e = Math.ILogB(product); product = Math.ScaleB(product, -e); power += e; }
         }
-        return Math.ScaleB(product, (int)Math.Clamp(power, -4000, 4000));
+        return Value.Scaled(product, power);
     }
 
     /// <summary>The same of numbers that are at hand.</summary>
@@ -849,7 +849,13 @@ internal static partial class FunctionTable
     /// CEILING and FLOOR and their kin: so many whole steps. Excel sees the quotient to fifteen figures before it
     /// rounds it: 1.5 / 0.1 is 15, though the division gives a hair less.
     /// </summary>
-    static Value Steps(double x, double step, bool up) => Real((up ? Math.Ceiling(Value.To15(x / step)) : Math.Floor(Value.To15(x / step))) * step);
+    static Value Steps(double x, double step, bool up)
+    {
+        double steps = Value.To15(x / step);
+        // A part of a step that is less than any number: it is none to Excel, and in truth one step up or down.
+        if (steps == 0 && x != 0) Value.Unsure++;
+        return Real((up ? Math.Ceiling(steps) : Math.Floor(steps)) * step);
+    }
 
     /// <summary>MROUND. Excel rounds a quotient up from a hair below one half (5E-15 below).</summary>
     static Value MRound(double x, double step)
@@ -867,7 +873,8 @@ internal static partial class FunctionTable
         if (Math.Abs(n / d) >= 1125900000000.0) return NUM;
         double r = n % d;
         if (r != 0 && (r < 0) != (d < 0)) r += d;
-        return Real(r == d ? 0 : r);
+        // A hair less than the divisor, which no double is: 0 in Excel.
+        return r == d ? Value.NotNothing(0) : Real(r);
     }
 
     /// <summary>n!, multiplied out in numbers of twice the figures and rounded once; over once it is beyond the largest number.</summary>
@@ -917,7 +924,7 @@ internal static partial class FunctionTable
         });
         Reg("ABS", 1, 1, F1(x => Value.Num(Math.Abs(x))));
         Reg("SQRT", 1, 1, F1(x => x < 0 ? NUM : Value.Num(Math.Sqrt(x))));
-        Reg("EXP", 1, 1, F1(x => Real(Math.Exp(x))));
+        Reg("EXP", 1, 1, F1(x => Value.NotNothing(Math.Exp(x))));
         Reg("LN", 1, 1, F1(x => x <= 0 ? NUM : Value.Num(Math.Log(x))));
         Reg("LOG10", 1, 1, F1(x => x <= 0 ? NUM : Value.Num(Math.Log10(x))));
         Reg("LOG", 1, 2, F2((x, b) => x <= 0 || b <= 0 ? NUM : b == 1 ? DIV0 : b == 10 ? Value.Num(Math.Log10(x)) : Real(Math.Log(x) / Math.Log(b)), 10));
@@ -945,14 +952,14 @@ internal static partial class FunctionTable
         Reg("ASIN", 1, 1, F1(x => Math.Abs(x) > 1 ? NUM : Value.Num(Math.Asin(x))));
         Reg("ACOS", 1, 1, F1(x => Math.Abs(x) > 1 ? NUM : Value.Num(Math.Acos(x))));
         Reg("ATAN", 1, 1, F1(x => Value.Num(Math.Atan(x))));
-        Reg("ATAN2", 2, 2, F2((x, y) => x == 0 && y == 0 ? DIV0 : Value.Num(Math.Atan2(y, x))));
+        Reg("ATAN2", 2, 2, F2((x, y) => x == 0 && y == 0 ? DIV0 : Value.Result(Value.Kept(Math.Atan2(y, x), y))));
         // #NUM! from where e to that power is too large to hold, though the answer itself would still fit.
         Reg("SINH", 1, 1, F1(x => Math.Abs(x) > 709.782712893384 ? NUM : Real(Math.Sinh(x))));
         Reg("COSH", 1, 1, F1(x => Math.Abs(x) > 709.782712893384 ? NUM : Real(Math.Cosh(x))));
         Reg("TANH", 1, 1, F1(x => Value.Num(Math.Tanh(x))));
-        Reg("DEGREES", 1, 1, F1(x => Value.Num(x * (180 / Math.PI))));
-        Reg("RADIANS", 1, 1, F1(x => Value.Num(x * (Math.PI / 180))));
-        Reg("SQRTPI", 1, 1, F1(x => x < 0 ? NUM : Value.Num(Math.Sqrt(x * Math.PI)), toolPak: true));
+        Reg("DEGREES", 1, 1, F1(x => Value.Product(x, 180 / Math.PI)));
+        Reg("RADIANS", 1, 1, F1(x => Value.Product(x, Math.PI / 180)));
+        Reg("SQRTPI", 1, 1, F1(x => x < 0 ? NUM : Real(Math.Sqrt(x * Math.PI)), toolPak: true));
         Reg("FACT", 1, 1, F1(x => x < 0 || Value.Whole(x) > 170 ? NUM : Value.Num(Factorial(Value.Whole(x)))));
         Reg("COMBIN", 2, 2, F2((n, k) =>
         {

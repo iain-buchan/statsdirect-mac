@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -89,7 +90,7 @@ internal static class HostParameters {
                 d["options"]=context[v.ParameterName].AsDataFrame.Variables.Select((item,i)=>Choice(i.ToString(),item.Title)).ToArray();break;
             case EditGridParameter e:
                 var old=context[e.Source].AsDataFrame;var keys=old.FindVariable(e.KeyVariable);var vals=old.FindVariable(e.ValueVariable);
-                d["kind"]="fields";d["fields"]=Enumerable.Range(0,keys.Length).Select(i=>HostAmendments.Field(i.ToString(),Convert.ToString(keys.DataAsObject(i)),vals.DataAsObject(i),"text")).ToArray();break;
+                d["kind"]="fields";d["fields"]=Enumerable.Range(0,keys.Length).Select(i=>HostAmendments.Field(i.ToString(),RoundTripNumber.ObjectText(keys.DataAsObject(i), CultureInfo.CurrentCulture),vals.DataAsObject(i),"text")).ToArray();break;
             case PickFromListParameter pick:
                 d["kind"] = "selectList"; d["multiple"] = pick.AllowMultiple; d["allowNone"] = pick.IncludeNoneEntry || pick.AllowMultiple;
                 d["defaultValue"] = pick.AllowMultiple || pick.IncludeNoneEntry ? Array.Empty<int>() : new[] { 0 };
@@ -107,7 +108,7 @@ internal static class HostParameters {
     }
     static string[] PickLabels(PickFromListParameter pick, ParameterBag context) {
         var variable=context[pick.Source].AsDataFrame.Variables[0];
-        return variable is ClassifierVariable categories ? categories.SortedCategoryNames : Enumerable.Range(0,variable.Length).Select(i=>Convert.ToString(variable.DataAsObject(i))).ToArray();
+        return variable is ClassifierVariable categories ? categories.SortedCategoryNames : Enumerable.Range(0,variable.Length).Select(i=>RoundTripNumber.ObjectText(variable.DataAsObject(i), CultureInfo.CurrentCulture)).ToArray();
     }
     static void Grid(Dictionary<string, object> d, int min, int max) { d["kind"] = "grid"; d["minColumns"] = min; d["maxColumns"] = max; d["rows"] = 12; }
     static bool SupportsWorksheetSlices(FrameParameter frame) => frame.CanSelect && frame.SelectionMode is
@@ -616,7 +617,7 @@ internal static class HostParameters {
             if(mode==DataAcquisitionMode.NumericCodingTextToDummies && observed.All(n=>n>=int.MinValue && n<=int.MaxValue && n==Math.Truncate(n))) {
                 var categories=observed.Distinct().ToArray();
                 if(categories.Length>2 && categories.Length<Math.Min(observed.Length,12)) {
-                    var classifier=new ClassifierVariable {Title=title,Data=data.Select((n,row)=>!CanCode(row) || alignedMixed && n==Constant.MISSING?Constant.MISSING:(double)Array.IndexOf(categories,n)).ToArray(),Groups=categories.Select((n,i)=>new Group(n.ToString(CultureInfo.InvariantCulture),i){NBin=observed.Count(v=>v==n)}).ToList()};
+                    var classifier=new ClassifierVariable {Title=title,Data=data.Select((n,row)=>!CanCode(row) || alignedMixed && n==Constant.MISSING?Constant.MISSING:(double)Array.IndexOf(categories,n)).ToArray(),Groups=categories.Select((n,i)=>new Group(RoundTripNumber.Text(n),i){NBin=observed.Count(v=>v==n)}).ToList()};
                     var dummy=reread?null:StatsDirect.Builtins.Sheet.ToDummyVariables(host,classifier,true);
                     if(dummy!=null){directOrigins=false;foreach(var v in dummy.Variables)frame.Variables.Add(v);continue;}
                 }
@@ -908,7 +909,7 @@ internal static class HostParameters {
             // A variable without a title (a rotated block) gets no title cell, as Windows writes none; a null
             // entry of a text variable is a blank cell, not a missing value.
             var v = frame.Variables[c]; if (v.Title != null) cells.Add(new { col = c, row = 0, text = v.Title, kind = "text" });
-            for (int r = 0; r < v.Length; r++) { object o = v.DataAsObject(r); if (o is double missing && (missing == Constant.MISSING || !double.IsFinite(missing))) continue; if (o == null) { cells.Add(new { col = c, row = r + 1, text = "", kind = "text" }); continue; } cells.Add(new { col = c, row = r + 1, text = Convert.ToString(o, CultureInfo.InvariantCulture), kind = o is double || o is int ? "number" : "text" }); }
+            for (int r = 0; r < v.Length; r++) { object o = v.DataAsObject(r); if (o is double missing && (missing == Constant.MISSING || !double.IsFinite(missing))) continue; if (o == null) { cells.Add(new { col = c, row = r + 1, text = "", kind = "text" }); continue; } cells.Add(new { col = c, row = r + 1, text = RoundTripNumber.ObjectText(o, CultureInfo.InvariantCulture), kind = o is double || o is int ? "number" : "text" }); }
         }
         return new { name = frame.Name ?? "Analysis data", rows = frame.MaxRows + 1, columns = frame.VariableCount, cells, headerRow = true, hidden = false, lengths = frame.Variables.Select(v => v.Length).ToArray(), placement, keepSelection, missingIndicator, formulae };
     }

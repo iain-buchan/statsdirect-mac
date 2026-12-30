@@ -70,7 +70,7 @@ internal static class Exact
     public static double Ratio(BigInteger a, BigInteger b, int power)
     {
         var (first, by) = Quotient(a, b);
-        return Math.ScaleB(first.Value, by + power);
+        return Value.Scaled(first.Value, by + power);
     }
 
     /// <summary>The same to the figures of Wide.</summary>
@@ -84,7 +84,7 @@ internal static class Exact
     public static double Root(BigInteger a, BigInteger b, int power)
     {
         var (first, by) = Quotient(a, b);
-        return Math.ScaleB(Wide.Sqrt(first).Value, by / 2 + power);
+        return Value.Scaled(Wide.Sqrt(first).Value, by / 2 + power);
     }
 
     /// <summary>
@@ -112,7 +112,7 @@ internal static class Exact
         BigInteger sum = 0;
         foreach (double v in list) sum += Whole(v, unit);
         var (first, by) = Quotient(sum - n * Whole(x, unit), Whole(sigma, unitOfSigma));
-        return Math.ScaleB(first.Value / Math.Sqrt(n), by + unit - unitOfSigma);
+        return Value.Scaled(first.Value / Math.Sqrt(n), by + unit - unitOfSigma);
     }
 
     /// <summary>The sum of the cubes about the mean over the cube of the root of (the squares about the mean / by): the heart of SKEW.</summary>
@@ -132,7 +132,7 @@ internal static class Exact
         var (top, power) = Quotient(cubes, BigInteger.One);
         var (below, half) = Quotient(squares, by);
         Wide sd = Wide.Sqrt(below);
-        return Math.ScaleB((top / (sd * sd * sd)).Value, power - half / 2 * 3);
+        return Value.Scaled((top / (sd * sd * sd)).Value, power - half / 2 * 3);
     }
 
     /// <summary>The answer of KURT.</summary>

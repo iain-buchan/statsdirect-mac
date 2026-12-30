@@ -160,7 +160,7 @@ internal static class ExcelXPath
         if (double.IsNaN(n)) return "NaN";
         if (double.IsInfinity(n)) return n > 0 ? "Infinity" : "-Infinity";
         if (n == 0) return "0";
-        string r = Math.Abs(n).ToString("R", CultureInfo.InvariantCulture);
+        string r = Value.RoundTrip(Math.Abs(n));
         int e = r.IndexOf('E');
         string mantissa = e < 0 ? r : r[..e];
         int point = mantissa.IndexOf('.');

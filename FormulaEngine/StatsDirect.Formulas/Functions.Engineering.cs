@@ -392,7 +392,7 @@ internal static partial class FunctionTable
         if (Math.Abs(y) > 22)
         {
             double e = 2 * Math.Exp(-Math.Abs(y));
-            return (sin * e, -Math.Sign(y) * cos * e);
+            return (Value.Kept(sin * e, sin), -Math.Sign(y) * Value.Kept(cos * e, cos));
         }
         double sh = Sh(y), m = Math.Max(Math.Abs(sin), Math.Abs(sh));
         if (m == 0) return null;
@@ -403,7 +403,7 @@ internal static partial class FunctionTable
     /// <summary>cos z / sin z from sin x, cos x and y, in the same way.</summary>
     static (double Re, double Im)? CosineOverSine(double sin, double cos, double y)
     {
-        if (Math.Abs(y) > 22) return (4 * sin * cos * Math.Exp(-2 * Math.Abs(y)), -Math.Sign(y));
+        if (Math.Abs(y) > 22) return (Value.Kept(4 * sin * cos * Math.Exp(-2 * Math.Abs(y)), sin * cos), -Math.Sign(y));
         double sh = Sh(y), m = Math.Max(Math.Abs(sin), Math.Abs(sh));
         if (m == 0) return null;
         if (Math.Abs(y) > 1)
@@ -430,8 +430,11 @@ internal static partial class FunctionTable
             var (re, im) = InFull(x, y);
             over = (re * re + im * im - Written.One).Rounded();
         }
-        return (Math.Abs(over) < 0.5 ? Base.log1p(over) / 2 : Math.Log(size), Math.Atan2(y, x));
+        return (Math.Abs(over) < 0.5 ? Base.log1p(over) / 2 : Math.Log(size), Angle(y, x));
     }
+
+    /// <summary>The angle of a complex number, which is 0 only on the axis (Value.Kept).</summary>
+    static double Angle(double y, double x) => Value.Kept(Math.Atan2(y, x), y);
 
     /// <summary>The square root with its real part not below 0: each part from a sum, so sqrt(-1) is i.</summary>
     static (double Re, double Im) ComplexSqrt(double x, double y)
@@ -439,8 +442,9 @@ internal static partial class FunctionTable
         if (x == 0 && y == 0) return (0, 0);
         // Tiny and huge parts are brought to the middle of the range first, by a power of 4.
         double size = Math.Max(Math.Abs(x), Math.Abs(y)), scale = size < 1e-290 ? Math.ScaleB(1, -200) : size > 1e290 ? Math.ScaleB(1, 40) : 1;
-        (x, y) = (x / scale, y / scale);
-        double t = Math.Sqrt((Math.Abs(x) + double.Hypot(x, y)) / 2), u = Math.Abs(y) / (2 * t), root = Math.Sqrt(scale);
+        double beside = Math.Abs(y);
+        (x, y) = (x / scale, Value.Kept(y / scale, y));
+        double t = Math.Sqrt((Math.Abs(x) + double.Hypot(x, y)) / 2), u = Value.Kept(Math.Abs(y) / (2 * t), beside), root = Math.Sqrt(scale);
         return x >= 0 ? (t * root, (y < 0 ? -u : u) * root) : (u * root, (y < 0 ? -t : t) * root);
     }
 
@@ -452,7 +456,7 @@ internal static partial class FunctionTable
     /// </summary>
     static (double Re, double Im)? ComplexPower(double x, double y, double n)
     {
-        if (y == 0 && (x > 0 || n == Math.Truncate(n))) return (Math.Pow(x, n), 0);
+        if (y == 0 && (x > 0 || n == Math.Truncate(n))) return (Value.Kept(Math.Pow(x, n), 1), 0);
         if (n == Math.Truncate(n) && Math.Abs(n) <= int.MaxValue)
         {
             (Written Re, Written Im) power = (Written.One, default), square = InFull(x, y);
@@ -468,7 +472,7 @@ internal static partial class FunctionTable
         double size = Math.Pow(double.Hypot(x, y), n), turns = double.Atan2Pi(y, x) * n, re = double.CosPi(turns), im = double.SinPi(turns);
         bool quarter = x == 0 || y == 0 || Math.Abs(x) == Math.Abs(y);
         if (Math.Abs(n) > 64 || !quarter && Math.Min(Math.Abs(re), Math.Abs(im)) < 1e-6) Value.Unsure++;
-        return (size * re, size * im);
+        return (Value.Kept(size * re, re), Value.Kept(size * im, im));
     }
 
     /// <summary>A function of one complex number that gives complex text; #NUM! where it has no value. <paramref name="limited"/> names the part Excel holds below 2^27: 1 the real part, 2 the imaginary.</summary>
@@ -698,6 +702,7 @@ internal static partial class FunctionTable
 
     static string Temperature(string symbol) => symbol switch { "kel" => "K", "cel" => "C", "fah" => "F", _ => symbol };
 
+    // Excel's own steps by way of kelvins, which leave a trace of what is nothing: a saved result is compared with them (Looked).
     static double ToKelvin(string symbol, double x) => symbol switch
     {
         "C" => x + 273.15,
@@ -715,6 +720,31 @@ internal static partial class FunctionTable
         "Reau" => (k - 273.15) * 4 / 5,
         _ => k,
     };
+
+    /// <summary>A scale's degrees above absolute nothing: so many of them there at its own 0, and their share of a kelvin as a fraction.</summary>
+    static (Written Zero, int Over, int Under) Scale(string symbol) => symbol switch
+    {
+        "C" => (Written.Of(273.15), 1, 1),
+        "F" => (Written.Of(459.67), 5, 9),
+        "Rank" => (default, 5, 9),
+        "Reau" => (Written.Of(218.52), 5, 4),
+        _ => (default, 1, 1),
+    };
+
+    /// <summary>
+    /// A temperature on another scale, from the number as it is written and rounded once. Near absolute nothing and where a scale has its own
+    /// 0 the parts nearly cancel out: -218.52 degrees of Réaumur are 0 kelvins, of which steps in doubles leave -5.7E-14 (Written.Left).
+    /// </summary>
+    static Value OnScale(double x, string from, double scaleFrom, string to, double scaleTo)
+    {
+        if (!double.IsFinite(x * scaleFrom)) return NUM;
+        var (zero, over, under) = Scale(from);
+        var (other, otherOver, otherUnder) = Scale(to);
+        Written degrees = Written.Of(x) * Written.Of(scaleFrom), by = Written.Of(over * otherUnder), share = Written.Of(under * otherOver), one = share * Written.Of(scaleTo);
+        double size = (Math.Abs(degrees.Rounded()) + zero.Rounded()) * over * otherUnder / (under * otherOver) + other.Rounded();
+        double exact = Written.Left(Written.Ratio((degrees + zero) * by - other * share, one), size / scaleTo / (1L << 53), [x]);
+        return Looked(exact, FromKelvin(to, ToKelvin(from, x * scaleFrom)) / scaleTo, lost: false);
+    }
 
     static void RegisterEngineering()
     {
@@ -760,7 +790,7 @@ internal static partial class FunctionTable
         }, full: 1 << 2)));
         Reg("IMABS", 1, 1, ComplexPart(z => Real(double.Hypot(z.Re, z.Im))));
         Reg("IMAGINARY", 1, 1, ComplexPart(z => Real(z.Im)));
-        Reg("IMARGUMENT", 1, 1, ComplexPart(z => z.Re == 0 && z.Im == 0 ? DIV0 : Real(Math.Atan2(z.Im, z.Re))));
+        Reg("IMARGUMENT", 1, 1, ComplexPart(z => z.Re == 0 && z.Im == 0 ? DIV0 : Real(Angle(z.Im, z.Re))));
         Reg("IMREAL", 1, 1, ComplexPart(z => Real(z.Re)));
         Reg("IMCONJUGATE", 1, 1, ComplexFn((x, y) => (x, -y)));
         Reg("IMCOS", 1, 1, ComplexFn((x, y) => ComplexCos(x, y), 1));
@@ -770,10 +800,10 @@ internal static partial class FunctionTable
         // csch z is i csc(iz), and sech z is sec(iz).
         Reg("IMCSCH", 1, 1, ComplexFn((x, y) => OverSine(-Math.Sin(y), Math.Cos(y), x) is { } w ? (-w.Im, w.Re) : null, 2));
         Reg("IMDIV", 2, 2, ComplexPair((a, b) => ComplexDivide(InFull(a.Re, a.Im), InFull(b.Re, b.Im))));
-        Reg("IMEXP", 1, 1, ComplexFn((x, y) => (Math.Exp(x) * Math.Cos(y), Math.Exp(x) * Math.Sin(y)), 2));
+        Reg("IMEXP", 1, 1, ComplexFn((x, y) => (Value.Kept(Math.Exp(x) * Math.Cos(y), Math.Cos(y)), Value.Kept(Math.Exp(x) * Math.Sin(y), Math.Sin(y))), 2));
         Reg("IMLN", 1, 1, ComplexFn(ComplexLog));
         foreach (var (name, of) in (ReadOnlySpan<(string, double)>)[("IMLOG10", Math.Log(10)), ("IMLOG2", Math.Log(2))])
-            Reg(name, 1, 1, ComplexFn((x, y) => ComplexLog(x, y) is { } w ? (w.Re / of, w.Im / of) : null));
+            Reg(name, 1, 1, ComplexFn((x, y) => ComplexLog(x, y) is { } w ? (Value.Kept(w.Re / of, w.Re), Value.Kept(w.Im / of, w.Im)) : null));
         Reg("IMPOWER", 2, 2, ToolPak(2, Each(v =>
         {
             if (!ToComplex(v[0], out var z, out var e) || !ToolPakNum(v[1], out double n, out e)) return e;
@@ -836,9 +866,9 @@ internal static partial class FunctionTable
                 // there and 358150 here. The right number is shown, and is for viewing only.
                 string one = Temperature(symbolFrom), other = Temperature(symbolTo);
                 if ((scaleFrom != 1 || scaleTo != 1) && (one is "Rank" or "Reau" || other is "Rank" or "Reau")) Value.Unsure++;
-                return Real(FromKelvin(Temperature(symbolTo), ToKelvin(Temperature(symbolFrom), x * scaleFrom)) / scaleTo);
+                return OnScale(x, one, scaleFrom, other, scaleTo);
             }
-            return Real(x * from.Factor * scaleFrom / (to.Factor * scaleTo));
+            return Times(x * from.Factor * scaleFrom / (to.Factor * scaleTo), [x, from.Factor, scaleFrom], to.Factor * scaleTo);
         })));
     }
 }

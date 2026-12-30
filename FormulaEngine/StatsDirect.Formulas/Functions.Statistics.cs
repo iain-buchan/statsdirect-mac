@@ -217,7 +217,7 @@ internal static partial class FunctionTable
         if (n < (sample ? 2 : 1)) return DIV0;
         ref readonly Middle m = ref s.Middle;
         double v = (m.Squares / (sample ? n - 1 : n)).Value;
-        return Real(root ? Math.ScaleB(Math.Sqrt(v), m.Power) : Math.ScaleB(v, 2 * m.Power));
+        return Real(root ? Value.Scaled(Math.Sqrt(v), m.Power) : Value.Scaled(v, 2.0 * m.Power));
     }
 
     /// <summary>The value met most often and, among those met as often, the one that stands first; not a number when none is met twice.</summary>
@@ -238,16 +238,58 @@ internal static partial class FunctionTable
         return s == null ? early : f(s);
     };
 
-    /// <summary>The value a share of the way along the sorted numbers, with the place counted from zero and a part place read between neighbours.</summary>
-    static Value AtPlace(double[] sorted, double place)
+    /// <summary>
+    /// How many whole steps k × steps - first come to, and what is left of the next one; below 0 for a number below 0. The share is taken as
+    /// it is written: 0.29 of 100 steps are 29, and not 28.999999999999996. One that is no decimal, as 1/6, is multiplied as a double, so
+    /// that a sixth of 6 is 1.
+    /// </summary>
+    static int StepsOf(double k, int steps, int first, out Written rest)
     {
-        if (place < 0 || place > sorted.Length - 1) return NUM;
-        int below = (int)Math.Floor(place);
-        double part = place - below;
-        if (below + 1 >= sorted.Length || part == 0) return Value.Num(sorted[below]);
-        Wide step = (Wide)sorted[below + 1] - sorted[below];
-        // Two numbers of opposite sign near the largest a cell holds: their distance is too large to hold, the value between them is not.
-        return Value.Num(double.IsFinite(step.Hi) ? (sorted[below] + step * part).Value : sorted[below] * (1 - part) + sorted[below + 1] * part);
+        rest = default;
+        if (WrittenTotal.Reads(k))
+        {
+            Written at = Written.Of(k) * Written.Of(steps) - Written.Of(first);
+            return at.Sign < 0 ? -1 : (int)at.Whole(out rest);
+        }
+        double place = k * steps - first;
+        if (!(place >= 0)) return -1;
+        rest = Written.Of(place - Math.Floor(place));
+        return (int)Math.Floor(place);
+    }
+
+    /// <summary>
+    /// The value at the place k × steps - first along the sorted numbers, counted from zero (StepsOf); a part place is read between neighbours.
+    /// Where next to nothing is left of the two it may be nothing, as with totals (Written.Left).
+    /// </summary>
+    static Value AtPlace(double[] sorted, double k, int steps, int first = 0)
+    {
+        int below = StepsOf(k, steps, first, out Written rest);
+        if (below < 0 || below > sorted.Length - 1 || (below == sorted.Length - 1 && !rest.IsZero)) return NUM;
+        double a = sorted[below], answer = a, size = Math.Abs(a), off = 0;
+        if (!rest.IsZero)
+        {
+            double b = sorted[below + 1];
+            size = Math.Max(size, Math.Abs(b));
+            answer = Between(a, b, rest.Rounded());
+            // What the numbers may be out by, and the place where the share is no decimal.
+            off = size / (1L << 51) + (WrittenTotal.Reads(k) ? 0 : Math.Abs(b / 2 - a / 2) * (steps + 1.0) / (1L << 51));
+            if (Math.Abs(answer) < size / 1024) answer = Written.Left((Written.Of(a) * (Written.One - rest) + Written.Of(b) * rest).Rounded(), off, [a, b, k]);
+        }
+        EvalContext.Now?.MadeOf(size, 0);
+        if (EvalContext.Now is not { SumsAs: not 0 } looking) return Value.Num(answer);
+        // In the second look at a saved result, what the place and the numbers give as doubles.
+        double place = Math.Clamp(k * steps - first, 0, sorted.Length - 1);
+        int at = (int)Math.Floor(place), next = Math.Min(at + 1, sorted.Length - 1);
+        double given = looking.PlainSums ? sorted[at] + (sorted[next] - sorted[at]) * (place - at) : Between(sorted[at], sorted[next], place - at);
+        size = Math.Max(size, Math.Max(Math.Abs(sorted[at]), Math.Abs(sorted[next])));
+        return Looked(answer, given, lost: Math.Abs(given - answer) > 16 * off + size * (steps + 1.0) / (1L << 49));
+
+        static double Between(double a, double b, double part)
+        {
+            Wide step = (Wide)b - a;
+            // Two numbers of opposite sign near the largest a cell holds: their distance is too large to hold, the value between them is not.
+            return double.IsFinite(step.Hi) ? (a + step * part).Value : a * (1 - part) + b * part;
+        }
     }
 
     static Value Percentile(EvalContext ctx, FuncNode call, bool exclusive, bool quartile)
@@ -270,9 +312,9 @@ internal static partial class FunctionTable
         }
         if (s.Count == 0) return NUM;
         var sorted = s.Sorted;
-        if (!exclusive) return k < 0 || k > 1 ? NUM : AtPlace(sorted, k * (sorted.Length - 1));
+        if (!exclusive) return k < 0 || k > 1 ? NUM : AtPlace(sorted, k, sorted.Length - 1);
         if (k <= 0 || k >= 1) return NUM;
-        return AtPlace(sorted, k * (sorted.Length + 1) - 1);
+        return AtPlace(sorted, k, sorted.Length + 1, 1);
     }
 
     static Value Rank(EvalContext ctx, FuncNode call, bool average)
@@ -494,7 +536,7 @@ internal static partial class FunctionTable
     static bool NoneForViewing(in RangeArea area)
     {
         for (int c = area.Col0; c <= area.Col1; c++)
-            if (area.Sheet.ColOrNull(c) is { TaintCount: > 0 }) return false;
+            if (area.Sheet.ColOrNull(c) is { AnyDoubt: true }) return false;
         return true;
     }
 
@@ -681,7 +723,7 @@ internal static partial class FunctionTable
                     var column = tested[t];
                     int r = areas[t].Row0 + i;
                     var kind = column == null || r >= column.Capacity ? ValueKind.Empty : (ValueKind)column.Kinds[r];
-                    if (column != null && r < column.Capacity && column.Flags != null && (column.Flags[r] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
+                    if (column != null && r < column.Capacity && column.InDoubt(r)) ctx.TaintedByInput = true;
                     string? cellText = kind == ValueKind.Text ? column!.Texts![r] : null;
                     // A row in doubt by one test counts as in doubt only if every other test lets it through.
                     if (watch && criteria[t].Doubt(kind, kind == ValueKind.Empty ? 0 : column!.Numbers[r], cellText)) { inDoubt = true; continue; }
@@ -692,7 +734,7 @@ internal static partial class FunctionTable
                 int vr = values.Row0 + i;
                 bool held = what != 0 && vc != null && vr < vc.Capacity;
                 // A cell for viewing only makes the answer one, also where it is passed over for what it holds.
-                if (pass && held && vc!.Flags != null && (vc.Flags[vr] & Column.TaintMask) != 0) ctx.TaintedByInput = true;
+                if (pass && held && vc!.InDoubt(vr)) ctx.TaintedByInput = true;
                 if (!pass || (what != 0 && (!held || vc!.Kinds[vr] is not ((byte)ValueKind.Number or (byte)ValueKind.Error))))
                 {
                     if (texts) Value.Unsure = before;
@@ -967,13 +1009,13 @@ internal static partial class FunctionTable
         Reg("STDEV.P|STDEVP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: true)));
         Reg("VAR.S|VAR", 1, Any, OfNumbers(s => Spread(s, sample: true, root: false)));
         Reg("VAR.P|VARP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: false)));
-        Reg("DEVSQ", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(Math.ScaleB(s.Middle.Squares.Value, 2 * s.Middle.Power))));
+        Reg("DEVSQ", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(Value.Scaled(s.Middle.Squares.Value, 2.0 * s.Middle.Power))));
         Reg("AVEDEV", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : Real(s.Kept(1, t =>
         {
             Middle m = t.Middle;
             Adder total = default;
             foreach (double x in t.Values) total.Add(Math.Abs(m.From(x).Value));
-            return Math.ScaleB(total.Value / t.Count, m.Power);
+            return Value.Scaled(total.Value / t.Count, m.Power);
         }))));
         Reg("GEOMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(2, t =>
         {
@@ -987,7 +1029,7 @@ internal static partial class FunctionTable
                 total += Math.Log(Math.ScaleB(x, -power));
             }
             long whole = Math.DivRem(powers, t.Count, out long over);
-            return Math.ScaleB(Math.Exp((total + over * Math.Log(2)) / t.Count), (int)whole);
+            return Value.Scaled(Math.Exp((total + over * Math.Log(2)) / t.Count), whole);
         }))));
         Reg("HARMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(3, t =>
         {
@@ -1000,9 +1042,9 @@ internal static partial class FunctionTable
                 double by = Math.ScaleB(x, -power);
                 if (double.IsFinite(by)) total += least / by;
             }
-            return Math.ScaleB((least * t.Count / total).Value, power);
+            return Value.Scaled((least * t.Count / total).Value, power);
         }))));
-        Reg("MEDIAN", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : AtPlace(s.Sorted, (s.Count - 1) / 2.0)));
+        Reg("MEDIAN", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : AtPlace(s.Sorted, 0.5, s.Sorted.Length - 1)));
         Reg("MODE.SNGL|MODE", 1, Any, (ctx, call) =>
         {
             double mode;
@@ -1062,15 +1104,15 @@ internal static partial class FunctionTable
             if (!Num(ctx, call.Args[1], out double share, out var error)) return error;
             if (share < 0 || share >= 1 || s.Count == 0) return NUM;
             var sorted = s.Sorted;
-            int drop = (int)Math.Floor(sorted.Length * share / 2);
-            return Real(Added.Mean(sorted.AsSpan(drop, sorted.Length - 2 * drop)));
+            int drop = StepsOf(share, sorted.Length, 0, out _) / 2;
+            ctx.MadeOf(sorted[drop], sorted[sorted.Length - 1 - drop]);
+            return PlainTotal(ctx, sorted[drop..(sorted.Length - drop)], mean: true);
         });
         Reg("STANDARDIZE", 3, 3, (ctx, call) =>
         {
             if (!Num(ctx, call.Args[0], out double x, out var error) || !Num(ctx, call.Args[1], out double mean, out error) || !Num(ctx, call.Args[2], out double sd, out error)) return error;
             if (sd <= 0) return NUM;
-            double from = x - mean;
-            return Real(double.IsFinite(from) ? from / sd : (x / 2 - mean / 2) / (sd / 2));
+            return Real(Deviations(x, mean, sd));
         });
         Reg("FISHER", 1, 1, F1(x => Math.Abs(x) >= 1 ? NUM : Value.Num(Math.Atanh(x))));
         Reg("FISHERINV", 1, 1, F1(x => Value.Num(Math.Tanh(x))));

@@ -4,6 +4,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -11,6 +12,44 @@ using System.Text;
 using System.Text.Json;
 
 namespace StatsDirect.Formulas;
+
+// The two neighbours at a power of two are not equally distant. In .NET 10 even the "R" and
+// JSON writers can choose text that reads back as the nearer neighbour (e.g. at 2^-25 and
+// 2^-958). Check the spelling there, leaving ordinary values and small integers on the fast path.
+// The binary column buffers need no conversion.
+internal static class RoundTripNumber
+{
+    static bool Check(double value)
+    {
+        double x = Math.Abs(value);
+        return (x < 1 || x > 9007199254740992d) && double.IsPow2(x);
+    }
+
+    internal static string Text(double value, IFormatProvider? culture = null)
+    {
+        culture ??= CultureInfo.InvariantCulture;
+        string text = value.ToString("R", culture);
+        if (Check(value) && (!double.TryParse(text, NumberStyles.Float, culture, out double back) || back != value))
+            return value.ToString("G17", culture);
+        return text;
+    }
+
+    internal static string ObjectText(object? value, IFormatProvider culture) =>
+        value is double number ? Text(number, culture) : Convert.ToString(value, culture) ?? "";
+
+    internal static void Write(Utf8JsonWriter writer, double value)
+    {
+        if (Check(value)) writer.WriteRawValue(Text(value));
+        else writer.WriteNumberValue(value);
+    }
+
+    // The same numbers are also sent as properties or boxed elements of a page reply.
+    internal sealed class Converter : System.Text.Json.Serialization.JsonConverter<double>
+    {
+        public override double Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => reader.GetDouble();
+        public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options) => RoundTripNumber.Write(writer, value);
+    }
+}
 
 /// <summary>What a load found.</summary>
 public sealed class LoadReport
@@ -471,7 +510,7 @@ public static class ReaderJson
             writer.WriteStartArray("v"u8);
             for (int i = 0; i < count; i++)
             {
-                if (kinds[i] == (byte)ValueKind.Number) writer.WriteNumberValue(numbers[i]);
+                if (kinds[i] == (byte)ValueKind.Number) RoundTripNumber.Write(writer, numbers[i]);
                 else WriteOther(writer, column, row0 + i);
             }
             writer.WriteEndArray();
@@ -551,7 +590,7 @@ public static class ReaderJson
         writer.WriteNumber("c"u8, col);
         switch ((ValueKind)column.Kinds[row])
         {
-            case ValueKind.Number: writer.WriteNumber("n"u8, column.Numbers[row]); break;
+            case ValueKind.Number: writer.WritePropertyName("n"u8); RoundTripNumber.Write(writer, column.Numbers[row]); break;
             case ValueKind.Text: writer.WriteString("t"u8, column.Texts![row]); break;
             case ValueKind.Boolean: writer.WriteBoolean("b"u8, column.Numbers[row] != 0); break;
             case ValueKind.Error: writer.WriteString("e"u8, Value.ErrorText((ErrorCode)(int)column.Numbers[row])); break;
@@ -620,7 +659,7 @@ public static class ReaderJson
                 if (column == null || row >= column.Capacity) { writer.WriteNullValue(); continue; }
                 switch ((ValueKind)column.Kinds[row])
                 {
-                    case ValueKind.Number: writer.WriteNumberValue(column.Numbers[row]); break;
+                    case ValueKind.Number: RoundTripNumber.Write(writer, column.Numbers[row]); break;
                     case ValueKind.Text: writer.WriteStringValue(column.Texts![row]); break;
                     case ValueKind.Boolean: writer.WriteBooleanValue(column.Numbers[row] != 0); break;
                     case ValueKind.Error:

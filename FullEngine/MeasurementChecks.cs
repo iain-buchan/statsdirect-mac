@@ -123,7 +123,9 @@ public static class MeasurementChecks {
         : null;
     static JsonObject Values(MeasurementDistributionDiagnostics sample) =>
         new() { ["count"] = sample.Count, ["w"] = Finite(sample.ShapiroWilkW), ["p"] = Finite(sample.ShapiroWilkP) };
-    static double? Finite(double? value) => value is double x && double.IsFinite(x) ? x : null;
+    // A JsonValue made directly from a double bypasses the serializer's number converter.
+    static JsonNode Finite(double? value) => value is double x && double.IsFinite(x)
+        ? JsonNode.Parse(StatsDirect.Formulas.RoundTripNumber.Text(x)) : null;
     static JsonObject ByBranch(Func<string, string> text) => new(Branches.Select(branch => KeyValuePair.Create(branch, (JsonNode)text(branch))));
     [UnmanagedCallersOnly]
     public static IntPtr Invoke(IntPtr input) => Marshal.StringToCoTaskMemUTF8(Execute(Marshal.PtrToStringUTF8(input) ?? "{}"));

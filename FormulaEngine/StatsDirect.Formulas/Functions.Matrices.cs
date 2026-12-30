@@ -109,7 +109,9 @@ internal static partial class FunctionTable
         public bool Exact;
         /// <summary>The standard errors of the coefficients, in the order of the variables.</summary>
         public double[] SeM = [];
-        public double SeB, SsResid, SsReg;
+        public double SeB;
+        // Form ratios and the residual standard deviation before rounding either sum of squares.
+        public Wide SsResid, SsReg;
         /// <summary>The coefficients in the order of the variables, the constant, and the means the line was fitted about.</summary>
         public Wide[] M = [], MeanX = [];
         public Wide B, MeanY;
@@ -313,9 +315,9 @@ internal static partial class FunctionTable
         }
         // The first k rows of y now hold what the line explains, the rest what it leaves.
         Wide explained = SumOfSquares(y, 0, k), rest = SumOfSquares(y, k, n);
-        fit.SsReg = explained.Value;
-        fit.SsResid = rest.Value;
-        fit.Exact = fit.Df == 0 || !(fit.SsResid > 1e-56 * size);
+        fit.SsReg = explained;
+        fit.SsResid = rest;
+        fit.Exact = fit.Df == 0 || !(fit.SsResid.Value > 1e-56 * size);
         // What the last figures of this arithmetic may make of a coefficient: the more, the closer the variables lie together. Where that
         // shows, as where next to nothing is left of a coefficient or of the constant, they are worked out in whole numbers (second
         // review of 1.4.0, finding 10).
@@ -407,7 +409,7 @@ internal static partial class FunctionTable
     static bool FitsCellPrecision(KnownData d, LineFit fit, bool log)
     {
         int n = d.N, k = d.K;
-        if (!double.IsFinite(fit.SsResid) || !(fit.SsResid > 0) || fit.Tiny) return false;
+        if (!double.IsFinite(fit.SsResid.Value) || !(fit.SsResid.Value > 0) || fit.Tiny) return false;
         double logUnit = log ? Math.ScaleB(1.0, -d.UnitY) : 0;
         // Each input can be off by one part in 2^53. For log(y), allow the relative error of y
         // as an absolute error in its log, plus the rounding of the logarithm.
@@ -459,7 +461,7 @@ internal static partial class FunctionTable
             // A zero at the origin fixes the intercept exactly.
             if (s == 0) adjustConstant = false;
         }
-        if (!double.IsFinite(budget) || fit.SsResid > Math.ScaleB(budget, -106)) return false;
+        if (!double.IsFinite(budget) || fit.SsResid.Value > Math.ScaleB(budget, -106)) return false;
         int p = k + (adjustConstant ? 1 : 0);
         var test = new KnownData { N = n, K = p, X = new double[p][], Y = new double[n], UnitX = new int[p] };
         for (int j = 0; j < p; j++) test.X[j] = new double[n];
@@ -482,6 +484,82 @@ internal static partial class FunctionTable
         return Covers(slopes, offset);
     }
 
+    // A line can pass through the shortest round-trip decimals exactly but not the stored binary
+    // numbers. Prove this distinction only for the view of LINEST with statistics. This method
+    // neither changes the observations nor supplies coefficients or predictions to other fits.
+    static double[]? DecimalLine(KnownData data, bool constant)
+    {
+        int n = data.N, k = data.K, p = k + (constant ? 1 : 0);
+        if (n <= p || p > 12 || (long)n * (p + 1) * (p + 1) > 250_000) return null;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var row = new BigInteger[p + 1][];
+        var scale = new BigInteger[p + 1];
+        if (constant)
+        {
+            row[k] = new BigInteger[n];
+            Array.Fill(row[k], BigInteger.One);
+            scale[k] = BigInteger.One;
+        }
+        // One power of ten per column. Read all digits, including exponents, without a second
+        // conversion to floating point. Undo the exact power-of-two scaling used in Fit.
+        var parts = new (long digits, int power)[n];
+        for (int j = 0; j <= p; j++)
+        {
+            if (constant && j == k) continue;
+            double[] col = j == p ? data.Y : data.X[j];
+            int unit = j == p ? data.UnitY : data.UnitX[j], least = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double x = Math.ScaleB(col[i], unit);
+                if (!double.IsFinite(x)) return null;
+                string token = x.ToString("R", culture);
+                int e = token.IndexOf('E'), power = 0;
+                if (e >= 0) { power = int.Parse(token.AsSpan(e + 1), culture); token = token[..e]; }
+                int dot = token.IndexOf('.');
+                if (dot >= 0) { power -= token.Length - dot - 1; token = token.Remove(dot, 1); }
+                parts[i] = (long.Parse(token, culture), power);
+                least = Math.Min(least, power);
+            }
+            scale[j] = BigInteger.Pow(10, -least);
+            row[j] = new BigInteger[n];
+            for (int i = 0; i < n; i++) row[j][i] = parts[i].digits * BigInteger.Pow(10, parts[i].power - least);
+        }
+        // Fraction-free elimination of the Gram matrix of [X | y]. Full rank of X gives
+        // positive pivots. The last entry vanishes exactly if y is in its column space.
+        var a = new BigInteger[p + 1, p + 1];
+        for (int j = 0; j <= p; j++)
+            for (int l = j; l <= p; l++)
+            {
+                BigInteger sum = 0;
+                for (int i = 0; i < n; i++) sum += row[j][i] * row[l][i];
+                a[j, l] = a[l, j] = sum;
+            }
+        BigInteger explained = constant ? n * a[p, p] - a[k, p] * a[k, p] : a[p, p];
+        if (explained.Sign <= 0) return null;
+        BigInteger previous = BigInteger.One;
+        for (int j = 0; j < p; j++)
+        {
+            BigInteger pivot = a[j, j];
+            if (pivot.Sign <= 0) return null;
+            for (int l = 0; l <= p; l++)
+            {
+                if (l == j) continue;
+                BigInteger by = a[l, j];
+                for (int c = 0; c <= p; c++) a[l, c] = (a[l, c] * pivot - a[j, c] * by) / previous;
+            }
+            previous = pivot;
+        }
+        if (!a[p, p].IsZero) return null;
+        var values = new double[k + 2];
+        for (int j = 0; j < p; j++)
+        {
+            values[j] = Exact.Ratio(a[j, p] * scale[j], previous * scale[p], 0);
+            if (!a[j, p].IsZero && !double.IsNormal(values[j])) return null;
+        }
+        values[k + 1] = Exact.Ratio(explained, scale[p] * scale[p] * (constant ? n : 1), 0);
+        return double.IsNormal(values[k + 1]) && values[k + 1] > 0 ? values : null;
+    }
+
     /// <summary>LINEST and LOGEST: the coefficients, last variable first, then the constant; with statistics, four rows more.</summary>
     static Value LineEstimate(EvalContext ctx, FuncNode call, bool log)
     {
@@ -489,34 +567,49 @@ internal static partial class FunctionTable
         var data = Known(ctx, call, log, out var early);
         if (data == null) return early;
         var fit = Fit(data, constant);
-        if (fit == null) return NotCalculatedHere;
+        if (fit == null) return log ? NotCalculatedHere : PolynomialView(ctx, data, call, constant, statistics);
         // Neither the coefficient of a variable that does not vary is known nor, beside it, the constant.
-        if (fit.Flat) Value.Unsure++;
+        if (fit.Flat) { ctx.TaintedByInput = true; Value.Unsure++; }
         int k = fit.K, width = k + 1;
-        double total = fit.SsReg + fit.SsResid;
+        Wide total = fit.SsReg + fit.SsResid;
+        double[]? shown = null;
         // Back from the units of the data to those of the cells.
         Value Coefficient(int j)
         {
+            if (shown != null) return Real(shown[j]);
             int unit = data.UnitY - data.UnitX[j];
             Wide x = fit.InWhole is { } whole ? whole.Coefficient(j, unit) : fit.M[j].Times(unit);
             return log ? Value.NotNothing(Exp(x)) : Real(x.Value);
         }
         Wide alone = fit.Flat ? fit.Mean : fit.InWhole is { } all ? all.Constant(data.UnitY) : fit.B.Times(data.UnitY);
         Value InUnitsOfY(double x, int times) => Real(Value.Scaled(x, times * data.UnitY));
-        // With statistics: a line through every point leaves nothing over; the errors are 0, the share explained is 1
-        // and F is #NUM!. Excel gives that or what its rounding leaves. An otherwise refused
-        // near-fit may be shown this way only if a common line agrees with every cell to its
-        // rounding allowance. Neither form of these statistics may enter an analysis.
+        // On a line there is no finite F. A tiny residual alone cannot prove
+        // a perfect fit. Retain the per-cell precision check for ordinary lines
+        // and growth curves. In several predictors an exact decimal solution
+        // is required before rounding can be taken to explain the residual.
         if (statistics)
         {
             if (fit.Flat && fit.N > 1) return NotCalculatedHere;
-            if (!fit.Exact && !(fit.SsResid > 1e-24 * total))
+            bool unresolved = fit.Exact && !fit.Flat && fit.Df > 0 && !log &&
+                fit.WholeLine(data)?.PassesThrough(data.X, data.Y) != true;
+            if (unresolved || !fit.Exact && !(fit.SsResid.Value > 1e-24 * total.Value))
             {
-                if (!FitsCellPrecision(data, fit, log)) return NotCalculatedHere;
+                if (log || k == 1 && !unresolved)
+                {
+                    if (!FitsCellPrecision(data, fit, log)) return NotCalculatedHere;
+                }
+                else
+                {
+                    shown = DecimalLine(data, constant);
+                    if (shown == null) return NotCalculatedHere;
+                    alone = shown[k];
+                }
                 fit.Exact = true;
             }
             if (fit.Exact)
             {
+                // A matching cache cannot validate an undefined F or the decimal interpretation.
+                ctx.TaintedByInput = true;
                 Value.Unsure++;
                 fit.SsResid = fit.SeB = 0;
                 Array.Clear(fit.SeM);
@@ -530,12 +623,12 @@ internal static partial class FunctionTable
             for (int i = width; i < 5 * width; i++) result.Set(i, NA);
             for (int j = 0; j < k; j++) result.Set(width + j, Real(Value.Scaled(fit.SeM[k - 1 - j], data.UnitY - data.UnitX[k - 1 - j])));
             if (constant) result.Set(width + k, InUnitsOfY(fit.SeB, 1));
-            result.Set(2 * width, fit.Exact ? Value.Num(1) : Real(fit.SsReg / total));
-            result.Set(2 * width + 1, fit.Exact ? Value.Num(0) : InUnitsOfY(Math.Sqrt(fit.SsResid / fit.Df), 1));
-            result.Set(3 * width, fit.Exact ? NUM : Real(fit.SsReg / k / (fit.SsResid / fit.Df)));
+            result.Set(2 * width, fit.Exact ? Value.Num(1) : Real((fit.SsReg / total).Value));
+            result.Set(2 * width + 1, fit.Exact ? Value.Num(0) : InUnitsOfY(Wide.Sqrt(fit.SsResid / fit.Df).Value, 1));
+            result.Set(3 * width, fit.Exact ? NUM : Real((fit.SsReg / k / (fit.SsResid / fit.Df)).Value));
             result.Set(3 * width + 1, Value.Num(fit.Df));
-            result.Set(4 * width, fit.InWhole is { } line ? Real(line.Explained(2 * data.UnitY)) : InUnitsOfY(fit.SsReg, 2));
-            result.Set(4 * width + 1, InUnitsOfY(fit.SsResid, 2));
+            result.Set(4 * width, shown != null ? Real(shown[k + 1]) : fit.InWhole is { } line ? Real(line.Explained(2 * data.UnitY).Value) : InUnitsOfY(fit.SsReg.Value, 2));
+            result.Set(4 * width + 1, InUnitsOfY(fit.SsResid.Value, 2));
         }
         result.DetectNumbers();
         return Value.Arr(result);
@@ -572,7 +665,7 @@ internal static partial class FunctionTable
             }
         }
         var fit = Fit(data, constant);
-        if (fit == null) return NotCalculatedHere;
+        if (fit == null) return log ? NotCalculatedHere : PolynomialView(ctx, data, call, constant, false, at, rows, cols);
         var result = new ArrayValue(rows, cols);
         for (int i = 0; i < points; i++)
         {
@@ -582,7 +675,7 @@ internal static partial class FunctionTable
             if (fit.Flat)
             {
                 there = fit.Mean;
-                if (at[0][i] != (constant ? data.X[0][0] : 0)) Value.Unsure++;
+                if (at[0][i] != (constant ? data.X[0][0] : 0)) { ctx.TaintedByInput = true; Value.Unsure++; }
             }
             else if (doubtful)
             {

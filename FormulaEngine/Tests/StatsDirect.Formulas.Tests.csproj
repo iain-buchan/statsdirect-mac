@@ -9,6 +9,7 @@
     <!-- The system's language data stays on, as in the app's engine: the order of text beyond ASCII rests on it (TextOrder). -->
   </PropertyGroup>
   <ItemGroup>
+    <None Include="nist-linear.tsv" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../StatsDirect.Formulas/StatsDirect.Formulas.csproj" />
   </ItemGroup>
   <ItemGroup>

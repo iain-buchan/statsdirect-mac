@@ -287,6 +287,18 @@ internal sealed class ExactFit
         return new ExactFit(k, unitY, units, top, products, before, constant ? ys.Length : 1);
     }
 
+    /// <summary>Whether every response is exactly on this line, in the units in which it was fitted.</summary>
+    public bool PassesThrough(double[][] xs, double[] ys)
+    {
+        for (int i = 0; i < ys.Length; i++)
+        {
+            BigInteger sum = top.Length > k ? top[k] : BigInteger.Zero;
+            for (int j = 0; j < k; j++) sum += top[j] * Exact.Whole(xs[j][i], units[j]);
+            if (sum != below * Exact.Whole(ys[i], unitY)) return false;
+        }
+        return true;
+    }
+
     public Wide Coefficient(int j, int by) => Exact.RatioInFull(top[j], below, unitY - units[j] + by);
 
     public Wide Constant(int by) => top.Length > k ? Exact.RatioInFull(top[k], below, unitY + by) : 0;
@@ -295,11 +307,11 @@ internal sealed class ExactFit
     public bool IsNothing(int j) => top[j].IsZero;
 
     /// <summary>The squares that the line explains.</summary>
-    public double Explained(int by)
+    public Wide Explained(int by)
     {
         BigInteger sum = 0;
         for (int j = 0; j < k; j++) sum += top[j] * products[j];
-        return Exact.Ratio(sum, below * times, 2 * unitY + by);
+        return Exact.RatioInFull(sum, below * times, 2 * unitY + by);
     }
 
     /// <summary>The line's y at the point whose numbers are given, one for each variable.</summary>

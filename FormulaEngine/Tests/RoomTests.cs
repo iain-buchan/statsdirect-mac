@@ -57,6 +57,7 @@ static class RoomTests
                                          140210, 140502, 141252, 141451, 161561, 201355, 202724, 220880, 221410, 222429, 241627, 1092321 }) Crowded(seed, seed, 24, 16, tell: false);
             foreach (int seed in new[] { 520095, 680350 }) Crowded(seed, seed, 20, 0, tell: false);
             TakenBack(2731130, 2731130, 30, tell: false);
+            TakenBack(5560031, 5560031, 30, tell: false);
         });
     }
 

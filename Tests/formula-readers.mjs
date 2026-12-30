@@ -64,6 +64,8 @@ const SMALL = [
   ['a column whose top an array may fill', {E10: 6, D1: [sequence('H1,1,2') + view, 7, 'D1:F1']}, [held], {columns: [4]}, null],
   ['a column that ends above the array beside it', {D6: [sequence('3,H3,4'), 4, 'D6:D8'], E3: 13}, [], {columns: [4]}, [['13']]],
   ['a column that ends above the hidden rows', {B4: [sequence('H1,1,6'), 11, 'B4:B7'], C8: 7, C3: 68}, [hide('hideRows', 0, 6, 1, 2)], {columns: [2]}, [['68']]],
+  ['a column that ends above a cell that its array has given up', {H3: 2, E2: [sequence('1,H3,8'), 8, 'E2:G4'], F2: 9, G2: 10, E3: 10, F3: 11, G3: 12, E4: 12, F4: 13, G4: 14, A4: [sequence('3,2,1') + view, 1, 'A4:B6'], B4: 2, A5: 3, B5: 4, A6: 5, B6: 6, E7: 8},
+    [hide('hideRows', 0, 5, 1, 2), held], {columns: [4]}, [['8']]],
   ['two columns that end above a hidden row', {A3: [sequence('1,3,6'), 11, 'A3:A6'], B7: 65, C2: 3}, [hide('hideRows', 0, 6, 1, 1)], {columns: [1, 2]}, [[''], ['3']]],
   ['a column while the calculation has stopped', across, [stop], {columns: [2]}, null],
   ['two columns while it has stopped', {H1: 4, D1: [sequence('4,3,5'), 5, 'D1:D1'], A1: 30, B7: 80}, [stop], {columns: [3, 4]}, null],

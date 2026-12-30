@@ -75,8 +75,8 @@ internal sealed partial class Calculator
     }
 
     /// <summary>
-    /// Everything has been worked out with those cells kept. What an array does not fill of them is free from now on, and
-    /// the formulas that want it are tried again. True when there is one. (A calculation that is broken off does not come
+    /// Everything has been worked out with those cells kept, the doubts too (Rederive). What an array does not fill of them is
+    /// free from now on, and the formulas that want it are tried again. True when there is one. (A calculation that is broken off does not come
     /// here: the cells stay kept for the next.)
     /// </summary>
     bool LetGo()
@@ -84,6 +84,7 @@ internal sealed partial class Calculator
         int before = runs.Count;
         var all = kept.ToArray();
         kept.Clear();
+        rederived = 0;
         foreach (var (sheet, row, col, rows, cols) in all)
             if (!Fills(sheet, row, col, rows, cols))
                 for (int c = col; c < col + cols; c++) WakeWanting(new Run(sheet, c, row, row + rows - 1));

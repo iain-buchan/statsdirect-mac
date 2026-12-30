@@ -741,15 +741,17 @@ internal sealed partial class Calculator
                     // not marked by that, for nothing says which cells it reads: such formulas are worked out once
                     // more, until nothing changes (Codex's review of 19080dc2, finding 4; the second review, 1).
                     // Two arrays that want the same cells are looked for in the same place, when all of them are written,
-                    // and an array that is for viewing only from now on, or no longer, has such readers too. Before
-                    // that, the cells that were kept for an array are kept no longer (Holders.cs).
-                    bool more = kept.Count != 0 && LetGo() || SettleContests(), marked = false;
+                    // and an array that is for viewing only from now on, or no longer, has such readers too. The cells
+                    // that were kept for an array (Holders.cs) are kept until no doubt is worked out again: beside one it
+                    // may have filled none of them yet.
+                    bool more = SettleContests(), marked = false;
                     if (Rederive())
                     {
                         more = marked = true;
                         shapesChanged = false;
                         count += Reopened();
                     }
+                    else if (kept.Count != 0) more |= LetGo();
                     if ((shapesChanged || more && !marked) && book.Formulas.RunTimeReaders.Count != 0)
                     {
                         shapesChanged = false;

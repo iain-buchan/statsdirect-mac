@@ -381,7 +381,8 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
       const r=asked.includes(c)||axes.columns.hidden(c)?-1:doubtInView(store,c,axes.rows,firstRow-1,Math.min(end,dataEnd));
       if(r>=0)unavailable=[c,r];
     }
-    lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
+    // Below the last value in view there may be a cell that an array of the file has given up and another may fill: no row of these columns.
+    lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow,given===undefined?dataEnd+1:MAX_ROWS));
     while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!(store.readOnly(c,lastRow-1)&&store.formulaUnavailable(c,lastRow-1)))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));
   }
   if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');

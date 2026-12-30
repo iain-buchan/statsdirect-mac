@@ -68,6 +68,7 @@ EdgeTests.All();
 ListTests.All();
 HandedOnTests.All();
 StoredAsTests.All();
+FootprintTests.All();
 NumberTests.All();
 MiddleTests.All();
 TotalTests.All();

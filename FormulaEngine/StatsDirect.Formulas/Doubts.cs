@@ -170,7 +170,8 @@ internal static class Shape
             case FuncNode call:
                 string function = call.Def.Name;
                 if (totals.Contains(function)) return true;
-                if (ofOneRange.Contains(function)) return Array.TrueForAll(call.Args, given => OneRange(given, depth + 1));
+                bool cells = needsCells.Contains(function);
+                if (ofOneRange.Contains(function)) return Array.TrueForAll(call.Args, given => OneRange(given, depth + 1, cells));
                 if (function is "ROW" or "COLUMN") return call.Args.Length == 0 || call.Args[0] is CellRefNode;
                 if (function == "TEXTJOIN") return OneValue(call.Args[1], depth + 1);
                 if (function == "INDEX") return IndexGivesOne(call, depth);
@@ -181,12 +182,19 @@ internal static class Shape
                 if (!FunctionTable.IsOfSingleValues(call.Def) && !singles.Contains(function) && !searches.TryGetValue(function, out ranges)) return false;
                 for (int i = 0; i < call.Args.Length; i++)
                 {
-                    if (!(Said(ranges, i) ? OneRange(call.Args[i], depth + 1) : OneValue(call.Args[i], depth + 1))) return false;
+                    if (!(Said(ranges, i) ? OneRange(call.Args[i], depth + 1, cells) : OneValue(call.Args[i], depth + 1))) return false;
                 }
                 return true;
             default: return false;
         }
     }
+
+    /// <summary>The functions that need cells: of a list they give an error for each value (=COUNTIF({1,2,3},1) is three times #VALUE!).</summary>
+    static readonly HashSet<string> needsCells = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AREAS", "COUNTBLANK", "COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "SUBTOTAL", "RANK", "RANK.EQ", "RANK.AVG", "CELL",
+        "DAVERAGE", "DCOUNT", "DCOUNTA", "DGET", "DMAX", "DMIN", "DPRODUCT", "DSTDEV", "DSTDEVP", "DSUM", "DVAR", "DVARP",
+    };
 
     /// <summary>The functions that give back a range, and which of their arguments may be the one they give back. The others choose it.</summary>
     static readonly Dictionary<string, int> givesRange = new(StringComparer.OrdinalIgnoreCase)
@@ -200,20 +208,22 @@ internal static class Shape
     /// Whether an argument is certain to be no list of ranges. OFFSET, INDIRECT and INDEX give one range for each value
     /// that chooses it, and some functions answer for each range of such a list: =SUMIF(INDIRECT(D1:D3),">0") fills three
     /// cells, and so does a running total by SUBTOTAL and OFFSET (the check of 9b1c951c, finding 1). A list of values is
-    /// no list of ranges.
+    /// no list of ranges, but where the function needs <paramref name="cells"/> it gets an error for each of them.
     /// </summary>
-    static bool OneRange(Node node, int depth)
+    static bool OneRange(Node node, int depth, bool cells = false)
     {
         if (depth > 64) return false;
         switch (node)
         {
-            case ConstNode: case MissingNode: case CellRefNode: case AreaRefNode: case SingleNode: case SpillRefNode: case UnaryNode: case BinaryNode: return true;
-            case NameNode name: return OneRange(name.Inner, depth + 1);
+            case MissingNode: case CellRefNode: case AreaRefNode: case SingleNode: case SpillRefNode: return true;
+            case ConstNode: case UnaryNode: case BinaryNode: return !cells || OneValue(node, depth + 1);
+            case NameNode name: return OneRange(name.Inner, depth + 1, cells);
             case FuncNode call:
-                if (!givesRange.TryGetValue(call.Def.Name, out int handed)) return true;        // values
+                if (cells && call.Def.Name is "IFERROR" or "IFNA") return OneValue(call, depth + 1);
+                if (!givesRange.TryGetValue(call.Def.Name, out int handed)) return !cells || OneValue(call, depth + 1);        // values
                 for (int i = 0; i < call.Args.Length; i++)
                 {
-                    if (!(Said(handed, i) ? OneRange(call.Args[i], depth + 1) : OneValue(call.Args[i], depth + 1))) return false;
+                    if (!(Said(handed, i) ? OneRange(call.Args[i], depth + 1, cells) : OneValue(call.Args[i], depth + 1))) return false;
                 }
                 return true;
             default: return false;

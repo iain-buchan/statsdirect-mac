@@ -265,6 +265,92 @@ test('no reader leaves out selected cells that an array on hold may fill, and wh
   }
 });
 
+// What a visible formula shows may hang on cells that nobody sees, and IFERROR or INDEX does not say that they have changed (a case named in the
+// third review of 1.4.0).
+test('a cell that changes behind a visible IFERROR or INDEX, in a hidden column or on another worksheet: what was read before is refused, and other cells go on', async () => {
+  const [PAIRS, OTHER] = [{range: {x: 0, y: 0, width: 2, height: 4}}, {range: {x: 3, y: 0, width: 2, height: 4}}], [AWAITED, HELD] = [/still being calculated\. Try again in a moment\.$/, /^Cell B1 is on hold, because its result/];
+  const other = [['1', '2', '4', '8'], ['3', '5', '9', '1']], CHANGED = {message: 'The worksheet changed after the analysis read it.'};
+  // The four readings of column B: with the file's own results, after H1 is 0, after A2 of the other worksheet is 5, and after both changes are taken back.
+  const states = [['2', '7', '9', '6'], ['5', '7', '9', '6'], ['5', '7', '15', '10'], ['5', '7', '9', '6'], ['2', '7', '9', '6']];
+  for (const wrong of [false, true]) {
+    const p = page(await excelWithResults([
+      {name: 'Data', cells: {A1: 10, A2: 20, A3: 30, A4: 40, B1: ['IFERROR(F1/G1,5)', wrong ? 902 : 2], B2: ['INDEX(F1:F3,2)', 7], B3: ['IFERROR(Behind!A1,5)', 9], B4: ['INDEX(Behind!A1:A2,2)*2', 6],
+        D1: 1, D2: 2, D3: 4, D4: 8, E1: 3, E2: 5, E3: 9, E4: 1, F1: 4, F2: 7, F3: 8, G1: ['H1*2', wrong ? 99 : 2], H1: 1}},
+      {name: 'Behind', cells: {A1: ['A2*3', 9], A2: 3}}]));
+    await p.settled();
+    const {w} = p, [{store}] = w.sheets;
+    for (const x of [5, 6, 7]) await p.run('hideColumns', x, 0, 1, 1);
+    const reading = (choice, expected, what) => {
+      const found = readings(p, choice);
+      assert.ok(Object.keys(found).length > 11, what);
+      if (Array.isArray(expected)) assert.deepEqual([found.cells, disagreement(found, choice)], [expected, ''], what);
+      else for (const [name, answer] of Object.entries(found)) assert.match(String(answer), name === 'summary' ? /^stale$/ : expected, `${what}, ${name}`);
+    };
+    const now = b => [['10', '20', '30', '40'], b];
+    // Data read by a graph, an import into R or an analysis that is on its way: the worksheet and its revision, and the offer of AI Assist.
+    const looked = () => [columnValues(w, 0, worksheetInput(analysisMetadata(w, 0, OTHER), [3, 4], 1, 4).request).revision, selectionFingerprint(w, 0, onScreen(OTHER))];
+    const stands = ([revision, offer], what) => {
+      assert.throws(() => requireReadSheet(w, w.sheets[0], revision), CHANGED, what);
+      assert.notEqual(selectionFingerprint(w, 0, onScreen(OTHER)), offer, what);
+      assert.doesNotThrow(() => requireReadSheet(w, w.sheets[0], looked()[0]), what);
+    };
+    let before = looked();
+    if (wrong) {
+      reading(PAIRS, HELD, 'on hold'); reading(OTHER, other, 'other cells beside results on hold');
+      assert.ok(p.calc.accept(p.calc.state.generation)); await p.settled();
+      stands(before, 'results taken');
+    }
+    reading(PAIRS, now(states[0]), 'at the start');
+    const steps = [() => store.type([[7, 0, '0']]), () => w.sheets[1].store.type([[0, 1, '5']]), () => w.undo(), () => w.undo()];
+    for (const [i, step] of steps.entries()) {
+      before = looked();
+      step(); p.changed();
+      stands(before, `step ${i + 1}`);
+      reading(PAIRS, AWAITED, `step ${i + 1}, before its results are in`); reading(OTHER, other, `step ${i + 1}, other cells`);
+      await p.settled();
+      reading(PAIRS, now(states[i + 1]), `after step ${i + 1}`); reading(OTHER, other, `after step ${i + 1}, other cells`);
+    }
+  }
+});
+
+// Formulas of the same cells share what has been worked out of them. One that needs more figures than another must not find less, whichever comes
+// first: with numbers that cancel out, lie far apart in size, or stand on a line (another case named there).
+test('formulas of the same cells give the same results, for use or not, in whatever order they were typed, after an edit and its Undo, and opened again', async () => {
+  const lists = [
+    [[0.1, 0.2, -0.3, 0, 0, 0], [1, 2, 3, 4, 5, 7]], [[1e16, 1, -1e16, 1e-20, 0.5, 3], [3, 1, 4, 1, 5, 9]], [[1e8, 1e8 + 1, 1e8 + 2, 1e8 + 4, 1e8 + 5, 1e8 + 7], [1, 2, 3, 5, 6, 8]],
+    [[1e-200, 3e-200, 7e-200, 2e-200, 5e-200, 4e-200], [1e200, 3e200, 7e200, 2e200, 5e200, 4e200]], [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6], [0.3, 0.5, 0.7, 0.9, 1.1, 1.3]],
+    [[2, 2, 2, 2, 2, 2], [1, 1, 1, 1, 1, 1.0000000001]],
+  ];
+  const [X, Y] = ['A1:A6', 'B1:B6'], formulas = ['SUM(x)', 'SUMPRODUCT(x)', 'AVERAGE(x)', 'SUBTOTAL(9,x)', 'SUBTOTAL(1,x)', 'VAR.S(x)', 'STDEV.P(x)', 'DEVSQ(x)', 'AVEDEV(x)', 'SKEW(x)', 'KURT(x)', 'MEDIAN(x)', 'SUMSQ(x)',
+    'SUMIF(x,">0")', 'AVERAGEIF(x,"<>0")', 'CORREL(x,y)', 'SLOPE(y,x)', 'INTERCEPT(y,x)', 'STEYX(y,x)', 'COVARIANCE.S(x,y)', 'RSQ(y,x)', 'SUMPRODUCT(x,y)', 'SUMXMY2(x,y)', 'INDEX(LINEST(y,x),1)', 'T.TEST(x,y,2,1)',
+    'VAR.S(y)', 'SUM(y)', 'AVERAGE(x,y)'].map(f => '=' + f.replace(/\bx\b/g, X).replace(/\by\b/g, Y));
+  for (const [k, [x, y]] of lists.entries()) {
+    const start = () => page(loose('Untitled', [{name: 'Data', cells: Object.fromEntries([...x.map((v, i) => ['A' + (i + 1), v]), ...y.map((v, i) => ['B' + (i + 1), v])])}]));
+    const cell = i => 'D' + (i + 1), answers = p => Object.fromEntries(Object.entries(p.state()).filter(([at]) => at.startsWith('Data!D')).map(([at, text]) => [at.slice(5), text.replaceAll('_xlfn.', '')]));
+    const all = formulas.map((_, i) => i), other = [...all].sort((a, b) => a * 11 % 29 - b * 11 % 29), pages = [];
+    for (const order of [all, [...all].reverse(), other]) {
+      const p = start(); pages.push(p);
+      for (const i of order) await p.type(cell(i), formulas[i]);
+    }
+    const once = start(); pages.push(once);
+    for (const [i, f] of formulas.entries()) { once.w.sheets[0].store.type([[3, i, f]]); once.changed(); }
+    await once.settled();
+    const expected = answers(pages[0]), same = (p, what) => assert.deepEqual(answers(p), expected, `list ${k + 1}, ${what}`);
+    assert.equal(Object.keys(expected).length, formulas.length);
+    for (const [i, what] of ['', 'typed the other way round', 'typed in another order', 'typed without waiting for the results between them'].entries()) same(pages[i], what);
+    for (const [i, p] of pages.entries()) {
+      for (const [at, value] of [['A2', '12.5'], ['B5', '-1E+17']]) { await p.type(at, value); assert.notDeepEqual(answers(p), expected); }
+      await p.undo(); await p.undo();
+      same(p, `after two edits and their Undo, ${i + 1}`);
+    }
+    for (const [i, p] of [pages[1], once].entries()) {
+      const again = page((await p.save()).opened);
+      await again.settled();
+      same(again, `opened again, ${i + 1}`);
+    }
+  }
+});
+
 // What each reader of a selection, {range} or whole {columns} or {rows}, makes of it: its data, column by column, or why it refuses them.
 const values = columns => columns.map(c => c.values.map(x => x ?? '').join(' ')).join(' | ');
 function selected(p, {range, columns = [], rows = []}) {

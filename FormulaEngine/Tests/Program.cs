@@ -72,6 +72,7 @@ TotalTests.All();
 CompanyTests.All();
 MatrixTests.All();
 MoneyTests.All();
+LossTests.All();
 ExactListTests.All();
 SubtotalTests.All();
 EntryTests.All();

@@ -76,21 +76,25 @@ static class ExactListTests
         bool usable = b.Usable(cell);
         string Where() => $"{formula}: {v}{(usable ? "" : ", for viewing only")}, exactly {answer}; {data()}";
         if (answer == "none") { T.True(v.IsError || !usable, Where()); return true; }
-        // The table holds numbers that no double holds: more than 10^308, and those so small that a worksheet has 0 for them.
+        // The table holds numbers that no double holds: more than 10^308, and those so small that a worksheet shows 0 for them, for viewing only.
         double exact = Number(answer);
         if (double.IsInfinity(exact)) { T.True(v.IsError || !usable, Where()); return true; }
         if (!usable) return false;
-        T.True(v.Kind == ValueKind.Number && Math.Abs(v.Number - exact) <= Math.Max(tolerance * Math.Abs(exact), Math.Abs(exact) < 2.3e-308 ? 2.3e-308 : 0), Where());
+        bool least = Math.Abs(exact) < 2.2250738585072e-308 && answer.Split('e', 'E')[0].Any(c => c is >= '1' and <= '9');
+        T.True(!least && v.Kind == ValueKind.Number && Math.Abs(v.Number - exact) <= tolerance * Math.Abs(exact), Where());
         return true;
     }
 
     static void Pairs()
     {
         string[] formulas = Table("formulas").Single()[1..];
-        int withheld = 0, all = 0;
+        int withheld = 0, all = 0, ordinary = 0;
+        var withheldOfOrdinary = new Dictionary<string, int>();
         foreach (string[] line in Table("pair"))
         {
             double[] x = List(line[1]), y = List(line[2]);
+            // Lists without a number whose square is near the ends of the range of a double.
+            bool plain = x.Concat(y).All(v => v == 0 || Math.Abs(v) is > 1e-120 and < 1e120);
             var b = Columns(x, y, [Number(line[3]), Number(line[4]), Number(line[5])]);
             string Cells(string formula) => Regex.Replace(formula, @"\b(x|y|at|sigma|p)\b", m => m.Value switch { "x" => $"A1:A{x.Length}", "y" => $"B1:B{x.Length}", "at" => "C1", "sigma" => "C2", _ => "C3" });
             for (int f = 0; f < formulas.Length; f++) b.S.SetFormula(9 + f, 4, "=" + Cells(formulas[f]));
@@ -100,11 +104,19 @@ static class ExactListTests
                 // AVERAGE gives 0 where Excel's last addition does.
                 if (formulas[f] == "AVERAGE(x)" && Math.Abs(Number(line[6])) < 1e-12 * x.Max(Math.Abs)) continue;
                 all++;
-                if (!Given(b, $"E{10 + f}", formulas[f], line[6 + f], formulas[f].Contains(".TEST(", StringComparison.Ordinal) ? 1e-12 : 5e-16, () => $"x {line[1]}, y {line[2]}, at {line[3]}, sigma {line[4]}, p {line[5]}")) withheld++;
+                if (plain) ordinary++;
+                if (!Given(b, $"E{10 + f}", formulas[f], line[6 + f], formulas[f].Contains(".TEST(", StringComparison.Ordinal) ? 1e-12 : 5e-16, () => $"x {line[1]}, y {line[2]}, at {line[3]}, sigma {line[4]}, p {line[5]}"))
+                {
+                    withheld++;
+                    if (plain) withheldOfOrdinary[formulas[f]] = withheldOfOrdinary.GetValueOrDefault(formulas[f]) + 1;
+                }
             }
         }
-        // STEYX next to a line, tests of numbers that differ by their rounding alone, and LINEST and TREND outside their range.
-        T.True(all > 12000 && withheld < 0.06 * all, $"{withheld} of {all} answers are withheld");
+        // STEYX next to a line, tests of numbers that differ by their rounding alone, totals of long numbers that all but cancel out, and LINEST and
+        // TREND outside their range. Of the others those whose answer, or a step of it, is less than any number.
+        int some = withheldOfOrdinary.Values.Sum();
+        T.Note($"{withheld} of {all} answers are withheld; of lists without very large and very small numbers {some} of {ordinary}: " + string.Join(", ", withheldOfOrdinary.OrderByDescending(w => w.Value).Select(w => $"{w.Key} {w.Value}")));
+        T.True(all > 12000 && withheld < 0.11 * all && some < 0.05 * ordinary, $"{withheld} of {all} answers are withheld, {some} of {ordinary} of ordinary lists");
     }
 
     static void Fits()

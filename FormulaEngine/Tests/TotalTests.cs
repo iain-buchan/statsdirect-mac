@@ -141,10 +141,11 @@ static class TotalTests
         b.F("B1", "=1/3").F("B2", "=1/3").F("B3", "=1/3").Set("B4", -1);
         Gives(b, "=SUM(B1:B4)", 0, usable: false); Gives(b, "=AVERAGE(B1:B4)", 0, usable: false); Gives(b, "=SUM(B4,B1:B3)", 0, usable: false); Gives(b, "=SUMIF(B1:B4,\"<9\")", 0, usable: false);
         Gives(b, "=SUMPRODUCT(B1:B4,{1;1;1;1})", 0, usable: false); Gives(b, "=SUM(B1:B3)", 1); Gives(b, "=SUM(B1:B4,1E-12)", 9.999444888487687e-13);
-        // Where the decimals leave something the answer is what the numbers leave as they are held, exactly.
-        Gives(b, "=SUM(0.1,0.2,-0.3,1E-17)", 3.7755575615628916e-17); Gives(b, "=SUMPRODUCT({-2025.26;2025.26;3E-13},{1;-1;1},{-2025.26;2025.26;3E-13})", 8.999999999999999e-26);
+        // Where the decimals leave something that is it, once and exactly: the doubles leave 3.8E-17 of the first.
+        Gives(b, "=SUM(0.1,0.2,-0.3,1E-17)", 1e-17); Gives(b, "=SUMPRODUCT({-2025.26;2025.26;3E-13},{1;-1;1},{-2025.26;2025.26;3E-13})", 9e-26);
+        // Numbers of sixteen and seventeen figures were not typed. What they come to may be nothing or what their last figures leave: that is not told.
         b.Set("H1", 15.97999999999999).Set("H2", -13.220000000000006).Set("H3", 8.879999999999995).Set("H4", -7.1200000000000045).Set("H5", -4.52000000000001);
-        Gives(b, "=SUM(H1:H5)", -3.552713678800501e-14); Gives(b, "=AVERAGE(H1:H5)", -7.105427357601002e-15); Gives(b, "=SUM(H5,H1:H4)", -3.552713678800501e-14);
+        Gives(b, "=SUM(H1:H5)", 0, usable: false); Gives(b, "=AVERAGE(H1:H5)", 0, usable: false); Gives(b, "=SUM(H5,H1:H4)", 0, usable: false);
         // A number and the same with the other sign leave nothing, whatever it is.
         Gives(b, "=SUM(B1,-B1)", 0); Gives(b, "=SUM(B1,1E-20,-B1)", 1e-20); Gives(b, "=SUMPRODUCT(B1:B2,B2:B3,{1;-1})", 0);
         // In a matrix product each such element is its exact total, and the product stays for use.

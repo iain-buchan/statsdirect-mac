@@ -182,14 +182,27 @@ internal static partial class FunctionTable
         if (belowOrEqual == below)
         {
             double lower = sorted[below - 1], upper = sorted[below];
-            place = below - 1 + (x - lower) / (upper - lower);
+            // Each half of a difference that is too large itself is a number.
+            place = below - 1 + (double.IsFinite(upper - lower) ? (x - lower) / (upper - lower) : (x / 2 - lower / 2) / (upper / 2 - lower / 2));
         }
         double share = exclusive ? (place + 1) / (n + 1) : place / (n - 1);
         // A part number of places is cut down; no more places than the fifteen figures a number is read to.
         double scale = 1;
         for (int i = 0; i < Math.Min(Math.Truncate(places), 15); i++) scale *= 10;
         // The product is read to fifteen figures, as Excel reads it: 0.285 times 1000 is 285.
-        return Value.Num(Math.Floor(Value.To15(share * scale)) / scale);
+        double cut = Math.Floor(Value.To15(share * scale));
+        // Between neighbours that are close together a double has lost figures of the place, and next to a whole number that matters.
+        if (belowOrEqual == below)
+        {
+            double lower = sorted[below - 1], upper = sorted[below];
+            if (Math.Abs(share * scale - Math.Round(share * scale)) <= scale * ((Math.Abs(lower) + Math.Abs(upper)) / (upper - lower) + 4) / (1L << 50))
+            {
+                Written from = Written.Of(lower), width = Written.Of(upper) - from, places15 = Written.Of(scale);
+                Written over = (Written.Of(exclusive ? below : below - 1) * width + Written.Of(x) - from) * places15, under = width * Written.Of(exclusive ? n + 1 : n - 1);
+                if ((over - under * Written.Of(cut)).Sign < 0 || (over - under * Written.Of(cut + 1)).Sign >= 0) Value.Unsure++;
+            }
+        }
+        return Value.Num(cut / scale);
     }
 
     /// <summary>
@@ -447,8 +460,9 @@ internal static partial class FunctionTable
             var agg = Agg.New();
             DoubleList terms = new(), factors = new(), powers = new();
             // The powers are counted from the first where that is not whole: x^first then stands outside.
-            bool whole = first == Math.Floor(first);
+            bool whole = first == Math.Floor(first), plain = true;
             double power = first, further = whole ? first : 0, size = 0;
+            Far total = default, sizes = default;
             for (int i = 0; i < given.Count; i++)
             {
                 var kind = (ValueKind)given.Kinds[i];
@@ -461,17 +475,30 @@ internal static partial class FunctionTable
                 bool real = x >= 0 || power == Math.Floor(power);
                 if (!real) Value.Unsure++;
                 else if (BinaryNode.TooLargeFor(x, power) || power < 0 && BinaryNode.VanishesUnder(x, power)) return NUM;
-                double term = real ? given.Numbers[i] * Math.Pow(x, power) : 0;
+                double raised = real ? Math.Pow(x, power) : 0, term = given.Numbers[i] * raised;
                 terms.Add(term);
                 agg.Add(term);
-                if (real) { factors.Add(given.Numbers[i]); powers.Add(further); }
+                if (real)
+                {
+                    factors.Add(given.Numbers[i]);
+                    powers.Add(further);
+                    if (given.Numbers[i] != 0 && x != 0)
+                    {
+                        plain &= Middling(given.Numbers[i]) && Middling(raised);
+                        Far part = given.Numbers[i] * Far.RaisedTo(x, power);
+                        total += part;
+                        sizes += part.Size;
+                    }
+                }
                 size += Math.Abs(term);
                 power += step;
                 further += step;
             }
             ctx.NoteRead(agg);
             double[] all = factors.ToArray();
-            return Left(Added.Total(terms.ToArray()), size, 0, x, all, () => Written.Sum(Written.Of(x), all, powers.ToArray()) * (whole ? 1 : Math.Pow(x, first)));
+            double? InFull() => Written.Sum(Written.Of(x), all, powers.ToArray()) is not var (over, under) ? null
+                : whole ? Written.Ratio(over, under) : (Written.Quotient(over, under) * Far.RaisedTo(x, first)).Value;
+            return plain ? Left(Added.Total(terms.ToArray()), size, 0, [x, .. all], InFull) : Left(total, sizes, 0, [x, .. all], InFull);
         }, 1 | 2 | 4));
     }
 }

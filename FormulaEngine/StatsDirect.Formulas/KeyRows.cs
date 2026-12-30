@@ -229,7 +229,7 @@ internal sealed partial class RangeCache
     /// </summary>
     public KeyRows? RowsOf(Column column, int cells)
     {
-        if (column.TaintCount != 0) return null;
+        if (column.AnyDoubt) return null;
         if (!columns.TryGetValue(column, out var index)) columns[column] = index = new KeyRows { Stamp = book.Clock };
         else if (column.Stamp > index.Stamp)
         {

@@ -227,16 +227,19 @@ internal sealed class ExactTotal : Tally
             }
         int top = Length - 1;
         while (top >= 0 && size[top] == 0) top--;
-        if (top < 2) return 0;
+        if (top < 0 && over == 0) return 0;
+        // The least there is stands for a total that is smaller, but not 0 (Value.Scaled).
+        double least = negative ? -double.Epsilon : double.Epsilon;
+        if (top < 2) return least;
         UInt128 head = (UInt128)size[top] << 64 | (ulong)size[top - 1] << 32 | size[top - 2];
         bool below = over != 0;
         for (int i = top - 3; i >= 0 && !below; i--) below = size[i] != 0;
         int power = 32 * (top - 2) + Unit, cut = Math.Max(128 - (int)UInt128.LeadingZeroCount(head) - 53, -1074 - power);
-        if (cut >= 128) return 0;
+        if (cut >= 128) return least;
         UInt128 kept = head >> cut, left = head - (kept << cut), half = UInt128.One << (cut - 1);
         if (left > half || (left == half && (below || (kept & 1) != 0))) kept++;
         double value = Math.ScaleB((double)(ulong)kept, power + cut);
-        return negative ? -value : value;
+        return value == 0 ? least : negative ? -value : value;
     }
 }
 
@@ -293,8 +296,8 @@ internal sealed class WrittenTotal : Tally
     /// <summary>2^53: up to here a whole number is held to its last figure, and is read so.</summary>
     public const double WholeNumbersEnd = 9007199254740992;
     /// <summary>
-    /// A number of up to thirteen figures is one that somebody wrote, or that comes from such numbers and is out by its rounding: of the
-    /// numbers that arithmetic leaves, one in a hundred reads so by chance.
+    /// A number of up to thirteen figures is taken for one that somebody wrote, or that comes from such numbers and is out by its rounding,
+    /// where it is asked how fine the numbers are (Least): of the numbers that arithmetic leaves, one in a hundred reads so by chance.
     /// </summary>
     const long LongFrom = 10000000000000;
 
@@ -304,8 +307,13 @@ internal sealed class WrittenTotal : Tally
     int unit;
     bool isFar;
 
-    /// <summary>Every number has as many figures as somebody writes, or is the double nearest to its fifteen figures.</summary>
+    /// <summary>
+    /// Every number is the double nearest to its fifteen figures, or a whole number below 2^53. One that only comes near to a short number
+    /// (0.1+0.2 to 0.3, 1+2^-52 to 1, 1E16+2 to 1E16) may be what it is.
+    /// </summary>
     public bool AsWritten { get; private set; } = true;
+    /// <summary>Every number is whole and below 2^63, as identity numbers are, and may well be exact.</summary>
+    public bool AllWhole { get; private set; } = true;
     /// <summary>How many of the numbers are short, and the place of the last figure that any of these has; the sizes of the others.</summary>
     long shortOnes;
     int shortUnit;
@@ -343,12 +351,22 @@ internal sealed class WrittenTotal : Tally
         return power >= 0 && power <= 60 && figures * BigInteger.Pow(10, power) == new BigInteger(size);
     }
 
+    /// <summary>Whether a number can be one that somebody wrote (AsWritten).</summary>
+    public static bool Reads(double x)
+    {
+        double size = Math.Abs(x);
+        if (size == 0 || (size < WholeNumbersEnd && size == Math.Floor(size))) return true;
+        long figures = Read(size, out int power);
+        return Value.Of15(figures, power) == size;
+    }
+
     long Note(double x, out int power, out bool whole)
     {
         double size = Math.Abs(x);
         long figures = Read(size, out power);
         whole = size < WholeNumbersEnd && size == Math.Floor(size);
-        if (!whole && figures >= LongFrom && Value.Of15(figures, power) != size) AsWritten = false;
+        if (!whole && Value.Of15(figures, power) != size) AsWritten = false;
+        AllWhole &= size == Math.Floor(size) && size < 1UL << 63;
         return x < 0 ? -figures : figures;
     }
 
@@ -444,8 +462,9 @@ internal sealed class WrittenTotal : Tally
 /// Excel adds one number after another and rounds each time, which gives 0 there. On a column of ordinary numbers the two differ in the
 /// last figures at most. Where the total comes to no more than the numbers' own last figures, their exact total says nothing, and the
 /// numbers as they are written decide: 0.1, 0.2 and -0.3 cancel out, although the nearest binary fractions leave 2.8E-17, so the answer
-/// is 0. Where they are not numbers that somebody wrote (a third, the distances from a mean), nobody can tell what is left from nothing:
-/// the answer is 0, for viewing only. None of this hangs on their order either, as Excel's own 0 does (Value.NearZero).
+/// is 0. Where they are not numbers that somebody wrote (a third, the distances from a mean, 0.30000000000000004), nobody can tell what is
+/// left from nothing: the answer is 0, for viewing only. So is that of whole numbers beyond 2^53 that are not as somebody writes them
+/// (1E16+2), but their exact total is shown. None of this hangs on their order either, as Excel's own 0 does (Value.NearZero).
 /// </summary>
 internal readonly struct Added(double value, bool unsure = false, bool lost = false, double exact = 0)
 {
@@ -514,11 +533,10 @@ internal readonly struct Added(double value, bool unsure = false, bool lost = fa
         double total = exact.Rounded(), answer = by == 1 ? total : exact.Rounded(by);
         if (total != 0 && double.IsFinite(total) && Math.Abs(total) <= InDoubt * exact.Doubt && Math.Abs(total) <= InDoubt * Told(new UnpairedDoubt()).Doubt)
         {
-            // It is nothing where the decimals that the numbers stand for cancel out. Where they leave something, so do the numbers as they are
-            // held, and theirs is the answer. Where the numbers are not decimals nothing tells.
+            // It is what the decimals leave that the numbers stand for, down to nothing. Where the numbers are not decimals nothing tells.
             var read = Told(new WrittenTotal());
-            if (!read.AsWritten) return new(0, unsure: true, exact: answer);
-            if (read.Rounded() == 0) total = answer = 0;
+            if (!read.AsWritten) return new(read.AllWhole ? answer : 0, unsure: true, exact: answer);
+            (total, answer) = (read.Rounded(), read.Rounded(by));
         }
         if (!compare || total == excel) return new(answer);
         // Excel's total is another answer where it is none, or 0 beside this one, or further off than shows in the numbers' own figures.

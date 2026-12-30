@@ -225,7 +225,7 @@ internal static partial class FunctionTable
         Reg("ASINH", 1, 1, F1(x => Real(Math.Asinh(x))));
         Reg("ATANH", 1, 1, F1(x => Real(Math.Atanh(x))));
         // In (0, pi), and exact for a large number: ACOT(1E+10) is 1E-10.
-        Reg("ACOT", 1, 1, F1(x => Value.Num(Math.Atan2(1, x))));
+        Reg("ACOT", 1, 1, F1(x => Real(Math.Atan2(1, x))));
         // Near 1 by x - 1, which is exact: 1 / x would lose its figures.
         Reg("ACOTH", 1, 1, F1(x => Real(Math.Abs(x) is > 1 and < 2 ? Math.Log((x + 1) / (x - 1)) / 2 : Math.Atanh(1 / x))));
         Reg("COT", 1, 1, OverTrig(x => 1 / Math.Tan(x), poleAtZero: true));
@@ -233,8 +233,8 @@ internal static partial class FunctionTable
         Reg("SEC", 1, 1, OverTrig(x => 1 / Math.Cos(x), poleAtZero: false));
         Reg("COTH", 1, 1, F1(x => x == 0 ? DIV0 : Real(1 / Math.Tanh(x))));
         // 1 over the hyperbolic sine keeps the figures of a small number: CSCH(1E-12) is 1E+12.
-        Reg("CSCH", 1, 1, F1(x => x == 0 ? DIV0 : Real(1 / Math.Sinh(x))));
-        Reg("SECH", 1, 1, F1(x => Value.Num(1 / Math.Cosh(x))));
+        Reg("CSCH", 1, 1, F1(x => x == 0 ? DIV0 : Value.NotNothing(1 / Math.Sinh(x))));
+        Reg("SECH", 1, 1, F1(x => Value.NotNothing(1 / Math.Cosh(x))));
 
         Reg("CEILING.MATH", 1, 3, OfSteps(up: true, mode: true));
         Reg("FLOOR.MATH", 1, 3, OfSteps(up: false, mode: true));
@@ -332,7 +332,7 @@ internal static partial class FunctionTable
         {
             if (!PercentSum(ctx, call.Args[0], out double part, out var e)) return e;
             if (!PercentSum(ctx, call.Args[1], out double all, out e)) return e;
-            return all == 0 ? DIV0 : Real(part / all);
+            return all == 0 ? DIV0 : Value.Quotient(part, all);
         });
     }
 }

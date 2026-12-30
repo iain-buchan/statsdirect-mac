@@ -416,10 +416,10 @@ internal static partial class FunctionTable
         {
             int unit = data.UnitY - data.UnitX[j];
             Wide x = fit.InWhole is { } whole ? whole.Coefficient(j, unit) : fit.M[j].Times(unit);
-            return Real(log ? Exp(x) : x.Value);
+            return log ? Value.NotNothing(Exp(x)) : Real(x.Value);
         }
         Wide alone = fit.Flat ? fit.Mean : fit.InWhole is { } all ? all.Constant(data.UnitY) : fit.B.Times(data.UnitY);
-        Value InUnitsOfY(double x, int times) => Real(Math.ScaleB(x, times * data.UnitY));
+        Value InUnitsOfY(double x, int times) => Real(Value.Scaled(x, times * data.UnitY));
         // With statistics: a line through every point leaves nothing over; the errors are 0, the share explained is 1
         // and F is #NUM!. Excel gives that, or what its own rounding leaves (F of 1E+31): for viewing only. What the
         // rounding of the data leaves, less than 1 part in 10^12 of the spread of y, is not calculated, nor what Excel
@@ -436,11 +436,11 @@ internal static partial class FunctionTable
         }
         var result = new ArrayValue(statistics ? 5 : 1, width);
         for (int j = 0; j < k; j++) result.Set(j, Coefficient(k - 1 - j));
-        result.Set(k, Real(log ? Exp(alone) : alone.Value));
+        result.Set(k, log ? Value.NotNothing(Exp(alone)) : Real(alone.Value));
         if (statistics)
         {
             for (int i = width; i < 5 * width; i++) result.Set(i, NA);
-            for (int j = 0; j < k; j++) result.Set(width + j, Real(Math.ScaleB(fit.SeM[k - 1 - j], data.UnitY - data.UnitX[k - 1 - j])));
+            for (int j = 0; j < k; j++) result.Set(width + j, Real(Value.Scaled(fit.SeM[k - 1 - j], data.UnitY - data.UnitX[k - 1 - j])));
             if (constant) result.Set(width + k, InUnitsOfY(fit.SeB, 1));
             result.Set(2 * width, fit.Exact ? Value.Num(1) : Real(fit.SsReg / total));
             result.Set(2 * width + 1, fit.Exact ? Value.Num(0) : InUnitsOfY(Math.Sqrt(fit.SsResid / fit.Df), 1));
@@ -501,7 +501,7 @@ internal static partial class FunctionTable
                 if (fit.WholeLine(data) is { } whole) there = whole.At(Array.ConvertAll(at, variable => variable[i]), data.UnitY);
                 else Value.Unsure++;
             }
-            result.Set(i, Real(log ? Exp(there) : there.Value));
+            result.Set(i, log ? Value.NotNothing(Exp(there)) : Real(there.Value));
         }
         result.DetectNumbers();
         return Value.Arr(result);
@@ -548,7 +548,7 @@ internal static partial class FunctionTable
                 {
                     EvalContext.Steps(ref taken, inner * 16);
                     Added answer = InFull(a, b, i, j, inner, cols, excel, ctx.SumsAs != 0);
-                    if (answer.Unsure && rows * (long)cols > 1) answer = new(answer.Exact);
+                    if (answer.Unsure && answer.Exact != 0 && rows * (long)cols > 1) answer = new(answer.Exact);
                     // One sum beyond the largest number, and the whole answer is #NUM!.
                     Value element = Give(ctx, answer, excel, excel);
                     if (element.IsError) return element;

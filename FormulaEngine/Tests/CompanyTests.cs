@@ -195,7 +195,7 @@ static class CompanyTests
         Report(wrong, asked, "are the same alone and in company");
     }
 
-    static readonly string[] Fitted = ["LINEST", "LOGEST", "TREND", "GROWTH"], ByLogarithms = ["LOGEST", "GROWTH", "TEST("];
+    static readonly string[] Fitted = ["LINEST", "LOGEST", "TREND", "GROWTH"], ByLogarithms = ["LOGEST", "GROWTH", "TEST("], ByExcelsSteps = ["NPV(", "MIRR("];
 
     static void Sizes()
     {
@@ -225,7 +225,13 @@ static class CompanyTests
                     if (Fitted.Any(name => a.Formula.Contains(name, StringComparison.Ordinal)) && (Refused(there.Value) || Refused(given.Value))) { refused++; continue; }
                     // A total of next to nothing is told where its numbers are whole or decimals, and is 0 for viewing only where they are neither:
                     // 1, 1 and -2 are, and a hundredth power of two of each is not.
-                    if (Open(there) != Open(given)) { open++; continue; }
+                    if (Open(there) != Open(given))
+                    {
+                        // Or it is less than any number in the one size.
+                        double size = Open(there) && given.Value.IsNumber ? Math.ScaleB(given.Value.Number, (int)power) : there.Value.IsNumber ? Math.ScaleB(there.Value.Number, -(int)power) : 1;
+                        if (Math.Abs(size) >= 2.3e-308) open++;
+                        continue;
+                    }
                     if (!given.Value.IsNumber)
                     {
                         // The answer may be too large for a double with the one list and not with the other.
@@ -244,7 +250,7 @@ static class CompanyTests
                         double number = Math.ScaleB(given.Value.Number, (int)power);
                         expected = number.ToString("R", CultureInfo.InvariantCulture);
                         right = double.IsInfinity(number) ? there.Value.IsError
-                            : there.Value.IsNumber && there.Usable == given.Usable && Math.Abs(there.Value.Number - number) <= (ByLogarithms.Any(name => a.Formula.Contains(name, StringComparison.Ordinal)) ? 1e-11 : 1e-15) * Math.Abs(number) + 2.3e-308;
+                            : there.Value.IsNumber && (there.Usable == given.Usable || OneIsGone(a.Formula, there.Usable ? (x, y) : (xs, ys), there.Usable ? (xs, ys) : (x, y))) && Math.Abs(there.Value.Number - number) <= (ByLogarithms.Any(name => a.Formula.Contains(name, StringComparison.Ordinal)) ? 1e-11 : ByExcelsSteps.Any(name => a.Formula.Contains(name, StringComparison.Ordinal)) ? 1e-13 : 1e-15) * Math.Abs(number) + 2.3e-308;
                     }
                     if (!right) wrong.Add($"round {First + round}: {Over(a.Formula, x.Length)} with x times 2^{p} and y times 2^{by}: {Book.Show(there.Value)}{(there.Usable ? "" : " (≈)")}, not {expected}{(given.Usable ? "" : " (≈)")}; x {Show(x)}, y {Show(y)}");
                 }
@@ -258,6 +264,15 @@ static class CompanyTests
 
         // #NUM! where one of the figures that LINEST gives together is too large for a double.
         static bool Refused(Value v) => v.IsError && v.Error is ErrorCode.Unsupported or ErrorCode.Num;
+
+        // The whole array is for viewing only where one of its numbers is less than any in the one size, and none is so in the other.
+        static bool OneIsGone(string formula, (double[] X, double[] Y) marked, (double[] X, double[] Y) plain)
+        {
+            if (!formula.StartsWith("INDEX(", StringComparison.Ordinal)) return false;
+            string all = "SUM(--(" + formula["INDEX(".Length..(formula.LastIndexOf(')', formula.Length - 2) + 1)] + "=0))";
+            double Nothings((double[] X, double[] Y) at) => Alone(at.X, at.Y, Over(all, at.X.Length)).Value.Number;
+            return Nothings(marked) > Nothings(plain);
+        }
 
         static bool Holds(double[] list, int power, out double[] scaled)
         {

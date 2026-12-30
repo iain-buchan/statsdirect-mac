@@ -77,10 +77,49 @@ public readonly struct Value
 
     /// <summary>
     /// A number that came out of arithmetic: Excel shows #NUM! where the result is not finite, and 0 where it is too
-    /// small to keep in full.
+    /// small to keep in full. That 0 is for viewing only: the answer is another.
     /// </summary>
     public static Value Result(double d) =>
-        !double.IsFinite(d) ? Err(ErrorCode.Num) : new(ValueKind.Number, Math.Abs(d) < SmallestKept ? 0 : d, null);
+        !double.IsFinite(d) ? Err(ErrorCode.Num) : new(ValueKind.Number, Math.Abs(d) < SmallestKept ? Vanished(d) : d, null);
+
+    /// <summary>What Excel makes of a number too small to keep in full: 0. Unless it was 0 before, the loss is counted (Unsure).</summary>
+    internal static double Vanished(double d)
+    {
+        if (d != 0) Unsure++;
+        return 0;
+    }
+
+    /// <summary>The same for an answer that is not 0 itself, though a double may hold nothing so small: EXP(-800).</summary>
+    internal static Value NotNothing(double d)
+    {
+        if (d == 0) Unsure++;
+        return Result(d);
+    }
+
+    public static Value Product(double x, double y)
+    {
+        double p = x * y;
+        return p == 0 && x != 0 && y != 0 ? NotNothing(p) : Result(p);
+    }
+
+    /// <summary>x / y, for a y that is not 0.</summary>
+    public static Value Quotient(double x, double y)
+    {
+        double q = x / y;
+        return q == 0 && x != 0 ? NotNothing(q) : Result(q);
+    }
+
+    /// <summary>
+    /// x times 2^power. A number that is not 0 does not become 0 here: the least that a double holds stands for one that is smaller still, and
+    /// is counted where the answer is given back (Result).
+    /// </summary>
+    internal static double Scaled(double x, double power) => Kept(Math.ScaleB(x, (int)Math.Clamp(power, -5000, 5000)), x);
+
+    /// <summary>What rounding made of a number, or the least there is where it made 0 of one that is not: <paramref name="of"/> has its sign.</summary>
+    internal static double Kept(double rounded, double of) => rounded == 0 && of != 0 ? Math.CopySign(Lost, of) : rounded;
+
+    /// <summary>What stands for a number too small for a double: it can still be made some ten million times larger or smaller before it is taken for a number, or for 0.</summary>
+    const double Lost = 3e-316;
 
     public bool IsEmpty => Kind == ValueKind.Empty;
     public bool IsNumber => Kind == ValueKind.Number;
@@ -196,7 +235,7 @@ public readonly struct Value
         // Nor does it read what is above the largest number that can be typed, or too near to nothing.
         double size = Math.Abs(number);
         if (size > 9.99999999999999e307 || (size < 1e-307 && !ReadsAsNothing(text, size))) return false;
-        if (size < 2.2250738585072014e-308) number = 0;
+        if (size < SmallestKept) number = Vanished(size);
         if (percent) number /= 100;
         return true;
     }

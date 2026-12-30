@@ -60,7 +60,7 @@ internal static partial class FunctionTable
                 byte kind = column.Kinds[r];
                 if (kind == 0) continue;
                 if (nested && column.HasFormula(r) && formulas.Definition(column.Formulas![r] - 1).Subtotals) continue;
-                if (column.Flags is { } flags && (flags[r] & Column.TaintMask) != 0) into.A.Tainted = true;
+                if (column.InDoubt(r)) into.A.Tainted = true;
                 double x = column.Numbers[r];
                 if (kind == (byte)ValueKind.Number) { into.A.Add(x); into.Numbers.Add(x); }
                 else if (kind == (byte)ValueKind.Error)
@@ -177,7 +177,7 @@ internal static partial class FunctionTable
             case 8: return Spread(s, sample: false, root: true);
             case 10: return Spread(s, sample: true, root: false);
             case 11: return Spread(s, sample: false, root: false);
-            case 12: return s.Count == 0 ? NUM : AtPlace(s.Sorted, (s.Count - 1) / 2.0);
+            case 12: return s.Count == 0 ? NUM : AtPlace(s.Sorted, 0.5, s.Sorted.Length - 1);
             case 13:
             {
                 double mode = s.Count == 0 ? double.NaN : MostMet(s.Values);

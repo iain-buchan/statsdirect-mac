@@ -121,10 +121,13 @@ def gamma_above(s, x):
     for k in range(1500, 0, -1): f = k * (k - s) / (x + 2 * k + 1 - s - f)
     return (s * x.ln() - x - lgamma(s)).exp() / (x + 1 - s - f)
 def at_place(s, h): k = math.floor(h); return s[k] if k + 1 >= len(s) else s[k] + (h - k) * (s[k + 1] - s[k])
+def place(p, steps):
+    """The share of the steps: of the decimal that it is written as, a tenth and not the double next to it; of a third as the doubles multiply."""
+    return Q(repr(p)) * steps if len(repr(p).replace('.', '').lstrip('0')) <= 15 else Q(p * steps)
 def of_place(x, y, p):
-    X = [Q(v) for v in x]; Y = [Q(v) for v in y]; n = len(X); s = sorted(X); P = Q(p); o = {}
-    o['MEDIAN(x)'] = dec(at_place(s, Q(n - 1, 2))); o['PERCENTILE.INC(x,p)'] = dec(at_place(s, Q(p * (n - 1))))
-    h = Q(p * (n + 1)); o['PERCENTILE.EXC(x,p)'] = dec(at_place(s, h - 1)) if 1 <= h <= n else 'error'
+    X = [Q(v) for v in x]; Y = [Q(v) for v in y]; n = len(X); s = sorted(X); o = {}
+    o['MEDIAN(x)'] = dec(at_place(s, Q(n - 1, 2))); o['PERCENTILE.INC(x,p)'] = dec(at_place(s, place(p, n - 1)))
+    h = place(p, n + 1); o['PERCENTILE.EXC(x,p)'] = dec(at_place(s, h - 1)) if 1 <= h <= n else 'error'
     o['QUARTILE.INC(x,1)'] = dec(at_place(s, Q(n - 1, 4))); g = n // 5
     o['SUMSQ(x)'] = dec(sum(v * v for v in X)); o['SUMXMY2(x,y)'] = dec(sum((a - b) ** 2 for a, b in zip(X, Y))); o['SUMX2PY2(x,y)'] = dec(sum(a * a + b * b for a, b in zip(X, Y)))
     o['HARMEAN(ABS(x))'] = dec(n / sum(1 / abs(v) for v in X)) if all(X) else 'error'

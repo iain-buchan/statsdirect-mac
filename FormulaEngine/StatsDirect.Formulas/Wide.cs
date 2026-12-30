@@ -20,14 +20,14 @@ internal readonly struct Wide
     /// <summary>The nearest double.</summary>
     public double Value => double.IsFinite(Hi) ? Hi + Lo : Hi;
 
-    /// <summary>This number times a power of two.</summary>
-    public Wide Times(int power) => power == 0 ? this : new(Math.ScaleB(Hi, power), Math.ScaleB(Lo, power));
+    /// <summary>This number times a power of two. What is not 0 stays so (Value.Scaled).</summary>
+    public Wide Times(int power) => power == 0 ? this : new(Formulas.Value.Kept(Math.ScaleB(Hi, power), Hi), Math.ScaleB(Lo, power));
 
     /// <summary>a + b exactly, as a double and what it rounded away. The first must not be the smaller in size.</summary>
     static Wide Fast(double a, double b) { double s = a + b; return new(s, b - (s - a)); }
 
     /// <summary>a + b exactly, whichever is larger.</summary>
-    static Wide Sum(double a, double b) { double s = a + b, v = s - a; return new(s, (a - (s - v)) + (b - v)); }
+    public static Wide Sum(double a, double b) { double s = a + b, v = s - a; return new(s, (a - (s - v)) + (b - v)); }
 
     /// <summary>a times b exactly: the product and, by one fused step, what it rounded away.</summary>
     static Wide Product(double a, double b) { double p = a * b; return new(p, Math.FusedMultiplyAdd(a, b, -p)); }

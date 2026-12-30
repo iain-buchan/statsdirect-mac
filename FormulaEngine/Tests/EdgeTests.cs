@@ -47,9 +47,9 @@ static partial class EdgeTests
         [
             "EFFECT(0.05,10000000000)", "FV(0.0000000001,10,-100,-500,1)", "PV(0.0000000001,10,-100,1000)", "PV(0.000000001,10,-100,1000,1)", "DDB(2400,300,1000000,500000)",
         ]),
-        ("the rate is nothing, and Excel stops its search a little before it",
+        ("the difference of the two prices as they are written: Excel keeps eleven figures of it",
         [
-            "XIRR(C1:C3,I1:I3)",
+            "YIELDMAT(DATE(2008,2,15),DATE(2008,4,13),DATE(2007,11,11),0,100.0123,1)",
         ]),
         ("there is such a yield: Excel gives its search up",
         [
@@ -182,6 +182,13 @@ static partial class EdgeTests
     [GeneratedRegex(@"\\(u[0-9a-fA-F]{4}|.)")]
     private static partial Regex Escapes();
 
+    /// <summary>
+    /// Whether two numbers differ by no more than this share. Of a rate that is nothing Excel shows how far off its search ended, as
+    /// -4.3E-10 for RATE(12,-100,1200), and this engine shows 0.
+    /// </summary>
+    static bool Near(double here, double there, double allowed) =>
+        Math.Abs(here - there) <= allowed * Math.Max(Math.Abs(here), Math.Abs(there)) || allowed > LastFigures && here == 0 && Math.Abs(there) <= 1e-8;
+
     internal static Judged Judge(Value here, string there, double allowed)
     {
         if (here.IsError)
@@ -194,7 +201,7 @@ static partial class EdgeTests
         if (want.IsNumber && here.IsNumber)
         {
             if (here.Number == want.Number || Value.To15(here.Number) == Value.To15(want.Number)) return Judged.Same;
-            return Math.Abs(here.Number - want.Number) <= allowed * Math.Max(Math.Abs(here.Number), Math.Abs(want.Number)) ? Judged.Close : Judged.Other;
+            return Near(here.Number, want.Number, allowed) ? Judged.Close : Judged.Other;
         }
         if (want.IsBoolean) return here.IsBoolean && here.Boolean == want.Boolean ? Judged.Same : Judged.Other;
         if (!want.IsText || !(here.IsText || here.IsEmpty)) return Judged.Other;
@@ -219,7 +226,7 @@ static partial class EdgeTests
         for (int i = 0; i < ours.Count; i++)
         {
             double x = double.Parse(ours[i].Value, CultureInfo.InvariantCulture), y = double.Parse(theirs[i].Value, CultureInfo.InvariantCulture);
-            if (Math.Abs(x - y) > allowed * Math.Max(Math.Abs(x), Math.Abs(y))) return false;
+            if (!Near(x, y, allowed)) return false;
         }
         return true;
     }

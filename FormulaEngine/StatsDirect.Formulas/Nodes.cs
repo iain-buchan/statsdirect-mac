@@ -576,6 +576,8 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public RangeArea Need;
     /// <summary>The formula read a cell that shows #CIRCULAR!. Whatever it makes of that, its own result is #CIRCULAR!.</summary>
     public bool ReadCircular;
+    /// <summary>OFFSET or INDIRECT was given several values, and makes several ranges of them; and an IRR was given such ranges (Workbook.RatesOfSeveral).</summary>
+    public bool SeveralReferences, RateOfSeveral;
 
     /// <summary>
     /// Not 0 only during the second look at a saved result that differs (Calculator.WithinRounding): the share by
@@ -665,7 +667,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Zone = OuterZone = Ordinary ? Zone.Top : Zone.Arrays;
         Refused = false;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
-        ReadBeyond = false; Lost = false;
+        ReadBeyond = false; Lost = false; SeveralReferences = false; RateOfSeveral = false;
         OfCells = false; AsItIs = false; CellsOfName = false; ListForCells = false; NumberForCell = false; OfName = false; OfColumns = false; Takes = Handing.Values;
         Locals = null;
         CallDepth = 0;

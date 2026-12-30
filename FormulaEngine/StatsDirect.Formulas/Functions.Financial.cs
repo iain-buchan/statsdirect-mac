@@ -1627,7 +1627,12 @@ internal static partial class FunctionTable
         // ---- rates found by stepping, and the cash flows beside them ----
         Reg("IRR", 1, 2, (ctx, call) =>
         {
+            bool before = ctx.SeveralReferences;
+            ctx.SeveralReferences = false;
             var cells = GridArg(ctx, call.Args[0], out var e);
+            // (Before: a name of LET that stood for the ranges was read already, and is "not calculated" now.)
+            if (ctx.SeveralReferences || (before && cells == null && e.IsError && e.Error == ErrorCode.Unsupported)) ctx.RateOfSeveral = true;
+            ctx.SeveralReferences |= before;
             if (cells == null) return ctx.Blocked ? Value.Empty : e;
             double guess = IrrDefaultGuess;
             if (call.Args.Length > 1 && !Num(ctx, call.Args[1], out guess, out e)) return e;

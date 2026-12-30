@@ -655,13 +655,13 @@ internal static partial class FunctionTable
         Reg("INDIRECT", 1, 2, (ctx, call) =>
         {
             Use use = ctx.Use;
-            Value text = OneItself(ctx, call.Args[0]);
+            Value text = OneItself(ctx, call.Args[0], refers: true);
             if (text.IsError) return text;
             if (!text.IsText) return REF;
             // Left empty between commas it is FALSE: =INDIRECT("A2",) is #REF!.
             if (call.Args.Length > 1)
             {
-                Value a1 = OneItself(ctx, call.Args[1]);
+                Value a1 = OneItself(ctx, call.Args[1], refers: true);
                 if (!Truth(a1, out bool style)) return VALUE;
                 if (!style) return ctx.Decline("INDIRECT with a reference in the R1C1 style");
             }

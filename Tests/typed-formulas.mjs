@@ -1516,7 +1516,9 @@ test('a range that a changed cell turns into several takes its IRR, and all that
     await p.act(() => changed ? store().type([[2, 0, changed]]) : store().clear([[2, 0, '']]));
     for (const when of ['changed', 'chosen', 'saved']) {
       if (when === 'chosen') { p.calc.accept(p.calc.state.generation); await p.settled(); }
-      const q = when === 'saved' ? page((await p.save()).opened) : p;
+      // (Each save says which cell it is, for Excel for Mac.)
+      const saved = when === 'saved' && await p.save(); if (saved) assert.equal(saved.severalRates, 'Data!E1', `C1 ${what}`);
+      const q = saved ? page(saved.opened) : p;
       await q.settled(); if (when === 'saved') { q.calc.accept(q.calc.state.generation); await q.settled(); }
       const free = ['E1', 'E2', 'E3', 'E4'].filter(at => !q.w.sheets[0].store.formulaUnavailable(at.charCodeAt(0) - 65, at[1] - 1));
       assert.deepEqual(free, [], `C1 ${what}, ${when}`);
@@ -1529,8 +1531,21 @@ test('a range that a changed cell turns into several takes its IRR, and all that
     assert.equal(usable(), 'F1');
     // One cell again: the rate is there again.
     await p.type('C1', '1'); p.calc.accept(p.calc.state.generation); await p.settled();
-    assert.equal(usable(), 'E1 E2 E3 E4 F1', `C1 1 after ${what}`);
+    assert.equal(usable(), 'E1 E2 E3 E4 F1', `C1 1 after ${what}`); assert.equal((await p.save()).severalRates, null);
   }
+});
+
+test('a save names the cell of a typed IRR whose range has become several, wherever it is by then', async () => {
+  const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: -100, A2: 30, A3: 80, B1: 3, B2: 2, C1: 1, H9: 1}}])), told = async () => (await p.save()).severalRates;
+  await p.type('E1', '=IRR(OFFSET(A1,0,0,INDEX(B:B,C1)))'); await p.type('E2', '=IRR(A1:A3)');
+  assert.deepEqual([p.get('E1'), await told()], [p.get('E2'), null]);
+  await p.type('C1', '0'); assert.equal(await told(), 'Sheet 1!E1');
+  await p.run('insertRow', 0, 0, 1, 1); assert.equal(await told(), 'Sheet 1!E2');
+  await p.run('insertSheet', 0, 0, 1, 1); await p.run('renameSheet', 0, 0, 1, 1, {name: 'Rates of return'}, p.w.sheets.findIndex(s => s.name === 'Sheet 1')); assert.equal(await told(), 'Rates of return!E2');
+  // Opened again it is known as well, and it goes with the formula, or once the range is one again.
+  const q = page((await p.save()).opened), at = q.w.sheets.findIndex(s => s.name === 'Rates of return'); await q.settled(); assert.equal((await q.save()).severalRates, 'Rates of return!E2');
+  await q.act(() => q.w.sheets[at].store.type([[2, 1, '1']])); assert.equal((await q.save()).severalRates, null);
+  await p.act(() => p.w.sheets[at].store.clear([[4, 1, '']])); assert.equal(await told(), null);
 });
 
 test('two worksheets that either Excel takes for one are neither named nor saved, and all others are', async () => {

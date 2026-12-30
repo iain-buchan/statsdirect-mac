@@ -24,6 +24,7 @@ internal static class EntryTests
         T.Run("a formula with @ gives from the file what it gave where it was typed", Meaning);
         T.Run("a file holds the @ that Excel's file holds", Signs);
         T.Run("the IRR of several ranges at once is found in a formula of a file", SeveralRates);
+        T.Run("the IRR of a range that a cell has turned into several is found as well", RatesAsCellsStand);
     }
 
     /// <summary>FORMULA_TEST_TYPED: what becomes of each line of a file. Names stand first: name, a tab, the name, a tab, what it refers to.</summary>
@@ -125,6 +126,50 @@ internal static class EntryTests
         }
         T.True(cases > 150, "cases in the file");
     }
+
+    // What the text does not tell the calculation does: INDEX(B1:B2,C1) is one cell, and both once C1 is 0 or empty (Workbook.RatesOfSeveral).
+    static void RatesAsCellsStand()
+    {
+        const string many = "INDEX(B1:B2,C1)", ranges = "OFFSET(A1,0,0," + many + ")";
+        string[] changing = ["IRR(" + ranges + ")", "SUM(IRR(" + ranges + "),1)", "IFERROR(IRR(" + ranges + "),7)", "IF(ISERROR(IRR(" + ranges + ")),1,2)", "IRR(INDIRECT(INDEX(D1:D2,C1)))", "IRR(" + ranges + ",0.1)",
+            "IRR(IF(TRUE," + ranges + "))", "LET(r," + ranges + ",IRR(r))", "LET(r," + ranges + ",IRR(r)+SUM(r))", "LET(r," + ranges + ",SUM(r)+IRR(r))", "LET(k," + many + ",IRR(OFFSET(A1,0,0,k)))",
+            "LAMBDA(k,IRR(OFFSET(A1,0,0,k)))(" + many + ")", "SUM(" + ranges + ")+IRR(" + ranges + ")", "IRR(Used)", "Whole", "1/Whole", "Of(" + many + ")", "MAX(MAP(C1,LAMBDA(c,IRR(OFFSET(A1,0,0,INDEX(B1:B2,c))))))",
+            "REDUCE(0,C1,LAMBDA(a,c,a+IRR(OFFSET(A1,0,0,INDEX(B1:B2,c)))))", "IRR(OFFSET(A1,0,0,OFFSET(B1,0,0,2-C1)))"];
+        string[] never = ["NPV(0.1," + ranges + ")", "SUM(" + ranges + ")", "SUM(" + ranges + ")+IRR(A1:A3)", "LET(r," + ranges + ",SUM(r)+IRR(A1:A3))", "MAP(B1:B2,LAMBDA(k,IRR(OFFSET(A1,0,0,k))))",
+            "IRR(A1:A3," + many + "/10)", "IRR(INDEX(A1:B3,0,C1+1))", "IRR(OFFSET(A1,C1*0,0,3))", "XIRR(A1:A3," + ranges + ")", "MIRR(" + ranges + ",0.1,0.1)"];
+        static Book With(string formula, FormulaKind kind)
+        {
+            var b = new Book().Set("A1", -100).Set("A2", 60).Set("A3", 90).Set("B1", 3).Set("B2", 2).Set("C1", 1).Set("D1", "A1:A3").Set("D2", "A1:A2");
+            b.W.DefineName("Used", "OFFSET(Sheet1!$A$1,0,0,INDEX(Sheet1!$B$1:$B$2,Sheet1!$C$1))");
+            b.W.DefineName("Whole", "IRR(OFFSET(Sheet1!$A$1,0,0,INDEX(Sheet1!$B$1:$B$2,Sheet1!$C$1)))");
+            b.W.DefineName("Of", "LAMBDA(k,IRR(OFFSET(Sheet1!$A$1,0,0,k)))");
+            if (kind == FormulaKind.Fixed) b.S.SetFormula(0, 6, "=" + formula, kind, 1, 1); else b.S.SetFormula(0, 6, "=" + formula, kind);
+            b.Calc();
+            return b;
+        }
+        foreach (var kind in new[] { FormulaKind.Dynamic, FormulaKind.Fixed })
+            foreach (string formula in (string[])[.. changing, .. never])
+            {
+                bool may = Array.IndexOf(changing, formula) >= 0;
+                var b = With(formula, kind);
+                T.Same(Told(b), null, $"={formula} ({kind}) with 1 in C1");
+                b.Set("C1", 0); b.Calc();
+                T.Same(Told(b), may ? "Sheet1!G1" : null, $"={formula} ({kind}) with 0 in C1");
+                b.Clear("C1"); b.Calc();
+                T.Same(Told(b), may ? "Sheet1!G1" : null, $"={formula} ({kind}) with nothing in C1");
+                b.Set("C1", 2); b.Calc();
+                T.Same(Told(b), null, $"={formula} ({kind}) with 2 in C1");
+            }
+        // Where the cells are by now, the first of them, and none that is gone.
+        var c = With(changing[0], FormulaKind.Dynamic);
+        c.S.SetFormula(4, 5, "=" + changing[1], FormulaKind.Dynamic); c.Set("C1", 0); c.Calc();
+        T.Same(Told(c), "Sheet1!G1", "the first of two");
+        c.W.InsertRows(c.S, 0, 2); c.Calc(); T.Same(Told(c), "Sheet1!G3", "after two new rows");
+        c.W.RenameSheet(c.S, "Rates"); c.Calc(); T.Same(Told(c), "Rates!G3", "after another name");
+        c.Clear("G3"); c.Calc(); T.Same(Told(c), "Rates!F7", "after the first was cleared");
+        c.S.SetFormula(6, 5, "=IRR(A3:A5)", FormulaKind.Dynamic); c.Calc(); T.Same(Told(c), null, "after the other was typed over");
+    }
+    static string? Told(Book b) => b.W.FirstRateOfSeveral() is { } at ? $"{at.Sheet.Name}!{(char)('A' + at.Col)}{at.Row + 1}" : null;
 
     /// <summary>
     /// Excel for Mac 16.118 closes when it works out =SUM(IRR(OFFSET(A1:A9,{0,1},0))). The page does not take such a formula (Grid/formula-entry.test.mjs

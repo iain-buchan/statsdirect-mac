@@ -132,7 +132,7 @@ function arrayAreas(sheets, reply) {
 const arraysText = reply => JSON.stringify(reply.arrays ?? []);
 
 // The ranges whose empty cells an array formula may still fill, as a reply names them ([sheet, column, row, columns, rows, column of the
-// formula or -1, size known]), into the stores (array-rooms.mjs).
+// formula or -1, size known]), into the stores (array-rooms.mjs), and the first IRR of several ranges ([sheet, column, row]).
 function takeRooms(sheets, reply) {
   const rooms = sheets.map(() => []);
   for (const a of reply.rooms ?? []) {
@@ -141,7 +141,8 @@ function takeRooms(sheets, reply) {
       throw new Error('an array formula with a range that is not on a worksheet');
     rooms[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, column, known: known === 1});
   }
-  sheets.forEach(({store}, s) => { store.calculationRooms = rooms[s].length ? rooms[s] : null; });
+  const [rated, ...at] = reply.rates ?? [];
+  sheets.forEach(({store}, s) => { store.calculationRooms = rooms[s].length ? rooms[s] : null; store.severalRates = s === rated ? at : null; });
 }
 
 // Finds the range a cell lies in. Ranges of one worksheet never share a cell; two that do are an error.
@@ -574,6 +575,13 @@ export class EngineCalculation {
       await this.answered(w.revision, null);
     });
     return true;
+  }
+
+  // The first cell whose IRR takes several ranges as the cells stand now, as Data!E1. Excel for Mac may close when it opens a workbook with one, and the app says so
+  // after a save (Sources/ExcelHost.swift). Those that take several whatever the cells hold are found in the file too (FullEngine/WorkbookTabs.cs, SeveralRates).
+  severalRates() {
+    const sheet = this.off === null ? this.w.sheets.find(s => s.store.severalRates) : undefined;
+    return sheet && cellName(sheet, ...sheet.store.severalRates);
   }
 
   // What a save must carry so that a hold outlasts it (main.tsx, excelSnapshot): per worksheet, the formulas on hold

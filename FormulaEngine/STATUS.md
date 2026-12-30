@@ -214,7 +214,8 @@ letters, letters added to Unicode in later years.
 
 A workbook may already hold a formula that takes the IRR of several ranges at once, such as `=SUM(IRR(OFFSET(A1:A9,{0,1},0)))`. Excel for Mac
 16.118 closes when it works that out, and it works out every formula of a file that was changed elsewhere. Such a formula cannot be typed here. One
-that a file brought stays as it is, no result of it is for use, and each save says in which cell it stands.
+that a file brought stays as it is, no result of it is for use, and each save says in which cell it stands. So it is with a formula whose range has
+become several: in `=IRR(OFFSET(A1,0,0,INDEX(B1:B9,C1)))` that happens once C1 is 0 or empty.
 
 Typed formulas get this spelling from the engine (`FormulaEntry.cs`), and those that a file brought from
 `FullEngine/WorkbookSpelling.cs`. Each workbook that the tests of the page save is read once more by a checker that shares no code
@@ -361,7 +362,7 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
 engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 355 that there were on the evening of 30 December.
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 355 that there were on the evening of 30 December (one more has been added since).
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ

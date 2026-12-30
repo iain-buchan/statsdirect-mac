@@ -84,7 +84,7 @@ public static partial class WorkbookIO {
     public sealed record Patch(string Name, List<Cell> Cells);
     public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null, ChosenFile Chosen = null,
         JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null, List<WorksheetEdit> WorksheetEdits = null,
-        List<SheetHolds> Holds = null, RegionSettings Region = null);
+        List<SheetHolds> Holds = null, RegionSettings Region = null, string SeveralRates = null);
     // How the person at the computer writes dates, numbers and money (Sources/WorksheetRegion.swift, formulas): the text of a cell
     // is read by it where a formula wants a number, as in Excel. Without it, text that turns on the region is not calculated.
     public sealed record RegionSettings(string Order, bool MonthFirst, string Separator, string DecimalSeparator, string GroupingSeparator,
@@ -2051,6 +2051,7 @@ public static partial class WorkbookIO {
             if (opened != null) SpellWorkbook(temporary, Path.Combine(staging, "spelling.xlsx"), originals[request.Id].calculation);
             CheckTabNames(temporary);
             if (opened != null && originals[request.Id].calculation.HasRates) several = SeveralRates(temporary);
+            several ??= request.SeveralRates;
             if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, chosen);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);

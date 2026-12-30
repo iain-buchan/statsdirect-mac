@@ -309,6 +309,8 @@ extension Viewer {
             request["worksheetEdits"] = info["worksheetEdits"]
             // The formula results the grid holds (Grid/engine-calculation.mjs, holdsForSave): the writer marks them, so the hold outlasts the save.
             request["holds"] = info["holds"]
+            // The first IRR of several ranges as the cells stand (severalRates there): the answer names it, if the file itself does not show one.
+            request["severalRates"] = info["severalRates"]
             if let models = info["graphicalModels"] as? [String:Any], let anchors = info["graphicalAnchors"] as? [String:Any] {
                 request["graphicalModels"] = models
                 request["graphicalAnchors"] = anchors
@@ -337,7 +339,7 @@ extension Viewer {
                     let missing = saved["uncachedFormulas"] as? Int ?? 0
                     var note = "Saved all worksheets to " + url.lastPathComponent
                     if missing > 0 { note += ". Excel calculates \(missing == 1 ? "one formula" : "\(missing) formulas") when it opens the file." }
-                    // A formula that came with the file (FullEngine/WorkbookTabs.cs, SeveralRates).
+                    // A formula that came with the file, or one whose range has become several (FullEngine/WorkbookTabs.cs, SeveralRates).
                     if let cell = saved["severalRates"] as? String {
                         note += missing > 0 ? " " : ". "
                         note += "Excel for Mac may close when it opens this workbook, because of the IRR of several ranges in \(cell). Excel for Windows opens it."

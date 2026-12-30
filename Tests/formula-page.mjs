@@ -105,9 +105,9 @@ export function page(data, region = UK, steps) {
     // Saved as excelSnapshot sends it (main.tsx), and opened again.
     async save(name = ++files + '.xlsx') {
       await w.formulasSettled();
-      const path = join(work, name), snapshot = join(work, ++files + '.scol'), {sheets} = w.exportColumns(), worksheetEdits = w.worksheetEdits(), holds = calc.holdsForSave();
+      const path = join(work, name), snapshot = join(work, ++files + '.scol'), {sheets} = w.exportColumns(), worksheetEdits = w.worksheetEdits(), holds = calc.holdsForSave(), severalRates = calc.severalRates();
       writeFileSync(snapshot, encodeSnapshot(sheets));
-      const saved = await host({action: 'save', path, snapshot, ...(data?.id && !data.dataCopy ? {id: data.id} : {}), ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}),
+      const saved = await host({action: 'save', path, snapshot, ...(data?.id && !data.dataCopy ? {id: data.id} : {}), ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}), ...(severalRates ? {severalRates} : {}),
         inserts: sheets.filter(s => s.inserts?.length).map(({name, inserts}) => ({name, inserts}))});
       await checkSaved(path);
       return {...saved, path, opened: await host({action: 'open', path, region})};

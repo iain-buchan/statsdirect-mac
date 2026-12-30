@@ -1134,6 +1134,25 @@ public sealed partial class Workbook
         return cells;
     }
 
+    /// <summary>
+    /// The formulas that gave an IRR several ranges when they were last worked out, as =IRR(OFFSET(A1,0,0,INDEX(B1:B9,C1))) does once C1 is 0 or empty.
+    /// Excel for Mac 16.118 closes when it works that out, and it works out every formula of a workbook that was saved here.
+    /// </summary>
+    internal readonly Dictionary<(Sheet Sheet, int Row, int Col), FormulaDefinition> RatesOfSeveral = [];
+
+    /// <summary>The first of them by worksheet, row and column. (One that was typed over or moved since is passed over.)</summary>
+    public (Sheet Sheet, int Row, int Col)? FirstRateOfSeveral()
+    {
+        (Sheet Sheet, int Row, int Col)? first = null;
+        foreach (var (at, definition) in RatesOfSeveral)
+        {
+            var column = sheets.Contains(at.Sheet) ? at.Sheet.ColOrNull(at.Col) : null;
+            if (column?.Formulas == null || at.Row >= column.Capacity || column.Formulas[at.Row] == 0 || !ReferenceEquals(Formulas.Definition(column.Formulas[at.Row] - 1), definition)) continue;
+            if (first is not { } f || (at.Sheet.Index, at.Row, at.Col).CompareTo((f.Sheet.Index, f.Row, f.Col)) < 0) first = at;
+        }
+        return first;
+    }
+
     /// <summary>What the workbook's formulas asked for that this engine does not calculate: function names, for telling the user.</summary>
     public SortedSet<string> NotCalculated { get; } = new(StringComparer.OrdinalIgnoreCase);
 

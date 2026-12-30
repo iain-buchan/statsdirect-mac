@@ -435,10 +435,12 @@ internal static partial class FunctionTable
     /// One value for the places where Excel makes something else of a list than of the value, be it a list of one: OFFSET and INDIRECT give a list
     /// of references, of which hardly a function reads the cells (SUMPRODUCT(OFFSET(A1,ROW()-1,0)) is 0, and with ABS round the OFFSET #VALUE!),
     /// TRIMRANGE(A1:C5,{3}) is #VALUE!, and TEXTSPLIT keeps the first of its texts. What comes of a list there is for viewing only.
+    /// <paramref name="refers"/>: for OFFSET or INDIRECT.
     /// </summary>
-    static Value OneItself(EvalContext ctx, Node arg)
+    static Value OneItself(EvalContext ctx, Node arg, bool refers = false)
     {
         Value v = Listed(ctx, arg);
+        if (refers && EvalContext.Several(v)) ctx.SeveralReferences = true;
         if (v.Kind == ValueKind.Array) ctx.TaintedByFunction = true;
         return v.Kind < ValueKind.Range ? v : Lone(ctx, v, SeveralForOne);
     }
@@ -449,7 +451,7 @@ internal static partial class FunctionTable
         x = otherwise;
         error = default;
         if (index >= call.Args.Length || call.Args[index] is MissingNode) return true;
-        Value v = OneItself(ctx, call.Args[index]);
+        Value v = OneItself(ctx, call.Args[index], refers: call.Def.Name == "OFFSET");
         if (!v.IsError && v.TryNumber(out x)) return true;
         error = v.IsError ? v : Value.NotANumber(v);
         return false;

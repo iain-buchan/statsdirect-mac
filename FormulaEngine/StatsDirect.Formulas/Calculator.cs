@@ -1180,6 +1180,8 @@ internal sealed partial class Calculator
             if (waits) continue;
 
             Value result = Work(definition, sheet, row, col);
+            if (ctx.RateOfSeveral) book.RatesOfSeveral[(sheet, row, col)] = definition;
+            else if (book.RatesOfSeveral.Count != 0) book.RatesOfSeveral.Remove((sheet, row, col));
             if (ctx.ReadCircular) result = Value.Err(ErrorCode.Circular);
             else if (ctx.Blocked)
             {

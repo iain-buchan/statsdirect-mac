@@ -900,8 +900,9 @@ function App() {
         const worksheetEdits = !allValues && workbook.worksheetEdits();
         // The formula results that are held now, so that the hold outlasts a save that drops the file's values.
         const holds = allValues ? undefined : (workbook as any).calculator?.holdsForSave?.();
+        const severalRates = allValues ? undefined : (workbook as any).calculator?.severalRates?.();
         const stored = await postSnapshot(sheets);
-        return {...stored, ...models, ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}), inserts: sheets.filter((sh: any) => sh.inserts?.length).map((sh: any) => ({name: sh.name, inserts: sh.inserts}))};
+        return {...stored, ...models, ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}), ...(severalRates ? {severalRates} : {}), inserts: sheets.filter((sh: any) => sh.inserts?.length).map((sh: any) => ({name: sh.name, inserts: sh.inserts}))};
       },
       // Output frames of an analysis written into a worksheet as the Windows grid writes them (write-back.mjs):
       // one undo step, the written columns selected when the sheet is the one shown.

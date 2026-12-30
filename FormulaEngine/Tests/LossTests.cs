@@ -20,6 +20,7 @@ static class LossTests
         T.Run("what is left of nearly equal amounts is that of the numbers as they are written", Remaining);
         T.Run("what may be nothing but the rounding of its parts is for viewing only", Uncertain);
         T.Run("what Excel's rounding leaves of nothing is the saved answer", SavedTraces);
+        T.Run("a power of two is told from the number before it", Powers);
     }
 
     static void Is(Book b, string formula, double expected, bool usable = true, double within = 0)
@@ -274,6 +275,24 @@ static class LossTests
         {
             var v = b.Eval(f);
             T.True(v.IsNumber && (v.Number != 0 || !b.Usable("Z100")), $"{f}: thirds that leave something are never nothing for use, got {Book.Show(v)}");
+        }
+    }
+
+    /// <summary>
+    /// The number before a power of two is half as far from it as the one after it, and the shortest text that .NET writes for the power may read
+    /// as the one before it. A row of UNIQUE is recognised by its texts.
+    /// </summary>
+    static void Powers()
+    {
+        for (int power = -1022; power <= 1023; power++)
+            foreach (double x in (double[])[Math.ScaleB(1, power), Math.BitDecrement(Math.ScaleB(1, power)), Math.BitIncrement(Math.ScaleB(1, power))])
+                T.True(double.Parse(Value.RoundTrip(x), System.Globalization.CultureInfo.InvariantCulture) == x, $"2^{power}: {Value.RoundTrip(x)}");
+        foreach (int power in (int[])[-25, -958])
+        {
+            var b = new Book().Set("B1", "x").Set("B2", "x").Set("B3", "x");
+            b.S.SetNumber(0, 0, Math.ScaleB(1, power)); b.S.SetNumber(1, 0, Math.BitDecrement(Math.ScaleB(1, power))); b.S.SetNumber(2, 0, Math.ScaleB(1, power));
+            Is(b, "=ROWS(UNIQUE(A1:B3))", 2);
+            Is(b, "=ROWS(UNIQUE(A1:A3))", 2);
         }
     }
 

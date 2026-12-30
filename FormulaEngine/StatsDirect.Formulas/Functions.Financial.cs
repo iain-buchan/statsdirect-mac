@@ -1196,7 +1196,7 @@ internal static partial class FunctionTable
         if (x == 0 || !double.IsFinite(x)) return x;
         double whole = x * 1000;
         if (whole != 0 && whole == Math.Truncate(whole) && Math.Abs(whole) < 4503599627370496.0) return whole / 1000;
-        string text = Math.Abs(x).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        string text = Value.RoundTrip(Math.Abs(x));
         int at = text.IndexOf('E');
         string moved = at < 0
             ? text + "E3"

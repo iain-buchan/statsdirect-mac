@@ -173,7 +173,7 @@ public readonly struct Value
     };
 
     /// <summary>All seventeen figures where they are needed to give the number back exactly; used for results passed to the grid.</summary>
-    public static string RoundTrip(double d) => d.ToString("R", CultureInfo.InvariantCulture);
+    public static string RoundTrip(double d) => RoundTripNumber.Text(d);
 
     /// <summary>
     /// A number as Excel writes it when it joins a number to text: fifteen significant figures, in plain digits where

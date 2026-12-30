@@ -31,11 +31,11 @@ fi
 library="$root/FullEngine/publish/StatsDirectEngine.dylib"
 if [[ -f "$library" ]]; then
   clang++ -std=c++17 -arch arm64 "$root/Tests/workbook-driver.cpp" -o "$work/workbook-driver"
-  for name in array_metadata formula_authoring spill_authoring held_results; do
+  for name in array_metadata formula_authoring spill_authoring held_results precision_text saved_formulas; do
     python3 "$root/Tests/test_$name.py" "$work/workbook-driver" "$library" > "$work/$name.log" 2>&1 || { failed=1; tail -n 60 "$work/$name.log"; }
-    echo "test_$name: $(grep -E '^Ran |^OK|^FAILED' "$work/$name.log" | tr '\n' ' ')"
+    echo "test_$name: $(grep -E '^Ran |^OK|^FAILED|^PASS' "$work/$name.log" | tr '\n' ' ')"
   done
-  for name in typed-formulas formula-history formula-walks formula-spellings formula-readers; do
+  for name in typed-formulas formula-history formula-walks formula-spellings formula-readers formula-precision; do
     "${NODE:-node}" "$root/Tests/$name.mjs" "$work/workbook-driver" "$library" > "$work/$name.log" 2>&1 || { failed=1; tail -n 60 "$work/$name.log"; }
     echo "$name: $(grep -oE '(pass|fail) [0-9]+$' "$work/$name.log" | tr '\n' ' ')"
   done

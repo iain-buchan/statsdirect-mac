@@ -594,8 +594,10 @@ internal static partial class FunctionTable
             if (r > resultFull.Row1 || c > resultFull.Col1) ctx.ReadBeyond = true;
             return r < Sheet.MaxRows && c < Sheet.MaxColumns ? ctx.ReadCell(resultFull.Sheet!, r, c) : Value.Empty;
         });
-        // In an old array formula even one row is a list of one, which SUM reads as a list: {=SUM(ROW(A2)>1)} is 0.
-        static Value Alone(EvalContext ctx, int number) => ctx.Kind == FormulaKind.Fixed ? Value.Arr(ArrayValue.Single(Value.Num(number))) : Value.Num(number);
+        // In an old array formula even one row is a list of one, which SUM reads as a list: {=SUM(ROW(A2)>1)} is 0. So it is in an ordinary
+        // formula where a function works through arrays, SUMPRODUCT(ROW()*1); in a dynamic array formula it is one number (excel-row-in-arrays.txt).
+        static Value Alone(EvalContext ctx, int number) =>
+            ctx.RowsAreLists ? Value.Arr(ArrayValue.Single(Value.Num(number))) : Value.Num(number);
         Reg("ROW", 0, 1, (ctx, call) =>
         {
             if (call.Args.Length == 0) return Alone(ctx, ctx.Row + 1);
@@ -637,8 +639,8 @@ internal static partial class FunctionTable
             var args = call.Args;
             Use use = ctx.Use;
             if (!Cells(ctx, args[0], out var start, out var notCells)) return notCells;
-            if (!Num(ctx, args[1], out double rows, out var error) || !Num(ctx, args[2], out double cols, out error)) return error;
-            if (!Num(ctx, call, 3, start.Rows, out double height, out error) || !Num(ctx, call, 4, start.Cols, out double width, out error)) return error;
+            if (!NumberItself(ctx, call, 1, 0, out double rows, out var error) || !NumberItself(ctx, call, 2, 0, out double cols, out error)) return error;
+            if (!NumberItself(ctx, call, 3, start.Rows, out double height, out error) || !NumberItself(ctx, call, 4, start.Cols, out double width, out error)) return error;
             if (ctx.Blocked) return Value.Empty;
             if (height == 0 || width == 0) return REF;
             // Half a row is cut off to none, and in Excel a reference of no rows has the last row before the first: it is the
@@ -653,13 +655,13 @@ internal static partial class FunctionTable
         Reg("INDIRECT", 1, 2, (ctx, call) =>
         {
             Use use = ctx.Use;
-            Value text = One(ctx, call.Args[0]);
+            Value text = OneItself(ctx, call.Args[0]);
             if (text.IsError) return text;
             if (!text.IsText) return REF;
             // Left empty between commas it is FALSE: =INDIRECT("A2",) is #REF!.
             if (call.Args.Length > 1)
             {
-                Value a1 = One(ctx, call.Args[1]);
+                Value a1 = OneItself(ctx, call.Args[1]);
                 if (!Truth(a1, out bool style)) return VALUE;
                 if (!style) return ctx.Decline("INDIRECT with a reference in the R1C1 style");
             }

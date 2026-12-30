@@ -256,12 +256,12 @@ internal static partial class FunctionTable
             bool ignoreEmpty = false;
             if (Has(call, 3))
             {
-                Value ignore = One(ctx, args[3]);
+                Value ignore = OneItself(ctx, args[3]);
                 if (ctx.Blocked) return Value.Empty;
                 if (ignore.IsError) return ignore;
                 if (!Truth(ignore, out ignoreEmpty)) return VALUE;
             }
-            if (!Num(ctx, call, 4, 0, out double mode, out e)) return e;
+            if (!NumberItself(ctx, call, 4, 0, out double mode, out e)) return e;
             if (ctx.Blocked) return Value.Empty;
             mode = Math.Truncate(mode);
             // The column delimiter may be left out (TEXTSPLIT(t,,";")): no columns then. Neither is #VALUE!.
@@ -291,6 +291,8 @@ internal static partial class FunctionTable
                 {
                     if (cells.Count != 1) return VALUE;
                     pad = cells.Get(0);
+                    // (A list of one, {"none"}, is #VALUE! too.)
+                    if (args[5] is not (CellRefNode or AreaRefNode)) ctx.TaintedByFunction = true;
                 }
                 else if (ctx.Blocked) return Value.Empty;
             }

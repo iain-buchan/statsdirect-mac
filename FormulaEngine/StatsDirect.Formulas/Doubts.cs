@@ -195,6 +195,114 @@ internal static class Shape
     }
 
     /// <summary>
+    /// Whether ROW or COLUMN of one cell stands in this part of a formula where it gives a list of one instead of the number
+    /// (EvalContext.RowsAreLists): <paramref name="lists"/>, and in the formulas of names always.
+    /// </summary>
+    public static bool CountsARow(Node node, bool lists, int depth = 0)
+    {
+        if (depth > 64) return true;
+        switch (node)
+        {
+            case NameNode name: return CountsARow(name.Inner, true, depth + 1);
+            case UnaryNode unary: return CountsARow(unary.Operand, lists, depth + 1);
+            case BinaryNode:
+                while (node is BinaryNode binary)
+                {
+                    if (CountsARow(binary.Right, lists, depth + 1)) return true;
+                    node = binary.Left;
+                }
+                return CountsARow(node, lists, depth + 1);
+            case FuncNode call:
+                return lists && call.Def.Name is "ROW" or "COLUMN" || Array.Exists(call.Args, arg => CountsARow(arg, lists, depth + 1));
+            default: return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether a formula is certain to fill one cell. It is where its answer is certain to be one value, but for an @ over what may be a list of
+    /// references: that takes the first of them, and all its cells. =LEN(@OFFSET(A1,1,0,A1:A3,1)) fills as many cells as the first of the
+    /// three ranges has, and =@SORT(OFFSET(A1,1,0,A1:A3,1)) too (Excel for Windows, 30 December 2026).
+    /// </summary>
+    public static bool OneCell(Node node) => OneValue(node) && !HasSuchAnAt(node, 0);
+
+    static bool HasSuchAnAt(Node node, int depth)
+    {
+        if (depth > 64) return true;
+        switch (node)
+        {
+            case SingleNode one: return one.OfReferences;
+            case NameNode name: return HasSuchAnAt(name.Inner, depth + 1);
+            case UnaryNode unary: return HasSuchAnAt(unary.Operand, depth + 1);
+            case BinaryNode:
+                while (node is BinaryNode binary)
+                {
+                    if (HasSuchAnAt(binary.Right, depth + 1)) return true;
+                    node = binary.Left;
+                }
+                return HasSuchAnAt(node, depth + 1);
+            case FuncNode call: return !totals.Contains(call.Def.Name) && Array.Exists(call.Args, given => HasSuchAnAt(given, depth + 1));
+            default: return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether something in it may be a list of references: a function that makes one reference for each value that chooses the cells. (IF and
+    /// CHOOSE over a list give values.) What is not known here counts as one.
+    /// </summary>
+    internal static bool MayListReferences(Node node)
+    {
+        // A name of LET may be used many times over: so many steps, and then it counts as one.
+        int left = 2000;
+        return MayList(node, 0, ref left);
+    }
+
+    static bool MayList(Node node, int depth, ref int left)
+    {
+        if (depth > 200 || --left < 0) return true;
+        switch (node)
+        {
+            case ConstNode: case MissingNode: case CellRefNode: case AreaRefNode: case SpillRefNode: case ElementNode: case FunctionNameNode: return false;
+            case SingleNode one: return MayList(one.Inner, depth + 1, ref left);
+            case NameNode name: return MayList(name.Inner, depth + 1, ref left);
+            case ValueOnlyNode only: return MayList(only.Inner, depth + 1, ref left);
+            case UnaryNode unary: return MayList(unary.Operand, depth + 1, ref left);
+            case BinaryNode:
+                while (node is BinaryNode binary)
+                {
+                    if (MayList(binary.Right, depth + 1, ref left)) return true;
+                    node = binary.Left;
+                }
+                return MayList(node, depth + 1, ref left);
+            case LetNode let: return MayList(let.Calculation, depth + 1, ref left);
+            // (What a parameter of a LAMBDA is given is looked at where it is given.)
+            case LocalNode local: return local.Scope.Values is { } values && (local.Index >= values.Count || MayList(values[local.Index], depth + 1, ref left));
+            case LambdaNode lambda: return MayList(lambda.Body, depth + 1, ref left);
+            case CallNode given: return MayList(given.Callee, depth + 1, ref left) || AnyMayList(given.Args, depth, ref left);
+            case FuncNode call:
+                string function = call.Def.Name;
+                if (totals.Contains(function)) return false;
+                // =INDEX(A1:B6,{1,2},1): each of its references is one cell. A row or a column that is 0, or left out, would be a whole one.
+                bool cells = function == "INDEX" && call.Args.Length > 2 && Array.TrueForAll(call.Args[1..], IsPlace);
+                if (!cells && function is "OFFSET" or "INDIRECT" or "INDEX" or "XLOOKUP" or "TAKE" or "DROP" or "TRIMRANGE")
+                    for (int i = 0; i < call.Args.Length; i++)
+                        if (!Said(givesRange[function], i) && !OneValue(call.Args[i])) return true;
+                return AnyMayList(call.Args, depth, ref left);
+            default: return true;
+        }
+
+        static bool AnyMayList(Node[] nodes, int depth, ref int left)
+        {
+            foreach (var node in nodes)
+                if (MayList(node, depth + 1, ref left)) return true;
+            return false;
+        }
+
+        static bool IsPlace(Node given) => given is ConstNode constant && (constant.Value.Kind == ValueKind.Array
+            ? Enumerable.Range(0, constant.Value.AsArray.Count).All(i => constant.Value.AsArray.Get(i) is { IsNumber: true, Number: >= 1 })
+            : constant.Value is { IsNumber: true, Number: >= 1 });
+    }
+
+    /// <summary>
     /// Whether the size of the array that a formula gives turns on nothing but the ranges and constants written in it, whatever the cells
     /// hold: =TEXT(A1:A5,"0") and =A1:A5*RAND() fill five cells. Once such a formula has been worked out here, its values may be in doubt,
     /// but the cells beside it are not (Calculator.DoubtOf). A formula that is not named here may be of another size, which is the safe side.
@@ -203,7 +311,7 @@ internal static class Shape
     public static bool CertainSize(Node node, int depth = 0)
     {
         if (depth > 64) return false;
-        if (OneValue(node)) return true;
+        if (OneCell(node)) return true;
         switch (node)
         {
             case ConstNode constant: return constant.Value.Kind == ValueKind.Array;
@@ -732,7 +840,7 @@ internal sealed partial class Calculator
         // Marked again while it was being stored: it is settled when it has been worked out again.
         if (column.IsDirty(row)) return;
         Doubt kind = DoubtOf(sheet, column, row, col, definition);
-        if (kind != Doubt.None && definition.Kind == FormulaKind.Dynamic && Shape.OneValue(definition.Root)) kind = Doubt.None;
+        if (kind != Doubt.None && definition.Kind == FormulaKind.Dynamic && definition.FillsOneCell) kind = Doubt.None;
         doubtOf.TryGetValue((sheet, row, col), out var old);
         if (kind == Doubt.None && old == null) return;
         if (old is { Fixed: true }) return;
@@ -1091,7 +1199,7 @@ internal sealed partial class Calculator
                         if (r >= column.Capacity || column.IsDirty(r) || (definition.Kind != FormulaKind.Dynamic && !HasRange(p.Sheet, r, p.Col, definition))) continue;
                         Doubt kind = DoubtOf(p.Sheet, column, r, p.Col, definition);
                         if (kind == Doubt.None) continue;
-                        one ??= Shape.OneValue(definition.Root);
+                        one ??= definition.FillsOneCell;
                         if (one == true) break;
                         AddDoubt(Measure(p.Sheet, r, p.Col, kind), tell: false);
                     }

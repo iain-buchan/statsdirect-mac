@@ -60,6 +60,12 @@ internal sealed class FunctionDef(string name, int minArgs, int maxArgs, Fn call
     public bool Spreads;
 
     /// <summary>
+    /// The arguments in which a list makes Excel answer for each of its values, whether that is calculated here or not: OfEach and more
+    /// (FunctionTable.MarkErrors).
+    /// </summary>
+    public int Lifts;
+
+    /// <summary>
     /// What it makes of a list goes on value by value, in an ordinary formula too: N, T and the functions of the former
     /// Analysis ToolPak (FunctionTable.HandsOn).
     /// </summary>
@@ -72,7 +78,7 @@ internal sealed class FunctionDef(string name, int minArgs, int maxArgs, Fn call
     public FunctionDef With(Fn ruled) => new(Name, MinArgs, MaxArgs, ruled)
     {
         Checked = Checked, Volatile = Volatile, AtRunTime = AtRunTime, ComplexText = ComplexText, Inexact = Inexact, Scale = Scale, Reads = Reads, PassesFunctions = PassesFunctions,
-        GivesOne = GivesOne, OfEach = OfEach, Spreads = Spreads, AtRow = AtRow, FromTop = FromTop, Ones = Ones, HandsOn = HandsOn,
+        GivesOne = GivesOne, OfEach = OfEach, Spreads = Spreads, Lifts = Lifts, AtRow = AtRow, FromTop = FromTop, Ones = Ones, HandsOn = HandsOn,
     };
 }
 
@@ -342,6 +348,7 @@ internal static partial class FunctionTable
         MarkInexact();
         MarkReadings();
         MarkLists();
+        MarkErrors();
         WholeColumns.Mark(name => table[name]);
         MarkCareful();
     }
@@ -425,6 +432,30 @@ internal static partial class FunctionTable
     }
 
     /// <summary>
+    /// One value for the places where Excel makes something else of a list than of the value, be it a list of one: OFFSET and INDIRECT give a list
+    /// of references, of which hardly a function reads the cells (SUMPRODUCT(OFFSET(A1,ROW()-1,0)) is 0, and with ABS round the OFFSET #VALUE!),
+    /// TRIMRANGE(A1:C5,{3}) is #VALUE!, and TEXTSPLIT keeps the first of its texts. What comes of a list there is for viewing only.
+    /// </summary>
+    static Value OneItself(EvalContext ctx, Node arg)
+    {
+        Value v = Listed(ctx, arg);
+        if (v.Kind == ValueKind.Array) ctx.TaintedByFunction = true;
+        return v.Kind < ValueKind.Range ? v : Lone(ctx, v, SeveralForOne);
+    }
+
+    /// <summary>The same for a number, with what it is where nothing is given. False with the error to give back.</summary>
+    static bool NumberItself(EvalContext ctx, FuncNode call, int index, double otherwise, out double x, out Value error)
+    {
+        x = otherwise;
+        error = default;
+        if (index >= call.Args.Length || call.Args[index] is MissingNode) return true;
+        Value v = OneItself(ctx, call.Args[index]);
+        if (!v.IsError && v.TryNumber(out x)) return true;
+        error = v.IsError ? v : Value.NotANumber(v);
+        return false;
+    }
+
+    /// <summary>
     /// The cells of an argument that has to be a reference: one written out, or one that a function gave back (OFFSET,
     /// INDEX, IF, a name whose formula is one of these). False with the answer in <paramref name="otherwise"/>: nothing
     /// yet where cells wait; the error the argument is; else #VALUE!.
@@ -496,10 +527,11 @@ internal static partial class FunctionTable
         InErrorOrder("WRAPROWS WRAPCOLS SORT SORTBY XIRR LOOKUP ARRAYTOTEXT HLOOKUP VLOOKUP", [0]);
         InErrorOrder("MATCH", [0], numbers: ~1);
         InErrorOrder("TEXTSPLIT", [0, 1]);
-        InErrorOrder("XLOOKUP", [], numbers: 1 << 4 | 1 << 5);
+        InErrorOrder("XLOOKUP", [], numbers: 1 << 4 | 1 << 5, notFound: 3);
         InErrorOrder("XMATCH", [], numbers: 1 << 2 | 1 << 3);
         InErrorOrder("TEXTJOIN", [1]);
-        InErrorOrder("AGGREGATE SUMPRODUCT SUMXMY2 SUMX2MY2 SUMX2PY2 TEXTAFTER TEXTBEFORE XNPV", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        InErrorOrder("AGGREGATE SUMPRODUCT SUMXMY2 SUMX2MY2 SUMX2PY2 XNPV", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        InErrorOrder("TEXTAFTER TEXTBEFORE", [0, 1, 2, 3, 4], notFound: 5);
         InErrorOrder("TAKE DROP INDEX MIRR", [1, 2, 3, 0], numbers: ~1);
         InErrorOrder("EXPAND", [0, 1, 2], numbers: ~1);
         InErrorOrder("SERIESSUM", [0, 1, 2, 3], numbers: ~0);
@@ -511,9 +543,11 @@ internal static partial class FunctionTable
 
     /// <summary>
     /// <paramref name="first"/> are the arguments whose error comes before every other, in this order;
-    /// <paramref name="numbers"/> has a bit for each argument where text that is no number is an error too.
+    /// <paramref name="numbers"/> has a bit for each argument where text that is no number is an error too. An error
+    /// that is only what to give when nothing is found (<paramref name="notFound"/>) hides none:
+    /// =XLOOKUP(2.5,{1,2,3},{4,5,6},#N/A,1,3) is #VALUE!, for there is no search of the kind 3.
     /// </summary>
-    static void InErrorOrder(string names, int[] first, int numbers = 0)
+    static void InErrorOrder(string names, int[] first, int numbers = 0, int notFound = -1)
     {
         foreach (string name in names.Split(' '))
         {
@@ -525,7 +559,7 @@ internal static partial class FunctionTable
                 foreach (int i in first)
                     if (i < call.Args.Length && Failed(ctx, call, i, (numbers >> Math.Min(i, 30) & 1) != 0, out Value error)) return error;
                 for (int i = 0; i < call.Args.Length; i++)
-                    if (call.Args[i] is not (CellRefNode or AreaRefNode) && Failed(ctx, call, i, (numbers >> Math.Min(i, 30) & 1) != 0, out Value error)) return error;
+                    if (i != notFound && call.Args[i] is not (CellRefNode or AreaRefNode) && Failed(ctx, call, i, (numbers >> Math.Min(i, 30) & 1) != 0, out Value error)) return error;
                 return result;
             };
             if (ofSingleValues.Contains(inner)) ofSingleValues.Add(ordered);

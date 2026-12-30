@@ -682,7 +682,13 @@ internal static partial class FunctionTable
                 rows = data.ByRow ? 1 : points;
                 cols = data.ByRow ? points : 1;
             }
-            if (!EveryCellANumber(given, out var problem)) return problem;
+            if (!EveryCellANumber(given, out var problem))
+            {
+                // Excel does not give one error for all of them: =TREND(A1:A5,L1:L5,G1:G3,{TRUE,TRUE}) shows the value for G1 though G2 is #N/A.
+                // What it gives for the others has not been asked.
+                ctx.TaintedByFunction = true;
+                return problem;
+            }
             at = new double[k][];
             for (int j = 0; j < k; j++)
             {

@@ -101,7 +101,10 @@ kinds (SORTBY and AGGREGATE); none of them can be entered now.
 - A formula goes into the file in the form in which Excel stores it: as an ordinary one, or as one that may fill cells. Excel goes by the
   text alone, by the kind of each part and by what each place of each function takes, and never by the values. `Tests/excel-places.txt`
   has that rule in words and a table of 505 functions, from 92,000 formulas typed into Excel for Windows, and `Grid/formula-entry.mjs`
-  follows it. Each of the 81,514 recorded formulas that may be typed gets Excel's form.
+  follows it. Each of the 81,514 recorded formulas that may be typed gets Excel's form, but for 21. Excel for Windows closes when it works
+  out some ordinary formulas in which IFERROR or IFNA hands on what a LAMBDA was given, such as `=1+@LAMBDA(x,@IFERROR(1/0,x))(A5)`, also when
+  it opens a file of its own. A typed formula with an `@`, a LAMBDA and one of the two goes into the file as an array formula, which reads the
+  same and is safe there.
 - `@` means what it means in Excel, before a sign too (`=ABS(@-A1:A3)`). An ordinary formula from a file is shown with `@` where Excel
   shows it: 29,979 recorded ones are, and 54 more cannot be edited here (numbers of 17 figures, links to other places and the like).
   Entered again as it is shown an older formula stays as it was; changed, it takes Excel's form for its new text. A file holds no `@`
@@ -109,7 +112,7 @@ kinds (SORTBY and AGGREGATE); none of them can be entered now.
 - Not taken: references to tables and to other workbooks, unions, a range made of two calls (`A1:INDEX(A1:A9,3)`), optional
   names in LAMBDA, INFO, USDOLLAR, functions that ask a service, links out of the workbook in
   HYPERLINK, what CELL knows of the computer, numbers of more than fifteen figures and texts of more than 255 characters.
-  A file that holds one of these keeps it.
+  A file that holds one of these keeps it. So it does with a formula written over several lines: it is worked out, and cannot be edited here.
 
 ## Functions
 
@@ -346,7 +349,7 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
 engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 318 on 30 December.
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 334 on 30 December.
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ
@@ -357,7 +360,10 @@ engine was also run on Windows and compared with Excel 16 for Windows (build 206
   longer goes into a file. Of a second set of 745 it opened every one. Of the 16,277 results for use in them 14,708 were Excel's to the
   last figure and 1,382 within 1E-13 of it; 182 more are differences that this document names, such as exact sums, payments and yields.
   Five were wrong: an `@` before a range in a function of the former Analysis ToolPak, and names that stand for several cells. Both are put
-  right.
+  right. Of a third set of 850, with many more rare formulas, it repaired none, but it closed while it worked out seven: they held the
+  formulas with LAMBDA and IFERROR named above. Of the 28,150 results for use in this set 26,068 were Excel's to the last figure, 1,895 within
+  1E-13 of it and 181 differences that this document names. Of the other six, three stand in those seven workbooks; in three an `@` before a LET
+  that ends in a choice by a list was missing from the file. It stays there now.
 - **Texts that are compared or put in order.** For some characters the two Excels have rules of their own, and this engine has those of
   Excel for Mac, on both platforms. The micro sign (µ, U+00B5) matters most, because it stands in units such as µmol/L: Excel for Windows
   puts it before the digits and letters and does not take it for the Greek letter μ (U+03BC), as Excel for Mac does. The no-break space is a

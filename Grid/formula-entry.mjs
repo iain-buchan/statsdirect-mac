@@ -65,7 +65,8 @@ function kindOfCall(key,gives,parts,maybe) {
     case 'HYPERLINK': return isMany(second) ? 'worked' : 'one';
     case 'INDEX': {
       const sure=parts.slice(1,3).every(part=>part.whole);
-      return first==='one' || sure && (parts.length>2 || first==='range') ? 'one' : first==='range' ? 'range' : 'open';
+      const cells=first==='range' || first==='spill';
+      return first==='one' || sure && (parts.length>2 || cells) ? 'one' : first==='range' ? 'range' : 'open';
     }
     case 'OFFSET':
       return (parts.length===3 ? first==='one' : parts.length===4 ? first==='one' && parts[3].single : parts[3].single && parts[4].single) ? 'one' : 'range';
@@ -126,22 +127,29 @@ function signsOf(formula) {
     // (The third place of a lookup takes one value of the whole that stands there.)
     const ofLookup=does===BY_FUNCTION;
     if(by==='op') {
-      const parts=args.map(arg=>shown(arg,[ofLookup ? AS_IS : does,true],outer));
-      const kind=parts.some(({kind})=>isMany(kind)) ? 'list' : parts.some(({kind})=>kind==='maybe') ? 'maybe' : 'one';
-      if(ofLookup && done===ONE_VALUE && kind!=='one') return signBefore(part);
-      return {kind, whole:part.whole && parts[0].whole};
+      // A long sum is a chain of operators, each the first part of the next. It is followed from its far end, and so no deeper than its other parts go.
+      const within=[ofLookup ? AS_IS : does,true], chain=[part];
+      while(chain.at(-1).args[0].by==='op') chain.push(chain.at(-1).args[0]);
+      let found=shown(chain.at(-1).args[0],within,outer);
+      for(const {args:[,...others],whole} of chain.reverse()) {
+        const kinds=[found,...others.map(other=>shown(other,within,outer))].map(({kind})=>kind);
+        found={kind:kinds.some(isMany) ? 'list' : kinds.includes('maybe') ? 'maybe' : 'one', whole:whole && found.whole};
+      }
+      return ofLookup && done===ONE_VALUE && found.kind!=='one' ? signBefore(part) : found;
     }
     const marked=!!outer.sign && Object.hasOwn(table,by ?? ''), own=ofLookup ? {does:AS_IS, done:AS_IS, refers:reference, marked} : {does, done, refers, marked};
-    let {kind,whole,size,single,leads}=part;
+    let {kind,whole,size,single,leads}=part, chosen=false;
     if(by==='@') args.forEach(arg=>shown(arg,[AS_IS,false],{...own, sign:!part.brackets && arg.by!=='op'}));
     else if(by==='call' || by==='lambda') args.forEach(arg=>shown(arg,[AS_IS,false],own));
     else if(by==='let') {
       const parts=args.map((arg,i)=>{
-        const found=shown(arg,[AS_IS,false],own), as={kind:found.kind==='maybe' ? 'open' : kindOfPart(found), whole:found.whole};
+        const found=shown(arg,[AS_IS,false],own), as={kind:found.kind==='maybe' ? 'open' : kindOfPart(found), whole:found.whole, chosen:found.chosen};
         if(part.names[i]) known.set(part.names[i],as);
         return as;
       });
-      ({kind,whole}=parts.at(-1));
+      ({kind,whole,chosen}=parts.at(-1));
+      // (An @ before a LET that gives such a choice says more than Excel shows by itself. What it shows then was not asked.)
+      if(chosen && !refers && done!==ARRAYS) clear=false;
     } else if(by) {
       const places=table[by][PLACES], letters=args.map((_,i)=>lettersOf(by,places,i,args.length));
       const parts=args.map((arg,i)=>shown(arg,doneBy(by,letters[i]),own)), first=parts[0];
@@ -154,12 +162,12 @@ function signsOf(formula) {
       // (Not asked: these are not shown for editing.)
       if(/^[HV]LOOKUP$/.test(by) && parts[3]?.kind==='maybe' && done!==ARRAYS || by==='XLOOKUP' && [1,2].some(i=>args[i].named?.kind==='open')) clear=false;
       // Where one of several references is chosen by a list, the test takes one value too.
-      if(/^(?:IF|CHOOSE)$/.test(by) && first.kind!=='one' && !refers && done!==ARRAYS && parts.some((found,i)=>i>0 && isMany(found.kind) && handedAs(args[i])===REFERENCE))
-        signBefore(args[0]);
-    } else if(known.has(part.named)) ({kind,whole}=known.get(part.named));
+      chosen=/^(?:IF|CHOOSE)$/.test(by) && first.kind!=='one' && parts.some((found,i)=>i>0 && isMany(found.kind) && handedAs(args[i])===REFERENCE);
+      if(chosen && !refers && done!==ARRAYS) signBefore(args[0]);
+    } else if(known.has(part.named)) ({kind,whole,chosen}=known.get(part.named));
     if(!marked && !refers && (ofLookup ? done===ONE_VALUE ? kind!=='one' : kind==='worked' :
       isMany(kind) && (done===ONE_VALUE || done===AS_IS && given!==ARRAY && given!==EITHER))) return signBefore(part);
-    return {kind,whole,size,single,leads};
+    return {kind,whole,size,single,leads,chosen};
   }
   // (What an operator makes of two parts gets brackets for the sign where it has none.)
   function signBefore({at,from,to}) {
@@ -168,7 +176,9 @@ function signsOf(formula) {
     else clear=false;
     return {kind:'one', signed:true};
   }
-  shown(formula,[ONE_VALUE,true],{does:ONE_VALUE, done:ONE_VALUE, refers:false});
+  // (Calls of calls of calls, in their thousands, go deeper than the page can follow. Such a formula is not shown for editing.)
+  try { shown(formula,[ONE_VALUE,true],{does:ONE_VALUE, done:ONE_VALUE, refers:false}); }
+  catch(error) { if(error instanceof RangeError) clear=false; else throw error; }
   return clear ? signs : undefined;
 }
 
@@ -236,7 +246,7 @@ function read(text,sheets,names) {
   // (The engine reads a name by UTF-16 units, in which a rare letter is two halves and none a letter.)
   if(/[\u{10000}-\u{10ffff}]/u.test(body.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g,''))) throw new Error('Put text and symbols in quotation marks.');
   const start=text.indexOf(body[0],1);
-  let pos=0, level=0, around=PLAIN, fills=false, length=body.length, sheetIndex;
+  let pos=0, level=0, around=PLAIN, fills=false, signs=false, lambdas=false, caught=false, length=body.length, sheetIndex;
   const locals=[];
 
   const fail=reason=>{throw new Error(reason+' Check character '+(start+pos+1)+'.');};
@@ -308,6 +318,7 @@ function read(text,sheets,names) {
         around=/[\p{L}_\\][\p{L}\p{Nd}_.\\?]* *\(/uy.exec(body.slice(pos)) ? CALLED : PLAIN;
         part={...cell, by:'@', args:[/[+-]/.test(body[pos]) ? signed() : called()], brackets};
         around=outer;
+        signs=true;
         mark('_xlfn.SINGLE()');
       } else part=called();
       while(take(/%/y)) part=operation(from,part);
@@ -502,6 +513,7 @@ function read(text,sheets,names) {
     }
     mark(marks[def[MARK]]);
     const {parts,maybe}=givenArguments(key,def);
+    if(key==='IFERROR' || key==='IFNA') caught=true;
     const least=def[LEAST], most=def[MOST];
     if(parts.length<least || parts.length>most)
       throw new Error(key+' needs '+(least===most ? least : least+' to '+most)+(most===1 ? ' argument.' : ' arguments.'));
@@ -563,6 +575,7 @@ function read(text,sheets,names) {
   }
   function lambda() {
     mark('_xlfn.');
+    lambdas=true;
     const within=around, seen=locals.length, given=[];
     for(let entry; (entry=declared());) {
       if(entry.name.includes('.') || given.some(other=>other.key===entry.key)) fail('Give each parameter of LAMBDA a name of its own, without a dot.');
@@ -585,7 +598,9 @@ function read(text,sheets,names) {
   if(pos<body.length) fail(/^[A-Za-z$'"\d({]/.test(body.slice(pos).trimStart()) ? 'Put an operator or a comma between the two parts.' :
     /\d$/.test(body.slice(0,pos)) && /^,\d/.test(body.slice(pos)) ? 'Write decimals with a point, such as 1.5.' : 'Check the operator or reference.');
   if(bytes(body)>mostBytes) throw new Error('Split the formula across several cells: Excel cannot hold one this long.');
-  return {body, dynamic:fills, formula:result};
+  // Excel closes when it works out an ordinary formula in which IFERROR or IFNA hands on what a LAMBDA was given, =1+@LAMBDA(x,@IFERROR(1/0,x))(A1),
+  // also when it opens its own file. As an array formula, in which each @ stays, the same formula is safe there and reads the same.
+  return {body, dynamic:fills || signs && lambdas && caught, formula:result};
 }
 
 /**

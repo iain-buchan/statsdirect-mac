@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 using System.Globalization;
 
@@ -19,13 +20,19 @@ static class FootprintTests
     {
         T.RunLong("a cell that Excel's array fills and ours does not is no missing value", Recorded);
         T.RunLong("the same for the arrays that Excel wrote as text", Written);
+        T.RunLong("a recorded formula inside another holds as many errors as in Excel", Counted);
     }
 
+    /// <summary>The lists in which Excel was not asked what an ordinary formula gives as an array formula.</summary>
+    static readonly string[] OnlyAsTyped = ["excel-row-in-arrays.txt", "excel-list-of-one.txt", "excel-inside-others.txt"];
+
     /// <summary>The lists that hold every value of an array.</summary>
+    static readonly string[] Lists = ["excel-handed-on.txt", "excel-stored-as.txt", "excel-names.txt", "excel-names-contents.txt", "excel-names-everyday.txt", "excel-names-scopes.txt", "excel-index.txt", "excel-cells-of-lists.txt", "excel-two-answers.txt", "excel-damaged.txt", "excel-errors-and-lists.txt", .. OnlyAsTyped];
+
     static void Recorded()
     {
         var found = new Found();
-        foreach (string file in (string[])["excel-handed-on.txt", "excel-stored-as.txt", "excel-names.txt", "excel-names-contents.txt", "excel-names-everyday.txt", "excel-names-scopes.txt", "excel-index.txt", "excel-cells-of-lists.txt", "excel-two-answers.txt"])
+        foreach (string file in Lists)
             foreach (var section in HandedOnTests.Read(Path.Combine(AppContext.BaseDirectory, file)))
             {
                 // The formula, and the array that Excel fills with it. (In the first file the answer to the typed formula comes last.)
@@ -36,6 +43,88 @@ static class FootprintTests
             }
         found.Told("footprints");
         T.True(found.Arrays > 28000 && found.CertainInDoubt > 10, $"only {found.Arrays} arrays were looked at, {found.CertainInDoubt} of a certain size and for viewing only");
+    }
+
+    /// <summary>
+    /// Each recorded formula inside =SUM(IFERROR(formula,1)): the sum of the numbers that Excel gave, and one for each error. What is for use here has
+    /// to be that, so that one error in the place of several shows where they are never seen themselves. Left out: what a call of a LAMBDA hands on
+    /// where Excel shows one value of it alone (inside another function it gives them all: SUM(DDB(2400,300,10,1,LAMBDA(x,IF(TRUE,x))(AX1:AX6))) is
+    /// 12600 in excel-stored-as.txt); the formulas that Excel was asked inside another themselves (excel-inside-others.txt); an array that did not
+    /// fit under its cell; one of twenty columns, for no more were written down; and the known differences.
+    /// </summary>
+    static void Counted()
+    {
+        var wrong = new ConcurrentBag<string>();
+        int used = 0, asked = 0;
+        var askedThemselves = HandedOnTests.Read(Path.Combine(AppContext.BaseDirectory, "excel-inside-others.txt")).SelectMany(section => section.Cases)
+            .Where(parts => parts[0] != "-" && StoredAsTests.Inside(parts[1]) != parts[1]).Select(parts => StoredAsTests.Inside(parts[1])).ToHashSet();
+        foreach (string file in Lists)
+            foreach (var section in HandedOnTests.Read(Path.Combine(AppContext.BaseDirectory, file)))
+            {
+                // The answer of the array formula comes last. (SUM counts a single logical value or text otherwise than it does in an array.)
+                bool first = file == "excel-handed-on.txt", onlyAsTyped = OnlyAsTyped.Contains(file);
+                var ofLambda = LeadToALambda(section.Names);
+                var cases = section.Cases.Where(parts => (onlyAsTyped ? parts[0] == "array" : parts[0] != "-") && parts[^1] is not ("-" or "TRUE" or "FALSE" or "#SPILL!") && parts[^1][0] != '"' &&
+                        (parts[^1][0] == '{' ? SizeOf(parts[^1]).Cols < 20 : !Words(parts[first ? 0 : 1]).Any(ofLambda.Contains)))
+                    .Select(parts => (Formula: parts[first ? 0 : 1], Sum: SumOf(parts[^1]))).Distinct().ToList();
+                if (cases.Count == 0) continue;
+                Parallel.ForEach(Partitioner.Create(0, cases.Count, 200), range =>
+                {
+                    var (book, sheet) = HandedOnTests.Fresh(section);
+                    for (int i = range.Item1; i < range.Item2; i++)
+                    {
+                        var (formula, sum) = cases[i];
+                        if (StoredAsTests.Differ.ContainsKey(formula) || askedThemselves.Contains(formula)) continue;
+                        HandedOnTests.Enter(book, sheet, $"SUM(IFERROR({formula},1))", FormulaKind.Dynamic);
+                        Interlocked.Increment(ref asked);
+                        if (HandedOnTests.Usable(sheet))
+                        {
+                            Interlocked.Increment(ref used);
+                            Value here = sheet.GetValue(1, 33);
+                            if (!here.IsNumber || Math.Abs(here.Number - sum) > Math.Max(1e-9, EdgeTests.Allowed(formula)) * Math.Max(1, Math.Abs(sum))) wrong.Add($"{file} ={formula}: {Book.Show(here)} here, {sum.ToString("R", CultureInfo.InvariantCulture)} in Excel");
+                        }
+                        HandedOnTests.TakeOut(book, sheet);
+                    }
+                });
+            }
+        if (Environment.GetEnvironmentVariable("LIST_DIFFERENCES") is { Length: > 0 } wanted) File.WriteAllLines(wanted + ".counted.txt", wrong.Order(StringComparer.Ordinal));
+        T.Note($"{asked} formulas inside another, {used} for use");
+        T.True(wrong.IsEmpty, $"{wrong.Count} otherwise: " + string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(8)));
+    }
+
+    static string[] Words(string formula) => Regex.Split(formula, @"[^\w.\\]+");
+
+    /// <summary>LAMBDA, and the names whose formulas lead to one.</summary>
+    static HashSet<string> LeadToALambda(List<(string Name, string Formula)> names)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "LAMBDA" };
+        for (int before = 0; before < found.Count;)
+        {
+            before = found.Count;
+            foreach (var (name, formula) in names)
+                if (Words(formula).Any(found.Contains)) found.Add(name[(name.LastIndexOf('!') + 1)..]);
+        }
+        return found;
+    }
+
+    /// <summary>The numbers of an answer as a file writes it, and one for each error.</summary>
+    static double SumOf(string there)
+    {
+        double sum = 0;
+        bool quoted = false;
+        for (int i = there[0] == '{' ? 1 : 0, start = i; i <= there.Length; i++)
+        {
+            char at = i < there.Length ? there[i] : '}';
+            if (quoted && at == '\\') { i++; continue; }
+            if (at == '"') quoted = !quoted;
+            if (quoted || at is not (',' or ';' or '}')) continue;
+            string item = there[start..i];
+            start = i + 1;
+            if (item.StartsWith('#')) sum++;
+            else if (item.Length > 0 && item[0] != '"' && item is not ("TRUE" or "FALSE")) sum += double.Parse(item, CultureInfo.InvariantCulture);
+            if (at == '}') break;
+        }
+        return sum;
     }
 
     /// <summary>The older lists asked for =ARRAYTOTEXT(formula,1), which tells how large the array is.</summary>

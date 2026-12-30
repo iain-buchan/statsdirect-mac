@@ -200,7 +200,7 @@ internal static partial class FunctionTable
             int rows = 1, cols = 1;
             for (int j = 0; j < args.Length; j++)
             {
-                if (j == refusedPlace || args[j] is MissingNode || ((each ?? refused) >> Math.Min(j, 30) & 1) == 0 || Shape.OneValue(args[j])) continue;
+                if (j == refusedPlace || args[j] is MissingNode || ((each ?? refused) >> Math.Min(j, 30) & 1) == 0 || Shape.OneValue(args[j]) && !Shape.CountsARow(args[j], !ctx.Dynamic)) continue;
                 Value v = ctx.OneOf(args[j]);
                 if (ctx.Blocked) return Value.Empty;
                 // (Another range of several cells is refused as this one is.)

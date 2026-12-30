@@ -355,6 +355,7 @@ public static partial class WorkbookIO {
         bool TotalsRow, bool HeaderRow);
     sealed class CalculationInfo {
         public bool SpellNames;
+        public readonly HashSet<string> DefinedNames = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Dictionary<string, MasterFormula>> SpellSheets = new(StringComparer.OrdinalIgnoreCase);
         public string Mode { get; private set; } = "auto";
         public List<CalculationTable> Tables { get; } = new();
@@ -368,7 +369,8 @@ public static partial class WorkbookIO {
         static bool Flag(XElement e, string key) => (string)e.Attribute(key) is "1" or "true" or "on";
 
         public void Workbook(XElement book, List<SheetInfo> worksheets) {
-            SpellNames = book.Elements(S+"definedNames").Elements(S+"definedName").Any(d => d.Value != FileSpelling(d.Value, out _));
+            foreach (var d in book.Elements(S+"definedNames").Elements(S+"definedName")) if ((string)d.Attribute("name") is string known) DefinedNames.Add(known);
+            SpellNames = book.Elements(S+"definedNames").Elements(S+"definedName").Any(d => d.Value != FileSpelling(d.Value, out _, DefinedNames));
             var calc = book.Element(S+"calcPr");
             Mode = (string)calc?.Attribute("calcMode") ?? "auto";
             if (calc != null && (Flag(calc,"iterate") || (string)calc.Attribute("refMode") == "R1C1" ||
@@ -1114,6 +1116,7 @@ public static partial class WorkbookIO {
         public ViewSettings Defaults = new(GridLines:true, Headings:true);
         public readonly bool HasGraphAnchors;
         public readonly bool SingleNameError;
+        public readonly HashSet<string> DefinedNames;
         readonly bool?[] arrayFlags = [];
         readonly HashSet<int> richValues = new();
         // For the formula engine only (WorkbookFormulaSession.cs): the error a cell's vm number stands for.
@@ -1157,6 +1160,7 @@ public static partial class WorkbookIO {
                 Sheets.Add(new SheetInfo { Name = (string)sheet.Attribute("name"), Entry = ResolveTarget(rel.target), Hidden = (string)sheet.Attribute("state") is "hidden" or "veryHidden" });
             }
             calculation?.Workbook(book.Root, Sheets);
+            DefinedNames = calculation?.DefinedNames;
             string Part(string suffix) => rels.Values.Where(r => r.type.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).Select(r => ResolveTarget(r.target)).FirstOrDefault(e => Entry(zip, e) != null);
             var shared = Part("/sharedStrings");
             if (shared != null && !structureOnly) ReadSharedStrings(Entry(zip, shared));
@@ -1438,7 +1442,7 @@ public static partial class WorkbookIO {
                         }
                         string raw = reader.ReadElementContentAsString(), text = PlainSpelling(raw);
                         if (!valuesOnly && raw.Length > 0 && (!data.SpellFormulas || ft == "shared")) {
-                            if (raw != FileSpelling(raw, out bool namesSheet)) data.SpellFormulas = true;
+                            if (raw != FileSpelling(raw, out bool namesSheet, package.DefinedNames)) data.SpellFormulas = true;
                             if (ft == "shared" && namesSheet && si != null) {
                                 data.SpellFormulas = true;
                                 (data.ForeignMasters ??= new())[si] = new(text, rowNumber, colNumber);

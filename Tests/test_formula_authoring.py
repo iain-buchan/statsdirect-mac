@@ -126,6 +126,20 @@ class WorkbookFormulaTest(unittest.TestCase):
             'A14': ('IFERROR(#REF!$A1:$B$2,4)', 'IFERROR(#REF!,4)'),
             'A15': ('IFERROR(#REF!B2,4)&"#REF!$B$1"', 'IFERROR(#REF!,4)&"#REF!$B$1"'),
             'A9': ('IFERROR(#REF!,4)', 'IFERROR(#REF!,4)'),
+            # Excel removes a LET whose function alone has its mark. All the marks are added, or none where a name is not certain.
+            'A16': ('LET(n,3,n*2)', '_xlfn.LET(_xlpm.n,3,_xlpm.n*2)'),
+            'A17': ('_xlfn.LET( Both,3, both2 , both+1,IF({1,2},Both*BOTH2,"both, 1")) ', '_xlfn.LET( _xlpm.Both,3, _xlpm.both2 , _xlpm.both+1,IF({1,2},_xlpm.Both*_xlpm.BOTH2,"both, 1")) '),
+            'A18': ('_xlfn.LET(_xlpm.n,3,n*2)', '_xlfn.LET(_xlpm.n,3,_xlpm.n*2)'),
+            'A19': ('SUM(MAP(E1:E3,LAMBDA(x,x*2)))', 'SUM(_xlfn.MAP(E1:E3,_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)))'),
+            'A20': ("LET(sum,m,add,LAMBDA(a,b,a+b),SUM(sum,add (m!A1,Sum))+LET(m,2,m))", "_xlfn.LET(_xlpm.sum,m,_xlpm.add,_xlfn.LAMBDA(_xlpm.a,_xlpm.b,_xlpm.a+_xlpm.b),SUM(_xlpm.sum,_xlpm.add (m!A1,_xlpm.Sum))+_xlfn.LET(_xlpm.m,2,_xlpm.m))"),
+            'A21': ('LET(a,E1,b,E3,SUM(a:b))', 'LET(a,E1,b,E3,SUM(a:b))'),
+            'A22': ('LET(x1,2,x1+SEQUENCE(1))', 'LET(x1,2,x1+_xlfn.SEQUENCE(1))'),
+            'A23': ('LAMBDA(x,[y],x)(1)', 'LAMBDA(x,[y],x)(1)'),
+            # A function handed over by its name has a mark of its own, and a name of the workbook has none.
+            'A24': ('SUM(BYROW(A1:B2, sum ))+REDUCE(0,E1:E3,Twice)+LET(f,MAX,f(1,2))', 'SUM(_xlfn.BYROW(A1:B2, _xleta.sum ))+_xlfn.REDUCE(0,E1:E3,Twice)+_xlfn.LET(_xlpm.f,_xleta.MAX,_xlpm.f(1,2))'),
+            'A25': ('SUM(MAP(E1:E3,Median))+Median+SUM(MAP(E1:E3,ABS))', 'SUM(_xlfn.MAP(E1:E3,Median))+Median+SUM(_xlfn.MAP(E1:E3,_xleta.ABS))'),
+            # The one kind of worksheet's name that Excel does not read without its apostrophes.
+            'A26': ("TRUE!A1+SUM(false !$A$1:B2)+Q1!A1+TRUE", "'TRUE'!A1+SUM('false'!$A$1:B2)+Q1!A1+TRUE"),
         }
         for address, (before, _) in examples.items():
             s[address] = '=' + before
@@ -148,6 +162,8 @@ class WorkbookFormulaTest(unittest.TestCase):
             if names is None:
                 names = ET.SubElement(b, NS+'definedNames')
             ET.SubElement(names, NS+'definedName', name='Observations').text = "SUM('Source A' \t!$A : $C)"
+            ET.SubElement(names, NS+'definedName', name='Twice').text = 'LAMBDA(x,x*2)'
+            ET.SubElement(names, NS+'definedName', name='MEDIAN').text = '3'
             parts['xl/workbook.xml'] = ET.tostring(b)
         patch_xml(self.inputs, share)
         source = self.read(self.inputs)
@@ -170,6 +186,7 @@ class WorkbookFormulaTest(unittest.TestCase):
                             self.assertEqual(f.text, f"SUM('Source A'!{shifted}{row},'Source A'!$B{row},'Source A'!{shifted}$2)")
                     book = ET.fromstring(z.read('xl/workbook.xml'))
                     self.assertEqual(book.find(f'.//{NS}definedName[@name="Observations"]').text, "SUM('Source A'!$A:$C)")
+                    self.assertEqual(book.find(f'.//{NS}definedName[@name="Twice"]').text, '_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)')
 
     def test_new_json(self):
         expr = ['SUM(A1:A2)', 'IFERROR(1/0,0)', 'A2&"<☃>&""test"""', "'O''Brien'!$A$1",

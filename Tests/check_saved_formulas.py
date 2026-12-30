@@ -37,6 +37,7 @@ CALL = re.compile(r'(?<![\w.\\])([A-Z_][A-Z_0-9.]*)(?=\s*\()')
 MARKS = re.compile(r'^(?:_XLFN\.|_XLWS\.)+')
 COLUMN, ROW = r'\$?[A-Z]{1,3}', r'\$?[0-9]+'
 AXES = [re.compile(rf'(?<![\w.$]){unit}(\s*:\s*){unit}(?![\w.$!(])') for unit in (COLUMN, ROW)]
+TRUTH = re.compile(r'(?<![\w.\]:!])(?:TRUE|FALSE)!')
 LOST = re.compile(rf'#REF!\s*(?:{COLUMN}{ROW}|{COLUMN}\s*:\s*{COLUMN}|{ROW}\s*:\s*{ROW})(?![\w.$])')
 
 
@@ -70,6 +71,40 @@ def syntax(text):
     return ''.join(parts).upper()
 
 
+GIVES = re.compile(r'(?<![\w.])_XLFN\.(LET|LAMBDA)\s*\(')
+GIVEN = re.compile(r'\s*_XL(?:PM|OP)\.([^\s(]+)\s*')
+
+
+def arguments(plain, start):
+    # What stands between the commas of a call, from after its bracket.
+    parts, depth, begin = [], 0, start
+    for i in range(start, len(plain)):
+        c = plain[i]
+        if c in '({':
+            depth += 1
+        elif c in ')}':
+            if not depth:
+                return parts + [plain[begin:i]]
+            depth -= 1
+        elif c == ',' and not depth:
+            parts.append(plain[begin:i])
+            begin = i + 1
+    return parts + [plain[begin:]]
+
+
+def unmarked(plain):
+    # Excel removes _xlfn.LET(n,3,n*2) from the workbook, and shows #NAME? where only the use of n lacks its mark.
+    for call in GIVES.finditer(plain):
+        parts = arguments(plain, call.end())
+        step = 2 if call[1] == 'LET' else 1
+        for i in range(0, len(parts) - 1, step):
+            name = GIVEN.fullmatch(parts[i])
+            if not name:
+                return True
+            if any(re.search(r'(?<![\w.\\!:$])' + re.escape(name[1]) + r'(?![\w.\\]|\s*[(!:])', part) for part in parts[i + step:]):
+                return True
+
+
 def problem(text, shared=False):
     plain = syntax(text)
     if '\t' in plain or '\xa0' in plain:
@@ -78,10 +113,14 @@ def problem(text, shared=False):
         return 'white space before !'
     if ':' in plain and any(m[1] != ':' for axis in AXES for m in axis.finditer(plain)):
         return 'white space at : of whole rows or columns'
+    if TRUTH.search(plain):
+        return 'worksheet TRUE or FALSE without apostrophes'
     if LOST.search(plain):
         return 'address after #REF!'
     if shared and '!' in ERROR.sub('~', plain):
         return 'shared formula names a worksheet'
+    if unmarked(plain):
+        return 'name of LET or LAMBDA without _xlpm.'
     for call in CALL.findall(plain):
         name = MARKS.sub('', call)
         if name in ('FILTER', 'SORT'):

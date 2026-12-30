@@ -1,5 +1,6 @@
 // formula-spellings.mjs DRIVER ENGINE : formulas as other programs may write them into a file, with spaces, tabs and line breaks inside
-// references, zeros before a row's number, capitals or none, an @ or an equals sign of their own. Three readers must see the same
+// references, zeros before a row's number, capitals or none, an @ or an equals sign of their own, and without Excel's marks before
+// newer functions and the names of LET and LAMBDA. Three readers must see the same
 // references in them: the engine, the reader that moves the formulas which cells share, and the parser that rewrites formulas when a
 // workbook is saved after a change. So one workbook is made twice, in Excel's spelling and in such a one, and both go through the same
 // changes, saves and openings: every result must be the same. SPELLINGS (24 workbooks), SPELLING_SEED (1).
@@ -15,7 +16,7 @@ const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return s
 const GAP = '\u0001', SINGLE = '\u0002', ZEROS = '\u0003';
 const excels = formula => formula.replaceAll(GAP, '').replaceAll(SINGLE, '').replaceAll(ZEROS, '');      // an @ before one cell changes nothing
 const another = formula => {
-  let text = formula.replaceAll(GAP, () => random() < .5 ? '' : pick([' ', ' ', '  ', '\n', '\t ', '\u00a0'])).replaceAll(SINGLE, '@').replaceAll(ZEROS, () => random() < .85 ? '' : pick(['0', '00', '0000000']));
+  let text = (random() < .5 ? formula.replace(/_xl(fn|pm)\./g, '') : formula).replaceAll(GAP, () => random() < .5 ? '' : pick([' ', ' ', '  ', '\n', '\t ', '\u00a0'])).replaceAll(SINGLE, '@').replaceAll(ZEROS, () => random() < .85 ? '' : pick(['0', '00', '0000000']));
   if (random() < .3) text = text.replace(/"[^"]*"|'[^']*'|[^"']+/g, part => /^["']/.test(part) ? part : part.toLowerCase());
   return (random() < .1 ? pick([' ', '=', '= ', '+']) : '') + text;
 };
@@ -26,7 +27,8 @@ const sheet = always => !always && random() < .55 ? '' : pick(['Data', "'Data'",
 const range = () => sheet(true) + pick([() => cell() + GAP + ':' + GAP + cell(), () => held() + letter() + GAP + ':' + GAP + held() + letter(), () => held() + row() + GAP + ':' + GAP + held() + row(), cell])();
 const single = () => pick(['', SINGLE + GAP, SINGLE + GAP, '-', '-' + SINGLE]) + sheet() + cell();
 const formula = () => pick([() => `SUM(${range()})`, () => `SUM(${range()},${range()})`, () => `IFERROR(${single()},9)`, single, () => `${single()}+COUNT(${range()})`, () => `1+${single()}*2`,
-  () => `ROWS(${range()})&"A : A"&COLUMNS(${range()})`, () => `IF(${single()}>2 , SUM(${range()}) , "@Data!A01 : 1")`, () => `COUNTIF(${range()},">1")`, () => `1.5E-05*${single()}`])();
+  () => `ROWS(${range()})&"A : A"&COLUMNS(${range()})`, () => `IF(${single()}>2 , SUM(${range()}) , "@Data!A01 : 1")`, () => `COUNTIF(${range()},">1")`, () => `1.5E-05*${single()}`,
+  () => `_xlfn.LET(_xlpm.n,${single()},_xlpm.all,COUNT(${range()}),_xlpm.n+_xlpm.all*2)`, () => `SUM(_xlfn.MAP(${range()},_xlfn.LAMBDA(_xlpm.v,_xlpm.v*2+${single()})))`])();
 
 const addresses = Array.from({length: 22 * 14}, (_, i) => String.fromCharCode(65 + i % 14) + (1 + Math.floor(i / 14)));
 const all = (p, what) => Object.fromEntries(p.w.sheets.flatMap(({name}, i) => addresses.map(a => [`${name}!${a}`, what(a, i)])).filter(([, v]) => v !== undefined && v !== null && v !== ''));

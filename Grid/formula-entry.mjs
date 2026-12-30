@@ -61,16 +61,17 @@ const value={one:true, ranges:true}, missing={...value, missing:true};
 const array={made:true, ranges:true};
 const cell={one:true, ranges:true, refers:true, cell:true};
 
-// Capitals as the engine compares names: letter by letter, and no letter beyond ASCII as one of ASCII.
-const upper=text=>/^[\0-\x7f]*$/.test(text) ? text.toUpperCase() : Array.from(text,ch=>{
+/** Capitals as the engine and the file's reader compare names: letter by letter, and no letter beyond ASCII as one of ASCII (a long s is no s). */
+export const capitals=text=>/^[\0-\x7f]*$/.test(text) ? text.toUpperCase() : Array.from(text,ch=>{
   const capital=ch.toUpperCase();
-  return capital.length===ch.length && (capital<'\x80')===(ch<'\x80') ? capital : ch;
+  if(capital.length!==ch.length) return ch.toLowerCase();
+  return (capital<'\x80')===(ch<'\x80') ? capital : ch;
 }).join('');
 /** What the engine said of the workbook's names, as a function of a name and the worksheet it is used on: a worksheet's own name goes before one of the workbook. */
 export function namesOf(list) {
   if(!list?.length) return;
-  const known=new Map(list.map(entry=>[upper(entry.sheet ?? '')+'\0'+upper(entry.name),entry]));
-  return (name,sheet)=>known.get(upper(sheet)+'\0'+upper(name)) ?? known.get('\0'+upper(name));
+  const known=new Map(list.map(entry=>[capitals(entry.sheet ?? '')+'\0'+capitals(entry.name),entry]));
+  return (name,sheet)=>known.get(capitals(sheet)+'\0'+capitals(name)) ?? known.get('\0'+capitals(name));
 }
 
 function columnNumber(letters) {
@@ -139,13 +140,13 @@ function read(text,sheets,names,older) {
     if(!sheets) return name;
     if(!sheetIndex) {
       sheetIndex=new Map();
-      for(const sheet of sheets) sheetIndex.set(upper(sheet),sheet);
+      for(const sheet of sheets) sheetIndex.set(capitals(sheet),sheet);
     }
-    const found=sheetIndex.get(upper(name));
+    const found=sheetIndex.get(capitals(name));
     if(found===undefined) throw new Error('Check the worksheet name. Refer only to a sheet in this workbook.');
     return found;
   }
-  const local=name=>locals.findLast(entry=>entry.key===upper(name));
+  const local=name=>locals.findLast(entry=>entry.key===capitals(name));
 
   // In an ordinary formula a place for one value reads one cell of a range, and of some arrays the first value. A
   // formula that would lose something that way is entered as one that may fill cells.
@@ -376,7 +377,7 @@ function read(text,sheets,names,older) {
   function word() {
     const found=take(/[\p{L}_\\][\p{L}\p{Nd}_.\\?]*/uy);
     if(!found) fail('Use a number, quoted text, a cell, a name or a function.');
-    const name=found[0], key=upper(name);
+    const name=found[0], key=capitals(name);
     if(key.startsWith('_XL')) throw new Error('Type a function by its own name, without _xl.');
     if(next('(')) {
       pos++;
@@ -475,7 +476,7 @@ function read(text,sheets,names,older) {
     if(/^_xl/i.test(found[1])) throw new Error('Type a name without _xl.');
     pos=pattern.lastIndex;
     mark('_xlpm.');
-    return {name:found[1], key:upper(found[1])};
+    return {name:found[1], key:capitals(found[1])};
   }
   const isCell=name=>{
     const [,letters,digits]=/^([A-Za-z]{1,3})0*([1-9]\d{0,6})$/.exec(name) ?? [];

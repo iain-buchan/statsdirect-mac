@@ -15,6 +15,7 @@ static class NameTests
 {
     public static void All()
     {
+        T.Run("names are alike by one rule wherever they are compared", Alike);
         T.Run("names that belong to one worksheet", OfOneWorksheet);
         T.Run("names of one worksheet when rows and worksheets change", Changes);
         T.Run("names that are formulas, and names that move with the cell that uses them", FormulasAndMoving);
@@ -25,6 +26,36 @@ static class NameTests
         Value v = b.V(at, sheet);
         T.True(v.Error == ErrorCode.Unsupported, $"{what}: not calculated (got {Book.Show(v)})");
         T.True(!b.Usable(at, sheet), what + ": not calculated is never usable");
+    }
+
+    /// <summary>
+    /// A workbook finds its worksheets, functions and names by StringComparer.OrdinalIgnoreCase. Whatever compares names as capitals must
+    /// come to the same: for char.ToUpperInvariant a long s is an S. Letters that take two characters stay as they are, which keeps
+    /// apart what is one name; what are two names must never be one.
+    /// </summary>
+    static void Alike()
+    {
+        var kin = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        int alone = 0;
+        for (int at = 0; at <= 0x10FFFF; at++)
+        {
+            if (at is >= 0xD800 and <= 0xDFFF) continue;
+            string letter = char.ConvertFromUtf32(at), capital = Capitals.Of(letter);
+            if (kin.TryGetValue(letter, out string? known) && at <= 0xFFFF) T.Same(capital, known, $"U+{at:X4} has the capital of its kin");
+            else if (known == null) { kin.Add(letter, capital); T.True(taken.Add(capital), $"U+{at:X4} is nothing else's kin"); alone++; }
+        }
+        T.True(alone < 0x10FFFF - 0x800 - 1000, "more than a thousand letters have kin");
+        T.Same(Capitals.Of("ſum of Straße, ÿ, 𐐨"), "ſUM OF STRAßE, Ÿ, 𐐨", "a name of many letters");
+
+        // Two names that differ in such a letter alone: two names, and two formulas.
+        var b = new Book();
+        var tab = b.W.AddSheet("S");
+        var other = b.W.AddSheet("ſ");
+        b.Set("A1", 44, tab); b.Set("A1", 7, other);
+        b.W.DefineName("Share", "2"); b.W.DefineName("ſhare", "5");
+        b.F("B1", "=S!A1+Share").F("B2", "=ſ!A1+ſhare").F("B3", "=s!A1+share").Calc();
+        Is(b, "B1", b.S, 46, "S and Share"); Is(b, "B2", b.S, 12, "ſ and ſhare"); Is(b, "B3", b.S, 46, "s and share");
     }
 
     static void Is(Book b, string at, Sheet sheet, double expected, string what)

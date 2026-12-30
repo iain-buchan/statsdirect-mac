@@ -1423,7 +1423,7 @@ public static partial class WorkbookIO {
                             if (!aligned && rowNumber is > 0 and <= MaxRows && colNumber is > 0 and <= MaxCols)
                                 data.FormulaRegions.Add(new FormulaRegion(rowNumber-1,rowNumber-1,colNumber-1,colNumber-1,"unknown"));
                         }
-                        string text = reader.ReadElementContentAsString();
+                        string text = PlainSpelling(reader.ReadElementContentAsString());
                         if (ft == "shared" && si != null) {
                             if (text.Length > 0) shared[si] = (text, rowNumber, colNumber);
                             else if (shared.TryGetValue(si, out var master)) text = ShiftFormula(master.formula, rowNumber - master.row, colNumber - master.col);
@@ -1752,6 +1752,98 @@ public static partial class WorkbookIO {
             if (moved != null) result.Append(moved); else result.Append(formula, i, end - i);
         }
         return result.ToString();
+    }
+    // A formula without the spaces and zeros that other programs may leave inside a reference (SUM(A : A), Data !A1, @ A1, A01). Excel
+    // and the formula engine read them, but ShiftFormula and the parser that rewrites formulas for a save would see names in them.
+    static string PlainSpelling(string formula) {
+        if (Plain(formula)) return formula;
+        var plain = new StringBuilder(formula.Length);
+        bool joins = false;     // the sign before belongs to what follows it
+        char before = '\0';
+        for (int i = 0, end; i < formula.Length; i = end) {
+            char c = formula[i];
+            if (char.IsWhiteSpace(c)) {
+                for (end = i + 1; end < formula.Length && char.IsWhiteSpace(formula[end]);) end++;
+                if (joins || end < formula.Length && formula[end] is ':' or '!') continue;
+                if (formula.AsSpan(i, end - i).ContainsAnyExcept(" \r\n")) plain.Append(' '); else plain.Append(formula, i, end - i);   // a no-break space or a tab would be part of a name there
+                continue;
+            }
+            if (c is '"' or '\'') end = AfterQuotes(formula, i);
+            else if (c == '[') end = AfterBrackets(formula, i);
+            else if (c == '#' && i + 1 < formula.Length && char.IsAsciiLetter(formula[i + 1])) {   // the ! of #REF! joins nothing
+                for (end = i + 1; end < formula.Length && (char.IsAsciiLetterOrDigit(formula[end]) || formula[end] is '/' or '_');) end++;
+                if (end < formula.Length && formula[end] is '!' or '?') end++;
+            }
+            else end = Math.Max(i + 1, AfterWord(formula, i));
+            int zeros = ZerosAt(formula.AsSpan(i, end - i), out int count);
+            if (count > 0 && Address(formula, end, number: zeros == 0 && before is not (':' or '$'))) plain.Append(formula, i, zeros).Append(formula, i + zeros + count, end - i - zeros - count);
+            else plain.Append(formula, i, end - i);
+            joins = end == i + 1 && c is ':' or '!' or '@' or '$';
+            before = c;
+        }
+        return plain.ToString();
+    }
+    static bool Plain(string formula) {
+        for (int i = 0; i < formula.Length; i++) {
+            if (char.IsWhiteSpace(formula[i])) return false;
+            if (formula[i] == '0' && i + 1 < formula.Length && char.IsAsciiDigit(formula[i + 1]) && (i == 0 || !char.IsAsciiDigit(formula[i - 1]) && formula[i - 1] != '.')) return false;
+        }
+        return true;
+    }
+    // The zeros before the row's number in A01, $A$01 or 01.
+    static int ZerosAt(ReadOnlySpan<char> word, out int count) {
+        int i = count = 0;
+        if (i < word.Length && word[i] == '$') i++;
+        for (int first = i; i < word.Length && char.IsAsciiLetter(word[i]) && i < first + 3;) i++;
+        if (i > 0 && i < word.Length && word[i] == '$' && word[i - 1] != '$') i++;
+        while (i + count < word.Length && word[i + count] == '0') count++;
+        if (i + count == word.Length || word[(i + count)..].ContainsAnyExceptInRange('0', '9')) count = 0;
+        return i;
+    }
+    // Whether the word that ends here is an address, or the row of one: not the name of a worksheet (Q01!A1, Q01:Q03!A1), a function
+    // or a table, nor a number by itself.
+    static bool Address(string formula, int end, bool number) {
+        int Next(int at) { while (at < formula.Length && char.IsWhiteSpace(formula[at])) at++; return at; }
+        char At(int at) => at < formula.Length ? formula[at] : '\0';
+        if (At(end = Next(end)) == ':') return At(Next(AfterWord(formula, Next(end + 1)))) != '!';
+        return !number && At(end) is not ('!' or '(' or '[');
+    }
+    // The same for that parser. It takes an @ for a part of the worksheet's name after it, and refuses one before an argument of a
+    // function. Excel's own form in a file is _xlfn.SINGLE(Data!A1).
+    static string ForParser(string formula) {
+        formula = PlainSpelling(formula);
+        if (!formula.Contains('@')) return formula;
+        var text = new StringBuilder(formula.Length + 16);
+        for (int i = 0, end; i < formula.Length; i = end) {
+            char c = formula[i];
+            if (c is '"' or '\'') end = AfterQuotes(formula, i);
+            else if (c == '[') end = AfterBrackets(formula, i);
+            else if (c != '@') end = Math.Max(i + 1, AfterWord(formula, i));
+            else {
+                int from = i + 1;
+                while (from < formula.Length && formula[from] == '@') from++;
+                if ((end = AfterReference(formula, from)) > 0) { text.Append("_xlfn.SINGLE(").Append(formula, from, end - from).Append(')'); continue; }
+                int name = AfterWord(formula, end = from);
+                text.Append('@');
+                if (name > from && name < formula.Length && formula[name] == '!') text.Append('\'').Append(formula, from, (end = name) - from).Append('\'');
+                continue;
+            }
+            text.Append(formula, i, end - i);
+        }
+        return text.ToString();
+    }
+    // The end of a reference or a name, with its worksheet: A1, Data!A1:B2, 'Two words'!A:B, rate. 0 where there is none, or where
+    // there is more to it: a call, a range to somewhere else, the cells it shares with another range.
+    static int AfterReference(string formula, int i) {
+        char At(int at) => at < formula.Length ? formula[at] : '\0';
+        bool quoted = At(i) == '\'';
+        int end = quoted ? AfterQuotes(formula, i) : AfterWord(formula, i), from = i;
+        if (At(end) == '!') end = AfterWord(formula, from = end + 1); else if (quoted) return 0;
+        if (end == from) return 0;
+        if (At(end) == ':') { end = AfterWord(formula, from = end + 1); if (end == from) return 0; }
+        if (At(end) == '#') end++;
+        for (from = end; char.IsWhiteSpace(At(from));) from++;
+        return At(from) is '(' or '!' or ':' or '[' or '@' or '#' or '\'' or '"' || from > end && AfterWord(formula, from) > from ? 0 : end;
     }
     // The end of the text or name that begins with a quotation mark or an apostrophe here. The mark doubled is part of it.
     static int AfterQuotes(string formula, int i) {

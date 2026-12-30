@@ -149,8 +149,7 @@ public static partial class WorkbookIO {
         }
         public string Formula(string text, string sheet, int row = 1, int col = 1) {
             if (string.IsNullOrWhiteSpace(text)) return text;
-            bool equals = text.StartsWith('=');
-            try { return (equals ? "=" : "") + FormulaConverter.ModifyA1(equals ? text.Substring(1) : text, sheet ?? "", row, col, this); }
+            try { return Rewrite(text, sheet ?? "", row, col, this); }
             catch (ParsingException) { throw Unreadable(sheet); }
         }
         public static Exception Unreadable(string sheet) =>
@@ -522,7 +521,7 @@ public static partial class WorkbookIO {
             try {
                 string text = equals ? f.Value.Substring(1) : f.Value;
                 var bands = new RuleBands(refs, sheet);
-                FormulaConverter.ModifyA1(text, sheet, 1, 1, bands);
+                Rewrite(text, sheet, 1, 1, bands);
                 if (!bands.Compare) continue; // The same for every cell: adjusted like any other formula.
                 var after = RuleAreas(refs.RuleRange(applied, sheet));
                 if (after.Length == 0) return;

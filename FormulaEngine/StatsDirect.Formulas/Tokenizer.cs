@@ -276,6 +276,30 @@ internal ref struct Tokenizer
 }
 
 /// <summary>
+/// Capitals as names are compared in a workbook, those of worksheets, functions and its own (StringComparer.OrdinalIgnoreCase): letter by
+/// letter, and no letter beyond ASCII as one of ASCII. For ToUpperInvariant alone a long s (ſ) is an S, and the worksheets S and ſ one.
+/// </summary>
+internal static class Capitals
+{
+    public static void Write(ReadOnlySpan<char> name, Span<char> to)
+    {
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i], capital = char.ToUpperInvariant(c);
+            to[i] = capital < 128 && c >= 128 ? c : capital;
+        }
+    }
+
+    public static string Of(ReadOnlySpan<char> name)
+    {
+        if (name.Length == 0) return "";
+        Span<char> to = name.Length <= 128 ? stackalloc char[name.Length] : new char[name.Length];
+        Write(name, to);
+        return to.ToString();
+    }
+}
+
+/// <summary>
 /// The key by which a formula is recognised wherever it has been filled: the formula's text with every cell reference
 /// written as a distance from the formula's own cell. B2/(C2/100)^2 in F2 and B3/(C3/100)^2 in F3 have one key.
 /// The same text read as another kind of formula is another formula.
@@ -305,7 +329,7 @@ internal static class FormulaKey
                     break;
                 case TokenKind.Name:
                     nameAt = n; nameFrom = t.Start;
-                    foreach (char c in t.Span) buffer[n++] = char.ToUpperInvariant(c);
+                    Capitals.Write(t.Span, buffer.AsSpan(n)); n += t.Length;
                     break;
                 default:
                     // A worksheet's name keeps its capitals in the key, as one in quotation marks does: Data!A1 and

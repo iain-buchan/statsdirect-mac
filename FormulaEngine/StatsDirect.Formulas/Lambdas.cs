@@ -255,7 +255,7 @@ internal sealed class NameTrail(string name, NameTrail? up)
     /// <summary>The name and its worksheet in one word (NameReading.Names).</summary>
     public string Key = "";
 
-    public static string KeyOf(ReadOnlySpan<char> name, Sheet? scope) => string.Concat((scope?.Id ?? -1).ToString(System.Globalization.CultureInfo.InvariantCulture), "!", name).ToUpperInvariant();
+    public static string KeyOf(ReadOnlySpan<char> name, Sheet? scope) => string.Concat((scope?.Id ?? -1).ToString(System.Globalization.CultureInfo.InvariantCulture), "!", Capitals.Of(name));
 }
 
 /// <summary>What the reading of a name depends on, beside the names and worksheets of the workbook as they are.</summary>

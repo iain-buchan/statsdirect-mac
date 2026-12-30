@@ -140,6 +140,16 @@ All three were put to Excel, and these are the rules that the engine follows:
 - **Emoji** count as one character in LEN, MID, FIND, SEARCH and REPLACE, as this year's Excel counts them. Older ones
   count two, so these results are for viewing only.
 
+Files of other programs may spell a formula as Excel never writes it: `SUM(A : A)`, `Data !A01`, `@Data!A1`. The reader
+gives everything after it Excel's spelling (`PlainSpelling` in `FullEngine/WorkbookIO.cs`): the engine, the formulas that
+cells share, and the parser that rewrites formulas for a save. Otherwise one of them would see a name where another one
+sees a cell. `Tests/formula-spellings.mjs` puts such workbooks beside the same ones in Excel's spelling.
+
+Names of worksheets, functions and workbook names are the same name in capitals or none, letter by letter, and no letter
+beyond ASCII is one of ASCII: `ſtudy` with a long s is not `Study` (`Capitals` in `Tokenizer.cs`, `capitals` in
+`Grid/formula-entry.mjs`). A formula typed again over a reviewed one is that formula only while its names still stand for
+the same worksheets.
+
 ## Not calculated, on purpose
 
 - A date without its year (`"5/6"`, `"25 Dec"`), wherever a number is wanted, and a test that such a text could change: Excel takes

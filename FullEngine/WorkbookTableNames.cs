@@ -119,7 +119,7 @@ public static partial class WorkbookIO {
         if (!formula.Contains('[') || Rewritten(formula, tables, false, out _) != null) return null;
         try {
             string right = Rewritten(formula, tables, true, out cut);
-            if (right != null) FormulaConverter.ModifyA1(right, "", 1, 1, new Relocation(0, 0));
+            if (right != null) Rewrite(right, "", 1, 1, new Relocation(0, 0));
             return right;
         } catch (Exception) { cut = true; return null; }              // it is no formula with them either
     }

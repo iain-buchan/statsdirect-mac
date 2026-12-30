@@ -57,8 +57,9 @@ public static partial class WorkbookIO {
                     throw new InvalidDataException("An edited formula must have no saved result.");
                 else {
                     bool dynamic = value.StartsWith("=~D~", StringComparison.Ordinal);
-                    col.Authored.Add(i, entry.ToFile(value[(dynamic ? 4 : 1)..], sheet.Name, dynamic) ?? throw new InvalidDataException(
-                        $"{sheet.Name}!{ColumnName(col.Col + 1)}{col.Rows[i] + 1}: This formula cannot be saved. Use supported functions and local worksheet references."));
+                    string text = entry.ToFile(value[(dynamic ? 4 : 1)..], sheet.Name, dynamic) ?? throw new InvalidDataException(
+                        $"{sheet.Name}!{ColumnName(col.Col + 1)}{col.Rows[i] + 1}: This formula cannot be saved. Use supported functions and local worksheet references.");
+                    col.Authored.Add(i, PlainSpelling(text));
                     if (dynamic) (col.Dynamic ??= new()).Add(i);
                 }
                 count++;

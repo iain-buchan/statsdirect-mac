@@ -891,6 +891,81 @@ test('a formula that cells share goes round the edge of the worksheet as in Exce
   check(q, 'changed'); check(await reopenedOnce(q), 'changed and saved');
 });
 
+test('spaces inside a reference of a file, and an @ of its own, change nothing: opened, edited and saved', async () => {
+  // Whole columns and rows that cells share, as other programs may write them.
+  for (const [columns, rows] of [['A : A', '1 : 1'], ['A :A', '1: 1'], ['A: A', '1 :1'], ['A\n:\tA', '1  :\n1'], ['a : a', '01 : 1'], ['A\u00a0: A', '001:01'], ['A:A', '1:1']]) {
+    const p = page(await excelWithResults([{name: 'Data', cells: {A1: 10, A2: 40, B1: 20, B2: 50, F5: ['E5*2'], G7: ['E7+1']}, shared: {'D5:E6': `SUM(${columns})`, 'D7:E8': `SUM(${rows})`}}, {name: 'Other', cells: {A1: 'x'}}]));
+    const gives = (q, when) => assert.deepEqual(['D5', 'E5', 'D6', 'E6', 'F5', 'D7', 'E7', 'D8', 'E8', 'G7'].map(x => q.get(x)), ['50', '70', '50', '70', '140', '30', '30', '90', '90', '31'], `${JSON.stringify([columns, rows])} ${when}`);
+    await p.settled(); gives(p, 'opened');
+    await p.run('renameSheet', 0, 0, 1, 1, {name: 'Info'}, 1); await p.settled(); gives(p, 'after a rename');
+    const q = await reopenedOnce(p); gives(q, 'saved and opened');
+    await q.run('insertColumn', 2, 0, 1, 1); await q.settled();
+    const moved = when => r => assert.deepEqual(['E5', 'F5', 'G5', 'E8', 'F8'].map(x => r.get(x)), ['50', '70', '140', '90', '90'], `${JSON.stringify([columns, rows])} ${when}`);
+    moved('a column put in')(q); moved('a column put in, saved and opened')(await reopenedOnce(q));
+  }
+  // Cells that share a formula with zeros before its row, which could be taken for a name.
+  const zeros = page(await excelWithResults([{name: 'Home', cells: {A1: 1, A2: 2, A3: 3, B1: 4, B2: 5, B3: 6, G5: ['1.5E-05*A2']}, shared: {'D5:E6': 'A01', 'D7:E8': 'SUM(Data!A01:$A$002)', 'D9:E10': 'SUM(\u00a0A01,\tData!B1)'}}, {name: 'Data', cells: {A1: 10, A2: 40, B1: 20, B2: 50}}]));
+  const eight = (q, when) => assert.deepEqual(['D5', 'E5', 'D6', 'E6', 'D7', 'E8', 'D9', 'E10', 'G5'].map(x => q.get(x)), ['1', '4', '2', '5', '50', '90', '21', '5', '0.00003'], 'zeros, ' + when);
+  await zeros.settled(); eight(zeros, 'opened'); assert.equal(zeros.formula('G5'), '1.5E-05*A2', 'a number stays as it is written');
+  await zeros.run('insertRow', 0, 0, 1, 1, {}, 1); eight(zeros, 'a row put in'); eight(await reopenedOnce(zeros), 'a row put in, saved and opened');
+  await zeros.type('G6', '=A01+Data!$A$02'); assert.equal(zeros.get('G6'), '11'); assert.equal((await reopenedOnce(zeros)).get('G6'), '11', 'typed so');
+  assert.equal(fileFormulas((await zeros.save()).opened).G6, 'A1+Data!$A$2', 'the file has the plain form');
+  // An @ as it is typed, not as Excel keeps it in a file; spaces beside the signs of a reference; an equals sign.
+  const cells = {'@Data!A1': 12, 'IFERROR(@Data!A1,9)': 12, 'IFERROR(-@Data!A1,9)': -12, "IFERROR(@ 'Data' ! A1,9)": 12, 'Data !A1': 12, 'Data! A1+1': 13, "'Data' !$A$1": 12, 'SUM(Data!A : A)': 42, 'SUM(Data ! 1 : 1,@Data!A2)': 45, '=Data!A2': 30,
+    ' = @ Data ! A2 * 2': 60, 'IF(@Data!A2>2 , "@Data!A1 : 1" , 0)': '@Data!A1 : 1', 'SUM(1,@Data!A2)': 31, '@rate*2': 14, 'SUM(@rate , 1)': 8, 'SUM(first)': 45};
+  const texts = Object.keys(cells), at = i => 'BCDEFGH'[i % 7] + (3 + Math.floor(i / 7));
+  const p = page(await excelWithResults([{name: 'Home', cells: Object.fromEntries(texts.map((text, i) => [at(i), [text]]))}, {name: 'Data', cells: {A1: 12, A2: 30, B1: 3}}, {name: 'Other', cells: {A1: 'x'}}], {rate: 7, first: 'Data !$1 : $2'}));
+  const gives = (q, when) => { for (const [i, text] of texts.entries()) assert.equal(q.get(at(i)), String(cells[text]), `${text} ${when}: ${q.formula(at(i))}`); };
+  await p.settled(); gives(p, 'opened');
+  await p.run('renameSheet', 0, 0, 1, 1, {name: 'Info'}, 2); gives(p, 'after a rename elsewhere');
+  let q = await reopenedOnce(p); gives(q, 'after a rename elsewhere, saved and opened');
+  for (const [step, x, y, options, on] of [['insertRow', 0, 0, {}, 1], ['renameSheet', 0, 0, {name: 'New Data'}, 1], ['insertColumn', 0, 0, {}, 1], ['insertRow', 0, 9, {}, 0]]) {
+    await q.run(step, x, y, 1, 1, options, on); gives(q, step);
+    q = await reopenedOnce(q); gives(q, step + ', saved and opened');
+  }
+  await q.type('B2', '120', 1); assert.deepEqual([q.get('B3'), q.get('D3')], ['120', '-120'], 'and they follow their cells');
+});
+
+test('a formula typed again reads the worksheet that has the name now, whatever stood in the cell before', async () => {
+  // A long s is no s: another worksheet may be called so.
+  for (const accepted of [true, false]) for (const [renamed, spelled] of [['ſtudy', "'ſtudy'"], ['ſtudy', 'ſtudy'], ['Revised', 'Revised'], ['STUDY', 'study']]) {
+    const what = `${renamed}${accepted ? '' : ', on hold'}`;
+    const p = page(await excelWithResults([{name: 'Home', cells: {B1: ['IFERROR(Study!A1,0)', 999], C1: ['B1*2', 1998]}}, {name: 'Study', cells: {A1: 44, C5: 1}}]));
+    await p.settled();
+    if (accepted) await p.act(() => p.calc.accept(p.calc.state.generation));
+    if (accepted) assert.deepEqual([p.get('B1'), p.get('C1')], ['44', '88'], what);
+    await p.type('B1', '3'); assert.equal(p.get('C1'), '6', what);
+    await p.run('renameSheet', 0, 0, 1, 1, {name: renamed}, 1);
+    await p.type('B1', `=IFERROR(${spelled}!A1,0)`);
+    // The same worksheet under the same name, in other capitals: the formula of the file, on hold as it was, or accepted.
+    const same = renamed === 'STUDY';
+    assert.equal(p.calc.holds.held.length, same && !accepted ? 1 : 0, what);
+    if (same && !accepted) continue;
+    assert.deepEqual([p.get('B1'), p.get('C1')], ['44', '88'], what + ', typed again');
+    if (same) continue;
+    await p.type('A1', '90', 1); assert.deepEqual([p.get('B1'), p.get('C1')], ['90', '180'], what + ', another number');
+    const q = await reopenedOnce(p); assert.deepEqual([q.get('B1'), q.get('C1')], ['90', '180'], what + ', saved and opened');
+  }
+  // Two worksheets with such names, and a formula that goes from one to the other.
+  const p = page(await excelWithResults([{name: 'Home', cells: {B1: ['IFERROR(S!A1,0)', 999], C1: ['B1*2', 1998]}}, {name: 'S', cells: {A1: 44, C5: 1}}, {name: 'ſ', cells: {A1: 7, C5: 1}}]));
+  await p.settled(); await p.act(() => p.calc.accept(p.calc.state.generation));
+  await p.type('B1', '=IFERROR(ſ!A1,0)'); assert.deepEqual([p.get('B1'), p.get('C1')], ['7', '14']);
+  await p.type('A1', '8', 2); await p.type('A1', '45', 1); assert.deepEqual([p.get('B1'), p.get('C1')], ['8', '16']);
+  await p.undo(); await p.undo(); await p.undo(); assert.deepEqual([p.get('B1'), p.formula('B1')], ['44', 'IFERROR(S!A1,0)']);
+  await p.redo(); await p.redo(); await p.redo(); assert.deepEqual([p.get('B1'), p.get('C1')], ['8', '16']);
+  const q = await reopenedOnce(p); assert.deepEqual([q.get('B1'), q.get('C1')], ['8', '16']);
+  // The name went to another worksheet, or to a new one after the old one was deleted.
+  for (const way of ['renamed', 'deleted']) {
+    const p = page(await excelWithResults([{name: 'Home', cells: {B1: ['IFERROR(Study!A1,0)', 999], C1: ['B1*2', 1998]}}, {name: 'Study', cells: {A1: 44, C5: 1}}, {name: 'Other', cells: {A1: 7, C5: 1}}]));
+    await p.settled(); await p.act(() => p.calc.accept(p.calc.state.generation)); assert.equal(p.get('C1'), '88');
+    await p.type('B1', '3');
+    if (way === 'renamed') await p.run('renameSheet', 0, 0, 1, 1, {name: 'Older'}, 1); else await p.run('deleteSheet', 0, 0, 1, 1, {confirmed: true}, 1);
+    await p.run('renameSheet', 0, 0, 1, 1, {name: 'Study'}, way === 'renamed' ? 2 : 1);
+    await p.type('B1', '=IFERROR(Study!A1,0)'); assert.deepEqual([p.get('B1'), p.get('C1')], ['7', '14'], way);
+    const q = await reopenedOnce(p); assert.deepEqual([q.get('B1'), q.get('C1')], ['7', '14'], way);
+  }
+});
+
 test('an @ stays in the file where the formula would mean something else without it, and what follows from it stays the same', async () => {
   const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: 3, A2: 8}}]));
   // Beside the range and below it: the formula, and what it gives.

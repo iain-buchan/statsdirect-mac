@@ -1086,7 +1086,7 @@ public sealed partial class Workbook
     internal readonly FormulaTable Formulas;
     internal readonly Calculator Calc;
     /// <summary>What an Undo may bring back.</summary>
-    internal readonly ReplacedFormulas Replaced = new();
+    internal readonly ReplacedFormulas Replaced;
     /// <summary>The names of the whole workbook. A name that belongs to one worksheet is kept by the worksheet (Sheet.Names).</summary>
     internal readonly Dictionary<string, string> Names = new(StringComparer.OrdinalIgnoreCase);
 
@@ -1105,6 +1105,7 @@ public sealed partial class Workbook
     {
         Formulas = new FormulaTable(this);
         Calc = new Calculator(this);
+        Replaced = new ReplacedFormulas(this);
     }
 
     public IReadOnlyList<Sheet> Sheets => sheets;

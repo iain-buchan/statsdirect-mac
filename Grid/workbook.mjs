@@ -1,6 +1,6 @@
 import {loadLayout,layoutEdit} from './worksheet-layout.mjs';
 import { loadGraphicalModels } from './graphical-book.mjs';
-import { namesOf } from './formula-entry.mjs';
+import { capitals, namesOf } from './formula-entry.mjs';
 import { GridStore, columnName, kindIndex, editHistory } from './store.mjs';
 import { rangeNow } from './worksheet-shifts.mjs';
 import { rTableFingerprint, rTableGuarded } from './r-data.mjs';
@@ -38,7 +38,7 @@ function hiddenAxisDiffers(now, loaded, columns = false) {
 // Whether a formula may take a value from this worksheet: it names the sheet or a run of sheets, or it has INDIRECT or a defined name,
 // whose cells are not known here.
 function mayReadSheet(formula, name) {
-  const wanted = name.toUpperCase(), rest = formula.replace(/"[^"]*"/g, ' ').toUpperCase();
+  const wanted = capitals(name), rest = capitals(formula.replace(/"[^"]*"/g, ' '));
   let named = false;
   const outside = rest.replace(/'((?:[^']|'')+)'!|([^\s'"()+\-*\/^&=<>,;{}!%]+)!/g, (_, quoted, plain) => {
     const sheet = quoted?.replace(/''/g, "'") ?? plain;
@@ -167,7 +167,7 @@ export class WorkbookStore {
       store.formulaSheetNames=()=>this.sheets.map(s=>s.name);
       // The names are those of the file, which knows a worksheet by the name it had there.
       store.formulaNames=(name,on)=>this.formulaNames?.(name,
-        (on===undefined ? sheet : this.sheets.find(s=>s.name.toUpperCase()===on.toUpperCase()))?.sourceName ?? '');
+        (on===undefined ? sheet : this.sheets.find(s=>capitals(s.name)===capitals(on)))?.sourceName ?? '');
       store.beforeFormula=(body,c,r)=>this.beforeFormula(sheet,c,r);
       store.formulaHold=()=>this.calculator?.state?.status==='blocked' ? this.calculator.state.message : '';
       store.beforeRewording=op=>this.beforeRewording(op);

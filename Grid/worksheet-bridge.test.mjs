@@ -106,6 +106,20 @@ for (const method of ['analysisSource','startWorksheetRangePick']) {
     assert.equal(w.text()[2][2],'C3');
   });
 }
+for (const method of ['analysisSource','columnValues']) {
+  test('an entry stays open while '+method+' reads the worksheet beside it',()=>{
+    const w=worksheet();
+    w.select(2,2);
+    const editor=w.edit(1,1);
+    editor.type('typed');
+    if (method==='analysisSource') w.api().analysisSource(true); else w.api().columnValues({columns:[2],first:2,last:3},true);
+    assert.deepEqual(editor.finish,[]);
+    assert.equal(w.text()[2][2],'C3');
+    w.api().analysisSource();
+    assert.equal(editor.finish.length,1);
+    assert.equal(w.text()[2][2],'typed');
+  });
+}
 test('a typed editor commits once to the physical coordinate before range picking',()=>{
   const w=worksheet();
   w.select(2,2);

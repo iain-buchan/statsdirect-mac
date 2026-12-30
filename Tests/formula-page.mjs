@@ -208,8 +208,8 @@ export const fileFormulas = opened => Object.fromEntries(opened.sheets.flatMap((
 // C1: ['SEQUENCE(A1)', 901, 'C1:C4'], C2: 2}. The third part is the range of a dynamic array formula. A fourth one is the cell's number
 // format: a code, or the number of one of Excel's own. Beside `cells`, `columns` and `rows` give whole columns and rows a format:
 // {columns: {B: 'yyyy-mm-dd'}, rows: {4: '0%'}}. {shared: {'D1:E2': 'A1*2'}} is a formula that the cells share, which the file holds
-// once, as it reads in the first of them; without results.
-export async function excelWithResults(sheets) {
+// once, as it reads in the first of them; without results. `names` are the workbook's own: {rate: 'Data!$A$1'}.
+export async function excelWithResults(sheets, names = {}) {
   const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
     types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -242,7 +242,8 @@ export async function excelWithResults(sheets) {
     '[Content_Types].xml': head + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${types}sheet.main+xml"/>` +
       sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${types}worksheet+xml"/>`).join('') + `<Override PartName="/xl/metadata.xml" ContentType="${types}sheetMetadata+xml"/></Types>`,
     '_rels/.rels': head + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${office}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    'xl/workbook.xml': head + `<workbook xmlns="${main}" xmlns:r="${office}"><sheets>` + sheets.map(({name}, i) => `<sheet name="${escape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>',
+    'xl/workbook.xml': head + `<workbook xmlns="${main}" xmlns:r="${office}"><sheets>` + sheets.map(({name}, i) => `<sheet name="${escape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets>' +
+      (Object.keys(names).length ? '<definedNames>' + Object.entries(names).map(([name, text]) => `<definedName name="${escape(name)}">${escape(text)}</definedName>`).join('') + '</definedNames>' : '') + '</workbook>',
     'xl/_rels/workbook.xml.rels': head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${office}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
       `<Relationship Id="rId${sheets.length + 1}" Type="${office}/sheetMetadata" Target="metadata.xml"/></Relationships>`,
     'xl/metadata.xml': head + `<metadata xmlns="${main}" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>`,

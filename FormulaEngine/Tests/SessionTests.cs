@@ -968,6 +968,38 @@ static class SessionTests
             T.True(differ >= 10, $"{differ} formulas read differently after the deletion");
         }
 
+        // The name in a formula has gone to another worksheet, or the worksheet to a name that looks the same: it is another formula, which
+        // reads what its text says and was never in question.
+        foreach (var (sheets, change, typed, expected, back) in new (string[], string?, string, double, bool)[]
+        {
+            (["Home", "Study"], "[[0,\"Home\"],[1,\"ſtudy\"]]", "IFERROR('ſtudy'!A1,0)", 44, false), (["Home", "Study"], "[[0,\"Home\"],[1,\"Revised\"]]", "IFERROR(Revised!A1,0)", 44, false),
+            (["Home", "S", "ſ"], null, "IFERROR(ſ!A1,0)", 7, false), (["Home", "S", "ſ"], null, "IFERROR('s'!A1,0)", 44, true),
+            (["Home", "Study", "Other"], "[[0,\"Home\"],[1,\"Older\"],[2,\"Study\"]]", "IFERROR(Study!A1,0)", 7, false), (["Home", "Study"], "[[0,\"Home\"],[1,\"STUDY\"]]", "IFERROR(study!A1,0)", 44, true),
+        })
+            foreach (bool released in new[] { true, false })
+            {
+                var builder = new FormulaSession.Builder();
+                var made = sheets.Select(builder.AddSheet).ToArray();
+                builder.AddCell(made[1], 0, 0, 1, 44, null, null);
+                if (made.Length > 2) builder.AddCell(made[2], 0, 0, 1, 7, null, null);
+                builder.AddCell(made[0], 0, 1, 1, 999, null, $"IFERROR({sheets[1]}!A1,0)");
+                builder.AddCell(made[0], 0, 2, 1, 1998, null, "B1*2");
+                var session = builder.Finish();
+                string Marked() => Ask(session, """{"action":"holds"}""") is var holds ? holds.GetProperty("held").GetArrayLength() + " held, " + holds.GetProperty("released").GetArrayLength() + " released" : "";
+                T.Same(Marked(), "1 held, 0 released", "B1 is on hold at opening");
+                if (released) Done(session, """{"action":"release"}""");
+                Put(session, 0, 0, 1, "1,3");
+                if (change != null) Done(session, $$"""{"action":"sheets","list":{{change}}}""");
+                Put(session, 0, 0, 1, Formula(typed));
+                string what = $"{typed} after {change ?? "nothing"}{(released ? ", released before" : "")}";
+                var home = session.Workbook.Sheets[0];
+                T.Same(home.GetNumber(0, 1), expected, what);
+                T.Same(home.GetNumber(0, 2), 2 * expected, what + ": what reads it");
+                T.Same(Marked(), !released ? $"{(back ? 1 : 0)} held, 0 released" : $"0 held, {(back ? 1 : 0)} released", what);
+                Put(session, 1, 0, 0, "1,90");
+                T.Same(home.GetNumber(0, 1), expected == 44 ? 90.0 : expected, what + ": and follows its worksheet");
+            }
+
         // Two results on hold that stand in one cell, one after the other: each has its own question.
         {
             var builder = new FormulaSession.Builder();

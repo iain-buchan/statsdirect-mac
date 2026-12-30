@@ -35,7 +35,7 @@ if [[ -f "$library" ]]; then
     python3 "$root/Tests/test_$name.py" "$work/workbook-driver" "$library" > "$work/$name.log" 2>&1 || { failed=1; tail -n 60 "$work/$name.log"; }
     echo "test_$name: $(grep -E '^Ran |^OK|^FAILED' "$work/$name.log" | tr '\n' ' ')"
   done
-  for name in typed-formulas formula-history formula-walks; do
+  for name in typed-formulas formula-history formula-walks formula-spellings; do
     "${NODE:-node}" "$root/Tests/$name.mjs" "$work/workbook-driver" "$library" > "$work/$name.log" 2>&1 || { failed=1; tail -n 60 "$work/$name.log"; }
     echo "$name: $(grep -oE '(pass|fail) [0-9]+$' "$work/$name.log" | tr '\n' ' ')"
   done

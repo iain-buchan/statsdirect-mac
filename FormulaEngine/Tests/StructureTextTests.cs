@@ -107,6 +107,10 @@ static class StructureTextTests
         Is("Table1[A5]+A5", true, rowsIn, "Table1[A5]+A7");
         Is("[1]Sheet1!A5+A5", true, rowsIn, "[1]Sheet1!A5+A7");
         Is("Sheet1:Data!A5+A5", true, rowsIn, "Sheet1:Data!A5+A7");
+        Is("Data:Sheet1!A5+2024:Sheet1!A5+'Q1:Sheet1'!A5+A5", true, rowsIn, "Data:Sheet1!A5+2024:Sheet1!A5+'Q1:Sheet1'!A5+A7");
+        // A range that begins with a cell or a function and ends at a cell with its worksheet's name is none of these.
+        Is("SUM(A5:Sheet1!B9)+SUM(A5:Data!B9)", true, rowsIn, "SUM(A7:Sheet1!B11)+SUM(A7:Data!B9)");
+        Is("SUM(A5:Sheet1!B9,INDEX(A5:A9,1):Sheet1!B9)", true, RowsOut(4, 1), "SUM(#REF!:Sheet1!B8,INDEX(A5:A8,1):Sheet1!B8)");
         Is("LOG10(A5)+A5B(1)+N5.5", true, rowsIn, "LOG10(A7)+A5B(1)+N5.5");
 
         // A reference that changes is written as Excel writes it; one that does not keeps its spelling.

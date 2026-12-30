@@ -673,19 +673,21 @@ public sealed class ArrayValue
     }
 
     /// <summary>
-    /// Excel has no infinity: a number too large to hold is #NUM! wherever it arises. Called on what a function hands
-    /// on and on what a formula leaves in its cells, so that no later step meets a number that is not one.
+    /// Excel has no infinity: a number too large to hold is #NUM! wherever it arises, and one too small to hold is 0,
+    /// for viewing only. Called on what a function hands on and on what a formula leaves in its cells, so that no later
+    /// step meets a number that is not one.
     /// </summary>
     internal void KeepFinite()
     {
         var numbers = Numbers;
         int k = 0;
-        while (k < numbers.Length && double.IsFinite(numbers[k])) k++;
+        while (k < numbers.Length && Math.Abs(numbers[k]) is 0 or >= Value.SmallestKept and <= double.MaxValue) k++;
         if (k == numbers.Length) return;
         var kinds = Kinds;
         for (; k < numbers.Length; k++)
         {
-            if (kinds[k] != (byte)ValueKind.Number || double.IsFinite(numbers[k])) continue;
+            if (kinds[k] != (byte)ValueKind.Number) continue;
+            if (double.IsFinite(numbers[k])) { if (Math.Abs(numbers[k]) < Value.SmallestKept) numbers[k] = Value.Vanished(numbers[k]); continue; }
             kinds[k] = (byte)ValueKind.Error;
             numbers[k] = (double)ErrorCode.Num;
             AllNumbers = false;

@@ -32,6 +32,7 @@ class SavedFormulaTest(TestCase):
                      '_xlfn.FILTER(A1:A3,B1:B3)', '_xlws.SORT(A1:A3)', '_xlfn._xlws.UNIQUE(A:A)',
                      'LET(_xlpm.n,1,_xlpm.n)', 'LAMBDA(_xlpm.x,_xlpm.x)', 'SINGLE(A:A)', 'SUM(ANCHORARRAY(A1))',
                      'TRUE!A1', 'SUM(1,False!$A$1:B2)', '_xlfn.LET(n,3,n*2)', '_xlfn.LET(_xlpm.n,3,n*2)', '_xlfn.LET(n,3,_xlpm.n*2)', '_xlfn.LET(_xlpm.a,1,b,2,_xlpm.a)',
+                     '_xlfn.LET(_xlpm.f,_xleta.TRUE,IF(_xlpm.f,1,2))',
                      'SUM(_xlfn.MAP(A1:A3,_xlfn.LAMBDA(x,x*2)))', '_xlfn.LAMBDA(_xlpm.x,_xlpm.y,_xlpm.x+Y)(1,2)'):
             for name in (False, True):
                 with self.subTest(text=text, name=name), self.assertRaisesRegex(ValueError, 'workbook.xml rate' if name else 'sheet2.xml C1'):
@@ -49,6 +50,7 @@ class SavedFormulaTest(TestCase):
                      '"a ""!"" #REF!A1 A : C 2 : 4\t\xa0 SEQUENCE(4)"', "'A ! SEQUENCE(2)'!A1",
                      '_xlfn._xlws.SORT(_xlfn._xlws.FILTER(A:A,B:B))', '_xlfn.BYROW(A1:C2,_xleta.SUM)',
                      '_xlfn.LET(_xlpm.f,_xlfn.LAMBDA(_xlpm.n,_xlpm.n),_xlpm.f(1))', '_xlfn.LET(_xlpm.sum,5,SUM(_xlpm.sum,1,A:A))',
+                     '_xlfn.LET(_xlpm.f,TRUE,IF(_xlpm.f,1,2))', '_xlfn.LET(_xlpm.a,2,IFERROR(#N/A,_xlpm.a))',
                      '_xlfn.LET(_xlpm.n,n,"n, n"&_xlpm.n)', '_xlfn.LAMBDA(_xlpm.x,_xlop.y,{1,2}*_xlpm.x)(1)', '_xlfn.LAMBDA(3)()',
                      'SUM(_xlfn.ANCHORARRAY(Data!A1),_xlfn.SINGLE(B:B))', 'SEQUENCE!A1+Name.SEQUENCE(2)', "'TRUE'!A1+Not.TRUE!A1+TRUE",
                      "SUM(Trial[[#Data],[It''s \t!\xa0 A : B '[mg']]])", 'SUM(Table1[Year !])', 'SUM(A$1 : B$2,$A1:\n$B2)'):

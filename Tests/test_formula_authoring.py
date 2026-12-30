@@ -138,6 +138,10 @@ class WorkbookFormulaTest(unittest.TestCase):
             # A function handed over by its name has a mark of its own, and a name of the workbook has none.
             'A24': ('SUM(BYROW(A1:B2, sum ))+REDUCE(0,E1:E3,Twice)+LET(f,MAX,f(1,2))', 'SUM(_xlfn.BYROW(A1:B2, _xleta.sum ))+_xlfn.REDUCE(0,E1:E3,Twice)+_xlfn.LET(_xlpm.f,_xleta.MAX,_xlpm.f(1,2))'),
             'A25': ('SUM(MAP(E1:E3,Median))+Median+SUM(MAP(E1:E3,ABS))', 'SUM(_xlfn.MAP(E1:E3,Median))+Median+SUM(_xlfn.MAP(E1:E3,_xleta.ABS))'),
+            # TRUE and FALSE are values there, and what stands first in BYROW is no function.
+            'A27': ('_xlfn.LET(_xlpm.flag,TRUE,IF(_xlpm.flag,1,2))', '_xlfn.LET(_xlpm.flag,TRUE,IF(_xlpm.flag,1,2))'),
+            'A28': ('LET(yes,true,no, FALSE ,f,Max,IF(yes,f(1,2),no))', '_xlfn.LET(_xlpm.yes,true,_xlpm.no, FALSE ,_xlpm.f,_xleta.Max,IF(_xlpm.yes,_xlpm.f(1,2),_xlpm.no))'),
+            'A29': ('SUM(BYROW(MODE,SUM))', 'SUM(_xlfn.BYROW(MODE,_xleta.SUM))'),
             # The one kind of worksheet's name that Excel does not read without its apostrophes.
             'A26': ("TRUE!A1+SUM(false !$A$1:B2)+Q1!A1+TRUE", "'TRUE'!A1+SUM('false'!$A$1:B2)+Q1!A1+TRUE"),
         }
@@ -187,6 +191,49 @@ class WorkbookFormulaTest(unittest.TestCase):
                     book = ET.fromstring(z.read('xl/workbook.xml'))
                     self.assertEqual(book.find(f'.//{NS}definedName[@name="Observations"]').text, "SUM('Source A'!$A:$C)")
                     self.assertEqual(book.find(f'.//{NS}definedName[@name="Twice"]').text, '_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)')
+
+    def test_shared_ranges_of_worksheets_and_a_table_called_as_a_function(self):
+        """Q1:Q3!A1 are three worksheets where there is one called Q1; A1:Main!B2 and Q1:'Q3'!A1 begin at a cell. A name of a table is no function."""
+        wb = Workbook()
+        s = wb.active
+        s.title = 'Main'
+        for k, name in enumerate(['Q1', 'Q2', 'Q3']):
+            t = wb.create_sheet(name)
+            t['A1'], t['A2'], t['A3'] = 'x', 10 * (k + 1), 5
+        wb['Q1'].add_table(Table(displayName='MEDIAN', ref='A1:A3'))
+        shared = {'D': ('SUM(Q1:Q3!A1)', "SUM('Q1:Q3'!A1)", "SUM('Q1:Q3'!A2)"), 'E': ('SUM(A1:Main!B2)', 'SUM(A1:Main!B2)', 'SUM(A2:Main!B3)'),
+                  'F': ("SUM(Q1:'Q3'!A1,Q1)", "SUM(Q1:'Q3'!A1,Q1)", "SUM(Q2:'Q3'!A2,Q2)")}
+        for col in shared:
+            s[col + '1'] = s[col + '2'] = '=1'
+        s['H1'], s['H2'] = '=SUM(BYROW(MEDIAN,SUM))', '=LET(all,Median,SUM(all))'
+        wb.save(self.inputs)
+        def share(parts):
+            key = 'xl/worksheets/sheet1.xml'
+            xml = ET.fromstring(parts[key])
+            for i, (col, (first, _, _)) in enumerate(shared.items()):
+                for row in (1, 2):
+                    f = xml.find(f'.//{NS}c[@r="{col}{row}"]/{NS}f')
+                    f.attrib.update(t='shared', si=str(i))
+                    f.text = None
+                    if row == 1:
+                        f.set('ref', f'{col}1:{col}2')
+                        f.text = first
+            parts[key] = ET.tostring(xml)
+        patch_xml(self.inputs, share)
+        source = self.read(self.inputs)
+        shown = {(c['row'], c['col']): c['formula'] for c in source['sheets'][0]['cells']}
+        for col, texts in shared.items():
+            for row, text in enumerate(texts[1:]):
+                self.assertEqual(shown[row, ord(col) - 65], text)
+        sheets = [dict(name=name, cells=[]) for name in ['Main', 'Q1', 'Q2', 'Q3']]
+        sheets[0]['cells'].append(dict(col=6, row=7, kind='number', number=14))
+        self.save(id=source['id'], sheets=sheets)
+        with ZipFile(self.saved) as z:
+            sheet = ET.fromstring(z.read('xl/worksheets/sheet1.xml'))
+        saved = {f'{col}{row + 1}': text for col, texts in shared.items() for row, text in enumerate(texts[1:])}
+        saved.update(H1='SUM(_xlfn.BYROW(MEDIAN,_xleta.SUM))', H2='_xlfn.LET(_xlpm.all,Median,SUM(_xlpm.all))')
+        for at, text in saved.items():
+            self.assertEqual(sheet.find(f'.//{NS}c[@r="{at}"]/{NS}f').text, text, at)
 
     def test_new_json(self):
         expr = ['SUM(A1:A2)', 'IFERROR(1/0,0)', 'A2&"<☃>&""test"""', "'O''Brien'!$A$1",

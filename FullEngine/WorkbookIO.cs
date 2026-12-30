@@ -355,6 +355,7 @@ public static partial class WorkbookIO {
         bool TotalsRow, bool HeaderRow);
     sealed class CalculationInfo {
         public bool SpellNames;
+        // The names of the workbook and of its tables, which a formula may use as they are.
         public readonly HashSet<string> DefinedNames = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Dictionary<string, MasterFormula>> SpellSheets = new(StringComparer.OrdinalIgnoreCase);
         public string Mode { get; private set; } = "auto";
@@ -367,6 +368,18 @@ public static partial class WorkbookIO {
         // reply, and the writer reads typed formulas by them (ValidateFormulaEdits).
         [JsonIgnore] public List<CalculationName> Names { get; } = new();
         static bool Flag(XElement e, string key) => (string)e.Attribute(key) is "1" or "true" or "on";
+
+        // Before Workbook, which spells the names with them.
+        public void TableNames(ZipArchive zip, List<SheetInfo> worksheets) {
+            foreach (var part in worksheets.SelectMany(s => PartRelations(zip, s.Entry)).Where(r => r.type.EndsWith("/table", StringComparison.OrdinalIgnoreCase)).Select(r => r.part)) {
+                if (Entry(zip, part) is not { } entry) continue;
+                using var stream = entry.Open();
+                using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+                // A part that cannot be read is told of where the table itself is (Sheet).
+                try { if (reader.MoveToContent() == XmlNodeType.Element && reader.GetAttribute("displayName") is string known) DefinedNames.Add(known); }
+                catch (XmlException) { }
+            }
+        }
 
         public void Workbook(XElement book, List<SheetInfo> worksheets) {
             foreach (var d in book.Elements(S+"definedNames").Elements(S+"definedName")) if ((string)d.Attribute("name") is string known) DefinedNames.Add(known);
@@ -1116,7 +1129,7 @@ public static partial class WorkbookIO {
         public ViewSettings Defaults = new(GridLines:true, Headings:true);
         public readonly bool HasGraphAnchors;
         public readonly bool SingleNameError;
-        public readonly HashSet<string> DefinedNames;
+        public readonly HashSet<string> DefinedNames, Tabs = new(StringComparer.OrdinalIgnoreCase);
         readonly bool?[] arrayFlags = [];
         readonly HashSet<int> richValues = new();
         // For the formula engine only (WorkbookFormulaSession.cs): the error a cell's vm number stands for.
@@ -1154,12 +1167,16 @@ public static partial class WorkbookIO {
             Date1904 = (string)book.Root.Element(S + "workbookPr")?.Attribute("date1904") is "1" or "true";
             foreach (var sheet in book.Root.Element(S + "sheets")?.Elements(S + "sheet") ?? Enumerable.Empty<XElement>()) {
                 var rid = (string)sheet.Attribute(Rel + "id");
+                if ((string)sheet.Attribute("name") is string tab) Tabs.Add(tab);
                 if (rid == null || !rels.TryGetValue(rid, out var rel)) continue;
                 // Chart, dialog and macro sheets are not worksheets and hold no cells.
                 if (!rel.type.EndsWith("/worksheet", StringComparison.OrdinalIgnoreCase)) continue;
                 Sheets.Add(new SheetInfo { Name = (string)sheet.Attribute("name"), Entry = ResolveTarget(rel.target), Hidden = (string)sheet.Attribute("state") is "hidden" or "veryHidden" });
             }
-            calculation?.Workbook(book.Root, Sheets);
+            if (calculation != null) {
+                calculation.TableNames(zip, Sheets);
+                calculation.Workbook(book.Root, Sheets);
+            }
             DefinedNames = calculation?.DefinedNames;
             string Part(string suffix) => rels.Values.Where(r => r.type.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).Select(r => ResolveTarget(r.target)).FirstOrDefault(e => Entry(zip, e) != null);
             var shared = Part("/sharedStrings");
@@ -1440,7 +1457,7 @@ public static partial class WorkbookIO {
                             if (!aligned && rowNumber is > 0 and <= MaxRows && colNumber is > 0 and <= MaxCols)
                                 data.FormulaRegions.Add(new FormulaRegion(rowNumber-1,rowNumber-1,colNumber-1,colNumber-1,"unknown"));
                         }
-                        string raw = reader.ReadElementContentAsString(), text = PlainSpelling(raw);
+                        string raw = reader.ReadElementContentAsString(), text = SheetRanges(PlainSpelling(raw), package.Tabs.Contains);
                         if (!valuesOnly && raw.Length > 0 && (!data.SpellFormulas || ft == "shared")) {
                             if (raw != FileSpelling(raw, out bool namesSheet, package.DefinedNames)) data.SpellFormulas = true;
                             if (ft == "shared" && namesSheet && si != null) {
@@ -1776,6 +1793,27 @@ public static partial class WorkbookIO {
             if (moved != null) result.Append(moved); else result.Append(formula, i, end - i);
         }
         return result.ToString();
+    }
+    // Q1:Q3!A1 is a range of worksheets where one is called Q1, and one of cells, from Q1 on, where none is. Excel writes the first as
+    // 'Q1:Q3'!A1. So it reads here, before anything takes that Q1 for the cell and moves it. After [1] it is another workbook's.
+    static string SheetRanges(string formula, Func<string, bool> isSheet) {
+        if (!formula.Contains('!') || !formula.Contains(':')) return formula;
+        StringBuilder result = null;
+        for (int i = 0, end, kept = 0, book = -1, first; i < formula.Length; i = end) {
+            (first, book) = (book, -1);
+            if (formula[i] is '"' or '\'') end = AfterQuotes(formula, i);
+            else if (formula[i] == '[') { end = AfterBrackets(formula, i); book = i; }
+            else if ((end = AfterWord(formula, i)) == i) end++;
+            else if (end < formula.Length && formula[end] == ':' && AfterWord(formula, end + 1) is int last && last > end + 1 && last < formula.Length && formula[last] == '!' &&
+                     (IsAddress(formula[i..end]) || IsAddress(formula[(end + 1)..last])) && (first >= 0 || isSheet(formula[i..end]))) {
+                if (first < 0) first = i;
+                (result ??= new StringBuilder(formula.Length + 8)).Append(formula, kept, first - kept).Append('\'').Append(formula, first, last - first).Append('\'');
+                kept = end = last;
+            }
+            if (end == formula.Length) return result == null ? formula : result.Append(formula, kept, end - kept).ToString();
+        }
+        return formula;
+        static bool IsAddress(string word) => ReadAddress(word, out _, out _, out _, out _);
     }
     // A formula without the spaces and zeros that other programs may leave inside a reference (SUM(A : A), Data !A1, @ A1, A01). Excel
     // and the formula engine read them, but ShiftFormula and the parser that rewrites formulas for a save would see names in them.

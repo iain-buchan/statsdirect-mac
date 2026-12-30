@@ -228,6 +228,18 @@ internal static partial class FunctionTable
         return rate;
     }
 
+    /// <summary>
+    /// The same for a larger rate: how far it may lie from the true one is what is left there of the payments (<paramref name="left"/>) and
+    /// what rounding may have made of parts of that <paramref name="size"/>, over the <paramref name="slope"/>. Where that shows in the
+    /// first eight figures the rate is for viewing only: two rates meet there, as for -100, 220 and -121 at 10 %, or large payments hide the
+    /// small ones that decide it.
+    /// </summary>
+    static Value Settled(Value rate, double left, double size, double slope)
+    {
+        if (rate.IsNumber && Math.Abs(rate.Number) >= 1.0 / (1 << 20) && !(Math.Abs(left) + size * 4e-15 <= 1e-8 * Math.Abs(rate.Number * slope))) Value.Unsure++;
+        return rate;
+    }
+
     static Written Balance(ReadOnlySpan<double> payments)
     {
         Written sum = default;
@@ -780,7 +792,12 @@ internal static partial class FunctionTable
             if (!double.IsFinite(next)) return NUM;
             double value = Cash(next);
             double tolerance = i == 200 ? 1e-4 : 1e-7;
-            if (Math.Abs(delta) < tolerance && Math.Abs(value) < tolerance && next > -1 + tolerance) return Real(next);
+            if (Math.Abs(delta) < tolerance && Math.Abs(value) < tolerance && next > -1 + tolerance)
+            {
+                double factor = Growth(1 + next), stream = (factor - 1) / next, timing = type != 0 ? 1 + next : 1, more = n * factor / (1 + next);
+                return next == 0 ? Real(next) : Settled(Real(next), value, Math.Abs(present * factor) + Math.Abs(payment * stream * timing) + Math.Abs(future),
+                    present * more + payment * ((type != 0 ? stream : 0) + timing * (more - stream) / next));
+            }
             a = b; fa = fb; b = next; fb = value;
         }
         return NUM;
@@ -847,7 +864,17 @@ internal static partial class FunctionTable
         foreach (double start in guesses)
         {
             var result = IrrAttempt(xs, first, start);
-            if (result != null) return result.Value;
+            if (result == null) continue;
+            if (!result.Value.IsNumber) return result.Value;
+            double growth = 1 + result.Value.Number, left = 0, size = 0, slope = 0, discount = 1;
+            for (int i = first; i < xs.Length; i++, discount /= growth)
+            {
+                double part = xs[i] * discount;
+                left += part;
+                size += Math.Abs(part);
+                slope -= (i - first) * part / growth;
+            }
+            return Settled(result.Value, left, size, slope);
         }
         return NUM;
     }
@@ -929,6 +956,20 @@ internal static partial class FunctionTable
         vs = flows.ToArray();
         ds = days.ToArray();
         return true;
+    }
+
+    /// <summary>The payments of one day together, as they are written: of 1E+20 and -1E+20 beside -200 nothing is left but the -200.</summary>
+    static void ByDay(ref double[] payments, ref double[] days)
+    {
+        var at = new Dictionary<double, int>();
+        var sums = new List<Written>();
+        var distinct = new List<double>();
+        for (int i = 0; i < days.Length; i++)
+            if (at.TryAdd(days[i], sums.Count)) { sums.Add(Written.Of(payments[i])); distinct.Add(days[i]); }
+            else sums[at[days[i]]] += Written.Of(payments[i]);
+        if (sums.Count == days.Length) return;
+        payments = sums.ConvertAll(x => x.Rounded()).ToArray();
+        days = distinct.ToArray();
     }
 
     /// <summary>XIRR's root: Newton's steps from the guess, then halving between -1 and 1e10 when they fail. Not a number when there is none.</summary>
@@ -1647,18 +1688,21 @@ internal static partial class FunctionTable
             if (!BothSigns(vs)) return NUM;
             foreach (double day in ds)
                 if (day < ds[0]) return NUM;
-            double r = XirrRoot(vs, ds, guess);
+            double[] payments = vs, days = ds;
+            ByDay(ref payments, ref days);
+            double r = XirrRoot(payments, days, guess);
             if (double.IsNaN(r)) return NUM;
             if (!(r > -1) || !double.IsFinite(r)) return NUM;
-            double y = 0, scale = 0;
-            for (int i = 0; i < vs.Length; i++)
+            double y = 0, scale = 0, slope = 0;
+            for (int i = 0; i < payments.Length; i++)
             {
-                double term = vs[i] / Math.Pow(1 + r, (ds[i] - ds[0]) / 365);
+                double years = (days[i] - days[0]) / 365, term = payments[i] / Math.Pow(1 + r, years);
                 y += term;
                 scale += Math.Abs(term);
+                slope -= years * term / (1 + r);
             }
             if (!double.IsFinite(scale) || scale == 0 || Math.Abs(y) > 1e-10 * scale) return NUM;
-            return guess < 0 && r >= 0 ? NUM : Steady(vs, Sought(Real(r), () => Balance(vs)));
+            return guess < 0 && r >= 0 ? NUM : Steady(vs, Sought(Settled(Real(r), y, scale, slope), () => Balance(vs)));
         }, 1 << 2), refused: 1 << 2));
         // The rate must be above 0, no date may come before the first, and a date of day 0 is #NUM! (XIRR takes one).
         Reg("XNPV", 3, 3, ToolPak(3, ForEach((ctx, call) =>

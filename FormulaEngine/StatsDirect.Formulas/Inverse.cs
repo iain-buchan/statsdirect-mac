@@ -134,7 +134,7 @@ internal static class Inverse
                     nothing.Add((i, c, size + off));
                     continue;
                 }
-                double x = Math.ScaleB(element.Value, -(m.Column[i] + m.Row[c]));
+                double x = Value.Scaled(element.Value, -(m.Column[i] + m.Row[c]));
                 if (!double.IsFinite(x)) return MatrixKind.Doubtful;
                 found[i * n + c] = Value.Result(x).Number;
             }
@@ -211,6 +211,8 @@ internal static class Inverse
     {
         /// <summary>The matrix, row after row: each number is the one of the cell over 2^(Row + Column).</summary>
         public double[] A = [];
+        /// <summary>The numbers as the cells have them. Which of them are 0 is to be asked here: one that is none may have become 0 in A (Lost).</summary>
+        public double[] Cells = [];
         public int[] Row = [], Column = [];
         /// <summary>Some number is so small beside the others of its row and its column that figures of it are lost.</summary>
         public bool Lost;
@@ -224,7 +226,7 @@ internal static class Inverse
 
     static MatrixKind TakenApart(double[] matrix, int n, out Taken taken)
     {
-        var t = taken = new Taken { A = new double[n * n], Row = new int[n], Column = new int[n], RowOf = new int[n], ColumnOf = new int[n] };
+        var t = taken = new Taken { Cells = matrix, A = new double[n * n], Row = new int[n], Column = new int[n], RowOf = new int[n], ColumnOf = new int[n] };
         const int nothing = int.MinValue;
         Array.Fill(t.Row, nothing);
         Array.Fill(t.Column, nothing);
@@ -343,7 +345,7 @@ internal static class Inverse
     /// <summary>
     /// Whether elements of the inverse of A that come to next to nothing are 0; <paramref name="elements"/> says how large each may be. A 0
     /// modulo one prime does not prove it (fourth review of 1.4.0, finding 6: an element of 2^61 - 1 units is 0 modulo that number). These do:
-    /// 1. The zeros of A alone leave nothing there, as in a triangle. With the columns in an order in which no row holds 0 on the diagonal,
+    /// 1. The zeros of the cells alone leave nothing there, as in a triangle. With the columns in an order in which no row holds 0 on the diagonal,
     ///    the inverse is a sum of powers of the matrix, and a power holds a number only where a way leads from cell to cell.
     /// 2. An element is a determinant of the other rows and columns over that of A. In units of the last figure of each row it is a whole
     ///    number. One that is less than 1 is 0, and so is one that is less than the product of some primes and a multiple of each.
@@ -351,11 +353,11 @@ internal static class Inverse
     static bool AreNothing(Taken m, List<(int Row, int Column, double Size)> elements)
     {
         int n = m.Row.Length, words = (n + 63) / 64, steps = 0;
-        if (Matched(m.A, n) is { } rowOf)
+        if (Matched(m.Cells, n) is { } rowOf)
         {
             var ways = new ulong[n * words];
             for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++) if (m.A[i * n + j] != 0) ways[i * words + rowOf[j] / 64] |= 1UL << rowOf[j];
+                for (int i = 0; i < n; i++) if (m.Cells[i * n + j] != 0) ways[i * words + rowOf[j] / 64] |= 1UL << rowOf[j];
             for (int k = 0; k < n; k++)
             {
                 EvalContext.Steps(ref steps, n * words);

@@ -33,6 +33,8 @@ FUTURE = frozenset("""
 
 QUOTED = re.compile(r''' "(?:[^"]|"")*" | '(?:[^']|'')*' ''', re.X)
 ERROR = re.compile(r'#[A-Z0-9_/]+!')
+ANY_ERROR = re.compile(r'#(?:N/A|[A-Z][A-Z0-9_/]*[!?]?)')
+HANDED_TRUTH = re.compile(r'_XLETA\.(?:TRUE|FALSE)(?![\w.])')
 CALL = re.compile(r'(?<![\w.\\])([A-Z_][A-Z_0-9.]*)(?=\s*\()')
 MARKS = re.compile(r'^(?:_XLFN\.|_XLWS\.)+')
 COLUMN, ROW = r'\$?[A-Z]{1,3}', r'\$?[0-9]+'
@@ -94,6 +96,7 @@ def arguments(plain, start):
 
 def unmarked(plain):
     # Excel removes _xlfn.LET(n,3,n*2) from the workbook, and shows #NAME? where only the use of n lacks its mark.
+    plain = ANY_ERROR.sub('~', plain)
     for call in GIVES.finditer(plain):
         parts = arguments(plain, call.end())
         step = 2 if call[1] == 'LET' else 1
@@ -117,6 +120,8 @@ def problem(text, shared=False):
         return 'worksheet TRUE or FALSE without apostrophes'
     if LOST.search(plain):
         return 'address after #REF!'
+    if HANDED_TRUTH.search(plain):
+        return 'TRUE or FALSE as a function that is handed over'
     if shared and '!' in ERROR.sub('~', plain):
         return 'shared formula names a worksheet'
     if unmarked(plain):

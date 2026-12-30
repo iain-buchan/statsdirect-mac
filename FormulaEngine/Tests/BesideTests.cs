@@ -207,6 +207,27 @@ static class BesideTests
             b.Set("C1", 2).Calc();
             T.True(!b.Usable("H4") && !b.Usable("Q1"), formula + " may want the cells beyond the one in its way");
             T.True(b.Usable("H2") && b.Usable("G4") && b.Usable("Q2"), "what stands in the way, and a blank to the left");
+            // Whatever is typed in the cells that it may want: on hold nothing says more about its size than before. A formula that is not
+            // worked out here is asked again then, and reaches as far as any other of that kind: not past what stands in its way.
+            b.F("Q3", "=H4+C1"); b.Calc();
+            foreach (var (at, number) in new[] { ("J100", 1.0), ("H2", 8), ("C1", 3), ("H100", 5), ("H3", 6), ("C1", 4) })
+            {
+                b.Set(at, number).Calc();
+                T.True(b.Usable("H5") != held && b.Usable("Q1") != held && b.Usable("Q3") != held && b.Usable("H4") != held, formula + " after " + at);
+                T.True(b.Usable("H2") && b.Usable("G4") && b.Usable("Q2"), "what stands in the way, and a blank to the left, after " + at);
+            }
+            // Nor do rows and columns that are put in and taken out below it and beside it.
+            foreach (var (what, change) in new (string, Func<string?>)[] {
+                ("rows in", () => b.W.InsertRows(b.S, 50, 3)), ("rows out", () => b.W.DeleteRows(b.S, 60, 2)), ("a row in below it", () => b.W.InsertRows(b.S, 1, 1)),
+                ("that row out", () => b.W.DeleteRows(b.S, 1, 1)), ("a column in to the right", () => b.W.InsertColumns(b.S, 12, 1)), ("that column out", () => b.W.DeleteColumns(b.S, 12, 1)) })
+            {
+                T.Same(change(), null, what);
+                b.Calc();
+                T.True(b.Usable("H5") != held && b.Usable("Q1") != held && b.Usable("Q3") != held || what is "a row in below it" or "a column in to the right", formula + " after " + what);
+                T.True(!held || !b.Usable("H6"), "beyond what stands in the way, after " + what);
+            }
+            b.Clear("H2").Clear("H3").Clear("H100").Clear("J100").Calc();
+            T.True(!b.Usable("H4") && !b.Usable("Q1") && !b.Usable("Q3"), formula + " when nothing is in its way any more");
         }
     }
 

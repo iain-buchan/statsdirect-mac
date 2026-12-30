@@ -100,7 +100,8 @@ public static partial class WorkbookIO {
 
     // LET and LAMBDA have a mark before each name that they give as well. Excel removes _xlfn.LET(n,3,n*2) from the workbook and shows
     // #NAME? for LET(n,3,n*2), so all the marks are added, or none (null) where something in the formula is not certain. A function that
-    // is handed over by its name has one too: Excel takes the SUM of _xlfn.BYROW(A1:B2,SUM) for a name.
+    // is handed over by its name has one too: Excel takes the SUM of _xlfn.BYROW(A1:B2,SUM) for a name. (None that the workbook or a
+    // table of it has, <defined>: that is what stands there. BYROW and its kin take no function first.)
     static readonly string[] TakingFunctions = ["BYROW", "BYCOL", "MAP", "REDUCE", "SCAN", "MAKEARRAY", "GROUPBY", "PIVOTBY"];
     static readonly SearchValues<string> GivingNames = SearchValues.Create(["LET", "LAMBDA", ..TakingFunctions], StringComparison.OrdinalIgnoreCase);
     static string MarkLocalNames(string formula, HashSet<string> defined) {
@@ -140,7 +141,7 @@ public static partial class WorkbookIO {
                 continue;
             }
             if (c == ',' && scope != null) {
-                scope.First = true;
+                scope.First = scope.Later = true;
                 // A name of LET is known from the end of its value: the second comma after it.
                 if (scope.Given != null && scope.InValue) { names.Add(scope.Given); scope.Given = null; }
                 scope.InValue = scope.Given != null;
@@ -179,8 +180,8 @@ public static partial class WorkbookIO {
                 // A:B may be two columns, or all from the cell of one name to that of the other.
                 if (previous == ':' || after == ':') return null;
                 Mark(i, i, "_xlpm.");
-            } else if (first && after is ',' or ')' && (scope.Function == "takes a function" || scope.Function == "LET" && scope.InValue) &&
-                       defined?.Contains(word) == false && FunctionTable.Find(word) != null)
+            } else if (first && after is ',' or ')' && (scope.Function == "takes a function" && scope.Later || scope.Function == "LET" && scope.InValue) &&
+                       defined?.Contains(word) == false && !IsTruthValue(word) && FunctionTable.Find(word) != null)
                 Mark(i, i, "_xleta.");
         }
         return open.Count > 0 ? null : result == null ? formula : result.Append(formula, kept, formula.Length - kept).ToString();
@@ -189,12 +190,15 @@ public static partial class WorkbookIO {
     sealed class LocalScope {
         public string Function, Given;   // LET, LAMBDA, a function that takes others, or none; the name whose value is being read
         public int Names;                // how many names could be used before it
-        public bool First, InValue;      // at the start of an argument; in the value of Given
+        public bool First, Later, InValue;      // at the start of an argument; after the first argument; in the value of Given
     }
+
+    // TRUE and FALSE are functions as well, but alone they are the values.
+    static bool IsTruthValue(string word) => word.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || word.Equals("FALSE", StringComparison.OrdinalIgnoreCase);
 
     static bool MayBeLocal(string name, bool parameter) {
         if (name.Length == 0 || !(char.IsLetter(name[0]) || name[0] is '_' or '\\') || name.Contains('$') || parameter && name.Contains('.')) return false;
-        if (name.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || name.Equals("FALSE", StringComparison.OrdinalIgnoreCase)) return false;
+        if (IsTruthValue(name)) return false;
         return !(ReadAddress(name, out _, out int col, out _, out int row) && col != 0 && row != 0);
     }
 

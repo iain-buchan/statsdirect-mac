@@ -92,8 +92,13 @@ internal ref struct ReferenceReader
     readonly ReadOnlySpan<char> text;
     Tokenizer t;
     int brackets;
-    /// <summary>The last token was a colon or a closing square bracket: a worksheet name that follows is not a reference to a worksheet of this workbook.</summary>
+    /// <summary>
+    /// The last token was a closing square bracket, or the colon after a worksheet's name (Jan:Mar!B2), not after cells
+    /// (A1:Data!B2) or a function: a worksheet's name that follows is not a reference to a worksheet of this workbook.
+    /// </summary>
     bool joined;
+    /// <summary>The last token was a word, or a number as in 2024:2026!B2, that is no part of a reference.</summary>
+    bool word;
     /// <summary>Where the last #REF! ended. Cells that follow at once are those of a deleted worksheet (#REF!A5), and no reference.</summary>
     int lostEnd;
 
@@ -102,7 +107,7 @@ internal ref struct ReferenceReader
         text = formula;
         t = new Tokenizer(formula);
         brackets = 0;
-        joined = false;
+        joined = word = false;
         lostEnd = -1;
     }
 
@@ -117,13 +122,14 @@ internal ref struct ReferenceReader
                 if (c == '[') brackets++;
                 else if (c == ']' && brackets > 0) brackets--;
                 joined = c == ']';
+                word = false;
                 t.Next();
                 continue;
             }
             if (brackets > 0) { t.Next(); continue; }
             if (t.Kind == TokenKind.MemoOpen)
             {
-                joined = false;
+                joined = word = false;
                 if (ReadMemo(out found)) return true;
                 t.Next();
                 continue;
@@ -133,13 +139,14 @@ internal ref struct ReferenceReader
                 if (TryReference(ref t, out var parts))
                 {
                     bool elsewhere = (joined && parts.HasSheet) || (!parts.HasSheet && parts.Start == lostEnd);
-                    joined = false;
+                    joined = word = false;
                     if (elsewhere) continue;
                     found.Ref = parts; found.Start = parts.Start; found.End = parts.End;
                     return true;
                 }
             }
-            joined = t.IsOp(':');
+            joined = word && t.IsOp(':');
+            word = t.Kind is TokenKind.Name or TokenKind.Number;
             if (t.Kind == TokenKind.Error && t.ErrorValue == ErrorCode.Ref) lostEnd = t.Start + t.Length;
             t.Next();
         }

@@ -21,10 +21,10 @@ static class StoredAsTests
         T.RunLong("INDEX of cells, single values and lists, with the subscripts 0, 1 and none", () => Asked("excel-index.txt", fewestForUse: 4019, mostOtherwise: 432));
         T.RunLong("COUNTIF and others that need cells, given a list", () => Asked("excel-cells-of-lists.txt", fewestForUse: 797, mostOtherwise: 912));
         T.RunLong("an error in one place and a list, or three cells, in another", () => Asked("excel-errors-and-lists.txt", fewestForUse: 144, mostOtherwise: 227));
-        T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4360, mostOtherwise: 793));
+        T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4357, mostOtherwise: 793));
         T.RunLong("ROW and COLUMN inside functions that work through arrays, and in old array formulas", () => Asked("excel-row-in-arrays.txt", fewestForUse: 1844, mostOtherwise: 233, asArrays: false));
         T.RunLong("a list of one value in every place of every function", () => Asked("excel-list-of-one.txt", fewestForUse: 3051, mostOtherwise: 46, asArrays: false));
-        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 3171, mostOtherwise: 680, asArrays: false));
+        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 3169, mostOtherwise: 680, asArrays: false));
         T.Run("nothing for use where Excel for Windows and Excel for Mac have two answers", TwoAnswers);
     }
 

@@ -1669,3 +1669,32 @@ test('an array of the file that cannot be changed yet, or not here, says why', a
     }
   }
 });
+
+test('worksheets called Q1 to Q3 in a formula of a file are none of the cells that move', async () => {
+  // Excel itself writes 'Q1:Q3'!A1. In the other three the colon joins cells, of which the second may name its worksheet.
+  const cells = {D1: ['SUM(Q1:Q3!A1)', 60], D2: ["SUM('Q1:Q3'!A1)", 60], D3: ['SUM(Jan:Q3!A1)', 60], E1: ['Q1!A1+Q3!A1', 40], E2: ['SUM(Q1!A1:A2)', 11],
+    F1: ['SUM(A1:Main!B2)', 1], F2: ['SUM(Main!A1:INDEX(Main!A:A,5):Main!B2)', 1], F3: ["SUM(Q1:'Q3'!A1)", 1], A5: 1};
+  const book = () => excelWithResults([{name: 'Main', cells}, {name: 'Q1', cells: {A1: 10, A2: 1}}, {name: 'Q2', cells: {A1: 20}}, {name: 'Q3', cells: {A1: 30}}, {name: 'Jan', cells: {A1: 0}}]);
+  const plain = text => text.replace(/'(\w+)'!/g, '$1!');
+  const reads = async (p, wanted) => {
+    await p.settled();
+    const saved = fileFormulas((await p.save()).opened);
+    for (const [at, text] of Object.entries(wanted)) {
+      assert.equal(plain(p.formula(at)), text, `${at} in the worksheet`);
+      assert.equal(plain(saved[at]), text, `${at} in the file`);
+    }
+  };
+  const p = page(await book());
+  const before = {D1: "SUM('Q1:Q3'!A1)", D2: "SUM('Q1:Q3'!A1)", D3: "SUM('Jan:Q3'!A1)", E1: 'Q1!A1+Q3!A1', E2: 'SUM(Q1!A1:A2)', F1: 'SUM(A1:Main!B2)', F2: 'SUM(Main!A1:INDEX(Main!A:A,5):Main!B2)', F3: 'SUM(Q1:Q3!A1)'};
+  await reads(p, before);
+  p.run('insertRow', 0, 0, 1, 2);
+  await reads(p, {D3: "SUM('Q1:Q3'!A1)", D4: "SUM('Q1:Q3'!A1)", D5: "SUM('Jan:Q3'!A1)", E3: 'Q1!A1+Q3!A1', E4: 'SUM(Q1!A1:A2)', F3: 'SUM(A3:Main!B4)', F4: 'SUM(Main!A3:INDEX(Main!A:A,5):Main!B4)', F5: 'SUM(Q3:Q3!A1)'});
+  p.run('insertColumn', 0, 0, 1, 1);
+  await reads(p, {E3: "SUM('Q1:Q3'!A1)", E4: "SUM('Q1:Q3'!A1)", E5: "SUM('Jan:Q3'!A1)", F3: 'Q1!A1+Q3!A1', G3: 'SUM(B3:Main!C4)', G5: 'SUM(R3:Q3!A1)'});
+  p.w.undo(); p.changed(); p.w.undo(); p.changed();
+  await reads(p, before);
+  p.run('insertRow', 0, 0, 1, 1, {}, 3);
+  await reads(p, {...before, E1: 'Q1!A1+Q3!A2', F3: 'SUM(Q1:Q3!A2)'});
+  p.run('renameSheet', 0, 0, 1, 1, {name: 'Start'}, 1);
+  await reads(p, {D1: "SUM('Start:Q3'!A1)", D2: "SUM('Start:Q3'!A1)", D3: "SUM('Jan:Q3'!A1)", E1: 'Start!A1+Q3!A2', E2: 'SUM(Start!A1:A2)', F1: 'SUM(A1:Main!B2)', F3: 'SUM(Q1:Q3!A2)'});
+});

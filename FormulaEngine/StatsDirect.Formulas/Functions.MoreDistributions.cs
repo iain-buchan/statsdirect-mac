@@ -83,6 +83,8 @@ internal static partial class FunctionTable
         if (sampleSuccesses < 0 || sample < 0 || populationSuccesses < 0 || population < 0) return NUM;
         double k = Math.Floor(sampleSuccesses), n = Math.Floor(sample), K = Math.Floor(populationSuccesses), N = Math.Floor(population);
         if (n > N || K > N) return NUM;
+        // Of larger counts N - K is rounded, and which can happen is not known.
+        if (N > 9007199254740992) return NotCalculatedHere;
         double first = Math.Max(0, n - (N - K)), last = Math.Min(n, K);
         if (k < first || k > last) return Value.Num(cumulative && k > last ? 1 : 0);
         if (first == last) return Value.Num(1);
@@ -236,16 +238,18 @@ internal static partial class FunctionTable
         {
             if (!Three(v, out double x, out double shape, out double scale, out var e) || !Flag(v[3], out bool cumulative, out e)) return e;
             if (x < 0 || shape <= 0 || scale <= 0) return NUM;
-            // Of a share that no double holds the power may well be a number.
-            bool plain = x == 0 || x / scale is > 1e-300 and < 1e300;
-            double Raised(double by) => plain ? Math.Pow(x / scale, by) : Math.Exp(by * (Math.Log(x) - Math.Log(scale)));
+            // Of a share that no double holds the power may well be a number. And near 1 the share is rounded, which a large shape makes much
+            // of: it is taken from what x has more than the scale, which is exact.
+            bool plain = x == 0 || x / scale is > 1e-300 and < 1e300, near = Followed(shape) > 100 && x / scale is > 0.5 and < 2;
+            double LogOfShare() => near ? Base.log1p((x - scale) / scale) : plain ? Math.Log(x / scale) : Math.Log(x) - Math.Log(scale);
+            double Raised(double by) => plain && !near ? Math.Pow(x / scale, by) : Math.Exp(by * LogOfShare());
             if (cumulative) return Finite(-Base.expm1(-Raised(shape)), above: x > 0);
             // At nothing: nothing for a shape above 1. For a shape of 1 or below it is 1 / scale or without limit, and 0 in Excel.
             if (x == 0) return shape > 1 ? Value.Num(0) : NotCalculatedHere;
             double power = Raised(shape - 1), whole = Raised(shape), chance = Math.Exp(-whole), first = shape * power, product = first * chance;
             // Each part of the product may be too large or too small for a double where their product is not.
             return Finite(Math.Min(Math.Min(power, chance), Math.Min(first, product)) >= Value.SmallestKept && first < double.PositiveInfinity ? product / scale
-                : new PointProbability.Chance((shape - 1) * (plain ? Math.Log(x / scale) : Math.Log(x) - Math.Log(scale)) - whole).Times(shape, scale), above: true);
+                : new PointProbability.Chance((shape - 1) * LogOfShare() - whole).Times(shape, scale), above: true);
         }));
 
         // ---- counts ----

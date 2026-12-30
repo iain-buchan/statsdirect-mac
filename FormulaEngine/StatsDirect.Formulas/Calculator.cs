@@ -320,6 +320,7 @@ internal sealed partial class Calculator
                 // It moves with everything it wanted.
                 int now = insert ? first + count : first - count;
                 if (rows) b.Row = now; else b.Col = now;
+                if (!b.Sized) (b.Rows, b.Cols) = (Sheet.MaxRows - b.Row, Sheet.MaxColumns - b.Col);
                 AddWanting(b);
                 continue;
             }
@@ -343,6 +344,7 @@ internal sealed partial class Calculator
             if (first >= at) continue;
             var column = sheet.ColOrNull(b.Col);
             if (column == null || b.Row >= column.Capacity || !column.HasFormula(b.Row)) continue;
+            if (KeepsUnknownSize(b, column)) { AddWanting(b); continue; }
             var p = book.Formulas.Definition(column.Formulas![b.Row] - 1).FindPlacement(sheet, b.Col);
             if (p != null) MarkCell(p, b.Row);
         }
@@ -1949,6 +1951,13 @@ internal sealed partial class Calculator
     }
 
     /// <summary>
+    /// On hold a formula keeps the file's #SPILL!, and with that the unknown size, whatever is typed beside it and whichever
+    /// rows and columns are put in or taken out there (a review of the code, 30 December 2026).
+    /// </summary>
+    static bool KeepsUnknownSize(Wanting b, Column column) =>
+        !b.Sized && column.HasFormula(b.Row) && (column.Flags![b.Row] & FileValueOnHold) == FileValueOnHold;
+
+    /// <summary>
     /// An array formula that had no room is tried again when something in the room it wanted changes. The range stays
     /// on the list until the formula has been worked out again: its empty cells are in doubt for as long.
     /// </summary>
@@ -1966,8 +1975,9 @@ internal sealed partial class Calculator
         }
         foreach (var b in woken)
         {
-            if (!b.Sized) DropWanting(b);
             var column = b.Sheet.Columns[b.Col]!;
+            if (KeepsUnknownSize(b, column)) continue;
+            if (!b.Sized) DropWanting(b);
             if (!column.HasFormula(b.Row) || column.IsDirty(b.Row)) continue;
             var p = book.Formulas.Definition(column.Formulas![b.Row] - 1).FindPlacement(b.Sheet, b.Col);
             if (p == null) continue;

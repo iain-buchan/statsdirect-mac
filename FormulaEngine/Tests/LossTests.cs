@@ -26,6 +26,8 @@ static class LossTests
         T.Run("a power of two is told from the number before it", Powers);
         T.Run("a chance too small for a double, times a scale, is the density that it makes", Densities);
         T.Run("what is worked out from a share too small for a double is for viewing only", Shares);
+        T.Run("counts past 2^53, shares near 1, and elements of arrays that no double holds", Unnoticed);
+        T.Run("a rate is for use where its payments settle it", Settled);
     }
 
     static void Is(Book b, string formula, double expected, bool usable = true, double within = 0)
@@ -493,6 +495,94 @@ static class LossTests
     /// The inverse of finding 6: its element in the first row and the fourth column is 1 but for a little, and 0 modulo 2^61 - 1. Others like it are
     /// 0 modulo other primes, or hold a true 0 in the same place.
     /// </summary>
+    /// <summary>Steps that lost figures without a word: a review of the code found them on 30 December 2026.</summary>
+    static void Unnoticed()
+    {
+        T.Covers("WEIBULL.DIST WEIBULL HYPGEOM.DIST HYPGEOMDIST SEQUENCE MINVERSE MDETERM");
+        var b = new Book();
+        // 1E18 less 100 is not told from 1E18, nor what can happen from what cannot.
+        foreach (string f in new[] { "HYPGEOM.DIST(100,1E18,100,1E18,TRUE)", "HYPGEOM.DIST(100,1E18,100,1E18,FALSE)", "HYPGEOMDIST(100,1E18,100,1E18)", "HYPGEOM.DIST(0,5,1E17,2E17,FALSE)" })
+            T.True(b.Eval("=" + f).Error == ErrorCode.Unsupported, f);
+
+        // The share x / scale rounded, raised to a large power: decimals of 60 figures give what is wanted. (99.9 and 1.0000001 are not
+        // exactly themselves as doubles, which shows with such powers.)
+        b.Set("A1", 9000000000000001); b.Set("A2", 9000000000000000);
+        foreach (string f in new[] { "WEIBULL.DIST", "WEIBULL" })
+        {
+            Is(b, $"={f}(A1,A2,A2,TRUE)", 0.93401196415468746, usable: false, within: 1e-15);
+            Is(b, $"={f}(A1,A2,A2,FALSE)", 0.17937407873401717, usable: false, within: 1e-15);
+            Is(b, $"={f}(100.5,250,100,TRUE)", 0.96917683526125642, within: 1e-15); Is(b, $"={f}(100.5,250,100,FALSE)", 0.26678819790449466, within: 1e-15);
+            Is(b, $"={f}(99.9,5000,100,TRUE)", 0.0066985758044842796, within: 1e-12); Is(b, $"={f}(99.9,5000,100,FALSE)", 0.33413864273833993, within: 5e-12);
+            Is(b, $"={f}(1.0000001,1000000,1,TRUE)", 0.66884572101718087, within: 1e-10); Is(b, $"={f}(0.7,130,1,TRUE)", 7.2902966712682969e-21, within: 2e-14);
+        }
+
+        // An element too small for a double, down and across, beside text in its column and not.
+        foreach (bool text in new[] { false, true })
+            foreach (bool down in new[] { false, true })
+            {
+                var c = new Book();
+                if (text) c.Set("A50", "x").Set("B50", "y");
+                c.F("A1", down ? "=SEQUENCE(2,1,1.1E-307,-1E-307)" : "=SEQUENCE(1,2,1.1E-307,-1E-307)");
+                string small = down ? "A2" : "B1", both = down ? "A1:A2" : "A1:B1";
+                c.F("D1", $"={small}*1E300").F("D2", $"=IF({small}>0,999,1)").F("D3", $"=SUM({both})*1E300").F("D4", $"=COUNTIF({both},\">0\")").F("D5", $"=MIN({both})=0").Calc();
+                T.True(c.V(small).IsNumber && c.V(small).Number == 0, $"{small} shows {Book.Show(c.V(small))}");
+                foreach (string at in new[] { "A1", small, "D1", "D2", "D3", "D4", "D5" }) T.True(!c.Usable(at), $"{at} {(down ? "down" : "across")}{(text ? " beside text" : "")}: {Book.Show(c.V(at))}");
+            }
+
+        // A pivot that became 0 as the rows and columns were made alike in size is no 0 of the matrix.
+        void Matrix(double p, double q, double r, Action<Book> look)
+        {
+            var c = new Book();
+            c.Set("A1", p); c.Set("B1", q); c.Set("A2", 0); c.Set("B2", r);
+            look(c);
+        }
+        Matrix(Math.ScaleB(1, 600), Math.ScaleB(1, -600), Math.ScaleB(1, -900), c =>
+        {
+            T.True(c.Eval("=INDEX(MINVERSE(A1:B2),1,2)").Error == ErrorCode.Unsupported || c.V("Z100").Number == -Math.ScaleB(1, -300) || !c.Usable("Z100"), $"minus 2^-300: {Book.Show(c.V("Z100"))}");
+            Is(c, "=MDETERM(A1:B2)", Math.ScaleB(1, -300));
+        });
+        Matrix(1e200, 1, 1e200, c =>
+        {
+            foreach (string f in new[] { "INDEX(MINVERSE(A1:B2),1,2)", "INDEX(MINVERSE(A1:B2),1,2)*1E300", "INDEX(MINVERSE(A1:B2),2,1)" }) Is(c, "=" + f, 0, usable: false);
+        });
+        Matrix(1e100, 1, 1e100, c => { Is(c, "=INDEX(MINVERSE(A1:B2),1,2)", -1e-200, within: 1e-15); Is(c, "=INDEX(MINVERSE(A1:B2),2,1)", 0); });
+    }
+
+    /// <summary>
+    /// The payments of one day are one payment, exactly added; and where two rates meet, or large payments hide the small
+    /// ones that decide the rate, no figure of it is for use beyond the ones that are certain.
+    /// </summary>
+    static void Settled()
+    {
+        T.Covers("XIRR IRR RATE");
+        var b = new Book();
+        b.Set("A1", -100); b.Set("A2", 1e20); b.Set("A3", -1e20); b.Set("A4", -100); b.Set("A5", 240);
+        for (int i = 1; i <= 5; i++) b.Set("B" + i, i < 5 ? 40000 : 40365);
+        foreach (string guess in new[] { "", ",0.15", ",3" }) Is(b, $"=XIRR(A1:A5,B1:B5{guess})", 0.2, within: 1e-8);
+        // Of different days they are not added; and what is left of the large ones is not known then.
+        b.Set("B2", 40001); b.Set("B3", 40001); Is(b, "=XIRR(A1:A5,B1:B5)", 0.2, within: 1e-8);
+        b.Set("B2", 40001); b.Set("B3", 40002); b.Eval("=XIRR(A1:A5,B1:B5)"); T.True(!b.Usable("Z100"), "large payments a day apart: " + Book.Show(b.V("Z100")));
+
+        // -100, 220 and -121 have one rate, twice: 10 %.
+        var c = new Book();
+        c.Set("A1", -100); c.Set("A2", 220); c.Set("A3", -121); c.Set("B1", 40000); c.Set("B2", 40365); c.Set("B3", 40730);
+        foreach (string f in new[] { "IRR(A1:A3)", "IRR(A1:A3,0.09)", "XIRR(A1:A3,B1:B3)", "XIRR(A1:A3,B1:B3,0.11)", "RATE(2,-220,100,341)", "RATE(2,-220,100,341,0,0.12)" })
+        {
+            c.Eval("=" + f);
+            T.True(!c.Usable("Z100") && c.V("Z100") is var v && (v.IsError || Math.Abs(v.Number - 0.1) < 1e-5), f + " " + Book.Show(c.V("Z100")));
+        }
+        // A little apart, they are two rates again, and each is for use: 9 % and 11 %.
+        c.Set("A3", -120.99);
+        Is(c, "=IRR(A1:A3,0.08)", 0.09, within: 1e-8); Is(c, "=IRR(A1:A3,0.12)", 0.11, within: 1e-8);
+        Is(c, "=RATE(2,-220,100,340.99,0,0.08)", 0.09, within: 1e-8);
+        Is(c, "=XIRR(A1:A3,B1:B3,0.08)", 0.09, within: 1e-7);
+        // And plain ones.
+        c.Set("A3", 5); c.Set("A2", 100);
+        Is(c, "=IRR(A1:A3)", (100 + Math.Sqrt(100 * 100 + 4 * 100 * 5)) / 200 - 1, within: 1e-10);
+        Is(c, "=RATE(48,-200,8000)", 0.0077014724882014, within: 1e-8);
+        c.Set("A1", -1e9); c.Set("A2", 1.15e9); c.Set("A3", 1); Is(c, "=IRR(A1:A3)", 0.15 + 1e-9 / 1.15, within: 1e-10);
+    }
+
     static void Zeros()
     {
         T.Covers("MINVERSE");

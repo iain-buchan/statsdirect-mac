@@ -77,7 +77,7 @@ function prepareWriteFrames(request: any, sheetIndex: number) {
   const plan = planWriteBack(target, request?.frames, request?.placement, range,
     {backed: workbook.backed, startAtTop: !!sliceTarget});
   const token = crypto.randomUUID();
-  prepared = {token, sheet, plan, revision:workbook.revision, versions:workbook.sheets.map(s => [s.store, s.store.version])};
+  prepared = {token, sheet, plan, revision:workbook.contentRevision, versions:workbook.sheets.map(s => [s.store, s.store.version])};
   const inserts = workbook.sheets.map(sh => ({name:sh.name, inserts:[...sh.store.inserts,...(sh === sheet ? plan.inserts : [])]})).filter(sh => sh.inserts.length);
   return {token, inserts, worksheetEdits:workbook.worksheetEdits(sheet,plan.inserts), validate: !!workbook.backed && plan.inserts.length > 0};
 }
@@ -191,7 +191,7 @@ function App() {
   const shown = useMemo(() => view.toGrid(selection) as GridSelection, [view, selection]);
   const readSelection = (): GridSelection => dataSelection(note(selectionRef.current));
   const selectionForAnalysis = () => analysisWorksheetSelection(readSelection(),
-    {workbook:workbook.revision, sheet:store.version, headerRow:!!store.headerRow});
+    {workbook:workbook.contentRevision, sheet:store.version, headerRow:!!store.headerRow});
   const endRangePick = (token:string, restore:boolean) => {
     const origin=pickOrigin.current;
     if (!origin || origin.token !== token) return;
@@ -920,7 +920,7 @@ function App() {
           request = info;
         }
         const pending = prepared; prepared = null;
-        if (!pending || pending.revision !== workbook.revision || request.token !== pending.token || pending.versions.length !== workbook.sheets.length || pending.versions.some(([s,v]:any,i:number) => workbook.sheets[i].store !== s || s.version !== v)) throw new Error('The worksheet changed while checking the insertion. Run the analysis again.');
+        if (!pending || pending.revision !== workbook.contentRevision || request.token !== pending.token || pending.versions.length !== workbook.sheets.length || pending.versions.some(([s,v]:any,i:number) => workbook.sheets[i].store !== s || s.version !== v)) throw new Error('The worksheet changed while checking the insertion. Run the analysis again.');
         const {sheet,plan} = pending, target = sheet.store;
         const applied = plan.edits.length > 0 && target.apply(plan.edits, Math.max(target.rows, plan.rows), Math.max(target.columns.length, plan.cols), plan.inserts);
         if (applied) changed();
@@ -1661,7 +1661,7 @@ function App() {
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
   {formulaCells > 0 && <div className="formula-note" role="status">
     {formulaCells.toLocaleString()} {formulaCells===1?'formula':'formulas'} · {calc?.state.message}
-    {calc?.state.status==='review' && <CalculationReview key={calc.state.generation} calculator={calc}/>}
+    {calc?.state.status==='review' && <CalculationReview key={calc.state.generation} calculator={calc} onAccept={()=>native('resultsAccepted')}/>}
     {' · '}{store.formulaAuthoring ? 'Select a cell and press = or use ƒx.' : 'Edit formulas in Excel.'}
   </div>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}

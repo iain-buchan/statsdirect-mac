@@ -6,7 +6,8 @@ type Calculator = {
   opening:number, w:{revision:number}, review:{differences:Difference[]},
   accept:(generation:number)=>boolean
 };
-export function CalculationReview({calculator}:{calculator:Calculator}) {
+// The app is told when the results are taken: no edit, and nothing to save, but what it read of the worksheet before is out of date.
+export function CalculationReview({calculator,onAccept}:{calculator:Calculator,onAccept:()=>void}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [start,setStart]=useState(0);
   const {generation,errors}=calculator.state;
@@ -36,7 +37,7 @@ export function CalculationReview({calculator}:{calculator:Calculator}) {
         {errors>0 && <p>Cells with errors or unsupported formulas remain unavailable.</p>}
         <div className="dialog-actions">
           <button type="submit" autoFocus>Keep on hold</button>
-          <button className="use-calculation" type="button" onClick={()=>calculator.accept(generation)}>Use StatsDirect's results</button>
+          <button className="use-calculation" type="button" onClick={()=>{if(calculator.accept(generation))onAccept();}}>Use StatsDirect's results</button>
         </div>
       </form>
     </dialog>

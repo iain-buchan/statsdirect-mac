@@ -555,6 +555,8 @@ export class EngineCalculation {
   accept(generation) {
     if (this.state.status !== 'review' || generation !== this.state.generation || this.off !== null || this.problem) return false;
     const {w, session} = this, document = this.document;
+    // What was read before no longer stands (WorkbookStore.contentRevision).
+    w.acceptances++;
     this.wait();
     this.notify();
     session.queue = session.queue.then(async () => {

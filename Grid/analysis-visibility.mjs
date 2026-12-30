@@ -101,7 +101,7 @@ export function unavailableRow(store,c,rows,first,last,backwards=false,data=last
   const earlier = r => found < 0 || (backwards ? r>found : r<found);
   for (const r of store.cols[c]?.formula.keys() ?? [])
     if (r>=first && r<=last && earlier(r) && !rows.hidden(r) && store.formulaUnavailable(c,r)) found=r;
-  for (const span of store.formulaResultSpans(c)) {
+  for (const span of store.filledSpans(c)) {
     if (span.firstRow > last) break;
     if (span.lastRow < first) continue;
     for (const [a,b] of rows.visible(Math.max(first,span.firstRow),Math.min(last,span.lastRow))) {
@@ -119,6 +119,18 @@ export function unavailableRow(store,c,rows,first,last,backwards=false,data=last
   }
   return found;
 }
+
+// The first row in view, from one row to another, whose empty cell in column c an array formula may still fill (GridStore.doubtfulRow), or -1.
+export function doubtInView(store, c, rows, first, last) {
+  if (store.doubtfulRow(c, first, last) >= 0) for (const [a, b] of rows.visible(first, last)) {
+    const r = store.doubtfulRow(c, a, b);
+    if (r >= 0) return r;
+  }
+  return -1;
+}
+// Whether one of them is in view whose results are on their way or have been stopped (GridStore.arraysAwaited).
+export const awaitedInView = (store, columns, rows, first, last) =>
+  store.arraysAwaited(columns, first, last) && columns.some(c => doubtInView(store, c, rows, first, last) >= 0);
 
 // "2–31", or "2–31, without 1 hidden row": the one-based worksheet rows that an analysis reads.
 export function rowRangeText(source, first, last) {

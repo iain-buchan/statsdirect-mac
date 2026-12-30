@@ -29,6 +29,10 @@ final class Document {
     weak var gridReadErrorPanel: NSWindow?
     var gridUnavailable = false
     var gridVersion = 0
+    /// How often the user has taken StatsDirect's results for those that were on hold. That is no edit, with nothing to save or to recover,
+    /// so gridVersion stays; but what was read of the worksheet before is out of date, and contentVersion says so.
+    var resultsTaken = 0
+    var contentVersion: Int { gridVersion + resultsTaken }
     var worksheetRecovery: WorksheetRecovery?
     weak var recoveryParent: Document?
     var recoveredCopy = false

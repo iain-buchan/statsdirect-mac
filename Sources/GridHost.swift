@@ -70,10 +70,10 @@ extension Viewer: WKScriptMessageHandler {
         case "changed":
             if doc.worksheetRecovery?.append(body, version: doc.gridVersion) == false { doc.worksheetRecovery = nil }
             doc.gridDirty = true; doc.gridVersion += 1
-            graphicalModels?.workbooksChanged()
-            for guide in propensityGuides where guide.workbook === doc { guide.sourceMayHaveChanged() }
-            // An edit retires AI Assist's clarifying card, as a selection change does (Windows retires it on both).
-            worksheetAI?.worksheetStateChanged(doc)
+            worksheetContentChanged(doc)
+        case "resultsAccepted":
+            doc.resultsTaken += 1
+            worksheetContentChanged(doc)
         case "aiWorksheet":
             // The selection and whether the workbook holds anything, for AI Assist's label and choices. It is not an
             // edit: it leaves gridDirty and gridVersion alone, which guard shared replies, saves and offers.
@@ -118,6 +118,14 @@ extension Viewer: WKScriptMessageHandler {
         default: break
         }
     }
+    /// The worksheet gives other data than before: after an edit, and once the user has taken results that were on hold.
+    private func worksheetContentChanged(_ doc: Document) {
+        graphicalModels?.workbooksChanged()
+        for guide in propensityGuides where guide.workbook === doc { guide.sourceMayHaveChanged() }
+        // An edit retires AI Assist's clarifying card, as a selection change does (Windows retires it on both).
+        worksheetAI?.worksheetStateChanged(doc)
+    }
+
     func finishWorksheetValue(_ doc: Document, then completion: @escaping () -> Void) {
         doc.web.evaluateJavaScript("window.statsDirectGrid?.finishValueEdit()") { finished, _ in
             guard self.documents.contains(where: { $0 === doc }), !doc.gridUnavailable else { return }

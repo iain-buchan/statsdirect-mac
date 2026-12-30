@@ -21,10 +21,17 @@ results that may be used. Everything else is shown for viewing only (≈), and s
 An error value is never used either.
 
 An empty cell is a missing value only where no array formula may still fill it. The cells that an array without room wants,
-and those that one without a result to rely on could fill, are refused by name, and columns and rows end where these cells
-do. What an array for viewing only or on hold fills is in no other array's way, for its size may be another: the empty
-cells behind it are refused too. While results are awaited, and once the calculation has stopped, that holds for every empty cell to the right of an array
-formula and below it, for its size may have changed.
+and those that one without a result to rely on could fill, are refused by name. What an array for viewing only or on hold
+fills is in no other array's way, for its size may be another: the empty cells behind it are refused too. While results are
+awaited, and once the calculation has stopped, that holds for every empty cell to the right of an array formula and below
+it, for its size may have changed.
+
+Every reader looks at each cell that it is asked for before it leaves out blanks: the analyses with their forms and cards,
+the import into R, AI Assist, Learning, the summaries and graphs. Of selected cells it looks at all, also below their last
+value. Whole columns are looked at from row 1 to their last value, and whole rows from column A to theirs, where a cell that
+an array without room wants counts as a value; while results are awaited, or once the calculation has stopped, nothing says
+where they end, and they are refused if any of their empty cells is in doubt. Hidden rows and columns are not read, and are
+no reason to refuse. Results taken from hold count as a change: whatever was looked up before is refused, or looked up again.
 
 ## How it agrees with Excel
 

@@ -34,7 +34,7 @@ export function columnEnd(store, c, axes = hiddenAxes(store)) {
   const col = store.cols[c];
   if (col) for (const r of col.formula.keys()) if (r + 1 > end && store.formulaUnavailable(c, r)) end = r + 1;
   // Rows from end on hold no value, so only the last of them that cannot be used matters.
-  const spans = store.formulaResultSpans(c);   // sorted by row
+  const spans = store.filledSpans(c);   // sorted by row
   for (let i = spans.length - 1; i >= 0 && spans[i].lastRow + 1 > end; i--) {
     const r = store.unavailableResultRow(c, Math.max(end, spans[i].firstRow), spans[i].lastRow, true);
     if (r >= 0) { end = r + 1; break; }
@@ -67,8 +67,11 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
   chosen.selection = chosen.selection.filter(shown);
   const none = requested && !(slices?.length || chosen.selection.length);
   const columnEnds = store.columns.map((_, c) => columnEnd(store, c, axes));
-  // Results that are on their way may move the ends of these columns. The read that relies on them looks again (columnValues).
-  const unsettled = columnEnds.flatMap((end, c) => shown(c) && store.arraysAwaited([c], end) ? [c] : []);
+  // Where StatsDirect calculates, a column that holds formulas, and any column beside array formulas, may end elsewhere without an edit to it: with
+  // the results that are on their way, with those that the user takes from hold, and whenever something changes that the formulas read. The read
+  // that goes down to these ends looks at them again (columnValues).
+  const arrays = store.localCalculation && [...store.formulaRegions, ...store.calculationRegions ?? []].some(a => a.arrayKind === 'dynamic');
+  const calculated = columnEnds.flatMap((_, c) => shown(c) && store.localCalculation && (arrays || store.cols[c]?.formula.size) ? [c] : []);
   const used = store.usedColumns().filter(c=>shown(c) && columnEnds[c]>0);
   // The workbook and sheet names, the sheet index and whether row 1 holds the titles travel with
   // every worksheet answer (operation-data.mjs worksheetInputFrom), so the run record kept with a
@@ -86,7 +89,7 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
     rows: Math.max(firstRow, columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
     formulasStale: store.formulasStale,
     columnEnds,
-    ...(unsettled.length ? {unsettled} : {}),
+    ...(calculated.length ? {calculated} : {}),
     ...(forRangePicker ? {pickedRevision: revision} : {}),
     ...(cursorOnly ? {cursorOnly} : {}),
     width: used.length ? used[used.length - 1] + 1 : 0,
@@ -218,7 +221,7 @@ function alignBlankTitle(column, reference) {
 }
 
 export function requireWorksheetRevision(workbook, store, revision) {
-  if (!revision || revision.workbook !== workbook.revision || revision.sheet !== store.version || revision.headerRow !== !!store.headerRow)
+  if (!revision || revision.workbook !== workbook.contentRevision || revision.sheet !== store.version || revision.headerRow !== !!store.headerRow)
     throw new Error('The worksheet has changed. Refresh worksheet before continuing.');
 }
 
@@ -320,11 +323,11 @@ export function columnValues(workbook, sheetIndex, request, axes) {
     }
     return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {}), ...(store.date1904 ? {date1904: true} : {})};
   });
-  for (const [c, end] of request.unsettled ?? []) {
+  for (const [c, end] of request.ends ?? []) {
     const awaited = store.arraysAwaited([c], end);
     if (!awaited && columnEnd(store, c, axes) === end) continue;
     uncached ||= 1;
-    refusal ||= awaited ? store.whyAwaited : 'The worksheet was still being calculated when its data were looked up. Press Refresh worksheet, then try again.';
+    refusal ||= awaited ? store.whyAwaited : 'The worksheet has changed since its data were looked up. Press Refresh worksheet, then try again.';
   }
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.
@@ -332,7 +335,7 @@ export function columnValues(workbook, sheetIndex, request, axes) {
 }
 // The revision of a read and the sheet it read, which a later write or copy relying on the read must find unchanged.
 export function readRevision(workbook, sheet) {
-  return {workbook: workbook.revision, sheet: sheet.store.version, headerRow: !!sheet.store.headerRow,
+  return {workbook: workbook.contentRevision, sheet: sheet.store.version, headerRow: !!sheet.store.headerRow,
     sheetIndex: workbook.sheets.indexOf(sheet), sheetName: sheet.name};
 }
 // A write or copy relying on a read must reach the very sheet read, whichever sheet the form's source shows now (Start

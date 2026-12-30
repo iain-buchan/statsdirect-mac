@@ -59,6 +59,7 @@ function mayReadNewSheet(formula) {
 export class WorkbookStore {
   constructor(example) {
     this.revision = 0;
+    this.acceptances = 0;
     this.name = 'PEFR data';
     this.sheets = [{
       name: 'PEFR',
@@ -294,6 +295,9 @@ export class WorkbookStore {
     return current?.store.undo() ? this.sheets.indexOf(current) : -1;
   }
   redo() { const sheet = this.redoSheet(); return sheet >= 0 && this.sheets[sheet].store.redo() ? sheet : -1; }
+  // What a read goes by to know that it still stands. Every edit raises it, and so does taking the results that were on hold
+  // (EngineCalculation.accept): that is no edit, and yet cells hold other values then, and arrays reach further.
+  get contentRevision() { return this.revision + this.acceptances; }
   changed() {
     this.revision++;
     this.edited = true;

@@ -4,9 +4,11 @@
 // then saved, and what the file holds is read back.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {analysisMetadata, checkColumnData, columnValues, pickedGroupRanges} from '../Grid/analysis-source.mjs';
+import {analysisMetadata, checkColumnData, columnValues, pickedGroupRanges, requireReadSheet} from '../Grid/analysis-source.mjs';
 import {worksheetInput} from '../Grid/operation-data.mjs';
 import {pairedDifferencePlot} from '../Grid/measurement-columns.mjs';
+import {selectionFingerprint} from '../Grid/ai-selection.mjs';
+import {propensitySheet} from '../Grid/propensity-sheet.mjs';
 import {worksheetRImport} from '../Grid/worksheet-r.mjs';
 import {copilotSelection, localSummaryData, tutorData, worksheetAIData} from '../Grid/tutor-data.mjs';
 import {appearanceAction} from '../Grid/worksheet-appearance.mjs';
@@ -19,6 +21,7 @@ import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
 import {planWriteBack} from '../Grid/write-back.mjs';
 import {page, excel, excelWithResults, loose, fileFormulas, at, block, UK, US, Germany} from './formula-page.mjs';
+import {disagreement, onScreen, readings} from './worksheet-readers.mjs';
 
 test('a new workbook: a formula is worked out as it is typed, follows its cells, serves an analysis and is saved', async () => {
   const p = page();
@@ -168,7 +171,7 @@ test('empty cells that an array formula may still fill are no missing values, fo
 });
 
 test('a form that looked a column up while an array was worked out does not take the column for shorter or longer than it is', async () => {
-  const MOVED = 'The worksheet was still being calculated when its data were looked up. Press Refresh worksheet, then try again.';
+  const MOVED = 'The worksheet has changed since its data were looked up. Press Refresh worksheet, then try again.';
   for (const [first, then, answer] of [[2, 4, MOVED], [4, 2, MOVED], [3, 3, ['1', '2', '3']]]) {
     const p = page(loose('Untitled', [{name: 'Sheet 1', cells: {A1: first, A2: 5, C1: 1, C2: 2}}]));
     await p.type('B1', '=SEQUENCE(A1)');
@@ -182,8 +185,17 @@ test('a form that looked a column up while an array was worked out does not take
     assert.deepEqual(read(0), [String(then), '5'], 'a column before the array');
     await p.settled();
     assert.deepEqual([read(1), read(2)], [answer, ['1', '2']]);
-    const now = analysisMetadata(p.w, 0, {columns: [1]});
-    assert.deepEqual([now.unsettled, now.columnEnds[1]], [undefined, then]);
+    // A look at the settled worksheet serves, until the array is made longer or shorter by what it reads, though nobody changed its column. Rows
+    // chosen by their numbers end where they do.
+    const now = analysisMetadata(p.w, 0, {columns: [1]}), from = (first, last) => {
+      const data = columnValues(p.w, 0, worksheetInput(now, [1], first, last).request);
+      try { checkColumnData(data); return data.columns[0].values.join(' '); } catch (e) { return e.message; }
+    };
+    assert.equal(now.columnEnds[1], then);
+    const numbers = Array.from({length: then}, (_, i) => i + 1);
+    assert.equal(from(1, then), numbers.join(' '));
+    await p.type('A1', '6');
+    assert.deepEqual([from(1, then), from(1, then - 1)], [MOVED, numbers.slice(0, -1).join(' ')]);
   }
 });
 
@@ -198,6 +210,59 @@ test('beside an array on hold: empty cells among the data are not taken for miss
   assert.deepEqual([p.values(3, 1, 4).uncached, p.values(5, 1, 6).uncached], [0, 0]);
   p.calc.accept(p.calc.state.generation); await p.settled();
   assert.deepEqual([p.values(1, 1, 7).columns[0].values, p.values(8, 1, 6).columns[0].values], [['1', '2', '3', '4', '', '', '7'], ['1', '2', '', '', '2', '']]);
+});
+
+// Six pairs selected beside an array on hold were read as three, and what had been looked up while it was on hold went on with the three once its
+// results were taken (third review of 1.4.0, finding 1).
+test('no reader leaves out selected cells that an array on hold may fill, and what was looked up before its results were taken counts no longer', async () => {
+  const PAIRS = {range: {x: 1, y: 0, width: 2, height: 6}}, MAY = /^Cell B4 is empty, but the array formula in A4 may fill it\. Cell A4 is on hold/;
+  const AWAITED = /still being calculated\. Try again in a moment\.$/, STOPPED = /^Formula results are on hold\. Cells were moved within their rows or columns/;
+  const wide = {held: {A4: 1, C1: 10, C2: 15, C3: 30, E1: 3}, taken: [['20', '40', '60', '2', '5', '8'], ['10', '15', '30', '3', '6', '9']], differences: ['10', '25', '30', '-1', '-1', '-1']};
+  const narrow = {held: {A4: 1, C1: 10, C2: 15, C3: 30, C4: 7, C5: 5, C6: 3, E1: 2}, taken: [['20', '40', '60', '2', '4', '6'], ['10', '15', '30', '7', '5', '3']], differences: ['10', '25', '30', '-5', '-1', '3']};
+  for (const [what, {held, taken, differences}] of [['an array of three columns', wide], ['one of two columns beside a longer column', narrow]]) {
+    const opened = async data => { const p = page(data); await p.settled(); assert.equal(p.calc.state.status, 'review', what); return p; };
+    const first = await opened(await excelWithResults([{name: 'Data', cells: {...held, A4: ['_xlfn.SEQUENCE(3,E1)', 1, 'A4:A6'], A5: 2, A6: 3, B1: 20, B2: 40, B3: 60, D7: 4}}, {name: 'Other', cells: {A1: 'x', A2: 1}}]));
+    for (const p of [first, await opened((await first.save()).opened)]) {
+      const {w} = p, [{store}] = w.sheets;
+      const refused = (reason, state) => {
+        const found = readings(p, PAIRS);
+        assert.ok(Object.keys(found).length > 11, JSON.stringify(Object.keys(found)));
+        for (const [name, answer] of Object.entries(found)) assert.match(String(answer), name === 'summary' ? /^stale$/ : reason, `${what}, ${state}, ${name}`);
+        for (const choice of [{columns: [1]}, {columns: [1, 2]}, {columns: [2, 3]}, {rows: [0, 1, 2]}, {rows: [3, 4, 5]}, {rows: [0, 1, 2, 3, 4, 5]}, {all: true}]) assert.equal(disagreement(readings(p, choice), choice), '', `${what}, ${state}, ${JSON.stringify(choice)}`);
+      };
+      refused(MAY, 'on hold');
+      store.type([[3, 6, '5']]); p.changed();
+      refused(AWAITED, 'while a change awaits its results');
+      await p.settled();
+      refused(MAY, 'after a change to another cell');
+      // Whole columns end with the last value that is known, and say so by their rows.
+      const source = analysisMetadata(w, 0, {columns: [1]});
+      assert.deepEqual(source.columnEnds.slice(0, 5), [6, 3, what.includes('longer') ? 6 : 3, 7, 1]);
+      const form = worksheetInput(source, [1], 1, 3).request, rows = worksheetInput(source, [1], 1, 2).request;
+      const groups = {groupRanges: pickedGroupRanges(w, 0, {range: {x: 1, y: 0, width: 1, height: 3}, columns: [], revision: columnValues(w, 0, rows).revision})};
+      const read = columnValues(w, 0, form), offer = selectionFingerprint(w, 0, onScreen(PAIRS)), other = propensitySheet(w, {sheet: 'Other', book: 'Book.xlsx'});
+      for (const request of [form, rows, groups]) assert.doesNotThrow(() => checkColumnData(columnValues(w, 0, request)), what);
+      assert.doesNotThrow(() => requireReadSheet(w, w.sheets[0], read.revision));
+      assert.equal(propensitySheet(w, {sheet: 'Other', book: 'Book.xlsx', known: other.stamp}).text, undefined);
+      const stopped = page((await p.save()).opened);
+      await stopped.settled();
+      await stopped.run('insertCells', 5, 0, 1, 1, {direction: 'down'});
+      for (const [name, answer] of Object.entries(readings(stopped, PAIRS))) assert.match(String(answer), name === 'summary' ? /^stale$/ : STOPPED, `${what}, stopped, ${name}`);
+
+      const {revision, edited} = w;
+      assert.ok(p.calc.accept(p.calc.state.generation)); await p.settled();
+      assert.deepEqual([w.revision, w.edited], [revision, edited], 'taking results is no edit, and there is nothing to save');
+      const found = readings(p, PAIRS);
+      assert.deepEqual([found.cells, found.plot], [taken, [differences]], what);
+      for (const choice of [PAIRS, {columns: [1]}, {columns: [1, 2]}, {columns: [2, 3]}, {rows: [0, 1, 2]}, {rows: [3, 4, 5]}, {all: true}]) assert.equal(disagreement(readings(p, choice), choice), '', `${what}, taken, ${JSON.stringify(choice)}`);
+      assert.throws(() => checkColumnData(columnValues(w, 0, form)), {message: 'The worksheet has changed since its data were looked up. Press Refresh worksheet, then try again.'}, what);
+      assert.throws(() => columnValues(w, 0, groups), {message: 'The worksheet has changed. Refresh worksheet before continuing.'}, what);
+      assert.throws(() => requireReadSheet(w, w.sheets[0], read.revision), {message: 'The worksheet changed after the analysis read it.'}, what);
+      assert.deepEqual(columnValues(w, 0, rows).columns[0].values, ['20', '40'], 'rows chosen by their numbers end where they do');
+      assert.notEqual(selectionFingerprint(w, 0, onScreen(PAIRS)), offer, what);
+      assert.equal(propensitySheet(w, {sheet: 'Other', book: 'Book.xlsx', known: other.stamp}).text, other.text, 'the Propensity tab looks again, and finds its worksheet as it was');
+    }
+  }
 });
 
 // What each reader of a selection, {range} or whole {columns} or {rows}, makes of it: its data, column by column, or why it refuses them.

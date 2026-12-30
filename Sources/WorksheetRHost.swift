@@ -4,7 +4,7 @@ import WebKit
 extension Viewer {
     func openWorksheetInR(_ doc: Document, external: Bool) {
         guard doc.kind == "grid", !doc.web.isLoading else { return }
-        let version = doc.gridVersion
+        let version = doc.contentVersion
         doc.web.callAsyncJavaScript("return window.statsDirectGrid.worksheetRImport()", arguments: [:], in: nil, in: .page) { [weak self, weak doc] result in
             guard let self, let doc, self.active === doc, self.window.attachedSheet == nil,
                   NSApp.modalWindow == nil else { return }
@@ -13,7 +13,7 @@ extension Viewer {
                     throw ConversationRScript.Failure(message: "The worksheet import options could not be read.")
                 }
                 if options["entire"] is NSNull, options["selected"] is NSNull {
-                    guard doc.gridVersion == version else {
+                    guard doc.contentVersion == version else {
                         throw ConversationRScript.Failure(message: "The worksheet changed. Click R or R+ again.")
                     }
                     self.openWorksheetRSession("", title: nil, document: doc, external: external)
@@ -41,7 +41,7 @@ extension Viewer {
                                     expected: WorksheetRImportPrompt.Option,
                                     choice: WorksheetRImportPrompt.Selection, external: Bool) {
         let changed = ConversationRScript.Failure(message: "The worksheet changed. Open the R import prompt again.")
-        guard doc.gridVersion == version else { showWorksheetRError(changed, document: doc); return }
+        guard doc.contentVersion == version else { showWorksheetRError(changed, document: doc); return }
         // The format goes too: a list of vectors holds only its non-missing values, which the grid reads from the cells
         // that may hold one, so that a list is never refused for its area. Both forms take the data frame's columns, and
         // R makes the list from them (rule 5.6).
@@ -50,7 +50,7 @@ extension Viewer {
                                     in: nil, in: .page) { [weak self, weak doc] result in
             guard let self, let doc, self.active === doc else { return }
             do {
-                guard doc.gridVersion == version else { throw changed }
+                guard doc.contentVersion == version else { throw changed }
                 let unreadable = ConversationRScript.Failure(message: "The worksheet data could not be read.")
                 guard let data = try result.get() as? [String: Any] else { throw unreadable }
                 guard data["sheet"] as? String == sheet, data["range"] as? String == expected.range,

@@ -5,7 +5,7 @@ import {MAX_ROWS, columnName, kindIndex} from './store.mjs';
 import {trimSpace} from './worksheet-r.mjs';
 import {checkColumnData, columnEnd} from './analysis-source.mjs';
 import {selectionFingerprint} from './ai-selection.mjs';
-import {hiddenAxes, unavailableRow} from './analysis-visibility.mjs';
+import {awaitedInView, hiddenAxes, unavailableRow} from './analysis-visibility.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 // Windows frmSpreadsheetGear.MeasurementDiagnostics.cs: MeasurementDistributionDiagnostics.LargeSampleThreshold and the
@@ -123,7 +123,7 @@ function selectedPair(selection, store, axes) {
     return {left: Math.min(one.x, other.x), right: Math.max(one.x, other.x), top: one.y, bottom: one.y + one.height - 1};
   }
   if (columns?.length !== 2 || columns.last() >= store.columns.length) return null;
-  return {left: columns.first(), right: columns.last(), top: 0, bottom: MAX_ROWS - 1};
+  return {left: columns.first(), right: columns.last(), top: 0, bottom: MAX_ROWS - 1, whole: true};
 }
 
 // A column's stored chunks that meet rows first to last, by chunk index; rows in no chunk are blank.
@@ -247,16 +247,19 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
   // a value or a formula result it refuses (analysis-source.mjs columnEnd); the rows after it are blank in both columns.
   const first = Math.max(pair.top, headerRow ? 1 : 0);
   const last = Math.min(pair.bottom, Math.max(columnEnd(store, left, axes), columnEnd(store, right, axes)) - 1);
+  // Every cell of selected cells has to be fit for use, also below the last value: an array formula that may still fill one
+  // of them would add to the data. Whole columns end with their last value.
+  const checked = pair.whole ? last : pair.bottom;
   const result = {sheet: sheetIndex, sheetName: sheet.name, design, left, right, headerRow,
     firstRow: last >= first ? first + 1 : null, lastRow: last >= first ? last + 1 : null, fingerprint};
   const a = store.cols[left], b = store.cols[right], chunksA = chunksIn(a, first, last), chunksB = chunksIn(b, first, last);
   // Refused in the analysis's order: Excel errors, then formula results it cannot use (checkColumnData), then the first
   // cell that is not a number, the left column first (ReadFrame reads one column after the other).
   try {
-    if (store.arraysAwaited([left, right], first, pair.bottom)) throw new Error(store.whyAwaited);
-    refuseUnusable(store, [left, right], first, last, axes.rows);
+    if (awaitedInView(store, [left, right], axes.rows, first, pair.bottom)) throw new Error(store.whyAwaited);
+    refuseUnusable(store, [left, right], first, checked, axes.rows);
     checkColumnData({errors: Number(holdsError(chunksA, first, last, axes.rows) || holdsError(chunksB, first, last, axes.rows)),
-      uncached: Number(unavailableRow(store, left, axes.rows, first, last)>=0 || unavailableRow(store, right, axes.rows, first, last)>=0)});
+      uncached: Number(unavailableRow(store, left, axes.rows, first, checked)>=0 || unavailableRow(store, right, axes.rows, first, checked)>=0)});
   } catch (error) { return {...result, error: error.message}; }
   const paired = design === 'paired', differences = paired ? new Float64Array(axes.rows.count(first,last)) : null;
   const samples = [{count: 0, values: []}, {count: 0, values: []}];

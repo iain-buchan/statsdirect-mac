@@ -453,11 +453,16 @@ export class GridStore {
     return i < spans.length && spans[i].firstRow <= last;
   }
   formulaResult(c, r) { return this.formulaResultIn(c, r, r); }
-  // A cell that is the array's by the range that the file names, and of which the formula session, now that it has worked the array out,
-  // fills nothing: the array is one value here, an error, or a smaller one. It is empty, and a blank like any other (blankInDoubt).
+  // The rows of column c that hold results of arrays, as spans: those that the formula session fills now that it has worked the arrays out,
+  // or the ranges that the file names, while nothing newer is known.
+  filledSpans(c) {
+    return this.localCalculation && !this.formulasStale ? this.regionSpans('filledIndex', this.calculationAreas ?? NO_FORMULA_SPANS, c) : this.formulaResultSpans(c);
+  }
+  // A cell that is the array's by the range that the file names, and of which the formula session fills nothing: the array is one value
+  // here, an error, or a smaller one. It is empty, and a blank like any other (blankInDoubt).
   leftEmpty(c, r) {
     if (!this.localCalculation || this.formulasStale || this.kind(c, r) !== 'blank' || this.formula(c, r) || !this.formulaResult(c, r)) return false;
-    const spans = this.regionSpans('filledIndex', this.calculationAreas ?? NO_FORMULA_SPANS, c), i = firstIndex(spans.length, k => spans[k].lastRow >= r);
+    const spans = this.filledSpans(c), i = firstIndex(spans.length, k => spans[k].lastRow >= r);
     return !(i < spans.length && spans[i].firstRow <= r);
   }
   // A cell Excel calculates, which the grid shows but does not edit: a formula cell, or a cell of an array, spill or
@@ -717,7 +722,7 @@ export class GridStore {
   lastUnavailableIn(c, start = 0) {
     let last = -1;
     for (const r of this.cols[c]?.formula.keys() ?? []) if (r >= start && r > last && this.formulaUnavailable(c, r)) last = r;
-    for (const {firstRow, lastRow} of this.formulaResultSpans(c)) {
+    for (const {firstRow, lastRow} of this.filledSpans(c)) {
       const r = this.unavailableResultRow(c, Math.max(firstRow, start, last + 1), Math.min(lastRow, this.rows - 1), true);
       if (r > last) last = r;
     }

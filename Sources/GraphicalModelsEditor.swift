@@ -337,7 +337,7 @@ extension Document {
         let current = viewer.documents.first { $0 === lastWorkbook }
         return viewer.documents.filter { $0.kind == "grid" }.map { doc in
             ["id": doc.id, "name": Self.fileName(doc),
-             "revision": doc.gridVersion, "active": doc === current,
+             "revision": doc.contentVersion, "active": doc === current,
              "hasModels":doc.hasGraphicalModels,
              "available": Self.available(doc)]
         }
@@ -419,10 +419,10 @@ extension Document {
     private func gridRequest(_ request: [String:Any], action: String, viewer: Viewer) async throws -> Any {
         guard let id = request["id"] as? String,
               let doc = viewer.documents.first(where: { $0.id == id && $0.kind == "grid" }) else { throw Failure.stale }
-        let version = doc.gridVersion, name = doc.workbookName
+        let version = doc.contentVersion, name = doc.workbookName
         func valid() -> Bool {
             viewer.documents.contains { $0 === doc } && !doc.gridUnavailable && doc.gridPageReady && !doc.web.isLoading
-                && !doc.gridValuePending && doc.pendingWorkbook == nil && doc.gridVersion == version && doc.workbookName == name
+                && !doc.gridValuePending && doc.pendingWorkbook == nil && doc.contentVersion == version && doc.workbookName == name
                 && request["revision"] as? Int == version && request["name"] as? String == (name as NSString).lastPathComponent
                 && doc.web.url?.standardizedFileURL == viewer.root.appendingPathComponent("Grid/index.html").standardizedFileURL
         }

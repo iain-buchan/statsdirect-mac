@@ -11,7 +11,7 @@ import {worksheetAreas} from './worksheet-selection-policy.mjs';
 const ROWS = 50_000, CELLS = 500_000, TEXT = 2_000_000;
 const REMOVED = 'The source worksheet is no longer in this workbook. Close this analysis and choose the new worksheet.';
 const HEADINGS = 'Use column headings in row 1 with one observation per row below. For a worked example, open Help → Example workbook and choose Regression.';
-// The Mac's grid does not calculate formulas: a result that was never saved, or may be out of date, is refused in the words
+// A result of a formula that no analysis may use, or that was never saved or may be out of date, is refused in the words
 // that every other analysis uses for it (Windows refuses a formula in a workbook with manual calculation).
 const UNCALCULATED = 'Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.';
 
@@ -58,7 +58,7 @@ export function answered(read) {
 // so that its numbers reach the page and the record of the run exactly as they are here.
 export function propensitySheet(workbook, {sheet: name, book, known}) {
   const sheet = sourceSheet(workbook, name), {store} = sheet;
-  const stamp = [workbook.revision, store.version, book].join(' ');
+  const stamp = [workbook.contentRevision, store.version, book].join(' ');
   if (known === stamp) return {stamp};
   // A formula whose result was never saved reads as a blank cell: the last row is not taken to be above it.
   const rows = Math.max(store.usedRows(), store.unavailableExtent().rows, 1) - 1;

@@ -23,6 +23,7 @@ import Cocoa
         throw ChatGPTTutor.Failure(message:"Timed out waiting for the learning workspace")
     }
     @MainActor static func run(_ v:Viewer) async throws {
+        let fixtureFolder=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/Fixtures/Excel")
         v.openExampleWorkbook()
         var grid:Document?
         for _ in 0..<100 {
@@ -222,6 +223,38 @@ import Cocoa
         v.remove(staleBook);learn.learningSourceID=grid.id;v.tabs.selectTabViewItem(learn.item)
         learn.learningRequestID=nil
         print("PASS: reliability audit A3: Learning refuses a read with a formula result that may be out of date or was never saved, with or without a last row, before any dataset or R data; shorter ranges and valid results are read")
+        // An array formula on hold (Mac 1.4.0; Tests/make-held-workbook.py). When the user takes StatsDirect's results for it, that is no edit, but
+        // the worksheet then has six pairs in place of three: what was read before is not calculated any more.
+        v.openExcelURL(fixtureFolder.appendingPathComponent("held-array.xlsx"))
+        try await wait {
+            guard let doc=v.documents.last(where:{$0.kind=="grid" && $0.workbookName=="held-array.xlsx"}),doc.pendingWorkbook==nil else {return false}
+            return (try? await doc.web.evaluateJavaScript("!!document.querySelector('.review-calculation')")) as? Bool==true
+        }
+        let held=v.documents.last{$0.kind=="grid" && $0.workbookName=="held-array.xlsx"}!
+        learn.learningSourceID=held.id;learn.learningRequestID="native-fixture"
+        let reviewed=LearningWorkspace(v,learn,"native-fixture");try await reviewed.authorize {_ in .share}
+        func heldPairs(_ rows:[String:Any]) async throws -> [String:Any] {try await reviewed.call("statsdirect_read_data",rows.merging(["documentId":held.id,"columns":[1,2]]){a,_ in a})}
+        func refusal(_ work:() async throws -> Void) async -> String {do {try await work();return "nothing was refused"} catch {return error.localizedDescription}}
+        let six:[String:Any]=["firstRow":2,"lastRow":7],doubt=await refusal {_=try await heldPairs(six)}
+        precondition(doubt.hasPrefix("Cell B5 is empty, but the array formula in A5 may fill it. Cell A5 is on hold"),doubt)
+        let known=try await heldPairs([:])
+        precondition(staleValues(known)==["20","40","60"],"whole columns end with the last value that is known")
+        _=try await reviewed.call("statsdirect_run_analysis",["operation":"TPaired","datasetId":known["datasetId"]!])
+        let (edits,dirty,content)=(held.gridVersion,held.gridDirty,held.contentVersion)
+        _=try await held.web.evaluateJavaScript("document.querySelector('.use-calculation').click();true")
+        try await wait {
+            guard held.contentVersion==content+1 else {return false}
+            return (try? await held.web.evaluateJavaScript("!document.querySelector('.review-calculation') && String(statsDirectGrid.columnValues({columns:[1],first:7,last:7}).columns[0].values[0])==='8'")) as? Bool==true
+        }
+        precondition(held.gridVersion==edits && held.gridDirty==dirty && !dirty,"taking results is no edit, and there is nothing to save")
+        for operation in ["TPaired","TUnpaired"] {
+            let refused=await refusal {_=try await reviewed.call("statsdirect_run_analysis",["operation":operation,"datasetId":known["datasetId"]!])}
+            precondition(refused=="The worksheet has changed. Read the data again before calculating.",operation+": "+refused)
+        }
+        let now=try await heldPairs(six),fresh=try await reviewed.call("statsdirect_run_analysis",["operation":"TPaired","datasetId":now["datasetId"]!])
+        precondition(staleValues(now)==["20","40","60","2","5","8"] && says(fresh,"10.333333"),"six pairs with a mean difference of 10.333333: \(fresh["text"] ?? "")")
+        v.remove(held);learn.learningSourceID=grid.id;v.tabs.selectTabViewItem(learn.item)
+        print("PASS: selected cells beside an array on hold are refused, and data read before its results were taken are read again")
         // Each question still records its selected context, and an unsaved consent never grants access.
         learn.learningSourceID=grid.id;learn.learningRequestID="save-failure"
         let unsaved=LearningWorkspace(v,learn,"save-failure")

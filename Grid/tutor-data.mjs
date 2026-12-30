@@ -3,7 +3,8 @@ import {MAX_ROWS,columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {countsAsData,populatedBounds} from './worksheet-r.mjs';
-import {hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
+import {doubtInView,hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
+import {arrayRooms} from './array-rooms.mjs';
 import {hiddenRowNames,hiddenSubject} from './hidden-names.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
@@ -22,11 +23,7 @@ function extent(store) {
 // cell among them, a read of all their data is refused, with the reason, and never ends above it as if the data did.
 function awaitedRow(store,c,from,axes,to=store.rows-1) {
   from=Math.max(from,store.headerRow?1:0);
-  if (from<=to && store.arraysAwaited([c],from,to)) for (const [a,b] of axes.rows.visible(from,to)) {
-    const r=store.doubtfulRow(c,a,b);
-    if (r>=0) return r;
-  }
-  return -1;
+  return from<=to && store.arraysAwaited([c],from,to) ? doubtInView(store,c,axes.rows,from,to) : -1;
 }
 // The title an AI read gives a column. A heading that is a formula result which may be out of date or was never saved is not
 // sent as the column's current title: the column is named by its letter, as a column without a heading is. The identifier
@@ -88,23 +85,36 @@ export function copilotSelection(workbook, index, selection = {}, highlighted = 
   // rows run from the first to the last column that holds anything in them. A cell far away inside the selection still
   // counts, and the limits below then refuse the block. Hidden rows and columns inside it are refused there too: the
   // bounds are read from every cell, hidden or not, so nothing hidden is left out unseen. A formula whose result is
-  // missing counts as held (reliability audit A3).
+  // missing counts as held (reliability audit A3). The block is bounded so also where array formulas may still fill
+  // cells: every cell of it is checked, and one below the data of these columns is no reason to refuse them.
   let r = null;
   if (!selection.multipleAreas) {
+    const inDoubt = arrayRooms(sheet.store).length > 0;
     if (cols.length && !rows.length && adjacent(cols)) {
       r = {x:cols[0],y:0,width:cols.length,height:extent(sheet.store).lastRow};
-      if (r.width * r.height > 4000) r.height = (populatedBounds(sheet.store, cols)?.last ?? 0) + 1;
+      if (r.width * r.height > 4000 || inDoubt) r.height = (populatedBounds(sheet.store, cols)?.last ?? 0) + 1;
     } else if (rows.length && !cols.length && bottom-top+1 === rows.length) {
       const used = extent(sheet.store).columns;
       if (used.length) {
         r = {x:used[0],y:top,width:used.at(-1)-used[0]+1,height:rows.length};
-        const held = (r.width > 32 || r.width * r.height > 4000) && r.height <= 4000 ? heldColumns(sheet.store, top, bottom) : null;
+        const held = (r.width > 32 || r.width * r.height > 4000 || inDoubt) && r.height <= 4000 ? heldColumns(sheet.store, top, bottom) : null;
         if (held) r = {x:held.left,y:top,width:held.right-held.left+1,height:rows.length};
       }
     } else if (!cols.length && !rows.length && multiCell(selection.range)) r = selection.range;
   }
   if (!r) return wholeWorksheet(sheet, index, highlighted);
-  return r !== selection.range && awaitedCell(sheet, index, cols.length ? cols : sheet.store.columns.keys(), r.y, cols.length ? undefined : bottom) || checkedBlock(sheet, index, r);
+  return r !== selection.range && awaitedCell(sheet, index, cols.length ? cols : sheet.store.columns.keys(), r.y, cols.length ? undefined : bottom)
+    || rows.length && cellBefore(sheet, index, r) || checkedBlock(sheet, index, r);
+}
+// Whole rows: the first empty cell of theirs to the left of the block that an array formula may still fill, or null. The data may begin there,
+// so this cell is the block, and reading it says why nothing can be sent.
+function cellBefore(sheet, index, {x, y, height}) {
+  const axes = hiddenAxes(sheet);
+  for (let c = 0; c < x; c++) {
+    const r = axes.columns.hidden(c) ? -1 : doubtInView(sheet.store, c, axes.rows, y, y+height-1);
+    if (r >= 0) return {columns:[c], firstRow:r+1, lastRow:r+1, sheetIndex:index};
+  }
+  return null;
 }
 // Whole columns, whole rows or the worksheet, whose extent is awaited (awaitedRow): one such cell is the block. Reading it says why
 // nothing can be sent.
@@ -169,7 +179,7 @@ function localBlock(sheet, index, selection) {
     while (right > left && !countsAsData(store,right,top,bottom)) right--;
     r = {x:left,y:top,width:right-left+1,height:rows.length};
   } else if (cols.length || rows.length) return null;
-  return checkedBlock(sheet, index, r);
+  return rows.length && cellBefore(sheet, index, r) || checkedBlock(sheet, index, r);
 }
 // Only a real percentage format gives a fraction percentage units, and of one with several sections the one that shows
 // this number, also after a calculation has changed it. The reader's own mark counts where the format is not known.
@@ -356,11 +366,20 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
     // row. A saved empty text result, like a cell with nothing in it, is a blank. The first such cell is named
     // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable). So is an empty cell that an array
-    // formula may still fill, down to the last value of these columns, and further while results are on their way.
-    const dataEnd=Math.max(...columns.map(c=>store.columnUsedRows(c)))-1,bottom=(options.lastRow??selected.range?.last??MAX_ROWS)-1;
+    // formula may still fill, in any of the rows given or selected. With no last row, the columns end with their last value, and
+    // while results are on their way nothing says where that is.
+    const given=options.lastRow??selected.range?.last,bottom=(given??MAX_ROWS)-1,end=Math.min(requestedLast,store.rows)-1;
+    const dataEnd=given===undefined?Math.max(...columns.map(c=>columnEnd(store,c,axes)))-1:end;
     for(const c of columns){
-      const r=store.arraysAwaited([c],firstRow-1,bottom)?store.doubtfulRow(c,firstRow-1,bottom):unavailableRow(store,c,axes.rows,firstRow-1,Math.min(requestedLast,store.rows)-1,false,dataEnd);
+      const awaited=store.arraysAwaited([c],firstRow-1,bottom)?doubtInView(store,c,axes.rows,firstRow-1,bottom):-1;
+      const r=awaited>=0?awaited:unavailableRow(store,c,axes.rows,firstRow-1,end,false,dataEnd);
       if(r>=0){unavailable=[c,r];break;}
+    }
+    // Whole rows and the worksheet are read without the columns that hold nothing. One before the last is no such column where an array
+    // formula may still fill it.
+    if(asked===bounds.columns)for(let c=0;c<asked.at(-1)&&!unavailable;c++){
+      const r=asked.includes(c)||axes.columns.hidden(c)?-1:doubtInView(store,c,axes.rows,firstRow-1,Math.min(end,dataEnd));
+      if(r>=0)unavailable=[c,r];
     }
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
     while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!(store.readOnly(c,lastRow-1)&&store.formulaUnavailable(c,lastRow-1)))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));

@@ -12,9 +12,9 @@ namespace StatsDirect.Formulas.Tests;
 static class HandedOnTests
 {
     /// <summary>The most answers for viewing only, or not calculated, where Excel has another: as many as there are now.</summary>
-    const int MostOtherwise = 6408;
+    const int MostOtherwise = 6488;
     /// <summary>The fewest answers for use: as many as there are now.</summary>
-    const int FewestForUse = 58641;
+    const int FewestForUse = 60734;
 
     /// <summary>Where each formula stood in Excel, right of every cell that the formulas read: AH2.</summary>
     const int Row = 1, Col = 33;

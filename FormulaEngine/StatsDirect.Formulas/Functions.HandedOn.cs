@@ -81,8 +81,14 @@ internal static partial class FunctionTable
         for (int i = def.Name is "IF" or "CHOOSE" ? 1 : 0; i < args.Count; i++)
             if (MayLeaveOut(args[i]) || (hands ? args[i] is MissingNode : (arrays >> BitOf(i) & 1) != 0 && (args[i] is MissingNode || MayBeBlank(args[i]))))
                 return careful.GetValueOrDefault(def, def);
-        return def;
+        return def.Name == "MATCH" && args.Count > 2 && OfLambda(args[2]) ? careful.GetValueOrDefault(def, def) : def;
     }
+
+    /// <summary>
+    /// What a LAMBDA gives, or REDUCE. Of several cells that one hands MATCH as its type Excel takes one, where of a range written
+    /// there it takes each: =MATCH(3,A1:A6,LAMBDA(x,x)(B1:B3)) is one answer. It is not calculated.
+    /// </summary>
+    static bool OfLambda(Node node) => (node is ValueOnlyNode only ? only.Inner : node) is CallNode or FuncNode { Def.Name: "REDUCE" };
 
     /// <summary>Whether working the node out may give an argument left empty (EvalContext.LeftOut).</summary>
     static bool MayLeaveOut(Node node) => node switch
@@ -170,7 +176,8 @@ internal static partial class FunctionTable
             var arg = call.Args[i];
             bool array = (arrays >> BitOf(i) & 1) != 0;
             if (arg is MissingNode && array && !own) return VALUE;
-            if (!MayLeaveOut(arg) && !(array && MayBeBlank(arg))) continue;
+            bool type = i == 2 && call.Def.Name == "MATCH" && OfLambda(arg);
+            if (!type && !MayLeaveOut(arg) && !(array && MayBeBlank(arg))) continue;
             // Only when it is needed: what XLOOKUP and FILTER give where they find nothing.
             if (i == 3 && call.Def.Name == "XLOOKUP" || i == 2 && call.Def.Name == "FILTER") continue;
             if (!array && (arg is ValueOnlyNode only ? only.Inner : arg) is LocalNode local)
@@ -186,6 +193,7 @@ internal static partial class FunctionTable
             bool again = ctx.Ordinary && ctx.Zone is not (Zone.Arrays or Zone.Shallow) && EvalContext.Several(v);
             ctx.Zone = zone;
             if (ctx.Blocked) return Value.Empty;
+            if (type && EvalContext.Several(v)) return ctx.Decline("MATCH with several types that a LAMBDA gives");
             if (array && v.IsEmpty && !(own && v.IsLeftOut)) return VALUE;
             // =TYPE(IF({1},,5)) is 1 in an ordinary formula, and 64 in the others.
             if (ctx.Ordinary && v.Kind == ValueKind.Array && v.AsArray.Count == 1 && call.Def.Name == "TYPE") return ctx.Decline("TYPE of a list of one value that is left empty");

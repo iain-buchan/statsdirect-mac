@@ -1333,12 +1333,12 @@ internal static partial class FunctionTable
             // In the place of the first value of a list an argument left empty is 0, as it is among the answers to the whole list.
             if (ofList && call.Args[1] is MissingNode) return Value.Num(0);
             if (hands > Handing.Values && !one) return HandedOn(ctx, call, hands, use);
-            bool unknown = one && UnknownInLambda(ctx);
+            bool unknown = one && (call.Hands == Handing.OfLambda || UnknownInLambda(ctx));
             Value other = Chosen(ctx, call.Args[1], unknown ? Use.Reference : one ? Use.One : Use.Whole);
             if (unknown && other.Kind == ValueKind.Range && !other.AsRange.Area.IsSingleCell) return ctx.Decline(RangeInLambda);
+            ctx.OfCells = other.Kind == ValueKind.Range;
             if (one) return ctx.FirstOf(other);
             // Values, and never a reference: =ISREF(IFERROR(1/0,A1:A9)) is FALSE.
-            ctx.OfCells = other.Kind == ValueKind.Range;
             return Gave(ctx, asItIs: true, ctx.OfCells && !ctx.Blocked ? Value.Arr(ctx.ToArray(other)) : other);
         }
         if (ctx.Ordinary && ctx.OuterZone == Zone.Unknown) return ctx.Decline(call.Def.Name + " of several values, inside a function of which Excel's reading in an ordinary formula is not known");

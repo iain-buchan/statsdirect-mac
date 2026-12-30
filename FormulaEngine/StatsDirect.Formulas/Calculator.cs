@@ -1552,15 +1552,9 @@ internal sealed partial class Calculator
         bool byInput = ctx.TaintedByInput, byFunction = ctx.TaintedByFunction;
         try
         {
-            // Where Excel's rule gave 0 here for a total a rounding step from nothing, the plain total is the same answer too.
-            if (local.Number == 0 && saved.Number != 0)
-            {
-                ctx.PlainSums = true;
-                double plain = Again(definition, sheet, row, col, element);
-                ctx.PlainSums = false;
-                if (plain != 0 && Agrees(saved, Value.Num(plain))) { book.ConfirmedAsRounding++; return true; }
-            }
             double gap = Math.Abs(saved.Number - local.Number);
+            if (AddedAsSaved(definition, sheet, row, col, element, saved, local.Number, out bool lost)) { book.ConfirmedAsRounding++; return true; }
+            if (lost && !SameAnswer(saved.Number, local.Number)) return false;
             double full = Spread(definition, sheet, row, col, element, local.Number, book.StepAllowance);
             if (!(full > 0) || gap > 2 * full + book.RelativeAllowance * Math.Max(Math.Abs(saved.Number), Math.Abs(local.Number))) return false;
             // Half the movement gives half the answer's movement where the answer follows evenly, and a quarter where it
@@ -1572,11 +1566,94 @@ internal sealed partial class Calculator
         }
         finally
         {
-            ctx.Nudge = 0; ctx.Scale = 0; ctx.Terms = 0; ctx.PlainSums = false;
+            ctx.Nudge = 0; ctx.Scale = 0; ctx.Terms = 0; ctx.SumsAs = 0; ctx.PlainSums = false;
             ctx.Begin(sheet, row, col, definition.Kind);
             ctx.TaintedByInput = byInput; ctx.TaintedByFunction = byFunction;
         }
     }
+
+    /// <summary>
+    /// Whether the saved number is what comes of the formula when its sums are added up one number after another, as Excel does, where
+    /// this engine gives the exact total: with Excel's 0 for a total a rounding step from nothing, or without it. The formula is then
+    /// worked out once more with those sums eight times as far from the exact ones. An answer that follows is out by about as many times
+    /// as much, or by the square of it. One that jumps (an IF that changes sides) is not, and is another answer.
+    ///
+    /// It is another answer too where Excel's way of adding loses one of the sums (<paramref name="lost"/>: Added.Lost), so that =SUM(1E16,1,-1E16)
+    /// shows 0 there and 1 here, unless the two answers are the same to nine figures all the same (SameAnswer).
+    /// </summary>
+    bool AddedAsSaved(FormulaDefinition definition, Sheet sheet, int row, int col, int element, in Value saved, double local, out bool lost)
+    {
+        bool same = false;
+        lost = false;
+        // First with the numbers of the cells as they are here, then with those of the file: it may hold a number that agreed with the one
+        // worked out here without being the very same, and its total rests on that one.
+        for (int way = 0; way < (Rounded == null ? 2 : 4) && !same; way++)
+        {
+            ctx.PlainSums = (way & 1) == 1;
+            double there = Look(1, way >= 2);
+            lost |= ctx.Lost;
+            double by = Math.Abs(there - local);
+            if (double.IsNaN(there) || there == local || !Agrees(saved, Value.Num(there)) || (lost && !SameAnswer(there, local))) continue;
+            double far = Math.Abs(Look(EvalContext.Further, way >= 2) - local);
+            same = far >= by * (EvalContext.Further / 2) && far <= by * (EvalContext.Further * EvalContext.Further * 2);
+        }
+        ctx.SumsAs = 0; ctx.PlainSums = false;
+        return same;
+
+        double Look(int times, bool theirs)
+        {
+            ctx.SumsAs = times;
+            if (!theirs) return Again(definition, sheet, row, col, element);
+            var changed = PutTheirs(definition, sheet, row, col, times);
+            if (changed == null) return double.NaN;
+            // Nothing that is worked out from these numbers may be kept.
+            var kept = ctx.Cache;
+            ctx.Cache = new RangeCache(book);
+            ctx.Theirs = true;
+            try { return Again(definition, sheet, row, col, element); }
+            finally
+            {
+                ctx.Theirs = false;
+                ctx.Cache = kept;
+                foreach (var (column, at, ours) in changed) column.Numbers[at] = ours;
+            }
+        }
+    }
+
+    /// <summary>
+    /// For the length of a look, the cells that the formula reads hold the numbers of the file where those agreed with the ones worked out
+    /// here without being the same (Rounded), or numbers as many times as far from them. Gives the cells with what they held, null for none.
+    /// </summary>
+    List<(Column Column, int Row, double Ours)>? PutTheirs(FormulaDefinition definition, Sheet sheet, int row, int col, int times)
+    {
+        List<(Column, int, double)>? changed = null;
+        foreach (var reference in definition.Refs)
+        {
+            if (!reference.Resolve(sheet, row, col, out var area)) continue;
+            if (area.Rows * (long)area.Cols > Rounded!.Count)
+            {
+                foreach (var ((at, r, c), was) in Rounded)
+                    if (at == area.Sheet && r >= area.Row0 && r <= area.Row1 && c >= area.Col0 && c <= area.Col1) Put(at, r, c, was);
+            }
+            else
+                for (int c = area.Col0; c <= area.Col1; c++)
+                    for (int r = area.Row0; r <= area.Row1; r++)
+                        if (Rounded.TryGetValue((area.Sheet, r, c), out var was)) Put(area.Sheet, r, c, was);
+        }
+        return changed;
+
+        void Put(Sheet at, int r, int c, (double File, double Local) was)
+        {
+            var column = at.Columns[c];
+            if (column == null || column.Kinds[r] != (byte)ValueKind.Number || column.Numbers[r] != was.Local) return;
+            column.Numbers[r] = times == 1 ? was.File : was.Local + times * (was.File - was.Local);
+            (changed ??= []).Add((column, r, was.Local));
+        }
+    }
+
+    /// <summary>Two numbers that are the same to nine figures, and not two whole numbers: of those a double holds every unit.</summary>
+    static bool SameAnswer(double a, double b) =>
+        Math.Abs(a - b) <= 5e-9 * Math.Abs(b) && !(Math.Abs(b) < WrittenTotal.WholeNumbersEnd && Math.Floor(a) == a && Math.Floor(b) == b);
 
     /// <summary>
     /// A complex number is text, each part written to fifteen figures ("0.833730025131149-0.988897705762865i"), and two

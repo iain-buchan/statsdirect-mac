@@ -59,7 +59,10 @@ internal static class Exact
         if (!over.IsZero) q |= BigInteger.One;
         int low = (int)q.GetBitLength() - 53;
         BigInteger first = q >> low;
-        Wide value = (Wide)Math.ScaleB((double)(long)first, low) + (double)(long)(q - (first << low));
+        // The second half is cut to what a double holds, its last figure telling whether there was more: nothing is rounded twice.
+        long second = (long)(q - (first << low));
+        second = (second & ~31L) | ((second & 31) != 0 ? 32L : 0);
+        Wide value = (Wide)Math.ScaleB((double)(long)first, low) + (double)second;
         return (a.Sign < 0 ? -value : value, -shift);
     }
 

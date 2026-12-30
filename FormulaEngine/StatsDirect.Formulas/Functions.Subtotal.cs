@@ -160,20 +160,18 @@ internal static partial class FunctionTable
         if (a.Error != ErrorCode.None) return Value.Err(a.Error);
         switch (function)
         {
-            case 1: return a.Count == 0 ? DIV0 : Real(ctx.PlainSums ? a.TrueMean : a.Mean);
+            case 1 when a.Count == 0: return DIV0;
             case 4: return Value.Num(a.Count == 0 ? 0 : a.Max);
             case 5: return Value.Num(a.Count == 0 ? 0 : a.Min);
-            case 9: return Real(ctx.PlainSums ? a.Sum : a.Total);
         }
         var s = new RangeStats(read.Numbers, a);
+        if (function is 1 or 9) return TotalOf(ctx, s, mean: function == 1);
         switch (function)
         {
             case 6:
             {
                 if (s.Count == 0) return Value.Num(0);
-                double product = 1;
-                foreach (double x in s.Values) product *= x;
-                return Real(product);
+                return Real(ProductOf(s.Values));
             }
             case 7: return Spread(s, sample: true, root: true);
             case 8: return Spread(s, sample: false, root: true);

@@ -12,9 +12,7 @@ namespace StatsDirect.Formulas;
 /// total. It is used for sums of distances from a mean (the spread of a column, its skewness, the sums behind a
 /// regression line), where adding one number after another drifts in the last few digits.
 ///
-/// SUM does not use it, on purpose: it adds the numbers one after another in the order they stand, as Excel does, so
-/// that it gives Excel's own total (Agg.Total). AVERAGE takes the mean of the true total (Agg.Mean), which the
-/// scan keeps beside the plain sum.
+/// SUM and its kin do not use it: their answer is the exact total of the numbers, rounded once (Added).
 /// </summary>
 internal struct Adder
 {
@@ -39,8 +37,8 @@ internal struct Agg
     public double Sum;
     /// <summary>The sum as it stood before the last number was added. Excel's SUM gives 0 where that last addition leaves next to nothing.</summary>
     public double Before;
-    /// <summary>What the additions rounded away: Sum + Low is the nearest number to the true total.</summary>
-    public double Low;
+    /// <summary>What the additions rounded away, and the same without signs: from these the exact total is known (Added).</summary>
+    public double Low, Off;
     public double Min, Max;
     /// <summary>Cells that hold anything at all.</summary>
     public long Filled;
@@ -54,33 +52,15 @@ internal struct Agg
     public void Add(double x)
     {
         Count++; Filled++;
-        double t = Sum + x, z = t - Sum;
-        Low += (Sum - (t - z)) + (x - z);
+        double t = Sum + x, z = t - Sum, left = (Sum - (t - z)) + (x - z);
+        Low += left; Off += Math.Abs(left);
         Before = Sum; Sum = t;
         if (x < Min) Min = x;
         if (x > Max) Max = x;
     }
 
-    /// <summary>SUM: the numbers added in turn, the last addition giving 0 where Excel's does (Value.NearZero).</summary>
-    public readonly double Total => Count == 0 ? 0 : Value.NearZero(Before, Sum);
-
-    /// <summary>
-    /// AVERAGE: the mean of the true total, which does not drift in the last digits on a long column. It is R's mean.
-    /// Numbers that are all the same give that
-    /// number, and where SUM's last addition gives 0, so does this. Only meaningful when there is a number.
-    /// </summary>
-    public readonly double Mean => Sum != 0 && Value.NearZero(Before, Sum) == 0 ? 0 : TrueMean;
-
-    /// <summary>The mean of the true total, whatever SUM's last addition gives.</summary>
-    public readonly double TrueMean
-    {
-        get
-        {
-            if (Min == Max) return Min;             // all the same: that number, whatever adding it up and dividing would give
-            double total = Sum + Low;
-            return (double.IsFinite(total) ? total : Sum) / Count;
-        }
-    }
+    /// <summary>Excel's SUM: the numbers added in turn, the last addition giving 0 where Excel's does (Value.NearZero).</summary>
+    public readonly double ByExcel => Count == 0 ? 0 : Value.NearZero(Before, Sum);
 
     /// <summary>
     /// Excel reports the first error it meets: argument after argument, and within a range row by row, which is the
@@ -94,11 +74,12 @@ internal struct Agg
     {
         if (other.Count != 0)
         {
-            if (Count == 0) { Sum = other.Sum; Before = other.Before; Low = other.Low; }
+            if (Count == 0) { Sum = other.Sum; Before = other.Before; Low = other.Low; Off = other.Off; }
             else
             {
                 // Not number by number. A caller that needs Excel's own total reads the range afresh instead (FunctionTable.Total).
-                Before = Sum; Low += other.Low; Sum += other.Sum;
+                double t = Sum + other.Sum, z = t - Sum, left = (Sum - (t - z)) + (other.Sum - z);
+                Before = Sum; Low += other.Low + left; Off += other.Off + Math.Abs(left); Sum = t;
             }
         }
         Count += other.Count; Filled += other.Filled; Texts += other.Texts; Logicals += other.Logicals;
@@ -207,7 +188,7 @@ internal static class Scanner
         var kinds = column.Kinds;
         var numbers = column.Numbers;
         long count = 0;
-        double sum = agg.Sum, before = agg.Before, low = agg.Low, min = agg.Min, max = agg.Max;
+        double sum = agg.Sum, before = agg.Before, low = agg.Low, off = agg.Off, min = agg.Min, max = agg.Max;
         list?.Reserve(last - row0 + 1);
         for (int r = row0; r <= last; r++)
         {
@@ -216,8 +197,8 @@ internal static class Scanner
             {
                 double x = numbers[r];
                 // The sum as Excel adds it, and beside it what each addition rounded away.
-                double t = sum + x, z = t - sum;
-                low += (sum - (t - z)) + (x - z);
+                double t = sum + x, z = t - sum, left = (sum - (t - z)) + (x - z);
+                low += left; off += Math.Abs(left);
                 before = sum; sum = t;
                 count++;
                 if (x < min) min = x;
@@ -226,7 +207,7 @@ internal static class Scanner
             }
             else if (kind != 0) Other(kind, numbers[r], ref agg);
         }
-        agg.Sum = sum; agg.Before = before; agg.Low = low;
+        agg.Sum = sum; agg.Before = before; agg.Low = low; agg.Off = off;
         agg.Min = min; agg.Max = max; agg.Count += count; agg.Filled += count;
         if (!agg.Tainted && EvalContext.AnyTaint(column, row0, last)) agg.Tainted = true;
     }
@@ -255,36 +236,21 @@ internal static class Scanner
     }
 }
 
-/// <summary>
-/// The numbers a test selected: how many, their sum as Excel adds them one after another (SUMIF), and what the mean
-/// needs to be the mean of the true total (AVERAGEIF, AVERAGEIFS, DAVERAGE), as Agg.TrueMean is for AVERAGE.
-/// </summary>
+/// <summary>The numbers a test selected, for SUMIF, AVERAGEIF, MINIFS and their kin.</summary>
 internal struct GroupTotal
 {
-    public double Sum, Low, Min, Max;
-    public long Count;
+    public Running Added;
+    public double Min, Max;
+    /// <summary>The numbers themselves, for the second time they are gone through: where their exact total is not certain after the first.</summary>
+    public DoubleList? Numbers;
 
     public void Add(double x)
     {
-        double t = Sum + x, z = t - Sum;
-        Low += (Sum - (t - z)) + (x - z);
-        Sum = t;
-        if (Count++ == 0) Min = Max = x;
+        if (Added.Count == 0) Min = Max = x;
         else if (x < Min) Min = x;
         else if (x > Max) Max = x;
-    }
-
-    /// <summary>
-    /// The mean of the true total, right to the last place: R's, where R adds in extended precision. Numbers that are all the same give that number. Only meaningful when there is a number.
-    /// </summary>
-    public readonly double Mean
-    {
-        get
-        {
-            if (Min == Max) return Min;
-            double total = Sum + Low;
-            return (double.IsFinite(total) ? total : Sum) / Count;
-        }
+        Added.Add(x);
+        Numbers?.Add(x);
     }
 }
 
@@ -418,8 +384,19 @@ internal sealed class RangeStats
     }
 
     public long Count => A.Count;
-    /// <summary>The mean as AVERAGE gives it.</summary>
-    public double Mean => A.Mean;
+
+    Added?[]? full;
+
+    /// <summary>The numbers added up in full, or their mean: for where one pass over them does not tell the exact total for certain (Added.Quick).</summary>
+    public Added InFull(bool mean, bool compare)
+    {
+        ref Added? known = ref (full ??= new Added?[4])[(mean ? 1 : 0) + (compare ? 2 : 0)];
+        if (known is { } kept) return kept;
+        var numbers = Values;
+        Added answer = Added.Of(tally => { foreach (double x in numbers) tally.Number(x); }, A.ByExcel, mean ? numbers.Length : 1, compare);
+        known = answer;
+        return answer;
+    }
 
     /// <summary>The numbers in the order they stand.</summary>
     public double[] Values

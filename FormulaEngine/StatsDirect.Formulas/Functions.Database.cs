@@ -129,7 +129,7 @@ internal static partial class FunctionTable
         // functions are #VALUE!. Otherwise a value, or one cell, where an error is #VALUE!. A range of several cells is
         // #VALUE!, in an ordinary formula too. Of an array of fields each has its answer.
         Node fieldArg = call.Args[1];
-        if (fieldArg is MissingNode) return what is Db.Count or Db.CountA ? DatabaseAnswer(what, db, criteria, Value.Empty, noField: true) : VALUE;
+        if (fieldArg is MissingNode) return what is Db.Count or Db.CountA ? DatabaseAnswer(ctx, what, db, criteria, Value.Empty, noField: true) : VALUE;
         bool reference = fieldArg.TryArea(ctx, out var at);
         if (ctx.Blocked) return Value.Empty;
         if (reference && !at.IsSingleCell) return VALUE;
@@ -145,12 +145,12 @@ internal static partial class FunctionTable
         }
         if (field.IsError && field.Error == ErrorCode.Unsupported) return field;
         if (reference && field.IsError) return VALUE;
-        if (field.Kind != ValueKind.Array) return DatabaseAnswer(what, db, criteria, field, false);
+        if (field.Kind != ValueKind.Array) return DatabaseAnswer(ctx, what, db, criteria, field, false);
         var fields = field.AsArray;
         var answers = new ArrayValue(fields.Rows, fields.Cols);
         for (int k = 0; k < fields.Count; k++)
         {
-            Value item = DatabaseAnswer(what, db, criteria, fields.Get(k), false);
+            Value item = DatabaseAnswer(ctx, what, db, criteria, fields.Get(k), false);
             if (item.Error == ErrorCode.Unsupported) { ctx.TaintedByFunction = true; ctx.NotCalculated = true; }
             answers.Set(k, item);
         }
@@ -159,7 +159,7 @@ internal static partial class FunctionTable
     };
 
     /// <summary>The answer for one field: a number is the column's place, anything else its header. Without a field every selected record counts as 0.</summary>
-    static Value DatabaseAnswer(Db what, Table db, Table criteria, in Value field, bool noField)
+    static Value DatabaseAnswer(EvalContext ctx, Db what, Table db, Table criteria, in Value field, bool noField)
     {
         int col = -1;
         if (!noField)
@@ -204,7 +204,6 @@ internal static partial class FunctionTable
         var numbers = new DoubleList();
         var agg = Agg.New();
         long count = 0;
-        double sum = 0, product = 1;
         Value found = Value.Empty, firstError = Value.Empty;
         bool several = false, anyDoubt = false;
         for (int r = 1; r < db.Height; r++)
@@ -246,8 +245,6 @@ internal static partial class FunctionTable
                     {
                         numbers.Add(v.Number);
                         agg.Add(v.Number);
-                        sum += v.Number;
-                        product *= v.Number;
                     }
                     else if (v.IsError && !firstError.IsError) firstError = v;
                     break;
@@ -256,17 +253,17 @@ internal static partial class FunctionTable
         if (anyDoubt) return NotCalculatedHere;
         if (firstError.IsError) return firstError;
         long n = agg.Count;
+        ctx.NoteRead(agg);
         return what switch
         {
             Db.Count or Db.CountA => Value.Num(count),
             // One record's value, whatever it is; of several #NUM!, of none #VALUE!.
             Db.Get => several ? NUM : count == 0 ? VALUE : found,
-            // The mean of the true total, as AVERAGEIF's: R's mean.
-            Db.Average => n == 0 ? DIV0 : Real(agg.TrueMean),
+            Db.Average => n == 0 ? DIV0 : PlainTotal(ctx, numbers.ToArray(), mean: true),
             Db.Max => Value.Num(n == 0 ? 0 : agg.Max),
             Db.Min => Value.Num(n == 0 ? 0 : agg.Min),
-            Db.Product => n == 0 ? Value.Num(0) : Real(product),
-            Db.Sum => Real(sum),
+            Db.Product => n == 0 ? Value.Num(0) : Real(ProductOf(numbers.ToArray())),
+            Db.Sum => PlainTotal(ctx, numbers.ToArray()),
             Db.StDev => Spread(new RangeStats(numbers, agg), sample: true, root: true),
             Db.StDevP => Spread(new RangeStats(numbers, agg), sample: false, root: true),
             Db.Var => Spread(new RangeStats(numbers, agg), sample: true, root: false),

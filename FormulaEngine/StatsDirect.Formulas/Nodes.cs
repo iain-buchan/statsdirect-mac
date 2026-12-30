@@ -238,14 +238,14 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             double x = l.Number, y = r.Number;
             switch (op)
             {
-                case '+': return Value.Result(Last && !ctx.PlainSums ? Value.NearZero(x, x + y) : x + y);
-                case '-': return Value.Result(Last && !ctx.PlainSums ? Value.NearZero(x, x - y) : x - y);
+                case '+': return Value.Result(Last ? ctx.LastSum(x, x + y) : x + y);
+                case '-': return Value.Result(Last ? ctx.LastSum(x, x - y) : x - y);
                 case '*': return Value.Result(x * y);
                 case '/': return Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Result(x / y);
             }
         }
-        // p and m stand for the last + and - of a formula.
-        char o = Last && !ctx.PlainSums ? (op == '+' ? 'p' : 'm') : op;
+        // p and m stand for the last + and - of a formula, P and M for the same further from 0 (Value.Further).
+        char o = !Last || (ctx.PlainSums && ctx.SumsAs == 1) ? op : ctx.PlainSums ? (op == '+' ? 'P' : 'M') : op == '+' ? 'p' : 'm';
         if (l.Kind >= ValueKind.Range || r.Kind >= ValueKind.Range)
         {
             Value each = ctx.Broadcast(o, l, r);
@@ -263,7 +263,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
     {
         switch (op)
         {
-            case '+': case '-': case '*': case '/': case '^': case 'p': case 'm':
+            case '+': case '-': case '*': case '/': case '^': case 'p': case 'm': case 'P': case 'M':
                 // The left side is read as a number before the right side counts: "abc"-NA() is #VALUE!, as in Excel.
                 if (l.IsError) return l;
                 if (!l.TryNumber(out double x)) return Value.NotANumber(l);
@@ -275,6 +275,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
                     '-' => Value.Result(x - y),
                     'p' => Value.Result(Value.NearZero(x, x + y)),
                     'm' => Value.Result(Value.NearZero(x, x - y)),
+                    'P' => Value.Result(Value.Further(x, x + y)),
+                    'M' => Value.Result(Value.Further(x, x - y)),
                     '*' => Value.Result(x * y),
                     '/' => Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Result(x / y),
                     _ => Power(x, y),
@@ -436,7 +438,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
 {
     public readonly Workbook Book = book;
     public readonly Calculator Calc = calc;
-    public readonly RangeCache Cache = new(book);
+    public RangeCache Cache = new(book);
     /// <summary>What the formula being worked out holds in its arrays.</summary>
     public readonly Holding Holding = new();
     public Sheet Sheet = null!;
@@ -506,21 +508,39 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public double Nudge;
     public int NudgePattern, NudgeStep;
     /// <summary>
+    /// Not 0 only during that second look: 1 where every sum is given as Excel adds it up, one number after another, in place of the
+    /// exact total; Further where it is given that many times as far from the exact total as that.
+    /// </summary>
+    public int SumsAs;
+    public const int Further = 8;
+    /// <summary>
     /// Set only during that second look: sums are given as plain addition leaves them, without Excel's 0 for a total
     /// a rounding step from nothing. Not every program that saves workbooks follows Excel there.
     /// </summary>
     public bool PlainSums;
+    /// <summary>Found while the sums are given as Excel adds them up: one of them is another answer than the exact total (Added.Lost).</summary>
+    public bool Lost;
+
+    /// <summary>The answer of a formula's last + or -, <paramref name="a"/> being the number added to.</summary>
+    public double LastSum(double a, double r) => !PlainSums ? Value.NearZero(a, r) : SumsAs == 1 ? r : Value.Further(a, r);
     /// <summary>What the function being worked out read, for that movement: the largest number, and how many.</summary>
     public double Scale;
     public long Terms;
 
     /// <summary>Called by whatever gathers a function's numbers.</summary>
-    public void NoteRead(in Agg read)
+    public void NoteRead(in Agg read) => NoteRead(read.Count, read.Min, read.Max);
+
+    public void NoteRead(long count, double min, double max)
     {
-        if (Nudge == 0 || read.Count == 0) return;
-        Terms += read.Count;
-        Scale = Math.Max(Scale, Math.Max(Math.Abs(read.Min), Math.Abs(read.Max)));
+        if (Nudge == 0 || count == 0) return;
+        Terms += count;
+        Scale = Math.Max(Scale, Math.Max(Math.Abs(min), Math.Abs(max)));
     }
+
+    /// <summary>Whether this is the second look: a kept answer is that of the first.</summary>
+    public bool Looking => Nudge != 0 || SumsAs != 0;
+    /// <summary>A look in which the cells hold the file's own numbers (Calculator.PutTheirs): nothing that was worked out before it is true, and nothing in it is kept.</summary>
+    public bool Theirs;
 
     /// <summary>
     /// A function's result, moved by a share of its size, or of the size its kind of result is uncertain by
@@ -559,7 +579,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Zone = OuterZone = Ordinary ? Zone.Top : Zone.Arrays;
         Refused = false;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
-        ReadBeyond = false;
+        ReadBeyond = false; Lost = false;
         Locals = null;
         CallDepth = 0;
         Depth = 0;
@@ -812,7 +832,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public RangeStats Known(FuncNode call, int arg, in RangeArea area)
     {
         RangeStats? s;
-        if (area.Rows * (long)area.Cols < RangeCache.KeepFrom) s = Cache.Fresh(area);
+        if (Theirs || area.Rows * (long)area.Cols < RangeCache.KeepFrom) s = Cache.Fresh(area);
         else
         {
             var slots = call.LastStats ??= new WeakReference<RangeStats>?[call.Args.Length];
@@ -974,6 +994,8 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
                     case '-': v = p - q; break;
                     case 'p': v = Value.NearZero(p, p + q); break;
                     case 'm': v = Value.NearZero(p, p - q); break;
+                    case 'P': v = Value.Further(p, p + q); break;
+                    case 'M': v = Value.Further(p, p - q); break;
                     case '*': v = p * q; break;
                     case '/':
                         if (Math.Abs(q) < Value.SmallestKept) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Div0; clean = false; continue; }

@@ -395,7 +395,7 @@ static class CheckTests
                         0 => Value.Str("x"), 1 => Value.Bool(true),
                         _ => Value.Num((random.NextDouble() - 0.5) * Math.Pow(10, random.Next(-3, 12))),
                     });
-        double sum = 0, positive = 0, largest = double.MinValue;
+        double largest = double.MinValue;
         int numbers = 0, texts = 0, filled = 0, above = 0;
         var list = new List<double>();
         for (int r = 0; r < rows; r++)
@@ -405,24 +405,23 @@ static class CheckTests
                 if (!v.IsEmpty) filled++;
                 if (v.IsText) texts++;
                 if (!v.IsNumber) continue;
-                numbers++; sum += v.Number; list.Add(v.Number);
+                numbers++; list.Add(v.Number);
                 largest = Math.Max(largest, v.Number);
                 if (v.Number > 0) above++;
             }
-        for (int c = 0; c < lengths.Length; c++)
-            for (int r = 0; r < rows; r++)
-                if (cells[r, c].IsNumber && cells[r, c].Number > 0) positive += cells[r, c].Number;
+        double sum = Exactly.Sum(list), positive = Exactly.Sum(list.Where(x => x > 0));
         list.Sort();
         double median = (list[(numbers - 1) / 2] + list[numbers / 2]) / 2;
         // Two blocks side by side, one a column further on: what is right of a positive number, and right of an empty cell.
         int emptyBeside = 0;
-        double besideEmpty = 0;
+        var besideAnEmptyCell = new List<double>();
         for (int c = 0; c + 1 < lengths.Length; c++)
             for (int r = 0; r < rows; r++)
             {
                 if (cells[r, c].IsNumber && cells[r, c].Number > 0 && cells[r, c + 1].IsEmpty) emptyBeside++;
-                if (cells[r, c].IsEmpty && cells[r, c + 1].IsNumber) besideEmpty += cells[r, c + 1].Number;
+                if (cells[r, c].IsEmpty && cells[r, c + 1].IsNumber) besideAnEmptyCell.Add(cells[r, c + 1].Number);
             }
+        double besideEmpty = Exactly.Sum(besideAnEmptyCell);
         var results = b.W.AddSheet("Results");
         (string Formula, double Expected)[] cases =
         [

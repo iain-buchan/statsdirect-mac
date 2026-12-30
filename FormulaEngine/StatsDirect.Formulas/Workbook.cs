@@ -1192,8 +1192,8 @@ public sealed partial class Workbook
 
     /// <summary>
     /// How far from nothing a number may be when the other one is exactly nothing. None by default. Where Excel itself
-    /// gives 0 for a sum a rounding step from nothing, this engine gives 0 too (Value.NearZero); where a sum, a mean or
-    /// a statistical function inside the formula explains the difference, the second look finds it (StepAllowance). A
+    /// gives 0 for a sum a rounding step from nothing, this engine gives 0 too if the numbers cancel out as they are written
+    /// (Added); where a sum, a mean or a statistical function inside the formula explains the difference, the second look finds it. A
     /// fixed allowance would take no account of how large the numbers in the workbook are.
     /// </summary>
     public double ZeroAllowance { get; set; }

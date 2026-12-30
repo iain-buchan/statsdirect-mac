@@ -180,7 +180,12 @@ All three were put to Excel, and these are the rules that the engine follows:
 
 Each was held to exact arithmetic or to R before it was listed.
 
-- AVERAGE, VAR, STDEV and their kin add without loss. Plain SUM adds in Excel's order, as Excel does.
+- Totals, means and sums of products (SUM, SUMIF, SUBTOTAL, SUMPRODUCT, MMULT, AVERAGE, VAR and their kin) are exact: the
+  numbers as they are held, added without loss and rounded once, whatever their order (`Totals.cs`). Excel adds one number
+  after another and loses what is small beside the largest of them: `=SUM(1E16,1,-1E16)` is 0 there and 1 here. Where Excel
+  gives 0 and the numbers cancel as decimals (`=SUM(0.1,0.2,-0.3)`), the total is 0. Where Excel gives 0 and nobody can tell
+  from the numbers as they are held (`=SUM(A1:A3)-1` with thirds), it is 0 for viewing only. A saved total that lost its
+  figures goes on hold with everything that reads it. One that differs from ours in rounding alone does not.
 - PV, FV, PMT, IPMT, CUMIPMT, NPER, EFFECT, NOMINAL and their kin keep their figures at rates close to nothing or to
   -100 %, and over very many periods. PDURATION and RRI do not: they are worked out as in Excel, and at a rate of 1E-9 a
   period they are right to seven figures or so, as there.

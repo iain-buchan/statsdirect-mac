@@ -68,6 +68,7 @@ EdgeTests.All();
 ListTests.All();
 NumberTests.All();
 MiddleTests.All();
+TotalTests.All();
 ExactListTests.All();
 SubtotalTests.All();
 EntryTests.All();

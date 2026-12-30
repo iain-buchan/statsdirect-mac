@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Numerics;
 
 namespace StatsDirect.Formulas;
 
@@ -585,6 +586,98 @@ internal static partial class FunctionTable
         return Value.Arr(result);
     }
 
+    /// <summary>
+    /// The product of two matrices: each element is the exact total of its products, rounded once (Added). The products of a row are
+    /// added side by side in the order of the columns, as Excel adds them, with what that rounds away kept beside; an element that these
+    /// do not settle is worked out in full. Matrices of whole numbers whose sums a double holds need none of that.
+    ///
+    /// Where plain addition gives 0 by chance and nothing shows that the products cancel out, a single number is 0 for viewing only, as
+    /// SUMPRODUCT's is. In a larger product (a matrix times its inverse has dozens) the element is its exact total like the others.
+    /// </summary>
+    static Value Multiplied(EvalContext ctx, double[] a, double[] b, int rows, int inner, int cols)
+    {
+        var result = new ArrayValue(rows, cols, allNumbers: true);
+        var (whole, largest, least) = SizesOf(a);
+        var (wholeToo, largestToo, leastToo) = SizesOf(b);
+        bool plain = whole && wholeToo && largest * largestToo * inner < WrittenTotal.WholeNumbersEnd;
+        // What a product rounds away is a double unless the product is next to nothing.
+        bool vanishing = least * leastToo < Running.Vanishing;
+        double[] low = new double[plain ? 0 : cols], off = new double[low.Length];
+        int taken = 0;
+        for (int i = 0; i < rows; i++)
+        {
+            var sums = result.Numbers.AsSpan(i * cols, cols);
+            Array.Clear(low);
+            Array.Fill(off, vanishing ? double.NaN : 0);
+            for (int t = 0; t < inner; t++)
+            {
+                EvalContext.Steps(ref taken, cols);
+                double x = a[i * inner + t];
+                if (x == 0) continue;
+                var by = b.AsSpan(t * cols, cols);
+                if (plain) for (int j = 0; j < sums.Length; j++) sums[j] += x * by[j];
+                else AddProducts(sums, low, off, x, by);
+            }
+            for (int j = 0; j < low.Length; j++)
+            {
+                double excel = sums[j];
+                if (ctx.SumsAs == 0 && Added.Quick(excel, low[j], off[j], 0, inner, excel, out double total)) sums[j] = total;
+                else
+                {
+                    EvalContext.Steps(ref taken, inner * 16);
+                    Added answer = InFull(a, b, i, j, inner, cols, excel, ctx.SumsAs != 0);
+                    if (answer.Unsure && rows * (long)cols > 1) answer = new(answer.Exact);
+                    // One sum beyond the largest number, and the whole answer is #NUM!.
+                    Value element = Give(ctx, answer, excel, excel);
+                    if (element.IsError) return element;
+                    sums[j] = element.Number;
+                }
+            }
+        }
+        return Value.Arr(result);
+    }
+
+    static Added InFull(double[] a, double[] b, int i, int j, int inner, int cols, double excel, bool compare) =>
+        Added.Of(tally => { for (int t = 0; t < inner; t++) tally.Product(a[i * inner + t], b[t * cols + j]); }, excel, 1, compare);
+
+    /// <summary>Whether all are whole numbers, the largest size, and the least but for 0.</summary>
+    static (bool Whole, double Largest, double Least) SizesOf(double[] numbers)
+    {
+        bool whole = true;
+        double largest = 0, least = double.PositiveInfinity;
+        foreach (double x in numbers)
+        {
+            double size = Math.Abs(x);
+            whole &= size == Math.Floor(size);
+            largest = Math.Max(largest, size);
+            if (size != 0) least = Math.Min(least, size);
+        }
+        return (whole, largest, least);
+    }
+
+    /// <summary>x times each of a row's numbers added to the sum beside it, and what that rounds away to <paramref name="low"/> and <paramref name="off"/> (Running.AddProduct).</summary>
+    static void AddProducts(Span<double> sums, Span<double> low, Span<double> off, double x, ReadOnlySpan<double> by)
+    {
+        int j = 0, width = Vector<double>.Count;
+        var xs = new Vector<double>(x);
+        for (; j <= sums.Length - width; j += width)
+        {
+            Vector<double> y = new(by[j..]), sum = new(sums[j..]);
+            Vector<double> p = xs * y, lost = System.Numerics.Vector.FusedMultiplyAdd(xs, y, -p);
+            Vector<double> t = sum + p, z = t - sum, left = (sum - (t - z)) + (p - z);
+            t.CopyTo(sums[j..]);
+            (new Vector<double>(low[j..]) + lost + left).CopyTo(low[j..]);
+            (new Vector<double>(off[j..]) + System.Numerics.Vector.Abs(lost) + System.Numerics.Vector.Abs(left)).CopyTo(off[j..]);
+        }
+        for (; j < sums.Length; j++)
+        {
+            double y = by[j], sum = sums[j], p = x * y, lost = Math.FusedMultiplyAdd(x, y, -p), t = sum + p, z = t - sum, left = (sum - (t - z)) + (p - z);
+            sums[j] = t;
+            low[j] = low[j] + lost + left;
+            off[j] = off[j] + Math.Abs(lost) + Math.Abs(left);
+        }
+    }
+
     static void RegisterMatrices()
     {
         Reg("MMULT", 2, 2, (ctx, call) =>
@@ -597,23 +690,7 @@ internal static partial class FunctionTable
             int rows = left.Rows, inner = left.Cols, cols = right.Cols;
             if (inner != right.Rows) return VALUE;
             if ((long)rows * cols > RangeArea.MostAsArray) return NotCalculatedHere;
-            var result = new ArrayValue(rows, cols, allNumbers: true);
-            int taken = 0;
-            for (int i = 0; i < rows; i++)
-            {
-                // The products of each sum added in the order of the columns, as they stand; the sums of a row side by side.
-                var sums = result.Numbers.AsSpan(i * cols, cols);
-                for (int t = 0; t < inner; t++)
-                {
-                    EvalContext.Steps(ref taken, cols);
-                    double x = a[i * inner + t];
-                    var by = b.AsSpan(t * cols, cols);
-                    for (int j = 0; j < sums.Length; j++) sums[j] += x * by[j];
-                }
-                // One sum beyond the largest number, and the whole answer is #NUM!.
-                foreach (double sum in sums) if (!double.IsFinite(sum)) return NUM;
-            }
-            return Value.Arr(result);
+            return Multiplied(ctx, a, b, rows, inner, cols);
         });
         Reg("MINVERSE", 1, 1, (ctx, call) =>
         {

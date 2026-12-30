@@ -579,6 +579,88 @@ internal static partial class FunctionTable
     static Value Real(double x) => Value.Result(x);
 
     /// <summary>
+    /// The answer of a function that adds. In the second look at a saved result that differs, what Excel's way of adding makes of the
+    /// numbers instead, or a step that way beyond it (Calculator.WithinRounding).
+    /// </summary>
+    static Value Give(EvalContext ctx, in Added answer, double excel, double plain, long by = 1)
+    {
+        if (ctx.SumsAs != 0)
+        {
+            if (answer.Lost) ctx.Lost = true;
+            double other = (ctx.PlainSums ? plain : excel) / by;
+            return Real(ctx.SumsAs == 1 ? other : answer.Value + ctx.SumsAs * (other - answer.Value));
+        }
+        if (answer.Unsure) Value.Unsure++;
+        return Real(answer.Value);
+    }
+
+    /// <summary>The total or the mean of numbers that Excel adds up as they stand, without its 0 for what is next to nothing.</summary>
+    static Value PlainTotal(EvalContext ctx, double[] numbers, bool mean = false)
+    {
+        Running r = default;
+        foreach (double x in numbers) r.Add(x);
+        if (ctx.SumsAs == 0 && (mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Sum, out double total) : Added.Quick(r, r.Sum, out total))) return Real(total);
+        long by = mean ? numbers.Length : 1;
+        return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Number(x); }, r.Sum, by, ctx.SumsAs != 0), r.Sum, r.Sum, by);
+    }
+
+    /// <summary>The total of the real or the imaginary parts of some complex numbers. Excel adds them as they stand.</summary>
+    static double PartTotal(double[] parts)
+    {
+        double plain = 0;
+        foreach (double x in parts) plain += x;
+        if (plain != 0) return Added.Total(parts);
+        Added total = Added.Of(tally => { foreach (double x in parts) tally.Number(x); }, plain);
+        if (total.Unsure) Value.Unsure++;
+        return total.Value;
+    }
+
+    /// <summary>The total or the mean of the numbers of a call that have just been read (Total).</summary>
+    static Value TotalOf(EvalContext ctx, FuncNode call, in Agg agg, bool mean)
+    {
+        if (Quick(ctx, agg, mean, out Value answer)) return answer;
+        long terms = ctx.Terms;
+        var numbers = Numbers(ctx, call, out _)!;
+        ctx.Terms = terms;          // they were noted when they were read first
+        return Give(ctx, numbers.InFull(mean, ctx.SumsAs != 0), agg.ByExcel, agg.Sum, mean ? agg.Count : 1);
+    }
+
+    static bool Quick(EvalContext ctx, in Agg agg, bool mean, out Value answer)
+    {
+        double total = 0;
+        bool sure = ctx.SumsAs == 0 && (mean ? Added.QuickMean(agg.Sum, agg.Low, agg.Off, agg.Count, agg.ByExcel, out total) : Added.Quick(agg.Sum, agg.Low, agg.Off, 0, agg.Count, agg.ByExcel, out total));
+        answer = Real(total);
+        return sure;
+    }
+
+    /// <summary>
+    /// Numbers multiplied one after another. The product so far is carried as a number and a power of two, so that it does not leave the
+    /// range of a double before the last one is in: 1E-200, 1E-200 and 1E300 make 1E-100.
+    /// </summary>
+    static double ProductOf(ReadOnlySpan<double> numbers)
+    {
+        const double large = 3.2733906078961419E150, small = 1 / large;     // 2^500
+        double product = 1;
+        long power = 0;
+        foreach (double x in numbers)
+        {
+            if (x == 0) return 0;
+            double by = x;
+            if (Math.Abs(by) is > large or < small) { int e = Math.ILogB(by); by = Math.ScaleB(by, -e); power += e; }
+            product *= by;
+            if (Math.Abs(product) is > large or < small) { int e = Math.ILogB(product); product = Math.ScaleB(product, -e); power += e; }
+        }
+        return Math.ScaleB(product, (int)Math.Clamp(power, -4000, 4000));
+    }
+
+    /// <summary>The same of numbers that are at hand.</summary>
+    static Value TotalOf(EvalContext ctx, RangeStats s, bool mean)
+    {
+        ref readonly Agg agg = ref s.A;
+        return Quick(ctx, agg, mean, out Value answer) ? answer : Give(ctx, s.InFull(mean, ctx.SumsAs != 0), agg.ByExcel, agg.Sum, mean ? agg.Count : 1);
+    }
+
+    /// <summary>
     /// Reads every argument by the rule for totals. A range or array counts its numbers only; a value written into the
     /// formula counts if it can be read as a number, and is an error if it cannot. Such an error comes before those in
     /// ranges and arrays: =SUM(A1:A3,1/0) is #DIV/0! whatever A1:A3 holds. False when cells must be calculated first, in
@@ -804,7 +886,7 @@ internal static partial class FunctionTable
         {
             var agg = Agg.New();
             if (!Total(ctx, call, ref agg)) return Value.Empty;
-            return agg.Error != ErrorCode.None ? Value.Err(agg.Error) : Real(ctx.PlainSums ? agg.Sum : agg.Total);
+            return agg.Error != ErrorCode.None ? Value.Err(agg.Error) : TotalOf(ctx, call, agg, mean: false);
         });
         Reg("PRODUCT", 1, Any, (ctx, call) =>
         {
@@ -817,17 +899,17 @@ internal static partial class FunctionTable
             }
             var s = Numbers(ctx, call, out var early);
             if (s == null) return early;
-            double product = 1;
-            foreach (double x in s.Values) product *= x;
-            return s.Count == 0 ? Value.Num(0) : Real(product);
+            return s.Count == 0 ? Value.Num(0) : Real(ProductOf(s.Values));
         });
         Reg("SUMSQ", 1, Any, (ctx, call) =>
         {
             var s = Numbers(ctx, call, out var early);
             if (s == null) return early;
-            double total = 0;
-            foreach (double x in s.Values) total += x * x;
-            return Real(total);
+            Running r = default;
+            foreach (double x in s.Values) r.AddProduct(x, x);
+            if (ctx.SumsAs == 0 && Added.Quick(r, r.Sum, out double total)) return Real(total);
+            var numbers = s.Values;
+            return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Product(x, x); }, r.Sum, 1, ctx.SumsAs != 0), r.Sum, r.Sum);
         });
         Reg("ABS", 1, 1, F1(x => Value.Num(Math.Abs(x))));
         Reg("SQRT", 1, 1, F1(x => x < 0 ? NUM : Value.Num(Math.Sqrt(x))));

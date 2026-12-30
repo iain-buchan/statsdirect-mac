@@ -16,7 +16,7 @@ static class FunctionTests
     {
         T.Run("statistics against R", Statistics);
         T.Run("statistics on a longer column (kept answers)", LongerColumn);
-        T.Run("a column of 100,000 numbers: Excel's own total, the true mean, spreads to the last digit", HundredThousand);
+        T.Run("a column of 100,000 numbers: the total, the mean and the spreads to the last digit", HundredThousand);
         T.Run("numbers that are all the same have no spread at all", NoSpread);
         T.Run("Excel's arithmetic at the edge of rounding", EdgeOfRounding);
         T.Run("regression and paired sums against R", Regression);
@@ -115,9 +115,8 @@ static class FunctionTests
 
     /// <summary>
     /// The reference values were worked out in exact arithmetic (fractions) from the numbers as the sheet holds them.
-    /// SUM and AVERAGE must give what adding the numbers one after another gives, which is Excel's answer: the mean
-    /// of this column is then right to thirteen digits, not sixteen. Everything that measures distances from the
-    /// mean must be right to the last digit.
+    /// Adding the numbers one after another, as Excel does, loses the last figures of the total and of the mean. Here
+    /// both are right to the last figure, and so is everything that measures distances from the mean.
     /// </summary>
     static void HundredThousand()
     {
@@ -134,11 +133,8 @@ static class FunctionTests
             b.S.SetNumber(r, 1, y);
             inOrder += x;
         }
-        T.True(inOrder == 7477909.60000012, $"the test's own numbers: {inOrder:R}");
-        b.IsNumber("=SUM(A1:A100000)", inOrder); b.IsNumber("=SUM(A:A)", inOrder);
-        // SUM is Excel's own total. AVERAGE is the mean of the true total: the numbers are whole tenths, and their mean
-        // is 74.779096, which the plain total divided by the count misses in the last digits.
-        T.True(inOrder / n != 74.779096, "the plain total gives another mean here");
+        T.True(inOrder == 7477909.60000012 && inOrder / n != 74.779096, $"added in order, the test's own numbers lose figures: {inOrder:R}");
+        b.IsNumber("=SUM(A1:A100000)", 7477909.6); b.IsNumber("=SUM(A:A)", 7477909.6);
         b.IsNumber("=AVERAGE(A1:A100000)", 74.779096); b.IsNumber("=AVERAGE(A:A)", 74.779096);
         const double last = 4e-16;      // two units in the last place
         b.IsNear("=DEVSQ(A1:A100000)", 21046133.14227840002730208, last);
@@ -218,10 +214,9 @@ static class FunctionTests
         // So does SUM's last addition, and AVERAGE with it.
         b.IsNumber("=SUM(0.1,0.2,-0.3)", 0); b.IsNumber("=AVERAGE(0.1,0.2,-0.3)", 0); b.IsNumber("=SUM(0.1,0.2,-0.3)+1", 1);
         b.IsNumber("=SUM(C1:C3)", 0); b.IsNumber("=AVERAGE(C1:C3)", 0); b.IsNumber("=SUM(C1:C2,C3)", 0); b.IsNumber("=SUM(C3,C1:C2)", 0);
-        // SUM adds every number in turn, whatever the arguments: 1E+16 swallows a 1 twice over.
+        // In Excel 1E+16 swallows a 1 twice over, unless it comes last. Here a total does not depend on the order, and AVERAGE is the mean of it.
         b.Set("D1", 1).Set("D2", 1);
-        b.IsNumber("=SUM(1E+16,D1:D2)", 1e16); b.IsNumber("=SUM(D1:D2,1E+16)", 10000000000000002.0);
-        // AVERAGE takes the mean of the true total.
+        b.IsNumber("=SUM(1E+16,D1:D2)", 10000000000000002.0); b.IsNumber("=SUM(D1:D2,1E+16)", 10000000000000002.0);
         b.IsNumber("=AVERAGE(1E+16,D1:D2)", 3333333333333334.0); b.IsNumber("=AVERAGE(1E+16,1,1)", 3333333333333334.0);
 
         // Excel keeps no number nearer to nothing than 2.2250738585072E-308.
@@ -1027,7 +1022,6 @@ static class FunctionTests
         T.Covers("T.TEST TTEST F.TEST FTEST CHISQ.TEST CHITEST Z.TEST ZTEST");
         var b = Data();
         const double tight = 5e-14;
-        const ErrorCode ask = ErrorCode.Unsupported;
 
         // ---- t ----
         b.IsNear("=T.TEST(A1:A20,A21:A40,2,1)", R("ttest_paired"), tight); b.IsNear("=TTEST(A1:A20,A21:A40,2,1)", R("ttest_paired"), tight); b.IsNear("=T.TEST(A1:A20,A21:A40,1,1)", R("ttest_paired") / 2, tight);
@@ -1134,7 +1128,7 @@ static class FunctionTests
     {
         T.Covers("FREQUENCY MODE.MULT PERCENTRANK.EXC PROB COMBINA PERMUTATIONA FACTDOUBLE MULTINOMIAL SERIESSUM");
         var b = Data();
-        const ErrorCode ask = ErrorCode.Unsupported, num = ErrorCode.Num;
+        const ErrorCode num = ErrorCode.Num;
 
         // ---- FREQUENCY, against the numbers counted here one by one ----
         double[] bins = [60, 70, 75, 80];
@@ -1335,10 +1329,9 @@ static class FunctionTests
             for (int j = 0; j < 8; j++)
             {
                 h.Near($"{(char)('K' + j)}{i + 1}", 1.0 / (i + j + 1), 2.3e-16);
-                // MMULT adds its products in ordinary arithmetic, in the order of the columns, as a worksheet does:
-                // the very number that gives. (It is the unit matrix to seven figures: the size of the numbers costs the rest.)
-                double sum = 0;
-                for (int step = 0; step < 8; step++) sum += eight[i, step] * h.V($"{(char)('K' + j)}{step + 1}").Number;
+                // MMULT gives the exact total of its products. (It is the unit matrix to nine figures: the elements of the
+                // inverse, as a worksheet holds them, cost the rest. Added in ordinary arithmetic it was seven.)
+                double sum = Exactly.Products(Enumerable.Range(0, 8).Select(step => (eight[i, step], h.V($"{(char)('K' + j)}{step + 1}").Number)));
                 h.Number($"{(char)('K' + j)}{i + 12}", sum);
                 T.True(Math.Abs(sum - (i == j ? 1 : 0)) < 1e-6, "and near the unit matrix");
             }

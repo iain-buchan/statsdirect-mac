@@ -136,7 +136,7 @@ internal static partial class FunctionTable
     static readonly (ResultScale Scale, string[] Names)[] Scales =
     [
         (ResultScale.Unit, ["CORREL", "PEARSON", "RSQ", "SKEW", "SKEW.P", "KURT", "T.TEST", "TTEST", "F.TEST", "FTEST", "CHISQ.TEST", "CHITEST", "Z.TEST", "ZTEST", "PROB"]),
-        (ResultScale.Total, ["SUM", "AVERAGE", "AVERAGEA"]),
+        (ResultScale.Total, ["SUM", "AVERAGE", "AVERAGEA", "SUMIF", "SUMIFS", "AVERAGEIF", "AVERAGEIFS", "SUMPRODUCT", "SUMX2MY2", "DSUM", "DAVERAGE"]),
         (ResultScale.Data, ["SERIESSUM", "GEOMEAN", "HARMEAN", "TRIMMEAN", "PERCENTILE", "PERCENTILE.INC", "PERCENTILE.EXC", "QUARTILE", "QUARTILE.INC", "QUARTILE.EXC", "NPV"]),
         (ResultScale.Spread, ["STDEV", "STDEV.S", "STDEV.P", "STDEVP", "AVEDEV", "STDEVA", "STDEVPA"]),
         (ResultScale.SpreadSquared, ["VAR", "VAR.S", "VAR.P", "VARP", "DEVSQ", "VARA", "VARPA"]),

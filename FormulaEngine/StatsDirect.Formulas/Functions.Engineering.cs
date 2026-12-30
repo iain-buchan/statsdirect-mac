@@ -800,10 +800,10 @@ internal static partial class FunctionTable
         Reg("IMSUB", 2, 2, ComplexPair((a, b) => (a.Re - b.Re, a.Im - b.Im)));
         Reg("IMSUM", 1, Any, ComplexOverAll((zs, unit) =>
         {
-            double re = 0, im = 0;
-            foreach (var z in zs) re += z.Re;
-            foreach (var z in zs) im += z.Im;
-            return ComplexText(re, im, unit);
+            var re = new DoubleList();
+            var im = new DoubleList();
+            foreach (var z in zs) { re.Add(z.Re); im.Add(z.Im); }
+            return ComplexText(PartTotal(re.ToArray()), PartTotal(im.ToArray()), unit);
         }));
         Reg("IMTAN", 1, 1, ComplexFn(ComplexTan, 1));
 

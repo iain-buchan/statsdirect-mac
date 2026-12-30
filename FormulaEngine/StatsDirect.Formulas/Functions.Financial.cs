@@ -1059,15 +1059,17 @@ internal static partial class FunctionTable
             var cells = OneOrList(ctx, call.Args[1], out Value one);
             if (ctx.Blocked) return Value.Empty;
             if (cells == null) return ToolPakNum(one, out double rate, out e) ? Real(value * (1 + rate)) : e;
+            var factors = new DoubleList();
+            factors.Add(value);
             for (int i = 0; i < cells.Count; i++)
             {
                 Value x = cells.Get(i);
                 if (x.IsEmpty) continue;
                 if (x.IsError) return x;
                 if (!x.IsNumber) return VALUE;
-                value *= 1 + x.Number;
+                factors.Add(1 + x.Number);
             }
-            return Real(value);
+            return Real(ProductOf(factors.ToArray()));
         }, 1 << 0), refused: 1));
         Reg("IPMT", 4, 6, Each(v => Nums(v, 6, out var a, out var e) ? PaymentPart(0, a[0], a[1], a[2], a[3], Or(a[4], 0), AtStart(a[5])) : e));
         Reg("PPMT", 4, 6, Each(v => Nums(v, 6, out var a, out var e) ? PaymentPart(1, a[0], a[1], a[2], a[3], Or(a[4], 0), AtStart(a[5])) : e));
@@ -1088,10 +1090,10 @@ internal static partial class FunctionTable
             var stats = Numbers(ctx, call, out Value early, from: 1);
             if (stats == null) return early;
             if (rate == -1) return DIV0;
-            double total = 0;
             var values = stats.Values;
-            for (int j = 0; j < values.Length; j++) total += values[j] / Math.Pow(1 + rate, j + 1);
-            return Real(total);
+            var terms = new double[values.Length];
+            for (int j = 0; j < values.Length; j++) terms[j] = values[j] / Math.Pow(1 + rate, j + 1);
+            return Real(Added.Total(terms));
         });
         Reg("PDURATION", 3, 3, Each(v => !Nums(v, 3, out var a, out var e) ? e
             : a[0] <= 0 || a[1] <= 0 || a[2] <= 0 ? NUM : Real((Math.Log(a[2]) - Math.Log(a[1])) / Math.Log(1 + a[0]))));
@@ -1212,13 +1214,13 @@ internal static partial class FunctionTable
             if (!ToolPakNum(given, out double rate, out e)) return e;
             if (rate <= 0) return NUM;
             if (!Dated(values, dates, lenient: false, out double[] vs, out double[] ds, out e)) return e;
-            double total = 0;
+            var terms = new double[vs.Length];
             for (int i = 0; i < vs.Length; i++)
             {
                 if (ds[i] < ds[0] || ds[i] < 1) return NUM;
+                terms[i] = vs[i] / Math.Pow(1 + rate, (ds[i] - ds[0]) / 365);
             }
-            for (int i = 0; i < vs.Length; i++) total += vs[i] / Math.Pow(1 + rate, (ds[i] - ds[0]) / 365);
-            return Real(total);
+            return Real(Added.Total(terms));
         }, 1 << 0), refused: 1));
 
         // ---- coupons ----

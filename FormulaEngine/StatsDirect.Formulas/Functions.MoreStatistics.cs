@@ -308,7 +308,7 @@ internal static partial class FunctionTable
     static void RegisterMoreStatistics()
     {
         // ---- counting logical values and text ----
-        Reg("AVERAGEA", 1, Any, OfAll((ctx, s) => s.Count == 0 ? DIV0 : Real(ctx.PlainSums ? s.A.TrueMean : s.A.Mean), texts: true));
+        Reg("AVERAGEA", 1, Any, OfAll((ctx, s) => s.Count == 0 ? DIV0 : TotalOf(ctx, s, mean: true), texts: true));
         Reg("MAXA", 1, Any, OfAll((_, s) => Value.Num(s.Count == 0 ? 0 : s.A.Max)));
         Reg("MINA", 1, Any, OfAll((_, s) => Value.Num(s.Count == 0 ? 0 : s.A.Min)));
         Reg("STDEVA", 1, Any, OfAll((_, s) => Spread(s, sample: true, root: true)));
@@ -445,7 +445,7 @@ internal static partial class FunctionTable
             if (cells && !ctx.Enter(ref area)) return Value.Empty;
             var given = cells ? ctx.RangeToArray(area) : ctx.ToArray(one);
             var agg = Agg.New();
-            Adder sum = default;
+            var terms = new DoubleList();
             double power = first;
             for (int i = 0; i < given.Count; i++)
             {
@@ -460,12 +460,12 @@ internal static partial class FunctionTable
                 if (!real) Value.Unsure++;
                 else if (BinaryNode.TooLargeFor(x, power) || power < 0 && BinaryNode.VanishesUnder(x, power)) return NUM;
                 double term = real ? given.Numbers[i] * Math.Pow(x, power) : 0;
-                sum.Add(term);
+                terms.Add(term);
                 agg.Add(term);
                 power += step;
             }
             ctx.NoteRead(agg);
-            return Real(sum.Value);
+            return Real(Added.Total(terms.ToArray()));
         }, 1 | 2 | 4));
     }
 }

@@ -33,6 +33,12 @@ static partial class EdgeTests
             "_xlfn.AGGREGATE(1,7,G1:H3)", "_xlfn.STDEV.S(0.1,0.1,0.1)", "_xlfn.VAR.S(1000000000000000+0.3,1000000000000000+0.3,1000000000000000+0.3)",
             """AVERAGEIF(C1:C3,"<>9")""", """AVERAGEIFS(C1:C3,C1:C3,"<>9")""",
         ]),
+        ("the exact total of the numbers: Excel loses what is small beside the largest of them",
+        [
+            "SUM(10000000000000000,1,-10000000000000000)", "SUM(G1:H3)", "SUM(G1:G3,H1:H3)", "SUM(G1:H1,G2:H2,G3:H3)", "SUBTOTAL(9,G1:H3)", "SUBTOTAL(109,G1:H3)", "SUBTOTAL(9,G1:G3,H1:H3)",
+            "_xlfn.AGGREGATE(9,0,G1:H3)", "_xlfn.AGGREGATE(9,1,G1:H3)", "_xlfn.AGGREGATE(9,2,G1:H3)", "_xlfn.AGGREGATE(9,3,G1:H3)", "_xlfn.AGGREGATE(9,4,G1:H3)", "_xlfn.AGGREGATE(9,5,G1:H3)",
+            "_xlfn.AGGREGATE(9,6,G1:H3)", "_xlfn.AGGREGATE(9,7,G1:H3)", "_xlfn.LET(_xlpm.a,G1:G3,SUM(_xlpm.a))", "IMSUM(C1:C3)",
+        ]),
         ("Excel loses figures to a rate close to nothing, or over very many periods",
         [
             "EFFECT(0.05,10000000000)", "FV(0.0000000001,10,-100,-500,1)", "PV(0.0000000001,10,-100,1000)", "PV(0.000000001,10,-100,1000,1)", "DDB(2400,300,1000000,500000)",

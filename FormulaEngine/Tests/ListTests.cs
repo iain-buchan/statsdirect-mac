@@ -56,6 +56,10 @@ static class ListTests
             "TREND({0.1,0.3,0.5},{1,2,3},0.5)",
             "FORECAST(0.5,{0.1,0.3,0.5},{1,2,3})",
         ]),
+        ("the exact total of the numbers as they are held: Excel rounds each sum on the way",
+        [
+            "SUMIF(L1:L6,\">2\",C1:C3)", "SUM(SUMIF(L1:L6,\">2\",C1:C3))", "ARRAYTOTEXT(SUMIF(L1:L6,\">2\",C1:C3),1)",
+        ]),
         ("a column below 1 over several keys: Excel writes the error in quotation marks, as if it were a text",
         [
             "ARRAYTOTEXT(CEILING(VLOOKUP(RNa,I1:O6,0,I1:I6>{2,4}),{2;3}),1)",

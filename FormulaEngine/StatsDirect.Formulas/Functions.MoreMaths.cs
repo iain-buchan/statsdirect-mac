@@ -113,14 +113,16 @@ internal static partial class FunctionTable
             if (ctx.Blocked) { error = Value.Empty; return false; }
             return ToNum(one, out sum, out error);
         }
+        var numbers = new DoubleList();
         for (int i = 0; i < cells.Count; i++)
         {
             Value item = cells.Get(i);
             if (item.IsError) { error = NUM; return false; }
-            if (item.Kind == ValueKind.Number) sum += item.Number;
+            if (item.Kind == ValueKind.Number) numbers.Add(item.Number);
         }
-        error = default;
-        return true;
+        error = PlainTotal(ctx, numbers.ToArray());
+        sum = error.Number;
+        return !error.IsError;
     }
 
     /// <summary>

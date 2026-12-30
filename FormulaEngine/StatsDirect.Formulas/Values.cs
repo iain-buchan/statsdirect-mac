@@ -358,13 +358,17 @@ public readonly struct Value
         double hundredths = Math.Round(a * 100);
         if (hundredths < 1e13 && hundredths / 100 == a) return x;
         Figures15(a, out long figures, out int exponent);
-        int power = exponent - 14;
-        // Fifteen figures are a whole number a double holds exactly, and so is a power of ten up to 22: one multiplication
-        // or division then gives the nearest double. Further out, the text is read.
-        double rounded = power == 0 ? figures : power > 0 && power <= 22 ? figures * PowersOfTen[power] : power < 0 && power >= -22 ? figures / PowersOfTen[-power]
-            : double.Parse(string.Concat(figures.ToString(CultureInfo.InvariantCulture), "E", power.ToString(CultureInfo.InvariantCulture)), NumberStyles.Float, CultureInfo.InvariantCulture);
+        double rounded = Of15(figures, exponent - 14);
         return x < 0 ? -rounded : rounded;
     }
+
+    /// <summary>
+    /// The double nearest to so many figures, fifteen at most, times a power of ten. Fifteen figures are a whole number a double holds
+    /// exactly, and so is a power of ten up to 22: one multiplication or division then gives it. Further out, the text is read.
+    /// </summary>
+    internal static double Of15(long figures, int power) =>
+        power == 0 ? figures : power > 0 && power <= 22 ? figures * PowersOfTen[power] : power < 0 && power >= -22 ? figures / PowersOfTen[-power]
+            : double.Parse(string.Concat(figures.ToString(CultureInfo.InvariantCulture), "E", power.ToString(CultureInfo.InvariantCulture)), NumberStyles.Float, CultureInfo.InvariantCulture);
 
     static readonly double[] PowersOfTen = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22];
 
@@ -536,6 +540,9 @@ public readonly struct Value
         double power = Math.ScaleB(1.0, Math.ILogB(x));
         return y * 562949953421312.0 < power ? 0 : r;                       // 2^49
     }
+
+    /// <summary>For the second look at a saved result (Calculator.AddedAsSaved): so many times as far from 0 as the plain sum lies, where Excel gives 0.</summary>
+    public static double Further(double a, double r) => NearZero(a, r) == 0 ? r * EvalContext.Further : r;
 }
 
 /// <summary>A rectangle of cells on one worksheet. Rows and columns count from zero; both corners belong to it.</summary>

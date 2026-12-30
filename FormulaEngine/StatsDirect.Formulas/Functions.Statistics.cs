@@ -445,12 +445,34 @@ internal static partial class FunctionTable
             return CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
         // Kept: a column of formulas that adds up a few groups goes through the rows once for each.
         var question = new Tested(what, full, [tests, values], [criterionValue]);
-        if (ctx.Cache.TryTested(question, out Value answer)) return answer;
+        if (!ctx.Looking && ctx.Cache.TryTested(question, out Value answer)) return answer;
         int unsure = Value.Unsure;
         answer = CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
-        if (Value.Unsure == unsure) ctx.Cache.KeepTested(question, answer);
+        if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(question, answer);
         return answer;
     }
+
+    /// <summary>
+    /// The total or the mean of the numbers a test selected. False: the exact total is not certain from the first time they were gone
+    /// through, and they are to be gone through again and kept (GroupTotal.Numbers).
+    /// </summary>
+    static bool TotalOf(EvalContext ctx, in GroupTotal group, bool mean, out Value answer)
+    {
+        Running r = group.Added;
+        answer = default;
+        if (group.Numbers is { } numbers) answer = Give(ctx, InFull(numbers, r.Sum, mean, ctx.SumsAs != 0), r.Sum, r.Sum, mean ? r.Count : 1);
+        else
+        {
+            ctx.NoteRead(r.Count, group.Min, group.Max);
+            double total = 0;
+            if (ctx.SumsAs != 0 || !(mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Sum, out total) : Added.Quick(r, r.Sum, out total))) return false;
+            answer = Real(total);
+        }
+        return true;
+    }
+
+    static Added InFull(DoubleList numbers, double excel, bool mean, bool compare) =>
+        Added.Of(tally => { foreach (double x in numbers.Items.AsSpan(0, numbers.Count)) tally.Number(x); }, excel, mean ? numbers.Count : 1, compare);
 
     /// <summary>
     /// The rows from <paramref name="row0"/> to <paramref name="row1"/> of a column that pass a test for one value, by the
@@ -477,7 +499,7 @@ internal static partial class FunctionTable
     /// Goes through the cells of one test, and through the values beside them: all, or only those rows that are
     /// <paramref name="known"/> to pass. <paramref name="full"/> is the range of the tests as it is written.
     /// </summary>
-    static Value CountOrSumIn(EvalContext ctx, int what, in RangeArea full, in RangeArea tests, in RangeArea values, in Criterion criterion, bool sure, bool known, ReadOnlySpan<int> only)
+    static Value CountOrSumIn(EvalContext ctx, int what, in RangeArea full, in RangeArea tests, in RangeArea values, in Criterion criterion, bool sure, bool known, ReadOnlySpan<int> only, DoubleList? kept = null)
     {
         bool watch = criterion.CanDoubt && !sure, doubt = false;
         int taken = 0;
@@ -504,7 +526,7 @@ internal static partial class FunctionTable
 
         // The two are read side by side as far as the values' worksheet has been used. A test cell beyond the part of
         // its own worksheet that has been used is an empty cell.
-        GroupTotal total = default;
+        GroupTotal total = new() { Numbers = kept };
         for (int j = 0; j < values.Cols; j++)
         {
             var tc = tests.Sheet.ColOrNull(tests.Col0 + j);
@@ -537,8 +559,8 @@ internal static partial class FunctionTable
             }
         }
         if (doubt) return NotCalculatedHere;
-        if (what == 1) return Real(total.Sum);
-        return total.Count == 0 ? DIV0 : Real(total.Mean);
+        if (what == 2 && total.Added.Count == 0) return DIV0;
+        return TotalOf(ctx, total, mean: what == 2, out Value answer) ? answer : CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only, new DoubleList());
     }
 
     /// <summary>COUNTIFS, SUMIFS, AVERAGEIFS, MINIFS, MAXIFS: several tests that must all pass.</summary>
@@ -603,10 +625,10 @@ internal static partial class FunctionTable
         if (by >= 0) looks = only.Length;
         if (!clean || looks < RangeCache.KeepTestedFrom) return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
         var question = new Tested(3 + what, shape, areas, given);
-        if (ctx.Cache.TryTested(question, out Value answer)) return answer;
+        if (!ctx.Looking && ctx.Cache.TryTested(question, out Value answer)) return answer;
         int unsure = Value.Unsure;
         answer = ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
-        if (Value.Unsure == unsure) ctx.Cache.KeepTested(question, answer);
+        if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(question, answer);
         return answer;
     }
 
@@ -618,7 +640,7 @@ internal static partial class FunctionTable
     /// that every other test lets through, and where the value beside it counts: whichever test is written first, and
     /// by the index as cell by cell.
     /// </summary>
-    static Value ManyIfsIn(EvalContext ctx, int what, in RangeArea shape, RangeArea[] areas, Criterion[] criteria, int rows, int by, ReadOnlySpan<int> only, bool unsureRows)
+    static Value ManyIfsIn(EvalContext ctx, int what, in RangeArea shape, RangeArea[] areas, Criterion[] criteria, int rows, int by, ReadOnlySpan<int> only, bool unsureRows, DoubleList? kept = null)
     {
         int tests = criteria.Length, cols = shape.Cols;
         var values = areas[tests];
@@ -628,7 +650,7 @@ internal static partial class FunctionTable
         foreach (var c in criteria) texts |= c.ComparesTexts;
         bool allPassEmpty = true;
         foreach (var c in criteria) allPassEmpty &= c.MatchesEmpty;
-        GroupTotal total = default;
+        GroupTotal total = new() { Numbers = kept };
         long n = 0;
         var tested = new Column?[tests];
         int taken = 0;
@@ -698,14 +720,14 @@ internal static partial class FunctionTable
         }
         if (what == 0 && allPassEmpty) n += shape.Rows * (long)shape.Cols - rows * (long)cols;
         if (doubt) return NotCalculatedHere;
-        return what switch
+        switch (what)
         {
-            0 => Value.Num(n),
-            1 => Real(total.Sum),
-            2 => n == 0 ? DIV0 : Real(total.Mean),
-            3 => Value.Num(n == 0 ? 0 : total.Min),
-            _ => Value.Num(n == 0 ? 0 : total.Max),
-        };
+            case 0: return Value.Num(n);
+            case 3: return Value.Num(n == 0 ? 0 : total.Min);
+            case 4: return Value.Num(n == 0 ? 0 : total.Max);
+        }
+        if (what == 2 && n == 0) return DIV0;
+        return TotalOf(ctx, total, mean: what == 2, out Value answer) ? answer : ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows, new DoubleList());
     }
 
     static Value SumProduct(EvalContext ctx, FuncNode call)
@@ -728,21 +750,24 @@ internal static partial class FunctionTable
                     if (cb.Kinds[b.Row0 + i] == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)cb.Numbers[b.Row0 + i]);
             if (ca == null || cb == null) return Value.Num(0);
             int have = Math.Min(Math.Min(a.Rows, b.Rows), Math.Min(ca.Capacity - a.Row0, cb.Capacity - b.Row0));
-            double total = 0;
+            Running r = default;
             for (int i = 0; i < have; i++)
                 if (ca.Kinds[a.Row0 + i] == (byte)ValueKind.Number && cb.Kinds[b.Row0 + i] == (byte)ValueKind.Number)
-                    total += ca.Numbers[a.Row0 + i] * cb.Numbers[b.Row0 + i];
-            return Real(total);
+                    r.AddProduct(ca.Numbers[a.Row0 + i], cb.Numbers[b.Row0 + i]);
+            if (!ctx.Looking && Added.Quick(r, r.Sum, out double sure)) return Real(sure);
+            if (have <= 0) return Value.Num(0);
+            ArrayValue Column(in RangeArea of) => ctx.RangeToArray(new RangeArea(of.Sheet, of.Row0, of.Col0, of.Row0 + have - 1, of.Col0));
+            return ProductsInFull(ctx, [Column(a), Column(b)]);
         }
         ArrayValue? product = null;
-        double[]? running = null;
+        var arrays = new List<ArrayValue>(args.Length);
         bool plainRanges = SideBySide(ctx, args, out var given, out var problem);
         if (plainRanges && given.Length == 0) return problem;
         for (int n = 0; n < args.Length; n++)
         {
             var array = plainRanges ? given[n] : ctx.ArrayArg(args[n]);
             if (array == null) return Value.Empty;
-            if (product == null) { product = array; running = new double[array.Count]; Array.Fill(running, 1); }
+            if (product == null) product = array;
             else if (array.Rows != product.Rows || array.Cols != product.Cols)
             {
                 // An error in this array or in one after it comes before their shapes, as in Excel.
@@ -755,15 +780,53 @@ internal static partial class FunctionTable
                 }
             }
             for (int i = 0; i < array.Count; i++)
-            {
-                byte kind = array.Kinds[i];
-                if (kind == (byte)ValueKind.Error) return array.Get(i);
-                running![i] *= kind == (byte)ValueKind.Number ? array.Numbers[i] : 0;
-            }
+                if (array.Kinds[i] == (byte)ValueKind.Error) return array.Get(i);
+            arrays.Add(array);
         }
-        double sum = 0;
-        foreach (double x in running!) sum += x;
-        return Real(sum);
+        return ProductsInFull(ctx, arrays.ToArray());
+    }
+
+    /// <summary>
+    /// SUMPRODUCT of arrays of one shape: the products of what stands in the same place in each, added up. What is no number counts as 0.
+    /// Excel rounds every product, factor after factor, and then every addition.
+    /// </summary>
+    static Value ProductsInFull(EvalContext ctx, ArrayValue[] arrays)
+    {
+        int count = arrays[0].Count;
+        var factors = new double[arrays.Length];
+        bool Factors(int i)
+        {
+            for (int k = 0; k < arrays.Length; k++)
+                if ((factors[k] = arrays[k].Kinds[i] == (byte)ValueKind.Number ? arrays[k].Numbers[i] : 0) == 0) return false;
+            return true;
+        }
+        Running r = default;
+        double excel = 0, largest = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (!Factors(i)) continue;
+            double plain = factors[0];
+            if (factors.Length == 1) r.Add(plain);
+            else if (factors.Length == 2) { r.AddProduct(plain, factors[1]); plain *= factors[1]; }
+            else
+            {
+                Wide product = plain;
+                bool small = false;
+                for (int k = 1; k < factors.Length; k++)
+                {
+                    plain *= factors[k];
+                    product *= factors[k];
+                    small |= Math.Abs(product.Hi) < Running.Vanishing;
+                }
+                if (small) r.Low = r.Off = double.NaN;
+                r.Add(product);
+            }
+            excel += plain;
+            largest = Math.Max(largest, Math.Abs(plain));
+        }
+        ctx.NoteRead(r.Count, 0, largest);
+        if (ctx.SumsAs == 0 && Added.Quick(r, excel, out double total)) return Real(total);
+        return Give(ctx, Added.Of(tally => { for (int i = 0; i < count; i++) if (Factors(i)) tally.Product(factors); }, excel, 1, ctx.SumsAs != 0), excel, excel);
     }
 
     /// <summary>
@@ -798,19 +861,55 @@ internal static partial class FunctionTable
         return true;
     }
 
-    static Value TwoArrays(EvalContext ctx, FuncNode call, Func<double, double, double> term)
+    /// <summary>SUMX2PY2, SUMX2MY2 and SUMXMY2: the sum over the pairs of x² + y², of x² - y² or of (x - y)².</summary>
+    enum Squares { Plus, Minus, Difference }
+
+    static Value TwoArrays(EvalContext ctx, FuncNode call, Squares what)
     {
         if (!TwoLists(ctx, call.Args[0], call.Args[1], out var a, out var b, out _, out var early)) return early;
         // An error in the first range comes before any in the second.
         foreach (var cells in (ReadOnlySpan<ArrayValue>)[a, b])
             for (int i = 0; i < cells.Count; i++)
                 if (cells.Kinds[i] == (byte)ValueKind.Error) return cells.Get(i);
-        double total = 0;
+        Running r = default;
+        double excel = 0, largest = 0;
         bool any = false;
         for (int i = 0; i < a.Count; i++)
-            if (a.Kinds[i] == (byte)ValueKind.Number && b.Kinds[i] == (byte)ValueKind.Number) { total += term(a.Numbers[i], b.Numbers[i]); any = true; }
-        return any ? Real(total) : DIV0;
+        {
+            if (a.Kinds[i] != (byte)ValueKind.Number || b.Kinds[i] != (byte)ValueKind.Number) continue;
+            double x = a.Numbers[i], y = b.Numbers[i];
+            any = true;
+            largest = Math.Max(largest, Math.Max(Math.Abs(x), Math.Abs(y)));
+            if (what == Squares.Difference)
+            {
+                Wide d = (Wide)x - y, square = d * d;
+                excel += (x - y) * (x - y);
+                if (square.Hi < Running.Vanishing && d.Hi != 0) r.Low = r.Off = double.NaN;
+                r.Add(square);
+                continue;
+            }
+            excel += what == Squares.Plus ? x * x + y * y : x * x - y * y;
+            r.AddProduct(x, x);
+            r.AddProduct(what == Squares.Plus ? y : -y, y);
+        }
+        if (!any) return DIV0;
+        ctx.NoteRead(r.Count, 0, largest * largest);
+        return ctx.SumsAs == 0 && Added.Quick(r, excel, out double total) ? Real(total) : Give(ctx, InFull(a, b, what, excel, ctx.SumsAs != 0), excel, excel);
     }
+
+    static Added InFull(ArrayValue a, ArrayValue b, Squares what, double excel, bool compare) => Added.Of(tally =>
+    {
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a.Kinds[i] != (byte)ValueKind.Number || b.Kinds[i] != (byte)ValueKind.Number) continue;
+            double x = a.Numbers[i], y = b.Numbers[i];
+            tally.Product(x, x);
+            tally.Product(what == Squares.Minus ? -y : y, y);
+            if (what != Squares.Difference) continue;
+            tally.Product(x, -y);
+            tally.Product(x, -y);
+        }
+    }, excel, 1, compare);
 
     static void RegisterStatistics()
     {
@@ -819,7 +918,7 @@ internal static partial class FunctionTable
             var agg = Agg.New();
             if (!Total(ctx, call, ref agg)) return Value.Empty;
             if (agg.Error != ErrorCode.None) return Value.Err(agg.Error);
-            return agg.Count == 0 ? DIV0 : Real(ctx.PlainSums ? agg.TrueMean : agg.Mean);
+            return agg.Count == 0 ? DIV0 : TotalOf(ctx, call, agg, mean: true);
         });
         Reg("COUNT", 1, Any, (ctx, call) =>
         {
@@ -881,9 +980,16 @@ internal static partial class FunctionTable
         }))));
         Reg("HARMEAN", 1, Any, OfNumbers(s => s.Count == 0 || s.A.Min <= 0 ? NUM : Real(s.Kept(3, t =>
         {
-            double total = 0;
-            foreach (double x in t.Values) total += 1 / x;
-            return t.Count / total;
+            // The smallest number over each of them, both taken from the same power of two: no quotient is above 1, however small the
+            // numbers are. One that is too large for a double beside the smallest adds nothing that would be seen.
+            int power = Math.ILogB(t.A.Min);
+            Wide least = Math.ScaleB(t.A.Min, -power), total = default;
+            foreach (double x in t.Values)
+            {
+                double by = Math.ScaleB(x, -power);
+                if (double.IsFinite(by)) total += least / by;
+            }
+            return Math.ScaleB((least * t.Count / total).Value, power);
         }))));
         Reg("MEDIAN", 1, Any, OfNumbers(s => s.Count == 0 ? NUM : AtPlace(s.Sorted, (s.Count - 1) / 2.0)));
         Reg("MODE.SNGL|MODE", 1, Any, (ctx, call) =>
@@ -946,14 +1052,14 @@ internal static partial class FunctionTable
             if (share < 0 || share >= 1 || s.Count == 0) return NUM;
             var sorted = s.Sorted;
             int drop = (int)Math.Floor(sorted.Length * share / 2);
-            double total = 0;
-            for (int i = drop; i < sorted.Length - drop; i++) total += sorted[i];
-            return Real(total / (sorted.Length - 2 * drop));
+            return Real(Added.Mean(sorted.AsSpan(drop, sorted.Length - 2 * drop)));
         });
         Reg("STANDARDIZE", 3, 3, (ctx, call) =>
         {
             if (!Num(ctx, call.Args[0], out double x, out var error) || !Num(ctx, call.Args[1], out double mean, out error) || !Num(ctx, call.Args[2], out double sd, out error)) return error;
-            return sd <= 0 ? NUM : Real((x - mean) / sd);
+            if (sd <= 0) return NUM;
+            double from = x - mean;
+            return Real(double.IsFinite(from) ? from / sd : (x / 2 - mean / 2) / (sd / 2));
         });
         Reg("FISHER", 1, 1, F1(x => Math.Abs(x) >= 1 ? NUM : Value.Num(Math.Atanh(x))));
         Reg("FISHERINV", 1, 1, F1(x => Value.Num(Math.Tanh(x))));
@@ -973,9 +1079,9 @@ internal static partial class FunctionTable
             return p.NoSlope ? DIV0 : Real(p.At(x));
         });
         Reg("SUMPRODUCT", 1, Any, SumProduct);
-        Reg("SUMXMY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, (x, y) => (x - y) * (x - y)));
-        Reg("SUMX2MY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, (x, y) => x * x - y * y));
-        Reg("SUMX2PY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, (x, y) => x * x + y * y));
+        Reg("SUMXMY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, Squares.Difference));
+        Reg("SUMX2MY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, Squares.Minus));
+        Reg("SUMX2PY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, Squares.Plus));
 
         Reg("COUNTIF", 2, 2, (ctx, call) => CountOrSumIf(ctx, call, 0));
         Reg("SUMIF", 2, 3, (ctx, call) => CountOrSumIf(ctx, call, 1));

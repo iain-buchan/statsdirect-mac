@@ -88,8 +88,14 @@ internal static partial class FunctionTable
             if (!area.IsSingleCell) return false;
             one = ctx.ReadCell(area.Sheet, area.Row0, area.Col0);
         }
-        // With A5 empty =SUM(MAP({1},LAMBDA(x,A5))) is 0, and with a name for =IFERROR(1/0,A5) in the place of A5 #N/A.
-        if (one.IsEmpty && !alone && ctx.CellsOfName) one = ctx.Decline("an empty cell that IFERROR or IFNA hands on as the formula of a name, as the answer of a LAMBDA");
+        if (one.IsEmpty && !alone)
+        {
+            // With A5 empty =SUM(MAP({1},LAMBDA(x,A5))) is 0, and with a name for =IFERROR(1/0,A5) in the place of A5 #N/A.
+            if (ctx.CellsOfName) one = ctx.Decline("an empty cell that IFERROR or IFNA hands on as the formula of a name, as the answer of a LAMBDA");
+            // It is #N/A for the cell itself too where nothing else stands in its row, or it lies outside the columns in use: with A7:A9 empty
+            // =SUM(MAP(A1:A9,LAMBDA(x,x))) is so in Excel for Windows until something stands in rows 7 to 9 (Tests/excel-blank-cells.txt).
+            else ctx.TaintedByInput = true;
+        }
         return true;
     }
 

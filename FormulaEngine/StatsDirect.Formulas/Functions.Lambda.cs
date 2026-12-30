@@ -111,7 +111,7 @@ internal static partial class FunctionTable
         if (ctx.Blocked) return Value.Empty;
         if (array.IsError) return array;
         var f = Taking(fn, 2);
-        if (f == null) return VALUE;
+        if (f == null) return NoFunction(ctx, fn);
         var items = ItemsOf(ctx, array, out Value early);
         if (items == null) return early;
         int n = items.Rows * items.Cols;
@@ -156,6 +156,21 @@ internal static partial class FunctionTable
         return acc;
     }
 
+    /// <summary>
+    /// What BYROW, BYCOL, REDUCE and SCAN give where something else stands in the place of their function: #VALUE!, and for
+    /// several cells or a list one for each value, for viewing only. MAP and MAKEARRAY give one.
+    /// </summary>
+    static Value NoFunction(EvalContext ctx, in Value given)
+    {
+        if (!EvalContext.Several(given)) return VALUE;
+        var values = ctx.ToArray(given);
+        if (ctx.Blocked) return Value.Empty;
+        ctx.TaintedByFunction = true;
+        var errors = new ArrayValue(values.Rows, values.Cols);
+        for (int i = 0; i < errors.Count; i++) errors.Set(i, VALUE);
+        return Value.Arr(errors);
+    }
+
     /// <summary>BYROW and BYCOL: the function of each row (a column of answers) or of each column (a row of them).</summary>
     static Fn By(bool row) => (ctx, call) =>
     {
@@ -167,7 +182,7 @@ internal static partial class FunctionTable
         if (ctx.Blocked) return Value.Empty;
         if (x.IsError) return x;
         var f = Taking(fn, 1);
-        if (f == null) return VALUE;
+        if (f == null) return NoFunction(ctx, fn);
         var items = ItemsOf(ctx, x, out Value early);
         if (items == null) return early;
         int n = row ? items.Rows : items.Cols;

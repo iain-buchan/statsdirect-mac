@@ -161,6 +161,12 @@ o	SUM(Twice(A1))	SUM(Twice(A1))
 o	SUM(MAP(A1:A5,Twice))	SUM(_xlfn.MAP(A1:A5,Twice))
 o	SUM(LAMBDA(v,SUM(v)+ROW(A1))(2))	SUM(_xlfn.LAMBDA(_xlpm.v,SUM(_xlpm.v)+ROW(A1))(2))
 o	MAX(BYROW(A1:C3,SUM))	MAX(_xlfn.BYROW(A1:C3,_xleta.SUM))
+# Excel stores these as ordinary formulas and closes when it works some of them out: here they are array formulas (Grid/formula-entry.mjs).
+d	1+@LAMBDA(x,@IFERROR(1/0,x))(A1)	1+_xlfn.SINGLE(_xlfn.LAMBDA(_xlpm.x,_xlfn.SINGLE(IFERROR(1/0,_xlpm.x)))(A1))
+d	LET(f,LAMBDA(x,@IFNA(#N/A,x)),MAX(f(A1),1))	_xlfn.LET(_xlpm.f,_xlfn.LAMBDA(_xlpm.x,_xlfn.SINGLE(_xlfn.IFNA(#N/A,_xlpm.x))),MAX(_xlpm.f(A1),1))
+d	PRODUCT(LAMBDA(y,y)(@IFERROR(1/0,A1)),3)	PRODUCT(_xlfn.LAMBDA(_xlpm.y,_xlpm.y)(_xlfn.SINGLE(IFERROR(1/0,A1))),3)
+o	COUNTA(LAMBDA(x,IFERROR(1/0,A1))(1))	COUNTA(_xlfn.LAMBDA(_xlpm.x,IFERROR(1/0,A1))(1))
+o	LEN(@LAMBDA(x,x)(A1:A5))&"LAMBDA("&"IFERROR("	LEN(_xlfn.SINGLE(_xlfn.LAMBDA(_xlpm.x,_xlpm.x)(A1:A5)))&"LAMBDA("&"IFERROR("
 d	SORTBY(A1:A5,B1:B5,1,C1:C5,-1)	_xlfn.SORTBY(A1:A5,B1:B5,1,C1:C5,-1)
 o	AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)	_xlfn.AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)
 d	IFS(A1>2,"high",TRUE,"low")	_xlfn.IFS(A1>2,"high",TRUE,"low")

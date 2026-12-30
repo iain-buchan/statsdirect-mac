@@ -88,7 +88,11 @@ const told = async names => page(await excelWithResults([{name: 'S1', cells: {A1
 const sheets = ['S1', 'Sheet1'];
 
 test('a formula is stored in the form in which Excel stores it, and what Excel does not take is refused', async () => {
+  // Excel closes when it works out some of the ordinary formulas in which IFERROR or IFNA hands on what a LAMBDA was given. Typed with an @, one
+  // that has both goes into the file as an array formula, which reads the same.
+  const closes = formula => { const text = formula.replace(/"(?:[^"]|"")*"/g, ''); return text.includes('@') && /\bLAMBDA\(/.test(text) && /\bIF(?:ERROR|NA)\(/.test(text); };
   const count = {array: 0, ordinary: 0, refused: 0}, wrong = [], taken = [];
+  let safe = 0;
   for (const list of ['excel-stored-as.txt', 'excel-stored-places.txt', 'excel-shown.txt', 'excel-shown-5.txt', 'excel-shown-6.txt', 'excel-at.txt'])
     for (const {names, asked} of recorded(list)) {
       const known = await told(names);
@@ -101,13 +105,16 @@ test('a formula is stored in the form in which Excel stores it, and what Excel d
         if (stored === '-') { if (entry) taken.push(formula); continue; }
         const as = entry ? entry.dynamic ? 'array' : 'ordinary' : 'refused';
         count[as]++;
-        if (entry && (as !== stored || entry.body !== formula)) wrong.push(`=${formula}: ${stored} in Excel, ${as} here`);
+        const instead = stored === 'ordinary' && closes(formula) && 'array';
+        if (entry && instead) safe++;
+        if (entry && (as !== (instead || stored) || entry.body !== formula)) wrong.push(`=${formula}: ${stored} in Excel, ${as} here`);
       }
     }
   assert.deepEqual(wrong.slice(0, 20), [], wrong.length + ' otherwise');
   assert.deepEqual(taken, []);
   // Refused with the reason: numbers of 17 figures, links to other places, unions and the like.
   assert.ok(count.array > 38000 && count.ordinary > 35000 && count.refused < 2200, JSON.stringify(count));
+  assert.ok(safe > 20 && safe < 40, safe + ' as array formulas, for Excel\'s sake');
   console.log(`the form of ${count.array + count.ordinary} formulas is Excel's`);
 });
 

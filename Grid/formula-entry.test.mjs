@@ -89,6 +89,23 @@ test('the formulas with Excel\'s answers are taken, older ones as they are shown
   for(const [kind,text] of refused) if(kind==='r') assert.equal(decide(text),null,text);
 });
 
+// (Excel for Windows, 30 December 2026.) It leaves an @ out of the file where it shows one by itself.
+for(const [kind,page] of Object.entries({source,bundle})) test(kind+': an @ before a choice by a list stays in the file, also where LET gives the choice',()=>{
+  const choice='IF({TRUE,FALSE},A1:A6,B1:B6)', saved=text=>{
+    const {body,dynamic}=page.parseNewEntry('='+text,['S1']);
+    assert.ok(!dynamic,text);
+    return page.savedFormula(body,['S1']);
+  };
+  for(const text of ['@'+choice,'@CHOOSE({1,2},A1:A6,B1:B6)',`@LET(x,1,${choice})`,`@LET(x,${choice},x)`,`ABS(@LET(x,1,${choice}))`,`@LET(x,1,${choice})&"x"`,
+    `@LET(x,1,LET(y,2,${choice}))`,`COUNTIF(A1:A6,@LET(x,1,${choice}))`]) {
+    assert.equal(saved(text),text);
+    // What Excel shows for such a LET without the @ was not asked: a file's formula of that kind is not for editing.
+    if(text.includes('LET')) assert.equal(page.editableFormula(text.replace('@',''),['S1']),null,text);
+  }
+  for(const text of ['@LET(x,1,A1:A6)','@LET(x,1,IF(TRUE,A1:A6,B1:B6))','@LET(x,1,IF({TRUE,FALSE},A1,B1))',`@LAMBDA(x,${choice})(1)`,`@LET(x,1,IF(TRUE,${choice}))`,`@IFS(TRUE,${choice})`])
+    assert.equal(saved(text),text.slice(1));
+});
+
 test('a refusal says what to do',()=>{
   const known=source.namesOf(namesIn(cases)), names=(name,sheet)=>known(name,sheet ?? 'S1');
   for(const [text,reason] of [

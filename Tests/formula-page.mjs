@@ -5,6 +5,8 @@ import {spawn} from 'node:child_process';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {after} from 'node:test';
 import {WorkbookStore} from '../Grid/workbook.mjs';
@@ -32,7 +34,23 @@ export const host = async request => {
   if (reply.error) throw Error(reply.error);
   return reply;
 };
-after(() => { driver.stdin.end(); rmSync(work, {recursive: true, force: true}); });
+after(() => { driver.stdin.end(); reader?.stdin.end(); rmSync(work, {recursive: true, force: true}); });
+
+// Read the saved XML before the app has any opportunity to repair or reinterpret it.
+// Reuse one independent ZIP/XML reader across the suite, also for concurrent saves.
+let reader, answers;
+async function checkSaved(path) {
+  if (!reader) {
+    const script = fileURLToPath(new URL('./check_saved_formulas.py', import.meta.url));
+    reader = spawn('python3', ['-u', script], {stdio: ['pipe', 'pipe', 'inherit']});
+    answers = createInterface({input: reader.stdout})[Symbol.asyncIterator]();
+  }
+  reader.stdin.write(JSON.stringify(path) + '\n');
+  const reply = await answers.next();
+  assert.ok(!reply.done, 'The independent saved formula checker stopped.');
+  const issue = JSON.parse(reply.value);
+  if (issue !== null) assert.fail(path + ': ' + issue);
+}
 
 const none = {length: 0, toArray: () => []};
 export const block = (x, y, width = 1, height = 1) => ({current: {cell: [x, y], range: {x, y, width, height}, rangeStack: []}, columns: none, rows: none});
@@ -91,6 +109,7 @@ export function page(data, region = UK, steps) {
       writeFileSync(snapshot, encodeSnapshot(sheets));
       const saved = await host({action: 'save', path, snapshot, ...(data?.id && !data.dataCopy ? {id: data.id} : {}), ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}),
         inserts: sheets.filter(s => s.inserts?.length).map(({name, inserts}) => ({name, inserts}))});
+      await checkSaved(path);
       return {...saved, path, opened: await host({action: 'open', path, region})};
     },
     // Every cell that holds something, by its address: what it shows, the formula as it reads, and whether an analysis can take it.

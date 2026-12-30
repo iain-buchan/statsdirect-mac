@@ -7,11 +7,76 @@ static class MatrixTests
 {
     public static void All()
     {
+        NistRegressionTests.All();
+        T.Run("NIST Wampler2 exact decimal view and original numeric data", Wampler2);
         T.Run("every inverse and determinant is the exact one rounded once, or is refused", Exactly);
         T.Run("a matrix whose pivots would double at every step", Growing);
         T.Run("matrices whose rows and columns are of very different sizes", FarApart);
         T.Run("a line where x does not vary says y at that x and nothing else", Flat);
         T.Run("lines through numbers of every size against exact arithmetic", AnySize);
+    }
+
+    // NIST StRD, Wampler2. Published decimal observations, not y values
+    // calculated by the fitting routine. The exact polynomial has coefficients
+    // 10^-j and the residual sum of squares is zero.
+    // https://www.itl.nist.gov/div898/strd/lls/data/LINKS/v-Wampler2.shtml
+    static void Wampler2()
+    {
+        double[] y = [1, 1.11111, 1.24992, 1.42753, 1.65984, 1.96875, 2.38336, 2.94117, 3.68928, 4.68559,
+            6, 7.71561, 9.92992, 12.75603, 16.32384, 20.78125, 26.29536, 33.05367, 41.26528, 51.16209, 63];
+        double[] coefficients = [1e-5, 1e-4, 1e-3, 1e-2, 0.1, 1];
+        foreach (string x in new[] { "B1:F21", "B1:B21^{1,2,3,4,5}" })
+        {
+            var book = new Workbook();
+            var s = book.AddSheet("Trial");
+            for (int i = 0; i < y.Length; i++)
+            {
+                s.SetNumber(i, 0, y[i]);
+                int power = 1;
+                for (int j = 1; j <= 5; j++) s.SetNumber(i, j, power *= i);
+            }
+            string stats = $"LINEST(A1:A21,{x},TRUE,TRUE)";
+            s.SetFormula(0, 7, "=" + stats);
+            s.SetFormula(7, 7, $"=LINEST(A1:A21,{x})");
+            s.SetFormula(9, 7, $"=TREND(A1:A21,{x})");
+            s.SetFormula(0, 14, "=IFERROR(H1,123)");
+            s.SetFormula(1, 14, $"=IFERROR(INDEX({stats},1,1),123)");
+            book.Recalculate();
+            foreach (int change in new[] { 0, 1, -1, 0 })
+            {
+                s.SetNumber(12, 0, change > 0 ? Math.BitIncrement(y[12]) :
+                    change < 0 ? Math.BitDecrement(y[12]) : y[12]);
+                book.Recalculate();
+                T.True(!s.IsUsable(0, 14) && !s.IsUsable(1, 14), "a displayed exact fit cannot qualify another calculation");
+                if (change != 0)
+                {
+                    T.True(!s.IsUsable(0, 7) && s.GetValue(0, 7) is { IsError: true, Error: ErrorCode.Unsupported },
+                        "a change of one representable step is not an exact fit");
+                    continue;
+                }
+                T.True(s.GetSpillSize(0, 7) == (5, 6), x);
+                for (int r = 0; r < 5; r++)
+                    for (int c = 0; c < 6; c++)
+                        T.True(!s.IsUsable(r, 7 + c), $"view only {r},{c}");
+                for (int j = 0; j < 6; j++)
+                {
+                    T.True(s.GetValue(0, j + 7).Number == coefficients[j], $"decimal coefficient {j}");
+                    T.True(s.GetValue(1, j + 7) is { IsNumber: true, Number: 0 }, $"standard error {j}");
+                    T.True(s.IsUsable(7, j + 7) && Math.Abs(s.GetValue(7, j + 7).Number - coefficients[j])
+                        <= 1e-12 * coefficients[j], $"binary coefficient {j}");
+                }
+                T.True(s.GetValue(2, 7).Number == 1 && s.GetValue(2, 8) is { IsNumber: true, Number: 0 }, "R squared and sy");
+                T.True(s.GetValue(3, 7) is { IsError: true, Error: ErrorCode.Num } &&
+                    s.GetValue(3, 8).Number == 15, "F has no finite value, residual df 15");
+                T.True(Math.Abs(s.GetValue(4, 7).Number - 6602.91858365167) < 1e-11 &&
+                    s.GetValue(4, 8) is { IsNumber: true, Number: 0 }, "regression and residual sums of squares");
+                for (int i = 0; i < y.Length; i++)
+                {
+                    T.True(s.GetValue(i, 0).Number == y[i], "raw observation unchanged");
+                    T.True(s.IsUsable(9 + i, 7) && Math.Abs(s.GetValue(9 + i, 7).Number - y[i]) <= 1e-12, $"TREND {i}");
+                }
+            }
+        }
     }
 
     /// <summary>

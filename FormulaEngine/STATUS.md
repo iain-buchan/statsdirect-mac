@@ -52,6 +52,22 @@ calculated here is as in Excel, but for the decimal point (below). The everyday 
 compared once. SUBTOTAL and AGGREGATE were asked apart, with rows hidden by hand and by filters: 11,936
 formulas, all as in Excel. So were 46,148 formulas that compare texts; all of the 39,196 for use are as in Excel.
 
+## Checking sensitive regressions
+
+In the [NIST linear regression suite](https://www.itl.nist.gov/div898/strd/lls/lls.shtml) the high powers in Filip can
+lead a rank test to omit a term. For a small full-rank polynomial refused by the usual test, LINEST and TREND can
+show a separate exact-arithmetic calculation. It is for viewing only, as are results that depend on it. A saved
+answer cannot override that restriction. A direct column raised to the consecutive powers 1 through k, or the
+same expressions in HSTACK, keeps the powers in full. When supplied separately, the columns are used as stored.
+Those two designs can differ measurably in an ill-conditioned fit.
+
+The preview requires an intercept, column observations, more observations than parameters, 2 to 11 predictors,
+and bounded integer sizes and work. It checks the rank and the separation of each predictor from the others.
+It declines lost powers, unresolved perfect fits, and very close dependencies. It does not change the general rank
+test. Exact-fit statistics such as Wampler1 and the round-trip decimal interpretation for Wampler2 remain for
+viewing only. An infinite F is shown as #NUM!. For a constant predictor only the mean at the observed point
+is identified. Matching cached answers cannot qualify the slope or extrapolations.
+
 ## What may be typed
 
 Every function that the engine has, with cells, ranges, whole rows and columns, the workbook's worksheets and names, lists

@@ -39,6 +39,10 @@ static partial class EdgeTests
             "_xlfn.AGGREGATE(9,0,G1:H3)", "_xlfn.AGGREGATE(9,1,G1:H3)", "_xlfn.AGGREGATE(9,2,G1:H3)", "_xlfn.AGGREGATE(9,3,G1:H3)", "_xlfn.AGGREGATE(9,4,G1:H3)", "_xlfn.AGGREGATE(9,5,G1:H3)",
             "_xlfn.AGGREGATE(9,6,G1:H3)", "_xlfn.AGGREGATE(9,7,G1:H3)", "_xlfn.LET(_xlpm.a,G1:G3,SUM(_xlpm.a))", "IMSUM(C1:C3)",
         ]),
+        ("the numbers cancel out as they are written: Excel shows what the binary fractions nearest to them leave",
+        [
+            """IMSUM("0.1+0.2i","0.3-0.7i","-0.4+0.5i")""",
+        ]),
         ("Excel loses figures to a rate close to nothing, or over very many periods",
         [
             "EFFECT(0.05,10000000000)", "FV(0.0000000001,10,-100,-500,1)", "PV(0.0000000001,10,-100,1000)", "PV(0.000000001,10,-100,1000,1)", "DDB(2400,300,1000000,500000)",
@@ -84,7 +88,7 @@ static partial class EdgeTests
         groups.SelectMany(g => g.Formulas.Select(f => (f, g.Reason))).ToDictionary(p => p.f, p => p.Reason, StringComparer.Ordinal);
 
     /// <summary>The most answers that may be otherwise than Excel's among those that are not for use: as many as there are now.</summary>
-    static readonly Dictionary<Judged, int> Most = new() { [Judged.OtherError] = 215, [Judged.NotCalculated] = 1354, [Judged.Viewing] = 190, [Judged.Other] = 212 };
+    static readonly Dictionary<Judged, int> Most = new() { [Judged.OtherError] = 215, [Judged.NotCalculated] = 1207, [Judged.Viewing] = 190, [Judged.Other] = 176 };
 
     public static void All() => T.Run("Excel's answers at the edges of its rules", Edges);
 

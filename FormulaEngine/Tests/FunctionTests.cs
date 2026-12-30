@@ -1352,9 +1352,9 @@ static class FunctionTests
         d.IsNumber("=MDETERM(A1:CB80)", Math.ScaleB(1, -680));
         d.IsNumber("=INDEX(MINVERSE(A1:CB80),40,40)", Math.ScaleB(1, 27)); d.IsNumber("=INDEX(MINVERSE(A1:CB80),41,41)", Math.ScaleB(1, -10));
 
-        // Numbers too small or too large to be worked on in twice the figures: not calculated.
-        b.IsError("=MDETERM({1E-120,0;0,1E-120})", ask); b.IsError("=MDETERM({1E+120,1;1,1E+120})", ask); b.IsError("=SUM(MINVERSE({1E+120,1;1,1E+120}))", ask);
-        b.IsNumber("=MDETERM({1E-90,0;0,1E-90})", 1e-90 * 1e-90); b.IsNumber("=MDETERM({1E+90,0;0,1E+90})", 1e90 * 1e90);
+        // Numbers of any size; an answer beyond the largest number is not given.
+        b.IsNumber("=MDETERM({1E-120,0;0,1E-120})", 1e-240); b.IsNumber("=MDETERM({1E+120,1;1,1E+120})", 1e240); b.IsNumber("=SUM(MINVERSE({1E+120,1;1,1E+120}))", 2e-120);
+        b.IsNumber("=MDETERM({1E-90,0;0,1E-90})", 1e-90 * 1e-90); b.IsNumber("=MDETERM({1E+90,0;0,1E+90})", 1e90 * 1e90); b.IsError("=MDETERM({1E+200,0;0,1E+200})", ask); b.IsNumber("=MDETERM({1E-200,0;0,1E-200})", 0);
 
         // The largest matrix that is taken apart: 256 rows, 2 down the diagonal and -1 beside it. Its inverse is known:
         // the smaller of row and column, times 257 less the larger, over 257. Its determinant is 257.
@@ -1484,8 +1484,10 @@ static class FunctionTests
         b.IsNear("=INDEX(LINEST(B1:B2,A1:A2),1,1)", (Reference.Y[1] - Reference.Y[0]) / (Reference.X[1] - Reference.X[0]), near);
         b.F("AS1", "=1/0");
         b.IsError("=SUM(LINEST(B1:B40,AS1:AS40))", ErrorCode.Value);
-        // Numbers too small or too large for their squares to be carried in full: not calculated.
-        b.IsError("=SUM(LINEST({1E-120;2E-120;4E-120},{1;2;3}))", ask); b.IsError("=SUM(LINEST({1;2;4},{1E+120;2E+120;3E+120}))", ask); b.IsError("=SUM(TREND({1;2;4},{1E+120;2E+120;3E+120}))", ask);
+        // Numbers of any size, in units of their own; numbers of one list that lie too far apart for one unit are not calculated.
+        b.IsNear("=INDEX(LINEST({1E-220;2E-220;4E-220},{1;2;3}),1)", 1.5e-220, 1e-15); b.IsNear("=INDEX(LINEST({1;2;4},{1E+220;2E+220;3E+220}),1)", 1.5e-220, 1e-15); b.IsNear("=SUM(TREND({1;2;4},{1E+220;2E+220;3E+220}))", 7, 1e-15);
+        b.IsNear("=INDEX(LINEST({1E-150;2E-150;4E-150},{1E+150;2E+150;3E+150},TRUE,TRUE),2,1)", 2.886751345948129e-301, 1e-14); b.IsNear("=INDEX(LINEST({1;2;4},{1E+220;2E+220;3E+220},TRUE,TRUE),3,1)", 27.0 / 28, 1e-15);
+        b.IsError("=SUM(LINEST({1E-220;2E+220;4E-220},{1;2;3}))", ask); b.IsError("=TREND({1;2;4},{1E+220;2E+220;3E+220},1E-220)", ask);
         b.IsNear("=INDEX(LINEST({1E-90;2E-90;4E-90},{1;2;3}),1,1)", 1.5e-90, 1e-15); b.IsNear("=INDEX(LINEST({1;2;4},{1E+90;2E+90;3E+90}),1,1)", 1.5e-90, 1e-15);
 
         b.F("AC1", "=LINEST(B1:B40,W1:X40)");
@@ -1972,10 +1974,10 @@ static class FunctionTests
         b.IsError(K("""=DGET(A20:B24,"v",{"k";1})"""), ErrorCode.Num); b.IsError(K("""=DGET(A20:B24,"v",{"k";3})"""), ErrorCode.Value); b.IsError(K("""=DGET(A20:B24,"v",{"k";"<2"})"""), ErrorCode.Num);
         b.IsNumber(K("""=DCOUNTA(A20:B24,"v",{"k";3})"""), 0); b.IsNumber(K("""=DCOUNT(A20:B24,,{"k";3})"""), 1);
 
-        // ---- the mean is the mean of the true total: 0.1, 0.2 and -0.3 as they are held add up to 2.78E-17 ----
-        b.Set("A30", "x").Set("A31", 0.1).Set("A32", 0.2).Set("A33", -0.3);
-        double trueMean = 2.7755575615628914e-17 / 3;
-        b.IsNear(K("""=DAVERAGE(A30:A33,1,{"x";"<>9"})"""), trueMean, 1e-15); b.IsNear("""=AVERAGEIF(A31:A33,"<>9")""", trueMean, 1e-15); b.IsNear("""=AVERAGEIFS(A31:A33,A31:A33,"<>9")""", trueMean, 1e-15);
+        // ---- the mean is the mean of the true total: that of 0.1, 0.2 and -0.3 is nothing, whatever the doubles leave of it ----
+        b.Set("A30", "x").Set("A31", 0.1).Set("A32", 0.2).Set("A33", -0.3).Set("B30", "x").Set("B31", 1e16).Set("B32", 1).Set("B33", -1e16);
+        b.IsNumber(K("""=DAVERAGE(A30:A33,1,{"x";"<>9"})"""), 0); b.IsNumber("""=AVERAGEIF(A31:A33,"<>9")""", 0); b.IsNumber("""=AVERAGEIFS(A31:A33,A31:A33,"<>9")""", 0);
+        b.IsNumber(K("""=DAVERAGE(B30:B33,1,{"x";"<>9"})"""), 1.0 / 3); b.IsNumber("""=AVERAGEIF(B31:B33,"<>9")""", 1.0 / 3); b.IsNumber("""=AVERAGEIFS(B31:B33,B31:B33,"<>9")""", 1.0 / 3);
         b.Set("C30", "x");
         for (int i = 31; i <= 37; i++) b.Set($"C{i}", 0.1);
         b.IsNumber(K("""=DAVERAGE(C30:C37,1,{"x";">0"})"""), 0.1); b.IsNumber(K("""=DSTDEV(C30:C37,1,{"x";">0"})"""), 0);

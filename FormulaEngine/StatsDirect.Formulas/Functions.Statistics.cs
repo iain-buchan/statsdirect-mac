@@ -465,7 +465,7 @@ internal static partial class FunctionTable
         {
             ctx.NoteRead(r.Count, group.Min, group.Max);
             double total = 0;
-            if (ctx.SumsAs != 0 || !(mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Sum, out total) : Added.Quick(r, r.Sum, out total))) return false;
+            if (ctx.SumsAs != 0 || !(mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Size, out total) : Added.Quick(r, out total))) return false;
             answer = Real(total);
         }
         return true;
@@ -754,7 +754,7 @@ internal static partial class FunctionTable
             for (int i = 0; i < have; i++)
                 if (ca.Kinds[a.Row0 + i] == (byte)ValueKind.Number && cb.Kinds[b.Row0 + i] == (byte)ValueKind.Number)
                     r.AddProduct(ca.Numbers[a.Row0 + i], cb.Numbers[b.Row0 + i]);
-            if (!ctx.Looking && Added.Quick(r, r.Sum, out double sure)) return Real(sure);
+            if (!ctx.Looking && Added.Quick(r, out double sure)) return Real(sure);
             if (have <= 0) return Value.Num(0);
             ArrayValue Column(in RangeArea of) => ctx.RangeToArray(new RangeArea(of.Sheet, of.Row0, of.Col0, of.Row0 + have - 1, of.Col0));
             return ProductsInFull(ctx, [Column(a), Column(b)]);
@@ -825,7 +825,7 @@ internal static partial class FunctionTable
             largest = Math.Max(largest, Math.Abs(plain));
         }
         ctx.NoteRead(r.Count, 0, largest);
-        if (ctx.SumsAs == 0 && Added.Quick(r, excel, out double total)) return Real(total);
+        if (ctx.SumsAs == 0 && Added.Quick(r, out double total)) return Real(total);
         return Give(ctx, Added.Of(tally => { for (int i = 0; i < count; i++) if (Factors(i)) tally.Product(factors); }, excel, 1, ctx.SumsAs != 0), excel, excel);
     }
 
@@ -894,7 +894,7 @@ internal static partial class FunctionTable
         }
         if (!any) return DIV0;
         ctx.NoteRead(r.Count, 0, largest * largest);
-        return ctx.SumsAs == 0 && Added.Quick(r, excel, out double total) ? Real(total) : Give(ctx, InFull(a, b, what, excel, ctx.SumsAs != 0), excel, excel);
+        return ctx.SumsAs == 0 && Added.Quick(r, out double total) ? Real(total) : Give(ctx, InFull(a, b, what, excel, ctx.SumsAs != 0), excel, excel);
     }
 
     static Added InFull(ArrayValue a, ArrayValue b, Squares what, double excel, bool compare) => Added.Of(tally =>

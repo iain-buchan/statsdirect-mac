@@ -34,10 +34,10 @@ reason, and the reasons are listed further down.
 
 | What was asked | Formulas | Excel's answers | Alike | Not calculated here | For use and not alike |
 | --- | --- | --- | --- | --- | --- |
-| The edges of each function's rules, in ordinary, old array and dynamic formulas | 26,040 | 78,114 | 75,990 | 1,354 | 63 formulas |
-| Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 56,955 | 464 | 14 formulas |
-| Functions inside functions, in all three | 36,543 | 109,584 | 108,708 | 780 | 34 formulas |
-| Odd numbers in every argument | 38,144 | 35,052 | 34,666 | 89 | 292 |
+| The edges of each function's rules, in ordinary, old array and dynamic formulas | 26,040 | 78,114 | 76,083 | 1,207 | 81 formulas |
+| Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 56,997 | 422 | 12 formulas |
+| Functions inside functions, in all three | 36,543 | 109,584 | 108,962 | 517 | 37 formulas |
+| Odd numbers in every argument | 38,144 | 35,052 | 34,668 | 89 | 290 |
 | Everyday formulas with made-up numbers: loans, securities, dates, rounding, statistics, distributions | 30,449 | 30,449 | 30,312 | 103 | 34 |
 
 The remainder are answers for viewing only, or another error value than Excel's. Text that is a date or a number was asked
@@ -100,7 +100,8 @@ reference value.
 | Densities, and the chance of one count | Here (`PointProbability.cs`), by Loader's method, which R uses | 5.3E-15 against R |
 | Mean, median, percentiles, ranks | Here: one pass over a column, without loss | 1.0E-14 against R |
 | Spread, skewness, correlation, slope, and the statistics of the t, F and z tests | Here (`Middle.cs`), with 32 figures: distances from the mean; very large and very small numbers are divided by a power of two first | The last figure against exact fractions, also for numbers of 16 figures and from 1E-300 to 1E+300 (kurtosis 1.8E-14) |
-| LINEST, LOGEST, TREND, GROWTH, MINVERSE, MDETERM | Here (`Wide.cs`), with 32 figures | 1.3E-14 against R |
+| LINEST, LOGEST, TREND, GROWTH | Here (`Functions.Matrices.cs`), with 32 figures, each list in units of a power of two of its own; in whole numbers where the points lie on a line or one variable nearly follows from the others (`Exact.cs`) | The last figure (3.2E-16) against exact fractions, for lists from 1E-270 to 1E+300; LOGEST and GROWTH 1.3E-14 against R |
+| MINVERSE, MDETERM | Here (`Inverse.cs`): taken apart with 32 figures, held to the matrix in exact arithmetic, and corrected | The last figure against exact fractions |
 
 ## Limits
 
@@ -115,7 +116,7 @@ None of these ends in a wrong number: the formula is not calculated, and the wor
 | Characters in a text | 32,767, as in Excel | `Value.MostText` |
 | Parts of a formula inside one another | 256 | `Parser.MostNesting` |
 | Names read for one formula | 20,000, and 32 deep | `Workbook.MostNamesInFormula` |
-| Rows of a matrix for MINVERSE and MDETERM | 256 | `Functions.Matrices.cs` |
+| Rows of a matrix for MINVERSE and MDETERM | 256 | `Inverse.cs` |
 | A text pattern | 200 groups inside one another, and half a second for one text | `ExcelPattern.cs` |
 | Memory for answers kept about ranges | 64 MB, or four numbers for each cell in use | `RangeCache.cs` |
 
@@ -152,7 +153,8 @@ All three were put to Excel, and these are the rules that the engine follows:
 - `INDIRECT` of text that names another workbook, a table or cells in R1C1 style.
 - A list where Excel's reading is not known: the sizes of TAKE and DROP for a range, some orders of SORT and SORTBY,
   XLOOKUP with a reference as its answer for "not found".
-- MINVERSE of a matrix without an inverse, LINEST and its kin where one variable follows from the others.
+- MINVERSE of a matrix without an inverse, or of one so close to such a matrix that its cells do not tell the inverse; the same for
+  MDETERM. LINEST and its kin where one variable follows from the others.
 - BINOM.INV where alpha is exactly the chance of 0; BETA.DIST and WEIBULL.DIST for a density at an end that is not 0,
   where Excel shows 0.
 - A LAMBDA shown in a cell.
@@ -169,6 +171,8 @@ All three were put to Excel, and these are the rules that the engine follows:
 - An array formula whose range in the file overlaps another's, holds another formula, or is not given, is not read.
   Where the file gives no range at all, everything to the right of the formula and below it is for viewing only.
 - LCM is `#NUM!` from 2^53, where whole numbers are no longer exact.
+- LINEST, LOGEST, TREND and GROWTH where x is the same in every row: the mean of y is known at that x and nothing anywhere else, so TREND
+  at another x, the slope and the constant are for viewing only.
 - For viewing only: securities with a date before March 1901, DATEDIF "YD" from before March 1900, the order of text that
   turns on a hyphen, an apostrophe or an accent written as a character of its own, two texts that are the same but for
   a soft hyphen or a character of no width, what µ or a no-break space changes in Excel for Windows, and the capitals of
@@ -182,10 +186,12 @@ Each was held to exact arithmetic or to R before it was listed.
 
 - Totals, means and sums of products (SUM, SUMIF, SUBTOTAL, SUMPRODUCT, MMULT, AVERAGE, VAR and their kin) are exact: the
   numbers as they are held, added without loss and rounded once, whatever their order (`Totals.cs`). Excel adds one number
-  after another and loses what is small beside the largest of them: `=SUM(1E16,1,-1E16)` is 0 there and 1 here. Where Excel
-  gives 0 and the numbers cancel as decimals (`=SUM(0.1,0.2,-0.3)`), the total is 0. Where Excel gives 0 and nobody can tell
-  from the numbers as they are held (`=SUM(A1:A3)-1` with thirds), it is 0 for viewing only. A saved total that lost its
-  figures goes on hold with everything that reads it. One that differs from ours in rounding alone does not.
+  after another and loses what is small beside the largest of them: `=SUM(1E16,1,-1E16)` is 0 there and 1 here. A saved total
+  that lost its figures goes on hold with everything that reads it. One that differs from ours in rounding alone does not.
+- A total no larger than what the numbers themselves were rounded by is 0 where they cancel out as decimals: `=SUM(0.1,0.2,-0.3)`,
+  for which Excel gives 0 or 2.8E-17, as the order has it. Where they leave something as decimals it is what they leave as they are
+  held. Where they are not decimals nobody can tell whether it is 0, and it is 0 for viewing only: thirds and
+  `=SUM(A1:A3,-1)`, or the distances of measurements from their mean.
 - PV, FV, PMT, IPMT, CUMIPMT, NPER, EFFECT, NOMINAL and their kin keep their figures at rates close to nothing or to
   -100 %, and over very many periods. PDURATION and RRI do not: they are worked out as in Excel, and at a rate of 1E-9 a
   period they are right to seven figures or so, as there.
@@ -199,6 +205,7 @@ Each was held to exact arithmetic or to R before it was listed.
   within 1E-10.
 - Complex numbers: 937 of 989 answers right to the fifteenth figure here, 883 in Excel.
 - LINEST's r squared, and slopes and correlations of nothing, where Excel shows what its rounding leaves.
+- MINVERSE and MDETERM give the exact answer rounded once, whatever the order and the size of the rows and columns, or none.
 
 ## Different from Excel, or not yet known
 

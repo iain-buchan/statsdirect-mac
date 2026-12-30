@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -17,6 +18,8 @@ internal struct Running
     public double Low, Off;
     /// <summary>What Low may be out by for another reason than its own additions.</summary>
     public double Beside;
+    /// <summary>The numbers added up without their signs.</summary>
+    public double Size;
     public long Count;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -24,6 +27,7 @@ internal struct Running
     {
         double t = Sum + x, z = t - Sum, left = (Sum - (t - z)) + (x - z);
         Low += left; Off += Math.Abs(left);
+        Size += Math.Abs(x);
         Sum = t;
         Count++;
     }
@@ -81,7 +85,7 @@ internal sealed class ExactTotal : Tally
     /// </summary>
     public double Doubt { get; private set; }
 
-    static double HalfStep(double x)
+    internal static double HalfStep(double x)
     {
         double size = Math.Abs(x);
         return size == Math.Floor(size) && (size < WrittenTotal.WholeNumbersEnd || WrittenTotal.IsAsWritten(size)) ? 0 : (Math.BitIncrement(size) - size) / 2;
@@ -118,8 +122,30 @@ internal sealed class ExactTotal : Tally
     {
         if (x == 0 || y == 0) return;
         Doubt += Math.Abs(x) * HalfStep(y) + Math.Abs(y) * HalfStep(x);
+        Add(x, y);
+    }
+
+    /// <summary>The product of two numbers, where nobody will ask for the doubt.</summary>
+    public void Add(double x, double y)
+    {
         ulong high = Math.BigMul(Whole(x, out int p), Whole(y, out int q), out ulong low);
         Put(high, low, p + q, x < 0 != y < 0);
+    }
+
+    /// <summary>Back to nothing.</summary>
+    public void Clear()
+    {
+        Array.Clear(digits);
+        (added, rest, restUnit, Doubt) = (0, BigInteger.Zero, 0, 0);
+    }
+
+    /// <summary>The total to the figures of Wide. It is spent afterwards.</summary>
+    public Wide InFull()
+    {
+        double first = Rounded();
+        if (!double.IsFinite(first)) return first;
+        Add(-first, 1);
+        return new(first, Rounded());
     }
 
     public override void Product(ReadOnlySpan<double> factors)
@@ -128,23 +154,33 @@ internal sealed class ExactTotal : Tally
         if (factors.Length == 2) { Product(factors[0], factors[1]); return; }
         BigInteger product = 1;
         int power = 0;
-        double size = 1, share = 0;
         foreach (double x in factors)
         {
             if (x == 0) return;
             product *= Whole(x, out int p);
             power += p;
             if (x < 0) product = -product;
-            size *= Math.Abs(x);
-            share += HalfStep(x) / Math.Abs(x);
         }
-        Doubt += size * share;
+        Doubt += DoubtOf(factors);
         if (rest.IsZero) (rest, restUnit) = (product, power);
         else
         {
             if (power < restUnit) (rest, restUnit) = (rest << (restUnit - power), power);
             rest += product << (power - restUnit);
         }
+    }
+
+    /// <summary>How far a product may lie from the one that is meant.</summary>
+    internal static double DoubtOf(ReadOnlySpan<double> factors)
+    {
+        double size = 1, share = 0;
+        foreach (double x in factors)
+        {
+            if (x == 0) return 0;
+            size *= Math.Abs(x);
+            share += HalfStep(x) / Math.Abs(x);
+        }
+        return size * share;
     }
 
     /// <summary>Hands on what each digit holds beyond its 32 figures. The last one keeps the sign.</summary>
@@ -201,6 +237,49 @@ internal sealed class ExactTotal : Tally
         if (left > half || (left == half && (below || (kept & 1) != 0))) kept++;
         double value = Math.ScaleB((double)(ulong)kept, power + cut);
         return negative ? -value : value;
+    }
+}
+
+/// <summary>
+/// How far a total may lie from the one that is meant (ExactTotal.Doubt), without the numbers that stand against each other: x and -x
+/// cancel out for certain, whatever x is meant to be.
+/// </summary>
+internal sealed class UnpairedDoubt : Tally
+{
+    readonly Dictionary<(double, double), long> left = [];
+    double rest;
+
+    void Note(double a, double b, bool negative)
+    {
+        var key = a > b ? (a, b) : (b, a);
+        left[key] = left.GetValueOrDefault(key) + (negative ? -1 : 1);
+    }
+
+    public override void Number(double x)
+    {
+        if (x != 0) Note(Math.Abs(x), 1, x < 0);
+    }
+
+    public override void Product(double x, double y)
+    {
+        if (x != 0 && y != 0) Note(Math.Abs(x), Math.Abs(y), x < 0 != y < 0);
+    }
+
+    public override void Product(ReadOnlySpan<double> factors)
+    {
+        if (factors.Length == 1) { Number(factors[0]); return; }
+        if (factors.Length == 2) { Product(factors[0], factors[1]); return; }
+        rest += ExactTotal.DoubtOf(factors);
+    }
+
+    public double Doubt
+    {
+        get
+        {
+            double doubt = rest;
+            foreach (var ((a, b), times) in left) doubt += Math.Abs(times) * (a * ExactTotal.HalfStep(b) + b * ExactTotal.HalfStep(a));
+            return doubt;
+        }
     }
 }
 
@@ -350,10 +429,11 @@ internal sealed class WrittenTotal : Tally
         return Math.Min(least, sizes[sizes.Length / 20] / (1 << 20));
     }
 
-    public double Rounded()
+    /// <summary>The total divided by a whole number, rounded once.</summary>
+    public double Rounded(long by = 1)
     {
         BigInteger total = isFar ? far : near;
-        return total.IsZero ? 0 : unit >= 0 ? Exact.Ratio(total * BigInteger.Pow(10, unit), 1, 0) : Exact.Ratio(total, BigInteger.Pow(10, -unit), 0);
+        return total.IsZero ? 0 : unit >= 0 ? Exact.Ratio(total * BigInteger.Pow(10, unit), by, 0) : Exact.Ratio(total, BigInteger.Pow(10, -unit) * by, 0);
     }
 }
 
@@ -362,16 +442,17 @@ internal sealed class WrittenTotal : Tally
 /// once. It does not depend on their order, and nothing is lost of it where large ones cancel out: SUM(1E16,1,-1E16) is 1.
 ///
 /// Excel adds one number after another and rounds each time, which gives 0 there. On a column of ordinary numbers the two differ in the
-/// last figures at most. Where Excel gives 0 and the exact total does not, the numbers as they are written decide: 0.1, 0.2 and -0.3
-/// cancel out, although the nearest binary fractions leave 2.8E-17, so the answer is 0. Where they do not show that, and what is left
-/// is no more than the numbers' own last figures, neither 0 nor what is left is known to be right: 0 is given, for viewing only.
+/// last figures at most. Where the total comes to no more than the numbers' own last figures, their exact total says nothing, and the
+/// numbers as they are written decide: 0.1, 0.2 and -0.3 cancel out, although the nearest binary fractions leave 2.8E-17, so the answer
+/// is 0. Where they are not numbers that somebody wrote (a third, the distances from a mean), nobody can tell what is left from nothing:
+/// the answer is 0, for viewing only. None of this hangs on their order either, as Excel's own 0 does (Value.NearZero).
 /// </summary>
 internal readonly struct Added(double value, bool unsure = false, bool lost = false, double exact = 0)
 {
     public readonly double Value = value;
     /// <summary>The exact total where the value is a 0 for viewing only.</summary>
     public readonly double Exact = exact;
-    /// <summary>For viewing only: 0 as in Excel, though nothing shows that the numbers cancel out.</summary>
+    /// <summary>For viewing only: 0, though nothing shows that the numbers cancel out.</summary>
     public readonly bool Unsure = unsure;
     /// <summary>
     /// Excel's way of adding loses the answer: the two differ by more than shows in the numbers' own figures (WrittenTotal.Least). A saved
@@ -383,69 +464,81 @@ internal readonly struct Added(double value, bool unsure = false, bool lost = fa
     const double Step = 1.0 / (1L << 52);
 
     /// <summary>
+    /// A total of up to sixteen times what the numbers may be out by, if each is the double nearest to what is meant, may be nothing: so far
+    /// from it Excel gives 0 for the last of two numbers. Clear is that as a share of the numbers' sizes, with some to spare: 2^-48.
+    /// </summary>
+    const double InDoubt = 16, Clear = 1.0 / (1L << 48);
+
+    /// <summary>
     /// The exact total rounded once, where what the additions rounded away tells it for certain and there is no question whether it is 0.
-    /// False: it is to be worked out in full (Of).
+    /// False: it is to be worked out in full (Of). <paramref name="size"/>: the numbers added up without their signs, or more.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool Quick(double sum, double low, double off, double beside, long count, double excel, out double total)
+    public static bool Quick(double sum, double low, double off, double beside, long count, double size, out double total)
     {
         total = sum;
         if (off != 0 || beside != 0)
         {
-            double t = sum + low, z = t - sum, left = (sum - (t - z)) + (low - z), size = Math.Abs(t);
-            if (!(Math.Abs(left) + off * count * Step + beside < (size - Math.BitDecrement(size)) / 2)) return false;
+            double t = sum + low, z = t - sum, left = (sum - (t - z)) + (low - z), last = Math.Abs(t);
+            if (!(Math.Abs(left) + off * count * Step + beside < (last - Math.BitDecrement(last)) / 2)) return false;
             total = t;
         }
-        return excel != 0 || total == 0;
+        return total == 0 || Math.Abs(total) > size * Clear;
     }
 
-    public static bool Quick(in Running r, double excel, out double total) => Quick(r.Sum, r.Low, r.Off, r.Beside, r.Count, excel, out total);
+    public static bool Quick(in Running r, out double total) => Quick(r.Sum, r.Low, r.Off, r.Beside, r.Count, r.Size, out total);
 
     /// <summary>The same for the mean: the exact total over the count, rounded once.</summary>
-    public static bool QuickMean(double sum, double low, double off, long count, double excel, out double mean)
+    public static bool QuickMean(double sum, double low, double off, long count, double size, out double mean)
     {
         mean = 0;
-        if (!Quick(sum, low, off, 0, count, excel, out _)) return false;
+        if (!Quick(sum, low, off, 0, count, size, out _)) return false;
         double t = sum + low, z = t - sum, left = (sum - (t - z)) + (low - z), q = t / count;
         // What the quotient leaves over is a double, as long as it is far from the smallest there is.
         if (!(Math.Abs(t) > Running.Vanishing)) { mean = q; return t == 0 && left == 0; }
         double more = (Math.FusedMultiplyAdd(-q, count, t) + left) / count;
         mean = q + more;
-        double over = more - (mean - q), size = Math.Abs(mean);
-        return Math.Abs(over) + off * Step + Math.Abs(more) * Step * 4 < (size - Math.BitDecrement(size)) / 2;
+        double over = more - (mean - q), last = Math.Abs(mean);
+        return Math.Abs(over) + off * Step + Math.Abs(more) * Step * 4 < (last - Math.BitDecrement(last)) / 2;
     }
 
     /// <summary>
-    /// The answer in full. The numbers are told to whatever adds them up, once or twice; <paramref name="excel"/> is what Excel makes of
-    /// them, and the total is divided by <paramref name="by"/> before it is rounded, so that a mean of numbers whose total is too large
-    /// for a double is still a mean. Whether Excel loses the answer is found where <paramref name="compare"/> asks for it.
+    /// The answer in full. The numbers are told to whatever adds them up, as often as it is needed. The total is divided by
+    /// <paramref name="by"/> before it is rounded, so that a mean of numbers whose total is too large for a double is still a mean.
+    /// Whether Excel, which makes <paramref name="excel"/> of the numbers, loses the answer is found where <paramref name="compare"/> asks for it.
     /// </summary>
     public static Added Of(Action<Tally> numbers, double excel, long by = 1, bool compare = false)
     {
         var exact = new ExactTotal();
         numbers(exact);
-        double total = exact.Rounded(), answer = by == 1 ? total : exact.Rounded(by), apart = Math.Abs(total - excel), doubt = 4 * exact.Doubt;
-        if (total == excel) return new(answer);
-        if (!double.IsFinite(excel)) return new(answer, lost: true);
-        if (excel != 0 && !(compare && apart > doubt)) return new(answer);
-        var written = new WrittenTotal();
-        numbers(written);
-        if (excel != 0) return new(answer, lost: apart >= written.Least());
-        if (written.AsWritten)
+        double total = exact.Rounded(), answer = by == 1 ? total : exact.Rounded(by);
+        if (total != 0 && double.IsFinite(total) && Math.Abs(total) <= InDoubt * exact.Doubt && Math.Abs(total) <= InDoubt * Told(new UnpairedDoubt()).Doubt)
         {
-            double read = written.Rounded();
-            if (read == 0) return new(0);
-            if (Math.Abs(read - total) <= 1e-12 * Math.Abs(total)) return new(answer, lost: true);
+            // It is nothing where the decimals that the numbers stand for cancel out. Where they leave something, so do the numbers as they are
+            // held, and theirs is the answer. Where the numbers are not decimals nothing tells.
+            var read = Told(new WrittenTotal());
+            if (!read.AsWritten) return new(0, unsure: true, exact: answer);
+            if (read.Rounded() == 0) total = answer = 0;
         }
-        return apart > doubt && apart >= written.Least() ? new(answer, lost: true) : new(0, unsure: true, exact: answer);
+        if (!compare || total == excel) return new(answer);
+        // Excel's total is another answer where it is none, or 0 beside this one, or further off than shows in the numbers' own figures.
+        if (!double.IsFinite(excel) || excel == 0) return new(answer, lost: true);
+        double apart = Math.Abs(total - excel);
+        return new(answer, lost: apart > 4 * exact.Doubt && apart >= Told(new WrittenTotal()).Least());
+
+        T Told<T>(T tally) where T : Tally
+        {
+            numbers(tally);
+            return tally;
+        }
     }
 
-    /// <summary>The exact total of some numbers, rounded once.</summary>
+    /// <summary>The exact total of some numbers, rounded once, without a question whether it is 0.</summary>
     public static double Total(ReadOnlySpan<double> numbers)
     {
         Running r = default;
         foreach (double x in numbers) r.Add(x);
-        return Quick(r, 1, out double total) ? total : Holds(numbers) ? All(numbers).Rounded() : r.Sum;
+        return Quick(r.Sum, r.Low, r.Off, 0, r.Count, 0, out double total) ? total : Holds(numbers) ? All(numbers).Rounded() : r.Sum;
     }
 
     /// <summary>The exact mean of some numbers, rounded once.</summary>
@@ -453,7 +546,7 @@ internal readonly struct Added(double value, bool unsure = false, bool lost = fa
     {
         Running r = default;
         foreach (double x in numbers) r.Add(x);
-        return QuickMean(r.Sum, r.Low, r.Off, r.Count, 1, out double mean) ? mean : Holds(numbers) ? All(numbers).Rounded(numbers.Length) : r.Sum;
+        return QuickMean(r.Sum, r.Low, r.Off, r.Count, 0, out double mean) ? mean : Holds(numbers) ? All(numbers).Rounded(numbers.Length) : r.Sum;
     }
 
     /// <summary>Whether all of them are numbers. What a formula has worked out may be too large to be one.</summary>

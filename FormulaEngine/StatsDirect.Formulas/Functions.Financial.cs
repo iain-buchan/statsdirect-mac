@@ -1154,6 +1154,10 @@ internal static partial class FunctionTable
             bool laterOut = false;
             for (int i = 1; i < n; i++) laterOut |= xs[i] < 0;
             if (reinvest == -1 || (finance == -1 && laterOut)) return DIV0;
+            // The answer is that of the same payments in any other unit: sums of very large ones do not leave the range of a double.
+            double largest = 0;
+            foreach (double x in xs) largest = Math.Max(largest, Math.Abs(x));
+            if (largest > 1e150) for (int i = 0; i < n; i++) xs[i] = Math.ScaleB(xs[i], -500);
             double pos = 0, neg = 0;
             for (int i = 0; i < n; i++)
             {

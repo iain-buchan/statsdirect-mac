@@ -139,7 +139,8 @@ internal sealed class PairStats
         Y = new(ys);
         products = Middle.Products(X, xs, Y, ys, out double sizes);
         // Products that all but cancel out, such as those of numbers with nothing to do with one another, are taken without any rounding.
-        if (Exact.Doubtful(products.Hi, sizes, xs.Length)) { exact = new(xs, ys); return; }
+        // So are those that come to next to nothing: the numbers of a list may be so far apart in size that products of the small ones vanish.
+        if (!NoCorrelation && (Math.Abs(products.Hi) < Vanishing || Exact.Doubtful(products.Hi, sizes, xs.Length))) { exact = new(xs, ys); return; }
         if (NoSlope) return;
         doubt = products.Hi == 0 ? 0 : sizes / Math.Abs(products.Hi);
         slope = products / X.Squares;
@@ -159,6 +160,9 @@ internal sealed class PairStats
     /// <summary>The last binary figure of Wide, with some to spare.</summary>
     const double Last = 1.0 / (1L << 50) / (1L << 50);
 
+    /// <summary>2^-600. Lists whose numbers are all but the same give products of 2^-306 and more; what vanishes beside this is less than 2^-900.</summary>
+    static readonly double Vanishing = Math.ScaleB(1, -600);
+
     public bool NoSlope => N == 0 || X.Squares.Hi == 0;
     public bool NoCorrelation => NoSlope || Y.Squares.Hi == 0;
     public double Correlation => exact?.Correlation ?? Math.Clamp((products / Wide.Sqrt(X.Squares * Y.Squares)).Value, -1, 1);
@@ -168,18 +172,24 @@ internal sealed class PairStats
     /// <summary>The standard error of y about the line.</summary>
     public double AboutLine => exact?.AboutLine ?? Math.ScaleB(Math.Sqrt((left / (N - 2)).Value), Y.Power);
 
-    /// <summary>The line's y at an x. Where little is left of the two parts it is made of, down to nothing at all, it is worked out in whole numbers.</summary>
+    /// <summary>
+    /// The line's y at an x. Where little is left of the two parts it is made of, down to nothing at all, it is worked out in whole numbers.
+    /// </summary>
     public double At(double x)
     {
-        if (exact == null)
+        if (exact != null) return exact.At(x);
+        Wide part = slope * X.From(x), value = Y.Mean + part;
+        // What the mean of y, the distance from the mean of x and the slope may be off by, all taken together.
+        double off = (Math.Abs(Y.Mean.Hi) + Math.Sqrt(Y.Squares.Hi) + Math.Abs(part.Hi) * (1 + doubt)) * N * Last;
+        if (Math.Abs(value.Hi) > off * (1L << 53)) return Math.ScaleB(value.Value, Y.Power);
+        if (inFull == null)
         {
-            Wide part = slope * X.From(x), value = Y.Mean + part;
-            // What the mean of y, the distance from the mean of x and the slope may be off by, all taken together.
-            double off = (Math.Abs(Y.Mean.Hi) + Math.Sqrt(Y.Squares.Hi) + Math.Abs(part.Hi) * (1 + doubt)) * N * Last;
-            if (Math.Abs(value.Hi) > off * (1L << 53)) return Math.ScaleB(value.Value, Y.Power);
             var (xs, ys) = lists();
-            exact = new(xs.Items.AsSpan(0, xs.Count), ys.Items.AsSpan(0, ys.Count));
+            inFull = new(xs.Items.AsSpan(0, xs.Count), ys.Items.AsSpan(0, ys.Count));
         }
-        return exact.At(x);
+        return inFull.At(x);
     }
+
+    /// <summary>For At alone. Other formulas share these pairs, and what they are told must not hang on whether this one was asked before them.</summary>
+    ExactLine? inFull;
 }

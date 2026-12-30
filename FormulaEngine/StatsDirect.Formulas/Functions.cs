@@ -599,7 +599,7 @@ internal static partial class FunctionTable
     {
         Running r = default;
         foreach (double x in numbers) r.Add(x);
-        if (ctx.SumsAs == 0 && (mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Sum, out double total) : Added.Quick(r, r.Sum, out total))) return Real(total);
+        if (ctx.SumsAs == 0 && (mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Size, out double total) : Added.Quick(r, out total))) return Real(total);
         long by = mean ? numbers.Length : 1;
         return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Number(x); }, r.Sum, by, ctx.SumsAs != 0), r.Sum, r.Sum, by);
     }
@@ -607,12 +607,12 @@ internal static partial class FunctionTable
     /// <summary>The total of the real or the imaginary parts of some complex numbers. Excel adds them as they stand.</summary>
     static double PartTotal(double[] parts)
     {
-        double plain = 0;
-        foreach (double x in parts) plain += x;
-        if (plain != 0) return Added.Total(parts);
-        Added total = Added.Of(tally => { foreach (double x in parts) tally.Number(x); }, plain);
-        if (total.Unsure) Value.Unsure++;
-        return total.Value;
+        Running r = default;
+        foreach (double x in parts) r.Add(x);
+        if (Added.Quick(r, out double total)) return total;
+        Added answer = Added.Of(tally => { foreach (double x in parts) tally.Number(x); }, r.Sum);
+        if (answer.Unsure) Value.Unsure++;
+        return answer.Value;
     }
 
     /// <summary>The total or the mean of the numbers of a call that have just been read (Total).</summary>
@@ -628,7 +628,7 @@ internal static partial class FunctionTable
     static bool Quick(EvalContext ctx, in Agg agg, bool mean, out Value answer)
     {
         double total = 0;
-        bool sure = ctx.SumsAs == 0 && (mean ? Added.QuickMean(agg.Sum, agg.Low, agg.Off, agg.Count, agg.ByExcel, out total) : Added.Quick(agg.Sum, agg.Low, agg.Off, 0, agg.Count, agg.ByExcel, out total));
+        bool sure = ctx.SumsAs == 0 && (mean ? Added.QuickMean(agg.Sum, agg.Low, agg.Off, agg.Count, agg.Size, out total) : Added.Quick(agg.Sum, agg.Low, agg.Off, 0, agg.Count, agg.Size, out total));
         answer = Real(total);
         return sure;
     }
@@ -907,7 +907,7 @@ internal static partial class FunctionTable
             if (s == null) return early;
             Running r = default;
             foreach (double x in s.Values) r.AddProduct(x, x);
-            if (ctx.SumsAs == 0 && Added.Quick(r, r.Sum, out double total)) return Real(total);
+            if (ctx.SumsAs == 0 && Added.Quick(r, out double total)) return Real(total);
             var numbers = s.Values;
             return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Product(x, x); }, r.Sum, 1, ctx.SumsAs != 0), r.Sum, r.Sum);
         });

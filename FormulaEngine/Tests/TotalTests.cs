@@ -133,9 +133,19 @@ static class TotalTests
         b.Set("A1", 0.1).Set("A2", 0.2).Set("A3", -0.3);
         // Every number has few decimals, and as decimals they cancel: nothing is the answer, not what the doubles leave.
         foreach (string f in new[] { "=SUM(A1:A3)", "=SUM(0.1,0.2,-0.3)", "=AVERAGE(A1:A3)", "=SUM(A3,A1:A2)", "=SUM(A1:A3)+0" }) Gives(b, f, 0);
-        // Thirds are not decimals. Whether their total is nothing cannot be told from the numbers as they are held.
+        // So it is where Excel's last addition does not lead to its own 0, and in every function that adds: Excel gives 5.55E-17 and 2.78E-17.
+        b.Set("C1", 0.1).Set("C2", 0.2).Set("C3", -0.3).Set("C4", 0);
+        foreach (string f in new[] { "=SUM(C1:C4)", "=SUM(C2:C4,C1)", "=SUMIF(C1:C4,\"<9\")", "=SUMPRODUCT(C1:C4,{1;1;1;1})", "=SUMPRODUCT(C1:C4*1)", "=AVERAGEIF(C1:C4,\"<9\")", "=TREND(C1:C4,{1;1;1;1},1)" }) Gives(b, f, 0);
+        // Thirds are not decimals. Whether their total is nothing cannot be told from the numbers as they are held, in whatever order.
         b.F("B1", "=1/3").F("B2", "=1/3").F("B3", "=1/3").Set("B4", -1);
-        Gives(b, "=SUM(B1:B4)", 0, usable: false); Gives(b, "=AVERAGE(B1:B4)", 0, usable: false);
+        Gives(b, "=SUM(B1:B4)", 0, usable: false); Gives(b, "=AVERAGE(B1:B4)", 0, usable: false); Gives(b, "=SUM(B4,B1:B3)", 0, usable: false); Gives(b, "=SUMIF(B1:B4,\"<9\")", 0, usable: false);
+        Gives(b, "=SUMPRODUCT(B1:B4,{1;1;1;1})", 0, usable: false); Gives(b, "=SUM(B1:B3)", 1); Gives(b, "=SUM(B1:B4,1E-12)", 9.999444888487687e-13);
+        // Where the decimals leave something the answer is what the numbers leave as they are held, exactly.
+        Gives(b, "=SUM(0.1,0.2,-0.3,1E-17)", 3.7755575615628916e-17); Gives(b, "=SUMPRODUCT({-2025.26;2025.26;3E-13},{1;-1;1},{-2025.26;2025.26;3E-13})", 8.999999999999999e-26);
+        b.Set("H1", 15.97999999999999).Set("H2", -13.220000000000006).Set("H3", 8.879999999999995).Set("H4", -7.1200000000000045).Set("H5", -4.52000000000001);
+        Gives(b, "=SUM(H1:H5)", -3.552713678800501e-14); Gives(b, "=AVERAGE(H1:H5)", -7.105427357601002e-15); Gives(b, "=SUM(H5,H1:H4)", -3.552713678800501e-14);
+        // A number and the same with the other sign leave nothing, whatever it is.
+        Gives(b, "=SUM(B1,-B1)", 0); Gives(b, "=SUM(B1,1E-20,-B1)", 1e-20); Gives(b, "=SUMPRODUCT(B1:B2,B2:B3,{1;-1})", 0);
         // In a matrix product each such element is its exact total, and the product stays for use.
         b.F("D1", "=MMULT(TRANSPOSE(B1:B4),{1,1;1,2;1,1;1,1})");
         b.Calc();

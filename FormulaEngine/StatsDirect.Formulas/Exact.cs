@@ -73,6 +73,13 @@ internal static class Exact
         return Math.ScaleB(first.Value, by + power);
     }
 
+    /// <summary>The same to the figures of Wide.</summary>
+    public static Wide RatioInFull(BigInteger a, BigInteger b, int power)
+    {
+        var (first, by) = Quotient(a, b);
+        return first.Times(by + power);
+    }
+
     /// <summary>The root of a / b, times 2^power.</summary>
     public static double Root(BigInteger a, BigInteger b, int power)
     {
@@ -228,7 +235,10 @@ internal sealed class ExactFit
 {
     readonly int k, unitY;
     readonly int[] units;
-    /// <summary>Coefficient j is top[j] / below × 2^(unitY − units[j]), and the constant, where there is one, comes last.</summary>
+    /// <summary>
+    /// Coefficient j is top[j] / below × 2^(unitY − units[j]), and the constant, where there is one, comes last. Every answer is given
+    /// times a power of two (by), which takes it into the units of the cells at once: in those of the data it can be too small for a double.
+    /// </summary>
     readonly BigInteger[] top;
     /// <summary>For each variable the products with y, about the means where there is a constant, and then n times.</summary>
     readonly BigInteger[] products;
@@ -277,33 +287,29 @@ internal sealed class ExactFit
         return new ExactFit(k, unitY, units, top, products, before, constant ? ys.Length : 1);
     }
 
-    public Wide Coefficient(int j)
-    {
-        var (first, power) = Exact.Quotient(top[j], below);
-        return first.Times(power + unitY - units[j]);
-    }
+    public Wide Coefficient(int j, int by) => Exact.RatioInFull(top[j], below, unitY - units[j] + by);
 
-    public double Constant => top.Length > k ? Exact.Ratio(top[k], below, unitY) : 0;
+    public Wide Constant(int by) => top.Length > k ? Exact.RatioInFull(top[k], below, unitY + by) : 0;
+
+    /// <summary>Whether a coefficient is 0, and not only too small for a double.</summary>
+    public bool IsNothing(int j) => top[j].IsZero;
 
     /// <summary>The squares that the line explains.</summary>
-    public double Explained
+    public double Explained(int by)
     {
-        get
-        {
-            BigInteger sum = 0;
-            for (int j = 0; j < k; j++) sum += top[j] * products[j];
-            return Exact.Ratio(sum, below * times, 2 * unitY);
-        }
+        BigInteger sum = 0;
+        for (int j = 0; j < k; j++) sum += top[j] * products[j];
+        return Exact.Ratio(sum, below * times, 2 * unitY + by);
     }
 
     /// <summary>The line's y at the point whose numbers are given, one for each variable.</summary>
-    public double At(ReadOnlySpan<double> point)
+    public Wide At(ReadOnlySpan<double> point, int by)
     {
         // Each number in units of its own variable, or in finer ones, all by the same power.
         int finer = 0;
         for (int j = 0; j < k; j++) if (point[j] != 0) finer = Math.Max(finer, units[j] - Exact.Unit([point[j]]));
         BigInteger sum = top.Length > k ? top[k] << finer : BigInteger.Zero;
         for (int j = 0; j < k; j++) sum += top[j] * Exact.Whole(point[j], units[j] - finer);
-        return Exact.Ratio(sum, below << finer, unitY);
+        return Exact.RatioInFull(sum, below << finer, unitY + by);
     }
 }

@@ -62,6 +62,9 @@ internal struct Agg
     /// <summary>Excel's SUM: the numbers added in turn, the last addition giving 0 where Excel's does (Value.NearZero).</summary>
     public readonly double ByExcel => Count == 0 ? 0 : Value.NearZero(Before, Sum);
 
+    /// <summary>The numbers added up without their signs, or more.</summary>
+    public readonly double Size => Count == 0 ? 0 : Math.Max(Math.Abs(Min), Math.Abs(Max)) * Count;
+
     /// <summary>
     /// Excel reports the first error it meets: argument after argument, and within a range row by row, which is the
     /// order the Scanner reads in. So the first error noted stays, whatever stands in a later argument

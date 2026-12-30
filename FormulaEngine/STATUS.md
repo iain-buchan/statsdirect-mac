@@ -109,7 +109,7 @@ kinds (SORTBY and AGGREGATE); none of them can be entered now.
 - Not taken: references to tables and to other workbooks, unions, a range made of two calls (`A1:INDEX(A1:A9,3)`), optional
   names in LAMBDA, INFO, USDOLLAR, functions that ask a service, links out of the workbook in
   HYPERLINK, what CELL knows of the computer, numbers of more than fifteen figures and texts of more than 255 characters.
-  A file that holds one of these keeps it.
+  A file that holds one of these keeps it. So it does with a formula written over several lines: it is worked out, and cannot be edited here.
 
 ## Functions
 
@@ -346,7 +346,7 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
 engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 318 on 30 December.
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 334 on 30 December.
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ

@@ -126,10 +126,15 @@ function signsOf(formula) {
     // (The third place of a lookup takes one value of the whole that stands there.)
     const ofLookup=does===BY_FUNCTION;
     if(by==='op') {
-      const parts=args.map(arg=>shown(arg,[ofLookup ? AS_IS : does,true],outer));
-      const kind=parts.some(({kind})=>isMany(kind)) ? 'list' : parts.some(({kind})=>kind==='maybe') ? 'maybe' : 'one';
-      if(ofLookup && done===ONE_VALUE && kind!=='one') return signBefore(part);
-      return {kind, whole:part.whole && parts[0].whole};
+      // A long sum is a chain of operators, each the first part of the next. It is followed from its far end, and so no deeper than its other parts go.
+      const within=[ofLookup ? AS_IS : does,true], chain=[part];
+      while(chain.at(-1).args[0].by==='op') chain.push(chain.at(-1).args[0]);
+      let found=shown(chain.at(-1).args[0],within,outer);
+      for(const {args:[,...others],whole} of chain.reverse()) {
+        const kinds=[found,...others.map(other=>shown(other,within,outer))].map(({kind})=>kind);
+        found={kind:kinds.some(isMany) ? 'list' : kinds.includes('maybe') ? 'maybe' : 'one', whole:whole && found.whole};
+      }
+      return ofLookup && done===ONE_VALUE && found.kind!=='one' ? signBefore(part) : found;
     }
     const marked=!!outer.sign && Object.hasOwn(table,by ?? ''), own=ofLookup ? {does:AS_IS, done:AS_IS, refers:reference, marked} : {does, done, refers, marked};
     let {kind,whole,size,single,leads}=part;
@@ -168,7 +173,9 @@ function signsOf(formula) {
     else clear=false;
     return {kind:'one', signed:true};
   }
-  shown(formula,[ONE_VALUE,true],{does:ONE_VALUE, done:ONE_VALUE, refers:false});
+  // (Calls of calls of calls, in their thousands, go deeper than the page can follow. Such a formula is not shown for editing.)
+  try { shown(formula,[ONE_VALUE,true],{does:ONE_VALUE, done:ONE_VALUE, refers:false}); }
+  catch(error) { if(error instanceof RangeError) clear=false; else throw error; }
   return clear ? signs : undefined;
 }
 

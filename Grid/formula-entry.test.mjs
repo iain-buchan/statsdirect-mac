@@ -114,6 +114,15 @@ test('the lengths a formula may have, with the marks a file puts into it',()=>{
   assert.ok(taken('="'+'x'.repeat(255)+'"') && taken('="😀"&"µ"'));
 });
 
+test('a formula that is a chain of thousands of operators is shown for editing',()=>{
+  // (From some 1,500 on the page could not follow it, and the editor failed.)
+  for(const body of ['1+'.repeat(3990)+'A1','1&'.repeat(3990)+'A1','1='.repeat(3990)+'1','A1'+'%'.repeat(8000),'1%-'.repeat(2600)+'(1+A1)','ABS('+'A1/'.repeat(1900)+'1)'])
+    assert.equal(source.editableFormula(body,['Sheet1']),body);
+  assert.equal(source.editableFormula('A1:A3+'.repeat(900)+'1',['Sheet1']),'@A1:A3+'.repeat(900)+'1');
+  // One that goes deeper than that is not, and nothing fails.
+  const calls='LAMBDA(1)'+'()'.repeat(3900), shown=source.editableFormula(calls,['Sheet1']);
+  assert.ok(shown===null || shown===calls);
+});
 test('worksheets are found whatever their capitals, and only those of the workbook; without a list any is taken',()=>{
   for(const text of ["sTuDy!A1+'RAW Data'!B5","'o''BRIEN'!A1","équipe!$XFD$1",'A1&"Missing!A1"'])
     assert.equal(source.parseNewEntry('='+text,['Study','Raw data',"O'Brien",'Équipe']).body,text);

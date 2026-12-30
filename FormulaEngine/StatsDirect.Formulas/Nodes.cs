@@ -374,6 +374,8 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
     public bool Alone;
     /// <summary>IFERROR and IFNA as the whole formula of a name or as the calculation of a LAMBDA: what they hand on of cells.</summary>
     public Handing Hands;
+    /// <summary>ISFORMULA as the whole formula of a name or as the calculation of a LAMBDA: functions that take ranges get one value of it in Excel.</summary>
+    public bool Bare;
     /// <summary>The arguments that may turn out to be a list where the function takes one value; null until they are looked for (FunctionTable.ForEach).</summary>
     public int[]? Open;
     /// <summary>The same where the formula is no dynamic array formula.</summary>

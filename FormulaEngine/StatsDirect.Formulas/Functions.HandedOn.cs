@@ -207,7 +207,7 @@ internal static partial class FunctionTable
         }
         ctx.Use = use;
         ctx.Among = false;
-        return fn(ctx, read == null ? call : new FuncNode(call.Def, read) { AtTop = call.AtTop, Alone = call.Alone });
+        return fn(ctx, read == null ? call : new FuncNode(call.Def, read) { AtTop = call.AtTop, Alone = call.Alone, Bare = call.Bare });
     };
 
     /// <summary>
@@ -225,10 +225,11 @@ internal static partial class FunctionTable
         return true;
     }
 
-    /// <summary>IFERROR or IFNA that is the whole formula of a name, or the calculation of a LAMBDA, and may give cells; any other node as it is.</summary>
+    /// <summary>IFERROR or IFNA that is the whole formula of a name, or the calculation of a LAMBDA, and may give cells, or ISFORMULA; any other node as it is.</summary>
     internal static Node AsWhole(Node node, Handing hands) => node switch
     {
         FuncNode { Def.Name: "IFERROR" or "IFNA" } call when MayBeCells(call.Args[1]) => new FuncNode(call.Def, call.Args) { Hands = hands },
+        FuncNode { Def.Name: "ISFORMULA" } asks => new FuncNode(asks.Def, asks.Args) { Bare = true },
         // One name may stand for another.
         NameNode { Inner: NameNode or FuncNode { Hands: not Handing.Plain } } name => new NameNode(AsWhole(name.Inner, hands), name.Apart),
         _ => node,

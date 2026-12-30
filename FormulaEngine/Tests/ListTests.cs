@@ -19,12 +19,12 @@ static class ListTests
     static readonly Dictionary<EdgeTests.Judged, int> Most = new()
     {
         // The last three of the others: YIELDMAT at 100.0123 without interest, of which Excel keeps eleven figures.
-        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 422, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 26,
+        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 426, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 26,
     };
     static readonly Dictionary<EdgeTests.Judged, int> MostNested = new()
     {
         // Of those not calculated 96 are a function of the former Analysis ToolPak given several cells beside a list (ToolPak).
-        [EdgeTests.Judged.OtherError] = 13, [EdgeTests.Judged.NotCalculated] = 633, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        [EdgeTests.Judged.OtherError] = 13, [EdgeTests.Judged.NotCalculated] = 666, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
     };
     /// <summary>The most cells of the array formulas over several cells that are not calculated: as many as there are now.</summary>
     const int MostOfAreas = 15;

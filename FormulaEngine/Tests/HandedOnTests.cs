@@ -16,7 +16,7 @@ static class HandedOnTests
     /// <summary>The most answers for viewing only, or not calculated, where Excel has another: as many as there are now.</summary>
     const int MostOtherwise = 5006;
     /// <summary>The fewest answers for use: as many as there are now.</summary>
-    const int FewestForUse = 37987;
+    const int FewestForUse = 37320;
 
     /// <summary>Where each formula stood in Excel, right of every cell that the formulas read: AH2.</summary>
     const int Row = 1, Col = 33;

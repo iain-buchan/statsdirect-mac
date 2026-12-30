@@ -1,0 +1,1063 @@
+# What Excel for Windows 16.0 (build 20625, United Kingdom) makes of an empty cell that the LAMBDA of MAP, BYROW, BYCOL, SCAN or MAKEARRAY hands on to a function
+# round it, 30 December 2026.
+#
+# Alone in its cell the array is right, and the empty cell shows 0. COUNT, COUNTA, SUMPRODUCT, ROWS, TEXTJOIN and CONCAT take it as an empty cell too. SUM, SUMSQ,
+# PRODUCT, AVERAGE, MAX, MIN, MEDIAN, LARGE, STDEV.S and their kin do so only where something stands in the empty cell's row and its column lies between the
+# first and the last that are in use; otherwise they are #N/A, CORREL and others that take pairs #NUM!, GCD and LCM #VALUE!. A number format, the height of a
+# row or a cell that has been cleared is nothing there. It is so in array formulas too, but for LAMBDA(x,x): most of these are right there. REDUCE, a call of a
+# LAMBDA, x+0, x&"" and IFERROR(x,0) are not concerned, nor are arrays that VSTACK, SORT or FILTER make of the cells.
+#
+# First 798 formulas from a file, with their second answers as array formulas; then 70 typed in ZZ2; then eleven worksheets, with the formula in H2 where no
+# other cell is named.
+cell A1	3
+cell A2	8
+cell A3	1
+cell A4	6
+cell A5	2
+cell A6	5
+cell B1	2
+cell B2	7
+cell B3	1
+cell B4	8
+cell B5	3
+cell B6	9
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	#N/A	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,x)))	#N/A	139
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,x)))	#N/A	1440
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,x)))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,x)))	#N/A	4.166666666666667
+ordinary	AVERAGEA(MAP(A1:A9,LAMBDA(x,x)))	#N/A	4.166666666666667
+ordinary	AVEDEV(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.1666666666666665
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	#N/A	8
+ordinary	MAXA(MAP(A1:A9,LAMBDA(x,x)))	#N/A	8
+ordinary	MIN(MAP(A1:A9,LAMBDA(x,x)))	#N/A	1
+ordinary	MINA(MAP(A1:A9,LAMBDA(x,x)))	#N/A	1
+ordinary	MEDIAN(MAP(A1:A9,LAMBDA(x,x)))	#N/A	4
+ordinary	MODE(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	MODE.SNGL(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	MODE.MULT(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	STDEV(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.6394443859772205
+ordinary	STDEV.S(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.6394443859772205
+ordinary	STDEV.P(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.4094720491334933
+ordinary	STDEVA(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.6394443859772205
+ordinary	STDEVPA(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.4094720491334933
+ordinary	STDEVP(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.4094720491334933
+ordinary	VAR(MAP(A1:A9,LAMBDA(x,x)))	#N/A	6.9666666666666659
+ordinary	VAR.S(MAP(A1:A9,LAMBDA(x,x)))	#N/A	6.9666666666666659
+ordinary	VAR.P(MAP(A1:A9,LAMBDA(x,x)))	#N/A	5.8055555555555554
+ordinary	VARA(MAP(A1:A9,LAMBDA(x,x)))	#N/A	6.9666666666666659
+ordinary	VARPA(MAP(A1:A9,LAMBDA(x,x)))	#N/A	5.8055555555555554
+ordinary	VARP(MAP(A1:A9,LAMBDA(x,x)))	#N/A	5.8055555555555554
+ordinary	DEVSQ(MAP(A1:A9,LAMBDA(x,x)))	#N/A	34.833333333333336
+ordinary	GEOMEAN(MAP(A1:A9,LAMBDA(x,x)))	#N/A	3.3604214537126649
+ordinary	HARMEAN(MAP(A1:A9,LAMBDA(x,x)))	#N/A	2.5806451612903225
+ordinary	KURT(MAP(A1:A9,LAMBDA(x,x)))	#N/A	-1.1709896751447983
+ordinary	SKEW(MAP(A1:A9,LAMBDA(x,x)))	#N/A	0.31904641281013946
+ordinary	SKEW.P(MAP(A1:A9,LAMBDA(x,x)))	#N/A	0.23299855624962462
+ordinary	AND(MAP(A1:A9,LAMBDA(x,x)))	#N/A	TRUE
+ordinary	OR(MAP(A1:A9,LAMBDA(x,x)))	TRUE
+ordinary	XOR(MAP(A1:A9,LAMBDA(x,x)))	#N/A	FALSE
+ordinary	GCD(MAP(A1:A9,LAMBDA(x,x)))	#VALUE!	1
+ordinary	LCM(MAP(A1:A9,LAMBDA(x,x)))	#VALUE!	0
+ordinary	MULTINOMIAL(MAP(A1:A9,LAMBDA(x,x)))	#VALUE!	371048061384000.12
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	25
+ordinary	CONCAT(MAP(A1:A9,LAMBDA(x,x)))	"381625"
+ordinary	CONCATENATE(MAP(A1:A9,LAMBDA(x,x)))	"3"	{"3";"8";"1";"6";"2";"5";"";"";""}
+ordinary	ROWS(MAP(A1:A9,LAMBDA(x,x)))	9
+ordinary	COLUMNS(MAP(A1:A9,LAMBDA(x,x)))	1
+ordinary	TYPE(MAP(A1:A9,LAMBDA(x,x)))	64
+ordinary	ISBLANK(MAP(A1:A9,LAMBDA(x,x)))	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;TRUE;TRUE;TRUE}
+ordinary	ISNUMBER(MAP(A1:A9,LAMBDA(x,x)))	TRUE	{TRUE;TRUE;TRUE;TRUE;TRUE;TRUE;FALSE;FALSE;FALSE}
+ordinary	ISTEXT(MAP(A1:A9,LAMBDA(x,x)))	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE}
+ordinary	ISNONTEXT(MAP(A1:A9,LAMBDA(x,x)))	TRUE	{TRUE;TRUE;TRUE;TRUE;TRUE;TRUE;TRUE;TRUE;TRUE}
+ordinary	ISERROR(MAP(A1:A9,LAMBDA(x,x)))	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE}
+ordinary	N(MAP(A1:A9,LAMBDA(x,x)))	3	{3;8;1;6;2;5;0;0;0}
+ordinary	T(MAP(A1:A9,LAMBDA(x,x)))	""	{"";"";"";"";"";"";"";"";""}
+ordinary	NOT(MAP(A1:A9,LAMBDA(x,x)))	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;TRUE;TRUE;TRUE}
+ordinary	ABS(MAP(A1:A9,LAMBDA(x,x)))	3	{3;8;1;6;2;5;0;0;0}
+ordinary	LEN(MAP(A1:A9,LAMBDA(x,x)))	1	{1;1;1;1;1;1;0;0;0}
+ordinary	VALUE(MAP(A1:A9,LAMBDA(x,x)))	3	{3;8;1;6;2;5;0;0;0}
+ordinary	TRANSPOSE(MAP(A1:A9,LAMBDA(x,x)))	3	{3,8,1,6,2,5,0,0,0}
+ordinary	UNIQUE(MAP(A1:A9,LAMBDA(x,x)))	3	{3;8;1;6;2;5;0}
+ordinary	SORT(MAP(A1:A9,LAMBDA(x,x)))	1	{1;2;3;5;6;8;0;0;0}
+ordinary	TOCOL(MAP(A1:A9,LAMBDA(x,x)))	3	{3;8;1;6;2;5;0;0;0}
+ordinary	TOROW(MAP(A1:A9,LAMBDA(x,x)))	3	{3,8,1,6,2,5,0,0,0}
+ordinary	ARRAYTOTEXT(MAP(A1:A9,LAMBDA(x,x)))	"3, 8, 1, 6, 2, 5, , , "
+ordinary	IRR(MAP(A1:A9,LAMBDA(x,x)))	#VALUE!	#NUM!
+ordinary	ISLOGICAL(MAP(A1:A9,LAMBDA(x,x)))	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;FALSE}
+ordinary	SIGN(MAP(A1:A9,LAMBDA(x,x)))	1	{1;1;1;1;1;1;0;0;0}
+ordinary	INT(MAP(A1:A9,LAMBDA(x,x)))	3	{3;8;1;6;2;5;0;0;0}
+ordinary	EXP(MAP(A1:A9,LAMBDA(x,x)))	20.085536923187668	{20.085536923187668;2980.9579870417283;2.7182818284590451;403.42879349273511;7.3890560989306504;148.4131591025766;1;1;1}
+ordinary	UPPER(MAP(A1:A9,LAMBDA(x,x)))	"3"	{"3";"8";"1";"6";"2";"5";"";"";""}
+ordinary	TRIM(MAP(A1:A9,LAMBDA(x,x)))	"3"	{"3";"8";"1";"6";"2";"5";"";"";""}
+ordinary	CORREL(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.82317127943576029
+ordinary	PEARSON(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.82317127943576029
+ordinary	RSQ(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.6776109552879066
+ordinary	SLOPE(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.63793103448275867
+ordinary	INTERCEPT(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.97701149425287337
+ordinary	STEYX(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	1.6755510330538479
+ordinary	COVAR(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	6.166666666666667
+ordinary	COVARIANCE.P(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	6.166666666666667
+ordinary	COVARIANCE.S(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	7.4000000000000004
+ordinary	SUMX2MY2(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	-69
+ordinary	SUMXMY2(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	23
+ordinary	SUMX2PY2(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	347
+ordinary	FTEST(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.58941622888783662
+ordinary	F.TEST(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.58941622888783662
+ordinary	CHITEST(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.91742362324076154
+ordinary	CHISQ.TEST(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#NUM!	0.91742362324076154
+ordinary	LINEST(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#VALUE!
+ordinary	LOGEST(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#VALUE!
+ordinary	TREND(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#VALUE!
+ordinary	GROWTH(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	#VALUE!
+ordinary	SORTBY(MAP(A1:A9,LAMBDA(x,x)),MAP(B1:B9,LAMBDA(x,x)))	1	{1;3;2;8;6;5;0;0;0}
+ordinary	CORREL(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	0.82317127943576029
+ordinary	PEARSON(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	0.82317127943576029
+ordinary	RSQ(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	0.6776109552879066
+ordinary	SLOPE(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	1.062200956937799
+ordinary	INTERCEPT(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	0.57416267942583676
+ordinary	STEYX(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	2.1620918454879203
+ordinary	COVAR(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	6.166666666666667
+ordinary	COVARIANCE.P(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	6.166666666666667
+ordinary	COVARIANCE.S(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	7.4000000000000004
+ordinary	SUMX2MY2(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#NUM!	69
+ordinary	SUMXMY2(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#NUM!	23
+ordinary	SUMX2PY2(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#NUM!	347
+ordinary	FTEST(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#NUM!	0.58941622888783662
+ordinary	F.TEST(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#NUM!	0.58941622888783662
+ordinary	CHITEST(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#NUM!	0.77610618284515742
+ordinary	CHISQ.TEST(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#NUM!	0.77610618284515742
+ordinary	LINEST(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#VALUE!
+ordinary	LOGEST(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#VALUE!
+ordinary	TREND(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#VALUE!
+ordinary	GROWTH(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	#VALUE!
+ordinary	SORTBY(B1:B9,MAP(A1:A9,LAMBDA(x,x)))	1	{1;3;2;9;8;7;0;0;0}
+ordinary	LARGE(MAP(A1:A9,LAMBDA(x,x)),1)	#N/A	8
+ordinary	SMALL(MAP(A1:A9,LAMBDA(x,x)),1)	#N/A	1
+ordinary	SMALL(MAP(A1:A9,LAMBDA(x,x)),7)	#N/A	#NUM!
+ordinary	PERCENTILE(MAP(A1:A9,LAMBDA(x,x)),0.5)	#N/A	4
+ordinary	PERCENTILE.INC(MAP(A1:A9,LAMBDA(x,x)),0.5)	#N/A	4
+ordinary	PERCENTILE.EXC(MAP(A1:A9,LAMBDA(x,x)),0.5)	#N/A	4
+ordinary	QUARTILE(MAP(A1:A9,LAMBDA(x,x)),1)	#N/A	2.25
+ordinary	QUARTILE.INC(MAP(A1:A9,LAMBDA(x,x)),1)	#N/A	2.25
+ordinary	QUARTILE.EXC(MAP(A1:A9,LAMBDA(x,x)),1)	#N/A	1.75
+ordinary	PERCENTRANK(MAP(A1:A9,LAMBDA(x,x)),3)	#N/A	0.40000000000000002
+ordinary	PERCENTRANK.INC(MAP(A1:A9,LAMBDA(x,x)),3)	#N/A	0.40000000000000002
+ordinary	PERCENTRANK.EXC(MAP(A1:A9,LAMBDA(x,x)),3)	#N/A	0.42799999999999999
+ordinary	TRIMMEAN(MAP(A1:A9,LAMBDA(x,x)),0.2)	#N/A	4.166666666666667
+ordinary	FREQUENCY(MAP(A1:A9,LAMBDA(x,x)),3)	#N/A	{3;3}
+ordinary	FREQUENCY(3,MAP(A1:A9,LAMBDA(x,x)))	0	{1;0;0;0;0;0;0}
+ordinary	PROB(MAP(A1:A9,LAMBDA(x,x)),B1:B9/30,1,5)	#NUM!	0.5
+ordinary	FORECAST(3,MAP(A1:A9,LAMBDA(x,x)),B1:B9)	#NUM!	2.8908045977011492
+ordinary	FORECAST.LINEAR(3,B1:B9,MAP(A1:A9,LAMBDA(x,x)))	3.7607655502392339
+ordinary	TTEST(MAP(A1:A9,LAMBDA(x,x)),B1:B9,2,1)	#NUM!	0.34106202026441762
+ordinary	T.TEST(MAP(A1:A9,LAMBDA(x,x)),B1:B9,2,2)	#NUM!	0.64586806441597033
+ordinary	ZTEST(MAP(A1:A9,LAMBDA(x,x)),3)	#N/A	0.13946982663080601
+ordinary	Z.TEST(MAP(A1:A9,LAMBDA(x,x)),3)	#N/A	0.13946982663080601
+ordinary	MMULT(TRANSPOSE(MAP(A1:A9,LAMBDA(x,x))),MAP(A1:A9,LAMBDA(x,x)))	#VALUE!
+ordinary	MMULT(TRANSPOSE(A1:A9*1),MAP(A1:A9,LAMBDA(x,x)))	#VALUE!
+ordinary	NPV(0.1,MAP(A1:A9,LAMBDA(x,x)))	#N/A	18.252450804685807
+ordinary	IRR(MAP(A1:A9,LAMBDA(x,x))-3)	0.054034545357952934
+ordinary	MIRR(MAP(A1:A9,LAMBDA(x,x))-3,0.1,0.1)	0.1198685021067778
+ordinary	SERIESSUM(2,0,1,MAP(A1:A9,LAMBDA(x,x)))	#N/A	263
+ordinary	TEXTJOIN(",",TRUE,MAP(A1:A9,LAMBDA(x,x)))	"3,8,1,6,2,5"
+ordinary	TEXTJOIN(",",FALSE,MAP(A1:A9,LAMBDA(x,x)))	"3,8,1,6,2,5,,,"
+ordinary	MATCH(0,MAP(A1:A9,LAMBDA(x,x)),0)	#N/A
+ordinary	MATCH("",MAP(A1:A9,LAMBDA(x,x)),0)	#N/A
+ordinary	XMATCH(0,MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	XMATCH("",MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	LOOKUP(3,MAP(A1:A9,LAMBDA(x,x)))	2
+ordinary	VLOOKUP(0,MAP(A1:A9,LAMBDA(x,x)),1,FALSE)	#N/A
+ordinary	VLOOKUP("",MAP(A1:A9,LAMBDA(x,x)),1,FALSE)	#N/A
+ordinary	XLOOKUP(0,MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	XLOOKUP("",MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x)),"no")	"no"
+ordinary	XLOOKUP(8,MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x)))	8
+ordinary	INDEX(MAP(A1:A9,LAMBDA(x,x)),8)	0
+ordinary	INDEX(MAP(A1:A9,LAMBDA(x,x)),8)&"z"	"z"
+ordinary	INDEX(MAP(A1:A9,LAMBDA(x,x)),8)=""	TRUE
+ordinary	INDEX(MAP(A1:A9,LAMBDA(x,x)),8)=0	TRUE
+ordinary	TAKE(MAP(A1:A9,LAMBDA(x,x)),-1)	0
+ordinary	TAKE(MAP(A1:A9,LAMBDA(x,x)),-1)=""	TRUE
+ordinary	DROP(MAP(A1:A9,LAMBDA(x,x)),6)	0	{0;0;0}
+ordinary	CHOOSEROWS(MAP(A1:A9,LAMBDA(x,x)),8)	0
+ordinary	CHOOSECOLS(MAP(A1:A9,LAMBDA(x,x)),1)	3	{3;8;1;6;2;5;0;0;0}
+ordinary	EXPAND(MAP(A1:A9,LAMBDA(x,x)),10)	3	{3;8;1;6;2;5;0;0;0;#N/A}
+ordinary	HSTACK(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x)))	3	{3,3;8,8;1,1;6,6;2,2;5,5;0,0;0,0;0,0}
+ordinary	VSTACK(MAP(A1:A9,LAMBDA(x,x)),1)	3	{3;8;1;6;2;5;0;0;0;1}
+ordinary	WRAPROWS(MAP(A1:A9,LAMBDA(x,x)),3)	3	{3,8,1;6,2,5;0,0,0}
+ordinary	WRAPCOLS(MAP(A1:A9,LAMBDA(x,x)),3)	3	{3,6,0;8,2,0;1,5,0}
+ordinary	FILTER(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x))<>"")	3	{3;8;1;6;2;5}
+ordinary	FILTER(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x))="")	0	{0;0;0}
+ordinary	FILTER(MAP(A1:A9,LAMBDA(x,x)),ISBLANK(MAP(A1:A9,LAMBDA(x,x))))	0	{0;0;0}
+ordinary	AGGREGATE(14,6,MAP(A1:A9,LAMBDA(x,x)),1)	#N/A	8
+ordinary	AGGREGATE(9,6,MAP(A1:A9,LAMBDA(x,x)))	#VALUE!
+ordinary	IFERROR(MAP(A1:A9,LAMBDA(x,x)),1)	3	{3;8;1;6;2;5;0;0;0}
+ordinary	IFNA(MAP(A1:A9,LAMBDA(x,x)),1)	3	{3;8;1;6;2;5;0;0;0}
+ordinary	IF(MAP(A1:A9,LAMBDA(x,x))="",1,0)	0	{0;0;0;0;0;0;1;1;1}
+ordinary	IF(MAP(A1:A9,LAMBDA(x,x))=0,1,0)	0	{0;0;0;0;0;0;1;1;1}
+ordinary	MAP(A1:A9,LAMBDA(x,x))=""	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;TRUE;TRUE;TRUE}
+ordinary	MAP(A1:A9,LAMBDA(x,x))=0	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;TRUE;TRUE;TRUE}
+ordinary	MAP(A1:A9,LAMBDA(x,x))+1	4	{4;9;2;7;3;6;1;1;1}
+ordinary	-MAP(A1:A9,LAMBDA(x,x))	-3	{-3;-8;-1;-6;-2;-5;0;0;0}
+ordinary	MAP(A1:A9,LAMBDA(x,x))&"a"	"3a"	{"3a";"8a";"1a";"6a";"2a";"5a";"a";"a";"a"}
+ordinary	ISBLANK(INDEX(MAP(A1:A9,LAMBDA(x,x)),8))	TRUE
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x)))	139
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x))*1)	25
+ordinary	SUMPRODUCT(--(MAP(A1:A9,LAMBDA(x,x))=0))	3
+ordinary	SUMPRODUCT(--(MAP(A1:A9,LAMBDA(x,x))=""))	3
+ordinary	REDUCE(0,MAP(A1:A9,LAMBDA(x,x)),LAMBDA(a,b,a+b))	25
+ordinary	MAP(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,z))	3	{3;8;1;6;2;5;0;0;0}
+ordinary	MAP(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,ISBLANK(z)))	FALSE	{FALSE;FALSE;FALSE;FALSE;FALSE;FALSE;TRUE;TRUE;TRUE}
+ordinary	SCAN(0,MAP(A1:A9,LAMBDA(x,x)),LAMBDA(a,b,a+b))	3	{3;11;12;18;20;25;25;25;25}
+ordinary	BYROW(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,SUM(z)))	3	{3;8;1;6;2;5;0;0;0}
+ordinary	BYCOL(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,SUM(z)))	#N/A	25
+ordinary	BYCOL(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,COUNT(z)))	6
+ordinary	BYCOL(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,COUNTA(z)))	9
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)),1)	#N/A	26
+ordinary	SUM(1,MAP(A1:A9,LAMBDA(x,x)))	#N/A	26
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x)))	#N/A	50
+ordinary	SUM((MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(+MAP(A1:A9,LAMBDA(x,x)))	#N/A	25
+ordinary	SUM(-MAP(A1:A9,LAMBDA(x,x)))	-25
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x))*1)	25
+ordinary	SUM(@MAP(A1:A9,LAMBDA(x,x)))	3
+ordinary	SUM(IF(TRUE,MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(IF(TRUE,MAP(A1:A9,LAMBDA(x,x)),0))	#N/A	25
+ordinary	SUM(CHOOSE(1,MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(CHOOSE({1,2},MAP(A1:A9,LAMBDA(x,x)),1))	34
+ordinary	SUM(IFS(TRUE,MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(SWITCH(1,1,MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(IFERROR(MAP(A1:A9,LAMBDA(x,x)),0))	3	25
+ordinary	SUM(IFNA(MAP(A1:A9,LAMBDA(x,x)),0))	3	25
+ordinary	SUM(LET(m,MAP(A1:A9,LAMBDA(x,x)),m))	#N/A	25
+ordinary	LET(m,MAP(A1:A9,LAMBDA(x,x)),SUM(m))	#N/A	25
+ordinary	LET(m,MAP(A1:A9,LAMBDA(x,x)),SUM(m,1))	#N/A	26
+ordinary	LET(m,MAP(A1:A9,LAMBDA(x,x)),SUM(m)+SUM(m))	#N/A	50
+ordinary	LET(m,MAP(A1:A9,LAMBDA(x,x)),SUM(m*1))	3	25
+ordinary	SUM(LAMBDA(z,z)(MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	LAMBDA(z,SUM(z))(MAP(A1:A9,LAMBDA(x,x)))	#N/A	25
+ordinary	SUM(INDEX(MAP(A1:A9,LAMBDA(x,x)),0))	#N/A	25
+ordinary	SUM(INDEX(MAP(A1:A9,LAMBDA(x,x)),0,1))	#N/A	25
+ordinary	SUM(INDEX(MAP(A1:A9,LAMBDA(x,x)),8))	#N/A	0
+ordinary	SUM(TAKE(MAP(A1:A9,LAMBDA(x,x)),9))	#N/A	25
+ordinary	SUM(TAKE(MAP(A1:A9,LAMBDA(x,x)),-2))	#N/A	0
+ordinary	SUM(DROP(MAP(A1:A9,LAMBDA(x,x)),1))	#N/A	22
+ordinary	SUM(DROP(MAP(A1:A9,LAMBDA(x,x)),-3))	25
+ordinary	SUM(TRANSPOSE(MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(TOCOL(MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(TOCOL(MAP(A1:A9,LAMBDA(x,x)),1))	#N/A	25
+ordinary	SUM(HSTACK(MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(HSTACK(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x))))	#N/A	50
+ordinary	SUM(VSTACK(MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(VSTACK(MAP(A1:A9,LAMBDA(x,x)),1))	#N/A	26
+ordinary	SUM(UNIQUE(MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(SORT(MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(SORTBY(MAP(A1:A9,LAMBDA(x,x)),B1:B9))	#N/A	25
+ordinary	SUM(FILTER(MAP(A1:A9,LAMBDA(x,x)),B1:B9>0))	25
+ordinary	SUM(FILTER(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x))>0))	25
+ordinary	SUM(FILTER(MAP(A1:A9,LAMBDA(x,x)),MAP(A1:A9,LAMBDA(x,x))<9))	#N/A	25
+ordinary	SUM(EXPAND(MAP(A1:A9,LAMBDA(x,x)),9))	#N/A	25
+ordinary	SUM(CHOOSEROWS(MAP(A1:A9,LAMBDA(x,x)),8))	#N/A	0
+ordinary	SUM(CHOOSECOLS(MAP(A1:A9,LAMBDA(x,x)),1))	#N/A	25
+ordinary	SUM(WRAPROWS(MAP(A1:A9,LAMBDA(x,x)),3))	#N/A	25
+ordinary	SUM(XLOOKUP(1,{1},MAP(A1:A9,LAMBDA(x,x))))	#N/A	25
+ordinary	SUM(MAP(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,z)))	#N/A	25
+ordinary	SUM(MAP(MAP(A1:A9,LAMBDA(x,x)),LAMBDA(z,z+1)))	34
+ordinary	IFERROR(SUM(MAP(A1:A9,LAMBDA(x,x))),5)	5	25
+ordinary	ISNA(SUM(MAP(A1:A9,LAMBDA(x,x))))	TRUE	FALSE
+ordinary	ROUND(SUM(MAP(A1:A9,LAMBDA(x,x))),0)	#N/A	25
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))/COUNT(MAP(A1:A9,LAMBDA(x,x)))	#N/A	4.166666666666667
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,x)))*COUNT(MAP(A1:A9,LAMBDA(x,x)))	#N/A	25
+ordinary	SUMIF(A1:A9,">0")	25
+ordinary	MAX(SUM(MAP(A1:A9,LAMBDA(x,x))),1)	#N/A	25
+ordinary	SUBTOTAL(9,A1:A9)	25
+ordinary	SUM(A1:A9)	25
+ordinary	SUM(A1:A9*1)	8	25
+ordinary	SUM(IF(A1:A9="",0,A1:A9))	25
+ordinary	SUM(MAP(A8,LAMBDA(x,x)))	#N/A	0
+ordinary	COUNT(MAP(A8,LAMBDA(x,x)))	0
+ordinary	COUNTA(MAP(A8,LAMBDA(x,x)))	1
+ordinary	AVERAGE(MAP(A8,LAMBDA(x,x)))	#N/A	#DIV/0!
+ordinary	PRODUCT(MAP(A8,LAMBDA(x,x)))	#N/A	0
+ordinary	SUM(MAP(A8,LAMBDA(x,x)),1)	#N/A	1
+ordinary	SUMPRODUCT(MAP(A8,LAMBDA(x,x)))	0
+ordinary	SUMSQ(MAP(A8,LAMBDA(x,x)))	#N/A	0
+ordinary	SUM(MAP(A7:A9,LAMBDA(x,x)))	#N/A	0
+ordinary	COUNT(MAP(A7:A9,LAMBDA(x,x)))	0
+ordinary	COUNTA(MAP(A7:A9,LAMBDA(x,x)))	3
+ordinary	AVERAGE(MAP(A7:A9,LAMBDA(x,x)))	#N/A	#DIV/0!
+ordinary	PRODUCT(MAP(A7:A9,LAMBDA(x,x)))	#N/A	0
+ordinary	SUM(MAP(A7:A9,LAMBDA(x,x)),1)	#N/A	1
+ordinary	SUMPRODUCT(MAP(A7:A9,LAMBDA(x,x)))	0
+ordinary	SUMSQ(MAP(A7:A9,LAMBDA(x,x)))	#N/A	0
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,@x)))	#N/A	25
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,@x)))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,@x)))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,@x)))	#N/A	4.166666666666667
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,@x)))	#N/A	1440
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,@x)),1)	#N/A	26
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,@x)))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,@x)))	#N/A	139
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,+x)))	25
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,+x)))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,+x)))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,+x)))	4.166666666666667
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,+x)))	1440
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,+x)),1)	26
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,+x)))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,+x)))	139
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,(x))))	#N/A	25
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,(x))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,(x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,(x))))	#N/A	4.166666666666667
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,(x))))	#N/A	1440
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,(x))),1)	#N/A	26
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,(x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,(x))))	#N/A	139
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x*1)))	25
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x*1)))	9
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,x*1)))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,x*1)))	2.7777777777777777
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,x*1)))	0
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x*1)),1)	26
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x*1)))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,x*1)))	139
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x&"")))	0
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x&"")))	0
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,x&"")))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,x&"")))	#DIV/0!
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,x&"")))	0
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x&"")),1)	1
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x&"")))	0
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,x&"")))	0
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,INDEX(x,1,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))))	30
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,OFFSET(x,0,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))))	4
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))))	14
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,OFFSET(x,2,0))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,LET(y,x,y))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,LET(y,x,y))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,LET(y,x,y))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,LET(y,x,y))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,LET(y,x,y))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,LET(y,x,y))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,LET(y,x,y))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,LET(y,x,y))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,IF(TRUE,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(x>2,x))))	22
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,IF(x>2,x))))	4
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,IF(x>2,x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,IF(x>2,x))))	5.5
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,IF(x>2,x))))	720
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(x>2,x))),1)	23
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,IF(x>2,x))))	22
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,IF(x>2,x))))	134
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))))	22
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))))	4
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))))	5.5
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))))	720
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))),1)	23
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))))	22
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,IF(x>2,x,""))))	134
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))))	31
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,IF(x="",x,x+1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,CHOOSE(1,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,IFS(TRUE,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,SWITCH(1,1,x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))))	25
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))))	4.166666666666667
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))))	1440
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))),1)	26
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,IFERROR(x,0))))	139
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,TAKE(x,1))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,TAKE(x,1))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,TAKE(x,1))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,TAKE(x,1))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,TAKE(x,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,TAKE(x,1))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,TAKE(x,1))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,TAKE(x,1))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,XLOOKUP(1,{1},x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,LAMBDA(y,y)(x))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,N(x))))	25
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,N(x))))	9
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,N(x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,N(x))))	2.7777777777777777
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,N(x))))	0
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,N(x))),1)	26
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,N(x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,N(x))))	139
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,SUM(x))))	25
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,SUM(x))))	9
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,SUM(x))))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,SUM(x))))	2.7777777777777777
+ordinary	PRODUCT(MAP(A1:A9,LAMBDA(x,SUM(x))))	0
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,SUM(x))),1)	26
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,SUM(x))))	25
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,SUM(x))))	139
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)))	#N/A
+ordinary	COUNT(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)))	6
+ordinary	COUNTA(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)))	9
+ordinary	AVERAGE(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)))	#N/A
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)))	25
+ordinary	SUMSQ(MAP(A1:A9,B1:B9,LAMBDA(x,y,x)))	#N/A
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)))	#N/A
+ordinary	COUNT(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)))	6
+ordinary	COUNTA(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)))	9
+ordinary	AVERAGE(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)))	#N/A
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)))	30
+ordinary	SUMSQ(MAP(A1:A9,B1:B9,LAMBDA(x,y,y)))	#N/A
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))))	#N/A
+ordinary	COUNT(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))))	6
+ordinary	COUNTA(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))))	9
+ordinary	AVERAGE(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))))	#N/A
+ordinary	PRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))))	#N/A
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))))	24
+ordinary	SUMSQ(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,y))))	#N/A
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)))	162
+ordinary	COUNT(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)))	9
+ordinary	COUNTA(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)))	9
+ordinary	AVERAGE(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)))	18
+ordinary	PRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)))	0
+ordinary	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)),1)	163
+ordinary	SUMPRODUCT(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)))	162
+ordinary	SUMSQ(MAP(A1:A9,B1:B9,LAMBDA(x,y,x*y)))	7538
+ordinary	SUM(MAP(A1:B9,LAMBDA(x,x)))	#N/A
+ordinary	COUNT(MAP(A1:B9,LAMBDA(x,x)))	12
+ordinary	COUNTA(MAP(A1:B9,LAMBDA(x,x)))	18
+ordinary	AVERAGE(MAP(A1:B9,LAMBDA(x,x)))	#N/A
+ordinary	PRODUCT(MAP(A1:B9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:B9,LAMBDA(x,x)),1)	#N/A
+ordinary	SUMPRODUCT(MAP(A1:B9,LAMBDA(x,x)))	55
+ordinary	SUMSQ(MAP(A1:B9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)))	#N/A	25
+ordinary	COUNT(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)))	6
+ordinary	COUNTA(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)))	9
+ordinary	AVERAGE(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)))	#N/A	4.166666666666667
+ordinary	PRODUCT(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)))	#N/A	1440
+ordinary	SUM(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)),1)	#N/A	26
+ordinary	SUMPRODUCT(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)))	25
+ordinary	SUMSQ(MAP(IF(A1:A9="","",A1:A9),LAMBDA(x,x)))	#N/A	139
+ordinary	SUM(MAP(A1:A9*1,LAMBDA(x,x)))	25
+ordinary	COUNT(MAP(A1:A9*1,LAMBDA(x,x)))	9
+ordinary	COUNTA(MAP(A1:A9*1,LAMBDA(x,x)))	9
+ordinary	AVERAGE(MAP(A1:A9*1,LAMBDA(x,x)))	2.7777777777777777
+ordinary	PRODUCT(MAP(A1:A9*1,LAMBDA(x,x)))	0
+ordinary	SUM(MAP(A1:A9*1,LAMBDA(x,x)),1)	26
+ordinary	SUMPRODUCT(MAP(A1:A9*1,LAMBDA(x,x)))	25
+ordinary	SUMSQ(MAP(A1:A9*1,LAMBDA(x,x)))	139
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	COUNT(BYROW(A1:A9,LAMBDA(x,x)))	6
+ordinary	COUNTA(BYROW(A1:A9,LAMBDA(x,x)))	9
+ordinary	AVERAGE(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	PRODUCT(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)),1)	#N/A
+ordinary	SUMPRODUCT(BYROW(A1:A9,LAMBDA(x,x)))	25
+ordinary	SUMSQ(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	COUNT(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	6
+ordinary	COUNTA(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	9
+ordinary	AVERAGE(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	PRODUCT(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))),1)	#N/A
+ordinary	SUMPRODUCT(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	25
+ordinary	SUMSQ(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))))	#N/A
+ordinary	COUNT(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))))	6
+ordinary	COUNTA(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))))	9
+ordinary	AVERAGE(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))))	#N/A
+ordinary	PRODUCT(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))),1)	#N/A
+ordinary	SUMPRODUCT(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))))	30
+ordinary	SUMSQ(BYROW(A1:B9,LAMBDA(x,INDEX(x,2))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	#N/A
+ordinary	COUNT(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	6
+ordinary	COUNTA(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	9
+ordinary	AVERAGE(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	#N/A
+ordinary	PRODUCT(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))),1)	#N/A
+ordinary	SUMPRODUCT(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	25
+ordinary	SUMSQ(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	#N/A
+ordinary	COUNT(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	6
+ordinary	COUNTA(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	9
+ordinary	AVERAGE(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	#N/A
+ordinary	PRODUCT(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))),1)	#N/A
+ordinary	SUMPRODUCT(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	25
+ordinary	SUMSQ(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	#N/A
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,MAX(x))))	32
+ordinary	COUNT(BYROW(A1:B9,LAMBDA(x,MAX(x))))	9
+ordinary	COUNTA(BYROW(A1:B9,LAMBDA(x,MAX(x))))	9
+ordinary	AVERAGE(BYROW(A1:B9,LAMBDA(x,MAX(x))))	3.5555555555555554
+ordinary	PRODUCT(BYROW(A1:B9,LAMBDA(x,MAX(x))))	0
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,MAX(x))),1)	33
+ordinary	SUMPRODUCT(BYROW(A1:B9,LAMBDA(x,MAX(x))))	32
+ordinary	SUMSQ(BYROW(A1:B9,LAMBDA(x,MAX(x))))	228
+ordinary	SUM(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	COUNT(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	0
+ordinary	COUNTA(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	2
+ordinary	AVERAGE(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	PRODUCT(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))),1)	#N/A
+ordinary	SUMPRODUCT(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	0
+ordinary	SUMSQ(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+ordinary	COUNT(SCAN(0,A1:A9,LAMBDA(a,x,x)))	6
+ordinary	COUNTA(SCAN(0,A1:A9,LAMBDA(a,x,x)))	9
+ordinary	AVERAGE(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+ordinary	PRODUCT(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)),1)	#N/A
+ordinary	SUMPRODUCT(SCAN(0,A1:A9,LAMBDA(a,x,x)))	25
+ordinary	SUMSQ(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	40
+ordinary	COUNT(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	9
+ordinary	COUNTA(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	9
+ordinary	AVERAGE(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	4.4444444444444446
+ordinary	PRODUCT(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	180000
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))),1)	41
+ordinary	SUMPRODUCT(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	40
+ordinary	SUMSQ(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	214
+ordinary	SUM(SCAN(A8,A1:A9,LAMBDA(a,x,a)))	#N/A
+ordinary	COUNT(SCAN(A8,A1:A9,LAMBDA(a,x,a)))	0
+ordinary	COUNTA(SCAN(A8,A1:A9,LAMBDA(a,x,a)))	9
+ordinary	AVERAGE(SCAN(A8,A1:A9,LAMBDA(a,x,a)))	#N/A
+ordinary	PRODUCT(SCAN(A8,A1:A9,LAMBDA(a,x,a)))	#N/A
+ordinary	SUM(SCAN(A8,A1:A9,LAMBDA(a,x,a)),1)	#N/A
+ordinary	SUMPRODUCT(SCAN(A8,A1:A9,LAMBDA(a,x,a)))	0
+ordinary	SUMSQ(SCAN(A8,A1:A9,LAMBDA(a,x,a)))	#N/A
+ordinary	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	COUNT(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	6
+ordinary	COUNTA(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	9
+ordinary	AVERAGE(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	PRODUCT(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))),1)	#N/A
+ordinary	SUMPRODUCT(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	25
+ordinary	SUMSQ(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	SUM(MAKEARRAY(9,1,LAMBDA(r,c,A8)))	#N/A
+ordinary	COUNT(MAKEARRAY(9,1,LAMBDA(r,c,A8)))	0
+ordinary	COUNTA(MAKEARRAY(9,1,LAMBDA(r,c,A8)))	9
+ordinary	AVERAGE(MAKEARRAY(9,1,LAMBDA(r,c,A8)))	#N/A
+ordinary	PRODUCT(MAKEARRAY(9,1,LAMBDA(r,c,A8)))	#N/A
+ordinary	SUM(MAKEARRAY(9,1,LAMBDA(r,c,A8)),1)	#N/A
+ordinary	SUMPRODUCT(MAKEARRAY(9,1,LAMBDA(r,c,A8)))	0
+ordinary	SUMSQ(MAKEARRAY(9,1,LAMBDA(r,c,A8)))	#N/A
+ordinary	SUM(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))))	#N/A
+ordinary	COUNT(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))))	6
+ordinary	COUNTA(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))))	9
+ordinary	AVERAGE(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))))	#N/A
+ordinary	PRODUCT(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))))	#N/A
+ordinary	SUM(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))),1)	#N/A
+ordinary	SUMPRODUCT(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))))	25
+ordinary	SUMSQ(MAKEARRAY(9,1,LAMBDA(r,c,OFFSET(A1,r-1,0))))	#N/A
+ordinary	SUM(REDUCE(0,A1:A9,LAMBDA(a,x,x)))	0
+ordinary	COUNT(REDUCE(0,A1:A9,LAMBDA(a,x,x)))	0
+ordinary	COUNTA(REDUCE(0,A1:A9,LAMBDA(a,x,x)))	0
+ordinary	AVERAGE(REDUCE(0,A1:A9,LAMBDA(a,x,x)))	#DIV/0!
+ordinary	PRODUCT(REDUCE(0,A1:A9,LAMBDA(a,x,x)))	0
+ordinary	SUM(REDUCE(0,A1:A9,LAMBDA(a,x,x)),1)	1
+ordinary	SUMPRODUCT(REDUCE(0,A1:A9,LAMBDA(a,x,x)))	#VALUE!
+ordinary	SUMSQ(REDUCE(0,A1:A9,LAMBDA(a,x,x)))	0
+ordinary	SUM(REDUCE(A8,A1:A9,LAMBDA(a,x,a)))	0
+ordinary	COUNT(REDUCE(A8,A1:A9,LAMBDA(a,x,a)))	0
+ordinary	COUNTA(REDUCE(A8,A1:A9,LAMBDA(a,x,a)))	0
+ordinary	AVERAGE(REDUCE(A8,A1:A9,LAMBDA(a,x,a)))	#DIV/0!
+ordinary	PRODUCT(REDUCE(A8,A1:A9,LAMBDA(a,x,a)))	0
+ordinary	SUM(REDUCE(A8,A1:A9,LAMBDA(a,x,a)),1)	1
+ordinary	SUMPRODUCT(REDUCE(A8,A1:A9,LAMBDA(a,x,a)))	#VALUE!
+ordinary	SUMSQ(REDUCE(A8,A1:A9,LAMBDA(a,x,a)))	0
+ordinary	SUM(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))))	25
+ordinary	COUNT(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))))	7
+ordinary	COUNTA(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))))	10
+ordinary	AVERAGE(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))))	3.5714285714285716
+ordinary	PRODUCT(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))))	0
+ordinary	SUM(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))),1)	26
+ordinary	SUMPRODUCT(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))))	25
+ordinary	SUMSQ(REDUCE(0,A1:A9,LAMBDA(a,x,VSTACK(a,x))))	139
+ordinary	SUM(LAMBDA(x,x)(A8))	0
+ordinary	COUNT(LAMBDA(x,x)(A8))	0
+ordinary	COUNTA(LAMBDA(x,x)(A8))	0
+ordinary	AVERAGE(LAMBDA(x,x)(A8))	#DIV/0!
+ordinary	PRODUCT(LAMBDA(x,x)(A8))	0
+ordinary	SUM(LAMBDA(x,x)(A8),1)	1
+ordinary	SUMPRODUCT(LAMBDA(x,x)(A8))	#VALUE!
+ordinary	SUMSQ(LAMBDA(x,x)(A8))	0
+ordinary	SUM(LAMBDA(x,x)(A7:A9))	0
+ordinary	COUNT(LAMBDA(x,x)(A7:A9))	0
+ordinary	COUNTA(LAMBDA(x,x)(A7:A9))	0
+ordinary	AVERAGE(LAMBDA(x,x)(A7:A9))	#DIV/0!
+ordinary	PRODUCT(LAMBDA(x,x)(A7:A9))	0
+ordinary	SUM(LAMBDA(x,x)(A7:A9),1)	1
+ordinary	SUMPRODUCT(LAMBDA(x,x)(A7:A9))	0
+ordinary	SUMSQ(LAMBDA(x,x)(A7:A9))	0
+ordinary	SUM(INDEX(A1:A9,8))	0
+ordinary	COUNT(INDEX(A1:A9,8))	0
+ordinary	COUNTA(INDEX(A1:A9,8))	0
+ordinary	AVERAGE(INDEX(A1:A9,8))	#DIV/0!
+ordinary	PRODUCT(INDEX(A1:A9,8))	0
+ordinary	SUM(INDEX(A1:A9,8),1)	1
+ordinary	SUMPRODUCT(INDEX(A1:A9,8))	#VALUE!
+ordinary	SUMSQ(INDEX(A1:A9,8))	0
+ordinary	SUM(INDEX(A1:A9,{1;8}))	3
+ordinary	COUNT(INDEX(A1:A9,{1;8}))	1
+ordinary	COUNTA(INDEX(A1:A9,{1;8}))	1	2
+ordinary	AVERAGE(INDEX(A1:A9,{1;8}))	3
+ordinary	PRODUCT(INDEX(A1:A9,{1;8}))	3
+ordinary	SUM(INDEX(A1:A9,{1;8}),1)	4
+ordinary	SUMPRODUCT(INDEX(A1:A9,{1;8}))	3
+ordinary	SUMSQ(INDEX(A1:A9,{1;8}))	9
+ordinary	SUM(CHOOSE({1,2},A8,1))	1
+ordinary	COUNT(CHOOSE({1,2},A8,1))	2
+ordinary	COUNTA(CHOOSE({1,2},A8,1))	2
+ordinary	AVERAGE(CHOOSE({1,2},A8,1))	0.5
+ordinary	PRODUCT(CHOOSE({1,2},A8,1))	0
+ordinary	SUM(CHOOSE({1,2},A8,1),1)	2
+ordinary	SUMPRODUCT(CHOOSE({1,2},A8,1))	1
+ordinary	SUMSQ(CHOOSE({1,2},A8,1))	1
+ordinary	SUM(IF({TRUE,FALSE},A8,1))	1
+ordinary	COUNT(IF({TRUE,FALSE},A8,1))	2
+ordinary	COUNTA(IF({TRUE,FALSE},A8,1))	2
+ordinary	AVERAGE(IF({TRUE,FALSE},A8,1))	0.5
+ordinary	PRODUCT(IF({TRUE,FALSE},A8,1))	0
+ordinary	SUM(IF({TRUE,FALSE},A8,1),1)	2
+ordinary	SUMPRODUCT(IF({TRUE,FALSE},A8,1))	1
+ordinary	SUMSQ(IF({TRUE,FALSE},A8,1))	1
+ordinary	SUM(XLOOKUP(1,{1},A8))	0
+ordinary	COUNT(XLOOKUP(1,{1},A8))	0
+ordinary	COUNTA(XLOOKUP(1,{1},A8))	0
+ordinary	AVERAGE(XLOOKUP(1,{1},A8))	#DIV/0!
+ordinary	PRODUCT(XLOOKUP(1,{1},A8))	0
+ordinary	SUM(XLOOKUP(1,{1},A8),1)	1
+ordinary	SUMPRODUCT(XLOOKUP(1,{1},A8))	#VALUE!
+ordinary	SUMSQ(XLOOKUP(1,{1},A8))	0
+ordinary	SUM(TAKE(A1:A9,-2))	0
+ordinary	COUNT(TAKE(A1:A9,-2))	0
+ordinary	COUNTA(TAKE(A1:A9,-2))	0
+ordinary	AVERAGE(TAKE(A1:A9,-2))	#DIV/0!
+ordinary	PRODUCT(TAKE(A1:A9,-2))	0
+ordinary	SUM(TAKE(A1:A9,-2),1)	1
+ordinary	SUMPRODUCT(TAKE(A1:A9,-2))	0
+ordinary	SUMSQ(TAKE(A1:A9,-2))	0
+ordinary	SUM(DROP(A1:A9,6))	0
+ordinary	COUNT(DROP(A1:A9,6))	0
+ordinary	COUNTA(DROP(A1:A9,6))	0
+ordinary	AVERAGE(DROP(A1:A9,6))	#DIV/0!
+ordinary	PRODUCT(DROP(A1:A9,6))	0
+ordinary	SUM(DROP(A1:A9,6),1)	1
+ordinary	SUMPRODUCT(DROP(A1:A9,6))	0
+ordinary	SUMSQ(DROP(A1:A9,6))	0
+ordinary	SUM(OFFSET(A1,7,0))	0
+ordinary	COUNT(OFFSET(A1,7,0))	0
+ordinary	COUNTA(OFFSET(A1,7,0))	0
+ordinary	AVERAGE(OFFSET(A1,7,0))	#DIV/0!
+ordinary	PRODUCT(OFFSET(A1,7,0))	0
+ordinary	SUM(OFFSET(A1,7,0),1)	1
+ordinary	SUMPRODUCT(OFFSET(A1,7,0))	#VALUE!
+ordinary	SUMSQ(OFFSET(A1,7,0))	0
+ordinary	SUM(TRANSPOSE(A1:A9))	8	25
+ordinary	COUNT(TRANSPOSE(A1:A9))	1	6
+ordinary	COUNTA(TRANSPOSE(A1:A9))	1	9
+ordinary	AVERAGE(TRANSPOSE(A1:A9))	8	4.166666666666667
+ordinary	PRODUCT(TRANSPOSE(A1:A9))	8	1440
+ordinary	SUM(TRANSPOSE(A1:A9),1)	9	26
+ordinary	SUMPRODUCT(TRANSPOSE(A1:A9))	8	25
+ordinary	SUMSQ(TRANSPOSE(A1:A9))	64	139
+ordinary	SUM(FILTER(A1:A9,B1:B9>0))	25
+ordinary	COUNT(FILTER(A1:A9,B1:B9>0))	6
+ordinary	COUNTA(FILTER(A1:A9,B1:B9>0))	6
+ordinary	AVERAGE(FILTER(A1:A9,B1:B9>0))	4.166666666666667
+ordinary	PRODUCT(FILTER(A1:A9,B1:B9>0))	1440
+ordinary	SUM(FILTER(A1:A9,B1:B9>0),1)	26
+ordinary	SUMPRODUCT(FILTER(A1:A9,B1:B9>0))	25
+ordinary	SUMSQ(FILTER(A1:A9,B1:B9>0))	139
+ordinary	SUM(SORT(A1:A9))	25
+ordinary	COUNT(SORT(A1:A9))	6
+ordinary	COUNTA(SORT(A1:A9))	9
+ordinary	AVERAGE(SORT(A1:A9))	4.166666666666667
+ordinary	PRODUCT(SORT(A1:A9))	1440
+ordinary	SUM(SORT(A1:A9),1)	26
+ordinary	SUMPRODUCT(SORT(A1:A9))	25
+ordinary	SUMSQ(SORT(A1:A9))	139
+ordinary	SUM(UNIQUE(A1:A9))	25
+ordinary	COUNT(UNIQUE(A1:A9))	6
+ordinary	COUNTA(UNIQUE(A1:A9))	7
+ordinary	AVERAGE(UNIQUE(A1:A9))	4.166666666666667
+ordinary	PRODUCT(UNIQUE(A1:A9))	1440
+ordinary	SUM(UNIQUE(A1:A9),1)	26
+ordinary	SUMPRODUCT(UNIQUE(A1:A9))	25
+ordinary	SUMSQ(UNIQUE(A1:A9))	139
+ordinary	SUM(VSTACK(A1:A9,1))	26
+ordinary	COUNT(VSTACK(A1:A9,1))	7
+ordinary	COUNTA(VSTACK(A1:A9,1))	10
+ordinary	AVERAGE(VSTACK(A1:A9,1))	3.7142857142857144
+ordinary	PRODUCT(VSTACK(A1:A9,1))	1440
+ordinary	SUM(VSTACK(A1:A9,1),1)	27
+ordinary	SUMPRODUCT(VSTACK(A1:A9,1))	26
+ordinary	SUMSQ(VSTACK(A1:A9,1))	140
+ordinary	SUM(HSTACK(A1:A9,B1:B9))	55
+ordinary	COUNT(HSTACK(A1:A9,B1:B9))	12
+ordinary	COUNTA(HSTACK(A1:A9,B1:B9))	18
+ordinary	AVERAGE(HSTACK(A1:A9,B1:B9))	4.583333333333333
+ordinary	PRODUCT(HSTACK(A1:A9,B1:B9))	4354560
+ordinary	SUM(HSTACK(A1:A9,B1:B9),1)	56
+ordinary	SUMPRODUCT(HSTACK(A1:A9,B1:B9))	55
+ordinary	SUMSQ(HSTACK(A1:A9,B1:B9))	347
+ordinary	SUM(TOCOL(A1:B9))	55
+ordinary	COUNT(TOCOL(A1:B9))	12
+ordinary	COUNTA(TOCOL(A1:B9))	18
+ordinary	AVERAGE(TOCOL(A1:B9))	4.583333333333333
+ordinary	PRODUCT(TOCOL(A1:B9))	4354560
+ordinary	SUM(TOCOL(A1:B9),1)	56
+ordinary	SUMPRODUCT(TOCOL(A1:B9))	55
+ordinary	SUMSQ(TOCOL(A1:B9))	347
+ordinary	SUM(CHOOSEROWS(A1:A9,8))	0
+ordinary	COUNT(CHOOSEROWS(A1:A9,8))	0
+ordinary	COUNTA(CHOOSEROWS(A1:A9,8))	1
+ordinary	AVERAGE(CHOOSEROWS(A1:A9,8))	#DIV/0!
+ordinary	PRODUCT(CHOOSEROWS(A1:A9,8))	0
+ordinary	SUM(CHOOSEROWS(A1:A9,8),1)	1
+ordinary	SUMPRODUCT(CHOOSEROWS(A1:A9,8))	0
+ordinary	SUMSQ(CHOOSEROWS(A1:A9,8))	0
+ordinary	SUM(EXPAND(A1:A9,9))	25
+ordinary	COUNT(EXPAND(A1:A9,9))	6
+ordinary	COUNTA(EXPAND(A1:A9,9))	9
+ordinary	AVERAGE(EXPAND(A1:A9,9))	4.166666666666667
+ordinary	PRODUCT(EXPAND(A1:A9,9))	1440
+ordinary	SUM(EXPAND(A1:A9,9),1)	26
+ordinary	SUMPRODUCT(EXPAND(A1:A9,9))	25
+ordinary	SUMSQ(EXPAND(A1:A9,9))	139
+ordinary	SUM(WRAPROWS(A1:A9,3))	25
+ordinary	COUNT(WRAPROWS(A1:A9,3))	6
+ordinary	COUNTA(WRAPROWS(A1:A9,3))	9
+ordinary	AVERAGE(WRAPROWS(A1:A9,3))	4.166666666666667
+ordinary	PRODUCT(WRAPROWS(A1:A9,3))	1440
+ordinary	SUM(WRAPROWS(A1:A9,3),1)	26
+ordinary	SUMPRODUCT(WRAPROWS(A1:A9,3))	25
+ordinary	SUMSQ(WRAPROWS(A1:A9,3))	139
+# typed
+cell A1	3
+cell A2	8
+cell A3	1
+cell A4	6
+cell A5	2
+cell A6	5
+cell B1	2
+cell B2	7
+cell B3	1
+cell B4	8
+cell B5	3
+cell B6	9
+ordinary	SUM(MAP({1},LAMBDA(x,A8)))	#N/A
+array	SUM(MAP({3;8;1},LAMBDA(x,INDIRECT("A"&x))))	#N/A
+array	SUM(MAP({3;8;1},LAMBDA(x,INDEX(A1:A9,x))))	#N/A
+array	SUM(MAP({3;8;1},LAMBDA(x,OFFSET(A1,x-1,0))))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+array	MAP(A1:A9,LAMBDA(x,x))	{3;8;1;6;2;5;0;0;0}
+array	SUM(MAP(A1:A9,LAMBDA(x,x+0)))	25
+ordinary	SUM(MAP(A6:A9,LAMBDA(x,x)))	5
+array	SUM(MAP(A1:A9,LAMBDA(x,IF(x>2,x,0))))	22
+array	SUM(MAP(A1:A9,LAMBDA(x,IF(x<2,x,0))))	1
+array	SUM(MAP(A1:A9,LAMBDA(x,IF(x="",0,x))))	25
+array	SUM(MAP(A1:A9,LAMBDA(x,IF(x="",x,1))))	6
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	8
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	COUNTA(MAP(A1:A9,LAMBDA(x,x)))	9
+ordinary	AVERAGE(MAP(A1:A9,LAMBDA(x,x)))	4.166666666666667
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	25
+array	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x))*1)	25
+array	SUM(MAP(A1:A9,LAMBDA(x,x))*1)	25
+array	SUM(MAP(A1:A9,LAMBDA(x,x))+0)	25
+array	SUM(IFERROR(MAP(A1:A9,LAMBDA(x,x)),100))	25
+ordinary	ROWS(MAP(A1:A9,LAMBDA(x,x)))	9
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	25
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,INDEX(x,1))))	25
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,INDEX(x,1))))	25
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,INDEX(x,1,1))))	25
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,TAKE(x,,1))))	25
+ordinary	SUM(BYROW(A1:B9,LAMBDA(x,XLOOKUP(1,{1},TAKE(x,,1)))))	25
+ordinary	SUM(BYCOL(A8:B9,LAMBDA(x,INDEX(x,1))))	0
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	25
+array	SUM(SCAN(0,A1:A9,LAMBDA(a,x,IF(x="",a,x))))	40
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	25
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r,c))))	25
+array	MAX(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r,c))))	8
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r,c)+0)))	25
+array	REDUCE(0,MAP(A1:A9,LAMBDA(x,x)),LAMBDA(a,x,a+x))	25
+array	SUM(FILTER(MAP(A1:A9,LAMBDA(x,x)),A1:A9<>""))	25
+ordinary	SUM(SORT(MAP(A1:A9,LAMBDA(x,x))))	25
+ordinary	SUM(HSTACK(MAP(A1:A9,LAMBDA(x,x)),1))	#N/A
+ordinary	SUM(VSTACK(A1:A9,1))	26
+ordinary	SUM(TOCOL(A1:A9))	25
+array	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(y>2,x,0))))	21
+array	SUM(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(x>y,x,y))))	32
+array	MAX(MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(x>y,x,y))))	9
+array	MAP(A1:A9,B1:B9,LAMBDA(x,y,IF(x>y,x,y)))	{3;8;1;8;3;9;0;0;0}
+array	SUM(MAP(A1:A9,LAMBDA(x,VLOOKUP(x,A1:B9,2,FALSE))))	#N/A
+array	SUM(MAP(A1:A3,LAMBDA(x,VLOOKUP(x,A1:C9,3,FALSE))))	0
+array	SUM(MAP(A1:A3,LAMBDA(x,XLOOKUP(x,A1:A9,C1:C9))))	0
+array	SUM(MAP(A1:A3,LAMBDA(x,XLOOKUP(x,A1:A9,C1:C9,0))))	0
+ordinary	SUM(MAP({1},LAMBDA(x,IF(TRUE,A8))))	0
+ordinary	SUM(MAP({1},LAMBDA(x,IF(TRUE,,5))))	#N/A
+ordinary	SUM(MAP({1},LAMBDA(x,CHOOSE(1,A8))))	0
+ordinary	SUM(MAP({1},LAMBDA(x,LET(y,A8,y))))	0
+ordinary	SUM(MAP({1},LAMBDA(x,IFERROR(A8,1))))	0
+ordinary	SUM(MAP({1},LAMBDA(x,@A8:A9)))	#VALUE!
+ordinary	SUM(LAMBDA(x,x)(A8))	0
+ordinary	SUM(LAMBDA(x,x)(A8:A9))	0
+ordinary	SUM(LET(f,LAMBDA(x,x),f(A8)))	0
+ordinary	STDEV.S(MAP(A1:A9,LAMBDA(x,x)))	2.6394443859772205
+ordinary	CORREL(MAP(A1:A6,LAMBDA(x,x)),B1:B6)	0.82317127943576029
+ordinary	CORREL(MAP(A1:A9,LAMBDA(x,x)),B1:B9)	0.82317127943576029
+ordinary	MEDIAN(MAP(A1:A9,LAMBDA(x,x)))	4
+array	AND(MAP(A1:A9,LAMBDA(x,x>0)))	FALSE
+ordinary	TEXTJOIN(",",TRUE,MAP(A1:A9,LAMBDA(x,x)))	"3,8,1,6,2,5"
+ordinary	CONCAT(MAP(A1:A9,LAMBDA(x,x)))	"381625"
+ordinary	SUMSQ(MAP(A1:A9,LAMBDA(x,x)))	139
+array	INDEX(MAP(A1:A9,LAMBDA(x,x)),8)	0
+ordinary	SUM(INDEX(MAP(A1:A9,LAMBDA(x,x)),8))	0
+ordinary	SUM(TAKE(MAP(A1:A9,LAMBDA(x,x)),3))	12
+ordinary	SUM(TAKE(MAP(A1:A9,LAMBDA(x,x)),-3))	0
+# numbers in A1:A6
+cell A1	1
+cell A2	2
+cell A3	3
+cell A4	4
+cell A5	5
+cell A6	6
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	21
+# the same and one in C9
+cell A1	1
+cell A2	2
+cell A3	3
+cell A4	4
+cell A5	5
+cell A6	6
+cell C9	1
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	21
+# the same and one in C8
+cell A1	1
+cell A2	2
+cell A3	3
+cell A4	4
+cell A5	5
+cell A6	6
+cell C8	1
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	21
+# the same and one in each of C7, C8 and C9
+cell A1	1
+cell A2	2
+cell A3	3
+cell A4	4
+cell A5	5
+cell A6	6
+cell C7	1
+cell C8	1
+cell C9	1
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	21
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	21
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	21
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	21
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	21
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	21
+# a gap: numbers in A1:A3 and A7:A9
+cell A1	1
+cell A2	2
+cell A3	3
+cell A7	7
+cell A8	8
+cell A9	9
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	30
+# the same and one in each of B4, B5 and B6
+cell A1	1
+cell A2	2
+cell A3	3
+cell A7	7
+cell A8	8
+cell A9	9
+cell B4	1
+cell B5	1
+cell B6	1
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	30
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	9
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	30
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	30
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	30
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	30
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	6
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	30
+# nothing in column A, numbers in C1:C9
+cell C1	1
+cell C2	2
+cell C3	3
+cell C4	4
+cell C5	5
+cell C6	6
+cell C7	7
+cell C8	8
+cell C9	9
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYROW(A1:A9,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:A9,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:A9,LAMBDA(a,x,x)))	#N/A
+array	SUM(MAKEARRAY(9,1,LAMBDA(r,c,INDEX(A1:A9,r))))	#N/A
+ordinary	COUNT(MAP(A1:A9,LAMBDA(x,x)))	0
+ordinary	SUMPRODUCT(MAP(A1:A9,LAMBDA(x,x)))	0
+# numbers in A1:C1, the formula in B5
+cell A1	1
+cell B1	2
+cell C1	3
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYCOL(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:F1,LAMBDA(a,x,x)))	#N/A
+ordinary	COUNT(MAP(A1:F1,LAMBDA(x,x)))	3
+# the same and one in E7
+cell A1	1
+cell B1	2
+cell C1	3
+cell E7	1
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYCOL(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:F1,LAMBDA(a,x,x)))	#N/A
+ordinary	COUNT(MAP(A1:F1,LAMBDA(x,x)))	3
+# the same and one in F7
+cell A1	1
+cell B1	2
+cell C1	3
+cell F7	1
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,x)))	6
+ordinary	MAX(MAP(A1:F1,LAMBDA(x,x)))	3
+ordinary	SUM(BYCOL(A1:F1,LAMBDA(x,x)))	6
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,INDEX(x,1))))	6
+ordinary	SUM(SCAN(0,A1:F1,LAMBDA(a,x,x)))	6
+ordinary	COUNT(MAP(A1:F1,LAMBDA(x,x)))	3
+# numbers in C1:F1, the formula in D5
+cell C1	1
+cell D1	2
+cell E1	3
+cell F1	4
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	MAX(MAP(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	SUM(BYCOL(A1:F1,LAMBDA(x,x)))	#N/A
+ordinary	SUM(MAP(A1:F1,LAMBDA(x,INDEX(x,1))))	#N/A
+ordinary	SUM(SCAN(0,A1:F1,LAMBDA(a,x,x)))	#N/A
+ordinary	COUNT(MAP(A1:F1,LAMBDA(x,x)))	4

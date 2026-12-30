@@ -13,18 +13,21 @@ static class StoredAsTests
 {
     public static void All()
     {
-        T.RunLong("each typed formula in the form in which Excel stores it, and the ordinary ones as array formulas too", () => Asked("excel-stored-as.txt", fewestForUse: 33659, mostOtherwise: 13131));
+        T.RunLong("each typed formula in the form in which Excel stores it, and the ordinary ones as array formulas too", () => Asked("excel-stored-as.txt", fewestForUse: 33152, mostOtherwise: 13131));
         T.RunLong("names that hand on cells, and names whose formulas use such names", () => Asked("excel-names.txt", fewestForUse: 5596, mostOtherwise: 3744));
         T.RunLong("the names that people give: a range, a range that grows, a rate, a total, a LAMBDA", () => Asked("excel-names-everyday.txt", fewestForUse: 1996, mostOtherwise: 94));
         T.RunLong("names that hand on cells, with other contents of the cells", () => Asked("excel-names-contents.txt", fewestForUse: 4556, mostOtherwise: 3359));
+        T.RunLong("LET that ends in IF or CHOOSE with a list of tests", () => Asked("excel-let-lists.txt", fewestForUse: 10494, mostOtherwise: 5514));
+        T.RunLong("LAMBDAs written into a formula, with their parameter in every kind of place", () => Asked("excel-lambda-forms.txt", fewestForUse: 4139, mostOtherwise: 154));
+        T.RunLong("empty cells that a LAMBDA hands on to the function round MAP and its kin", () => Asked("excel-blank-cells.txt", fewestForUse: 533, mostOtherwise: 527));
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));
         T.RunLong("INDEX of cells, single values and lists, with the subscripts 0, 1 and none", () => Asked("excel-index.txt", fewestForUse: 4019, mostOtherwise: 432));
         T.RunLong("COUNTIF and others that need cells, given a list", () => Asked("excel-cells-of-lists.txt", fewestForUse: 797, mostOtherwise: 912));
         T.RunLong("an error in one place and a list, or three cells, in another", () => Asked("excel-errors-and-lists.txt", fewestForUse: 144, mostOtherwise: 227));
-        T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4357, mostOtherwise: 793));
-        T.RunLong("ROW and COLUMN inside functions that work through arrays, and in old array formulas", () => Asked("excel-row-in-arrays.txt", fewestForUse: 1844, mostOtherwise: 233, asArrays: false));
+        T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4333, mostOtherwise: 793));
+        T.RunLong("ROW and COLUMN inside functions that work through arrays, and in old array formulas", () => Asked("excel-row-in-arrays.txt", fewestForUse: 2838, mostOtherwise: 233));
         T.RunLong("a list of one value in every place of every function", () => Asked("excel-list-of-one.txt", fewestForUse: 3051, mostOtherwise: 46, asArrays: false));
-        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 3169, mostOtherwise: 680, asArrays: false));
+        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 3147, mostOtherwise: 680, asArrays: false));
         T.Run("nothing for use where Excel for Windows and Excel for Mac have two answers", TwoAnswers);
     }
 
@@ -97,7 +100,7 @@ static class StoredAsTests
                 }
             });
         }
-        if (Environment.GetEnvironmentVariable("LIST_DIFFERENCES") is { Length: > 0 } wanted) File.WriteAllLines(wanted + "." + file, lines.Order(StringComparer.Ordinal));
+        if (Environment.GetEnvironmentVariable("LIST_DIFFERENCES") is { Length: > 0 } wanted) File.WriteAllLines(wanted + "." + Path.GetFileName(file), lines.Order(StringComparer.Ordinal));
         T.Note($"{file}: {formulas} formulas; {usable} answers for use; for viewing only {viewed} as Excel has them and {otherwise} that are not, or are not calculated.");
         T.True(wrong.IsEmpty, $"{wrong.Count} answers for use are not Excel's: " + string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(12)));
         T.True(otherwise <= mostOtherwise, $"{otherwise} answers that are not for use are not Excel's either, where there were {mostOtherwise}");

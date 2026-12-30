@@ -1453,6 +1453,8 @@ internal static partial class FunctionTable
             if (area.IsSingleCell || ctx.OneWanted) return Value.Bool(HoldsFormula(area.Sheet, area.Row0, area.Col0));
             if (ctx.OuterZone == Zone.Unknown) return ctx.Decline("ISFORMULA of a range inside a function that takes ranges");
             if (area.TooLargeForArray) return NotCalculatedHere;
+            // With a name for =ISFORMULA(A1:A3), or for =LAMBDA(x,ISFORMULA(x)), COUNTA counts one value of the three in Excel for Windows, and TEXTJOIN joins one.
+            if (call.Bare) ctx.TaintedByInput = true;
             var answers = new ArrayValue(area.Rows, area.Cols);
             for (int i = 0, k = 0; i < area.Rows; i++)
                 for (int j = 0; j < area.Cols; j++) answers.Set(k++, Value.Bool(HoldsFormula(area.Sheet, area.Row0 + i, area.Col0 + j)));

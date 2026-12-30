@@ -918,6 +918,7 @@ internal ref struct Parser
         bool chooses = !ReferenceEquals(body, bracketed) && body is FuncNode { Def.Name: "IF" or "CHOOSE" or "IFERROR" or "IFNA" };
         if (body is NameNode) body = FunctionTable.AsWhole(body, Handing.Neither);
         else if (chooses && !ReferenceEquals(body, ofName) && body is FuncNode { Hands: Handing.Plain }) body = FunctionTable.AsWhole(body, Handing.OfLambda);
+        else if (!ReferenceEquals(body, bracketed) && body is FuncNode { Def.Name: "ISFORMULA" }) body = FunctionTable.AsWhole(body, Handing.OfLambda);
         return new LambdaNode(scope, body, ofName: nameDepth > 0, chooses);
     }
 

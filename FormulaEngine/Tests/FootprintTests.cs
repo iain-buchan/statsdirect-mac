@@ -24,10 +24,10 @@ static class FootprintTests
     }
 
     /// <summary>The lists in which Excel was not asked what an ordinary formula gives as an array formula.</summary>
-    static readonly string[] OnlyAsTyped = ["excel-row-in-arrays.txt", "excel-list-of-one.txt", "excel-inside-others.txt"];
+    static readonly string[] OnlyAsTyped = ["excel-list-of-one.txt", "excel-inside-others.txt"];
 
     /// <summary>The lists that hold every value of an array.</summary>
-    static readonly string[] Lists = ["excel-handed-on.txt", "excel-stored-as.txt", "excel-names.txt", "excel-names-contents.txt", "excel-names-everyday.txt", "excel-names-scopes.txt", "excel-index.txt", "excel-cells-of-lists.txt", "excel-two-answers.txt", "excel-damaged.txt", "excel-errors-and-lists.txt", .. OnlyAsTyped];
+    static readonly string[] Lists = ["excel-handed-on.txt", "excel-stored-as.txt", "excel-names.txt", "excel-names-contents.txt", "excel-names-everyday.txt", "excel-names-scopes.txt", "excel-index.txt", "excel-cells-of-lists.txt", "excel-two-answers.txt", "excel-damaged.txt", "excel-errors-and-lists.txt", "excel-lambda-forms.txt", "excel-blank-cells.txt", "excel-row-in-arrays.txt", .. OnlyAsTyped];
 
     static void Recorded()
     {
@@ -64,7 +64,7 @@ static class FootprintTests
                 // The answer of the array formula comes last. (SUM counts a single logical value or text otherwise than it does in an array.)
                 bool first = file == "excel-handed-on.txt", onlyAsTyped = OnlyAsTyped.Contains(file);
                 var ofLambda = LeadToALambda(section.Names);
-                var cases = section.Cases.Where(parts => (onlyAsTyped ? parts[0] == "array" : parts[0] != "-") && parts[^1] is not ("-" or "TRUE" or "FALSE" or "#SPILL!") && parts[^1][0] != '"' &&
+                var cases = section.Cases.Where(parts => (onlyAsTyped ? parts[0] == "array" : parts[0] is not ("-" or "old")) && parts[^1] is not ("-" or "TRUE" or "FALSE" or "#SPILL!") && parts[^1][0] != '"' &&
                         (parts[^1][0] == '{' ? SizeOf(parts[^1]).Cols < 20 : !Words(parts[first ? 0 : 1]).Any(ofLambda.Contains)))
                     .Select(parts => (Formula: parts[first ? 0 : 1], Sum: SumOf(parts[^1]))).Distinct().ToList();
                 if (cases.Count == 0) continue;

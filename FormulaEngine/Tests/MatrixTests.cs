@@ -382,6 +382,9 @@ static class MatrixTests
                     w.Recalculate();
                     w.VerifySaved();
                     T.True(!s.IsUsable(0, 12) && !s.IsUsable(1, 12), $"a saved {saved} for variables {string.Join(",", order)} at {h} and {last}");
+                    // Nor does it when somebody takes StatsDirect's own results.
+                    w.ReleaseHolds();
+                    T.True(!s.IsUsable(0, 12) && !s.IsUsable(1, 12), $"a saved {saved} for variables {string.Join(",", order)} at {h} and {last}, StatsDirect's results taken");
                 }
             }
         // The constant is a variable like the others: it is next to the sum of these two, which are at right angles themselves.

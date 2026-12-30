@@ -107,17 +107,22 @@ static class NistRegressionTests
             ("INDEX(LINEST({1;2;3;4},{5;5;5;5}),1,1)", 0, false),
             ("TREND({1;2;3;4},{5;5;5;5},9)", 2.5, false),
             ("TREND({1;2;3;4},{5;5;5;5},5)", 2.5, true) })
-        {
-            var b = new Workbook { AgreementCountsAsChecked = true };
-            var s = b.AddSheet("Fit");
-            b.BeginLoad();
-            s.LoadFormula(0, 0, formula, Value.Num(number), true, false, FormulaKind.Dynamic);
-            s.SetFormula(0, 1, "IFERROR(A1,123)");
-            b.EndLoad();
-            b.Recalculate();
-            b.VerifySaved();
-            T.True(s.GetNumber(0, 0) == number && s.IsUsable(0, 0) == ok && s.IsUsable(0, 1) == ok, formula);
-        }
+            foreach (bool agrees in new[] { true, false })
+            {
+                var b = new Workbook { AgreementCountsAsChecked = true };
+                var s = b.AddSheet("Fit");
+                b.BeginLoad();
+                s.LoadFormula(0, 0, formula, Value.Num(agrees ? number : number + 1), true, false, FormulaKind.Dynamic);
+                s.SetFormula(0, 1, "IFERROR(A1,123)");
+                b.EndLoad();
+                b.Recalculate();
+                b.VerifySaved();
+                if (agrees) T.True(s.GetNumber(0, 0) == number && s.IsUsable(0, 0) == ok && s.IsUsable(0, 1) == ok, formula);
+                else T.True(!s.IsUsable(0, 0) && !s.IsUsable(0, 1), formula + " beside another saved answer");
+                // Whoever takes StatsDirect's own results gets no more for use than what is certain.
+                b.ReleaseHolds();
+                T.True(s.GetNumber(0, 0) == number && s.IsUsable(0, 0) == ok && s.IsUsable(0, 1) == ok, formula + ", StatsDirect's results taken");
+            }
         var book = new Workbook();
         var t = book.AddSheet("Small");
         t.SetFormula(0, 0, "LINEST({1E-35;1;2;3},{0;1;2;3},TRUE,TRUE)", FormulaKind.Dynamic);

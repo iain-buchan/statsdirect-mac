@@ -5,7 +5,7 @@
 # "cell", its address, a tab and what stands in it; "name", a name, a tab and its formula; the cells after a formula begin a
 # new worksheet. Then the form, a tab, the formula, a tab and the value that the typed formula shows alone in row 2. Where
 # Excel stores the ordinary form and the same formula gives another value as an array formula in a file, that value follows
-# after one more tab: only there does the choice of the form change what a reader of the file sees (1508 formulas).
+# after one more tab: only there does the choice of the form change what a reader of the file sees (1500 formulas).
 # First the formulas of excel-handed-on.txt, then those asked for on 30 December (names in nested places, and @).
 cell A1	3
 cell A2	8
@@ -2450,7 +2450,7 @@ ordinary	AGGREGATE(9,6,IFERROR(1/0,A1:A9))	#VALUE!
 ordinary	AGGREGATE(14,6,IFERROR(1/0,A1:A9),1)	9
 array	TEXTJOIN(",",FALSE,IFERROR(1/0,A1:A9))	"3,8,1,9,,5,x,TRUE,"
 array	CONCAT(IFERROR(1/0,A1:A9))	"38195xTRUE"
-ordinary	ARRAYTOTEXT(IFERROR(1/0,A1:A9),1)	"{3;8;1;9;;5;\"x\";TRUE;}"	{3;8;1;9;;5;"x";TRUE;}
+ordinary	ARRAYTOTEXT(IFERROR(1/0,A1:A9),1)	"{3;8;1;9;;5;\"x\";TRUE;}"
 ordinary	SUMPRODUCT(IFERROR(1/0,A1:A9))	26
 ordinary	SUMPRODUCT(IFERROR(1/0,A1:A9),A1:A6)	#VALUE!
 array	N(IFERROR(1/0,A1:A9))	{3;8;1;9;0;5;0;1;0}
@@ -9000,7 +9000,7 @@ ordinary	SUMPRODUCT(IFERROR(HSTACK(A5,1),0))	1
 array	SUMPRODUCT(IFERROR(HSTACK(A5,1),0)*1)	1
 array	LET(y,IFERROR(HSTACK(A5,1),0),y&"y")	{"0y","1y"}
 ordinary	LEN(@IFERROR(HSTACK(A5,1),0))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),0)&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),0)&"x"	"x"	"0x"
 array	INDEX(IFERROR(HSTACK(A5,1),0),1)	0
 array	MOD(IFERROR(HSTACK(A5,1),0),2)	{0,1}
 array	YEAR(IFERROR(HSTACK(A5,1),0))	{1900,1900}
@@ -9210,7 +9210,7 @@ ordinary	SUMPRODUCT(IFERROR({#N/A},A5))	0
 array	SUMPRODUCT(IFERROR({#N/A},A5)*1)	0
 array	LET(y,IFERROR({#N/A},A5),y&"y")	"0y"
 ordinary	LEN(@IFERROR({#N/A},A5))	0	1
-ordinary	@IFERROR({#N/A},A5)&"x"	"x"	0x
+ordinary	@IFERROR({#N/A},A5)&"x"	"x"	"0x"
 array	INDEX(IFERROR({#N/A},A5),1)	0
 array	MOD(IFERROR({#N/A},A5),2)	0
 array	YEAR(IFERROR({#N/A},A5))	1900
@@ -10518,7 +10518,7 @@ ordinary	PRODUCT(IFS(TRUE,SUM(,)),3)	0
 ordinary	PRODUCT(IF(TRUE,SUM(,)),3)	0
 ordinary	PRODUCT(IFERROR(SUM(,),1),3)	0
 ordinary	PRODUCT(1/0,SUM(,))	#DIV/0!
-ordinary	@IFERROR(1/0,A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR(1/0,{4,5})	4
 ordinary	LEN(@IFERROR(1/0,{4,5}))	1
 ordinary	@IFERROR(1/0,{4,5})&"x"	"4x"
@@ -10531,19 +10531,19 @@ ordinary	LEN(@IFERROR(1/0,0))	1
 ordinary	@IFERROR(1/0,0)&"x"	"0x"
 ordinary	@IFERROR(1/0,B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR(1/0,B1:C6))	#VALUE!	2
-ordinary	@IFERROR(1/0,B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR(1/0,B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR(1/0,IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR(1/0,IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR(1/0,IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR(1/0,INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR(1/0,INDEX(A1:A6,0)))	1
-ordinary	@IFERROR(1/0,INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR(1/0,A1:A6*2)	6
 array	LEN(@IFERROR(1/0,A1:A6*2))	1
 array	@IFERROR(1/0,A1:A6*2)&"x"	"6x"
 ordinary	@IFERROR(#N/A,A1:A6)	8	3
 ordinary	LEN(@IFERROR(#N/A,A1:A6))	1
-ordinary	@IFERROR(#N/A,A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR(#N/A,A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR(#N/A,{4,5})	4
 ordinary	LEN(@IFERROR(#N/A,{4,5}))	1
 ordinary	@IFERROR(#N/A,{4,5})&"x"	"4x"
@@ -10564,25 +10564,25 @@ ordinary	LEN(@IFERROR(#N/A,))	0
 ordinary	@IFERROR(#N/A,)&"x"	"x"
 ordinary	@IFERROR(#N/A,B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR(#N/A,B1:C6))	#VALUE!	2
-ordinary	@IFERROR(#N/A,B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR(#N/A,B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR(#N/A,IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR(#N/A,IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR(#N/A,IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(#N/A,IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR(#N/A,INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR(#N/A,INDEX(A1:A6,0)))	1
-ordinary	@IFERROR(#N/A,INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR(#N/A,INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR(#N/A,A1:A6*2)	6
 array	LEN(@IFERROR(#N/A,A1:A6*2))	1
 array	@IFERROR(#N/A,A1:A6*2)&"x"	"6x"
 ordinary	@IFERROR({#N/A},A1:A6)	8	3
 ordinary	LEN(@IFERROR({#N/A},A1:A6))	1
-ordinary	@IFERROR({#N/A},A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR({#N/A},A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR({#N/A},{4,5})	4
 ordinary	LEN(@IFERROR({#N/A},{4,5}))	1
 ordinary	@IFERROR({#N/A},{4,5})&"x"	"4x"
 ordinary	@IFERROR({#N/A},HSTACK(A5,1))	0
 ordinary	LEN(@IFERROR({#N/A},HSTACK(A5,1)))	0	1
-ordinary	@IFERROR({#N/A},HSTACK(A5,1))&"x"	"x"	0x
+ordinary	@IFERROR({#N/A},HSTACK(A5,1))&"x"	"x"	"0x"
 ordinary	@IFERROR({#N/A},SEQUENCE(3))	1
 ordinary	LEN(@IFERROR({#N/A},SEQUENCE(3)))	1
 ordinary	@IFERROR({#N/A},SEQUENCE(3))&"x"	"1x"
@@ -10593,25 +10593,25 @@ ordinary	@IFERROR({#N/A},A5)	0
 ordinary	@IFERROR({#N/A},)	0
 ordinary	@IFERROR({#N/A},B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR({#N/A},B1:C6))	#VALUE!	2
-ordinary	@IFERROR({#N/A},B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR({#N/A},B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR({#N/A},IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR({#N/A},IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR({#N/A},IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR({#N/A},IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR({#N/A},INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR({#N/A},INDEX(A1:A6,0)))	1
-ordinary	@IFERROR({#N/A},INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR({#N/A},INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR({#N/A},A1:A6*2)	6
 array	LEN(@IFERROR({#N/A},A1:A6*2))	1
 array	@IFERROR({#N/A},A1:A6*2)&"x"	"6x"
 ordinary	@IFERROR({#N/A,1},A1:A6)	8	3
 ordinary	LEN(@IFERROR({#N/A,1},A1:A6))	1
-ordinary	@IFERROR({#N/A,1},A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR({#N/A,1},A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR({#N/A,1},{4,5})	4
 ordinary	LEN(@IFERROR({#N/A,1},{4,5}))	1
 ordinary	@IFERROR({#N/A,1},{4,5})&"x"	"4x"
 ordinary	@IFERROR({#N/A,1},HSTACK(A5,1))	0
 ordinary	LEN(@IFERROR({#N/A,1},HSTACK(A5,1)))	0	1
-ordinary	@IFERROR({#N/A,1},HSTACK(A5,1))&"x"	"x"	0x
+ordinary	@IFERROR({#N/A,1},HSTACK(A5,1))&"x"	"x"	"0x"
 ordinary	@IFERROR({#N/A,1},SEQUENCE(3))	1
 ordinary	LEN(@IFERROR({#N/A,1},SEQUENCE(3)))	1
 ordinary	@IFERROR({#N/A,1},SEQUENCE(3))&"x"	"1x"
@@ -10620,19 +10620,19 @@ ordinary	LEN(@IFERROR({#N/A,1},0))	1
 ordinary	@IFERROR({#N/A,1},0)&"x"	"0x"
 ordinary	@IFERROR({#N/A,1},A5)	0
 ordinary	LEN(@IFERROR({#N/A,1},A5))	0	1
-ordinary	@IFERROR({#N/A,1},A5)&"x"	"x"	0x
+ordinary	@IFERROR({#N/A,1},A5)&"x"	"x"	"0x"
 ordinary	@IFERROR({#N/A,1},)	0
 ordinary	LEN(@IFERROR({#N/A,1},))	1
 ordinary	@IFERROR({#N/A,1},)&"x"	"0x"
 ordinary	@IFERROR({#N/A,1},B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR({#N/A,1},B1:C6))	#VALUE!	2
-ordinary	@IFERROR({#N/A,1},B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR({#N/A,1},B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR({#N/A,1},IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR({#N/A,1},IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR({#N/A,1},IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR({#N/A,1},IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR({#N/A,1},INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR({#N/A,1},INDEX(A1:A6,0)))	1
-ordinary	@IFERROR({#N/A,1},INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR({#N/A,1},INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR({#N/A,1},A1:A6*2)	6
 array	LEN(@IFERROR({#N/A,1},A1:A6*2))	1
 array	@IFERROR({#N/A,1},A1:A6*2)&"x"	"6x"
@@ -10735,38 +10735,38 @@ array	LEN(@IFERROR(A1:A6/0,A1:A6*2))	1
 array	@IFERROR(A1:A6/0,A1:A6*2)&"x"	"6x"
 ordinary	@IFERROR(HSTACK(A5,1),A1:A6)	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),A1:A6))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),A1:A6)&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),A1:A6)&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),{4,5})	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),{4,5}))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),{4,5})&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),{4,5})&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),HSTACK(A5,1))	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),HSTACK(A5,1)))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),HSTACK(A5,1))&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),HSTACK(A5,1))&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),SEQUENCE(3))	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),SEQUENCE(3)))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),SEQUENCE(3))&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),SEQUENCE(3))&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),0)	0
 ordinary	@IFERROR(HSTACK(A5,1),A5)	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),A5))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),A5)&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),A5)&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),)	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),)&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),)&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),B1:C6)	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),B1:C6))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),B1:C6)&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),B1:C6)&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),IF(TRUE,A1:A6))	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),IF(TRUE,A1:A6)))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),IF(TRUE,A1:A6))&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),IF(TRUE,A1:A6))&"x"	"x"	"0x"
 ordinary	@IFERROR(HSTACK(A5,1),INDEX(A1:A6,0))	0
 ordinary	LEN(@IFERROR(HSTACK(A5,1),INDEX(A1:A6,0)))	0	1
-ordinary	@IFERROR(HSTACK(A5,1),INDEX(A1:A6,0))&"x"	"x"	0x
+ordinary	@IFERROR(HSTACK(A5,1),INDEX(A1:A6,0))&"x"	"x"	"0x"
 array	@IFERROR(HSTACK(A5,1),A1:A6*2)	0
 array	LEN(@IFERROR(HSTACK(A5,1),A1:A6*2))	1
 array	@IFERROR(HSTACK(A5,1),A1:A6*2)&"x"	"0x"
 ordinary	@IFERROR(HSTACK(1/0,1),A1:A6)	8	3
 ordinary	LEN(@IFERROR(HSTACK(1/0,1),A1:A6))	1
-ordinary	@IFERROR(HSTACK(1/0,1),A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR(HSTACK(1/0,1),A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR(HSTACK(1/0,1),{4,5})	4
 ordinary	LEN(@IFERROR(HSTACK(1/0,1),{4,5}))	1
 ordinary	@IFERROR(HSTACK(1/0,1),{4,5})&"x"	"4x"
@@ -10787,13 +10787,13 @@ ordinary	LEN(@IFERROR(HSTACK(1/0,1),))	0
 ordinary	@IFERROR(HSTACK(1/0,1),)&"x"	"x"
 ordinary	@IFERROR(HSTACK(1/0,1),B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR(HSTACK(1/0,1),B1:C6))	#VALUE!	2
-ordinary	@IFERROR(HSTACK(1/0,1),B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR(HSTACK(1/0,1),B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR(HSTACK(1/0,1),IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR(HSTACK(1/0,1),IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR(HSTACK(1/0,1),IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(HSTACK(1/0,1),IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR(HSTACK(1/0,1),INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR(HSTACK(1/0,1),INDEX(A1:A6,0)))	1
-ordinary	@IFERROR(HSTACK(1/0,1),INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR(HSTACK(1/0,1),INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR(HSTACK(1/0,1),A1:A6*2)	6
 array	LEN(@IFERROR(HSTACK(1/0,1),A1:A6*2))	1
 array	@IFERROR(HSTACK(1/0,1),A1:A6*2)&"x"	"6x"
@@ -10898,7 +10898,7 @@ array	LEN(@IFERROR(OFFSET(A1,0,0,6),A1:A6*2))	1
 array	@IFERROR(OFFSET(A1,0,0,6),A1:A6*2)&"x"	"3x"
 ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),A1:A6)	8	3
 ordinary	LEN(@IFERROR(VLOOKUP("zz",A1:B6,2,0),A1:A6))	1
-ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),{4,5})	4
 ordinary	LEN(@IFERROR(VLOOKUP("zz",A1:B6,2,0),{4,5}))	1
 ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),{4,5})&"x"	"4x"
@@ -10919,13 +10919,13 @@ ordinary	LEN(@IFERROR(VLOOKUP("zz",A1:B6,2,0),))	0
 ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),)&"x"	"x"
 ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR(VLOOKUP("zz",A1:B6,2,0),B1:C6))	#VALUE!	2
-ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR(VLOOKUP("zz",A1:B6,2,0),IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR(VLOOKUP("zz",A1:B6,2,0),INDEX(A1:A6,0)))	1
-ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR(VLOOKUP("zz",A1:B6,2,0),INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR(VLOOKUP("zz",A1:B6,2,0),A1:A6*2)	6
 array	LEN(@IFERROR(VLOOKUP("zz",A1:B6,2,0),A1:A6*2))	1
 array	@IFERROR(VLOOKUP("zz",A1:B6,2,0),A1:A6*2)&"x"	"6x"
@@ -11030,7 +11030,7 @@ array	LEN(@IFERROR(IF({1},1/0),A1:A6*2))	1
 array	@IFERROR(IF({1},1/0),A1:A6*2)&"x"	"6x"
 ordinary	@IFERROR(LET(x,1/0,x),A1:A6)	8	3
 ordinary	LEN(@IFERROR(LET(x,1/0,x),A1:A6))	1
-ordinary	@IFERROR(LET(x,1/0,x),A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR(LET(x,1/0,x),A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR(LET(x,1/0,x),{4,5})	4
 ordinary	LEN(@IFERROR(LET(x,1/0,x),{4,5}))	1
 ordinary	@IFERROR(LET(x,1/0,x),{4,5})&"x"	"4x"
@@ -11051,13 +11051,13 @@ ordinary	LEN(@IFERROR(LET(x,1/0,x),))	0
 ordinary	@IFERROR(LET(x,1/0,x),)&"x"	"x"
 ordinary	@IFERROR(LET(x,1/0,x),B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR(LET(x,1/0,x),B1:C6))	#VALUE!	2
-ordinary	@IFERROR(LET(x,1/0,x),B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR(LET(x,1/0,x),B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR(LET(x,1/0,x),IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR(LET(x,1/0,x),IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR(LET(x,1/0,x),IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(LET(x,1/0,x),IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR(LET(x,1/0,x),INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR(LET(x,1/0,x),INDEX(A1:A6,0)))	1
-ordinary	@IFERROR(LET(x,1/0,x),INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR(LET(x,1/0,x),INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR(LET(x,1/0,x),A1:A6*2)	6
 array	LEN(@IFERROR(LET(x,1/0,x),A1:A6*2))	1
 array	@IFERROR(LET(x,1/0,x),A1:A6*2)&"x"	"6x"
@@ -11096,7 +11096,7 @@ array	LEN(@IFERROR(LET(x,A1:A6,x),A1:A6*2))	1
 array	@IFERROR(LET(x,A1:A6,x),A1:A6*2)&"x"	"3x"
 ordinary	@IFERROR(MATCH(99,A1:A6,0),A1:A6)	8	3
 ordinary	LEN(@IFERROR(MATCH(99,A1:A6,0),A1:A6))	1
-ordinary	@IFERROR(MATCH(99,A1:A6,0),A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR(MATCH(99,A1:A6,0),A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR(MATCH(99,A1:A6,0),{4,5})	4
 ordinary	LEN(@IFERROR(MATCH(99,A1:A6,0),{4,5}))	1
 ordinary	@IFERROR(MATCH(99,A1:A6,0),{4,5})&"x"	"4x"
@@ -11117,19 +11117,19 @@ ordinary	LEN(@IFERROR(MATCH(99,A1:A6,0),))	0
 ordinary	@IFERROR(MATCH(99,A1:A6,0),)&"x"	"x"
 ordinary	@IFERROR(MATCH(99,A1:A6,0),B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR(MATCH(99,A1:A6,0),B1:C6))	#VALUE!	2
-ordinary	@IFERROR(MATCH(99,A1:A6,0),B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR(MATCH(99,A1:A6,0),B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR(MATCH(99,A1:A6,0),IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR(MATCH(99,A1:A6,0),IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR(MATCH(99,A1:A6,0),IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(MATCH(99,A1:A6,0),IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR(MATCH(99,A1:A6,0),INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR(MATCH(99,A1:A6,0),INDEX(A1:A6,0)))	1
-ordinary	@IFERROR(MATCH(99,A1:A6,0),INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR(MATCH(99,A1:A6,0),INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR(MATCH(99,A1:A6,0),A1:A6*2)	6
 array	LEN(@IFERROR(MATCH(99,A1:A6,0),A1:A6*2))	1
 array	@IFERROR(MATCH(99,A1:A6,0),A1:A6*2)&"x"	"6x"
 ordinary	@IFERROR(INDEX(A1:A6,9),A1:A6)	8	3
 ordinary	LEN(@IFERROR(INDEX(A1:A6,9),A1:A6))	1
-ordinary	@IFERROR(INDEX(A1:A6,9),A1:A6)&"x"	"8x"	3x
+ordinary	@IFERROR(INDEX(A1:A6,9),A1:A6)&"x"	"8x"	"3x"
 ordinary	@IFERROR(INDEX(A1:A6,9),{4,5})	4
 ordinary	LEN(@IFERROR(INDEX(A1:A6,9),{4,5}))	1
 ordinary	@IFERROR(INDEX(A1:A6,9),{4,5})&"x"	"4x"
@@ -11150,13 +11150,13 @@ ordinary	LEN(@IFERROR(INDEX(A1:A6,9),))	0
 ordinary	@IFERROR(INDEX(A1:A6,9),)&"x"	"x"
 ordinary	@IFERROR(INDEX(A1:A6,9),B1:C6)	#VALUE!	10
 ordinary	LEN(@IFERROR(INDEX(A1:A6,9),B1:C6))	#VALUE!	2
-ordinary	@IFERROR(INDEX(A1:A6,9),B1:C6)&"x"	#VALUE!	10x
+ordinary	@IFERROR(INDEX(A1:A6,9),B1:C6)&"x"	#VALUE!	"10x"
 ordinary	@IFERROR(INDEX(A1:A6,9),IF(TRUE,A1:A6))	8	3
 ordinary	LEN(@IFERROR(INDEX(A1:A6,9),IF(TRUE,A1:A6)))	1
-ordinary	@IFERROR(INDEX(A1:A6,9),IF(TRUE,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(INDEX(A1:A6,9),IF(TRUE,A1:A6))&"x"	"8x"	"3x"
 ordinary	@IFERROR(INDEX(A1:A6,9),INDEX(A1:A6,0))	8	3
 ordinary	LEN(@IFERROR(INDEX(A1:A6,9),INDEX(A1:A6,0)))	1
-ordinary	@IFERROR(INDEX(A1:A6,9),INDEX(A1:A6,0))&"x"	"8x"	3x
+ordinary	@IFERROR(INDEX(A1:A6,9),INDEX(A1:A6,0))&"x"	"8x"	"3x"
 array	@IFERROR(INDEX(A1:A6,9),A1:A6*2)	6
 array	LEN(@IFERROR(INDEX(A1:A6,9),A1:A6*2))	1
 array	@IFERROR(INDEX(A1:A6,9),A1:A6*2)&"x"	"6x"
@@ -11340,49 +11340,49 @@ ordinary	IF(TRUE,@HSTACK(IFERROR(1/0,A1:A6),1),5)	3
 ordinary	@HSTACK(IFERROR(1/0,A1:A6),1)=8	FALSE
 ordinary	ROWS(@HSTACK(IFERROR(1/0,A1:A6),1))	1
 ordinary	@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6))	#VALUE!	8
-ordinary	@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6))&"x"	#VALUE!	8x
+ordinary	@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6))&"x"	#VALUE!	"8x"
 ordinary	LEN(@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6)))	#VALUE!	1
 ordinary	SUM(@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6)),1)	#VALUE!	9
 ordinary	IF(TRUE,@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6)),5)	#VALUE!	8
 ordinary	@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6))=8	#VALUE!	TRUE
 ordinary	ROWS(@IFERROR(1/0,XLOOKUP(20,B1:B6,A1:B6)))	#VALUE!	1
 ordinary	@IFERROR(1/0,OFFSET(A1,0,0,6))	8	3
-ordinary	@IFERROR(1/0,OFFSET(A1,0,0,6))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,OFFSET(A1,0,0,6))&"x"	"8x"	"3x"
 ordinary	LEN(@IFERROR(1/0,OFFSET(A1,0,0,6)))	1
 ordinary	SUM(@IFERROR(1/0,OFFSET(A1,0,0,6)),1)	9	4
 ordinary	IF(TRUE,@IFERROR(1/0,OFFSET(A1,0,0,6)),5)	8	3
 ordinary	@IFERROR(1/0,OFFSET(A1,0,0,6))=8	TRUE	FALSE
 ordinary	ROWS(@IFERROR(1/0,OFFSET(A1,0,0,6)))	1
 ordinary	@IFERROR(1/0,INDIRECT("A1:A6"))	8	3
-ordinary	@IFERROR(1/0,INDIRECT("A1:A6"))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,INDIRECT("A1:A6"))&"x"	"8x"	"3x"
 ordinary	LEN(@IFERROR(1/0,INDIRECT("A1:A6")))	1
 ordinary	SUM(@IFERROR(1/0,INDIRECT("A1:A6")),1)	9	4
 ordinary	IF(TRUE,@IFERROR(1/0,INDIRECT("A1:A6")),5)	8	3
 ordinary	@IFERROR(1/0,INDIRECT("A1:A6"))=8	TRUE	FALSE
 ordinary	ROWS(@IFERROR(1/0,INDIRECT("A1:A6")))	1
 ordinary	@IFERROR(1/0,TAKE(A1:A6,3))	8	3
-ordinary	@IFERROR(1/0,TAKE(A1:A6,3))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,TAKE(A1:A6,3))&"x"	"8x"	"3x"
 ordinary	LEN(@IFERROR(1/0,TAKE(A1:A6,3)))	1
 ordinary	SUM(@IFERROR(1/0,TAKE(A1:A6,3)),1)	9	4
 ordinary	IF(TRUE,@IFERROR(1/0,TAKE(A1:A6,3)),5)	8	3
 ordinary	@IFERROR(1/0,TAKE(A1:A6,3))=8	TRUE	FALSE
 ordinary	ROWS(@IFERROR(1/0,TAKE(A1:A6,3)))	1
 ordinary	@IFERROR(1/0,CHOOSE(1,A1:A6))	8	3
-ordinary	@IFERROR(1/0,CHOOSE(1,A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,CHOOSE(1,A1:A6))&"x"	"8x"	"3x"
 ordinary	LEN(@IFERROR(1/0,CHOOSE(1,A1:A6)))	1
 ordinary	SUM(@IFERROR(1/0,CHOOSE(1,A1:A6)),1)	9	4
 ordinary	IF(TRUE,@IFERROR(1/0,CHOOSE(1,A1:A6)),5)	8	3
 ordinary	@IFERROR(1/0,CHOOSE(1,A1:A6))=8	TRUE	FALSE
 ordinary	ROWS(@IFERROR(1/0,CHOOSE(1,A1:A6)))	1
 ordinary	@IFERROR(1/0,LET(x,A1:A6,x))	8	3
-ordinary	@IFERROR(1/0,LET(x,A1:A6,x))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,LET(x,A1:A6,x))&"x"	"8x"	"3x"
 ordinary	LEN(@IFERROR(1/0,LET(x,A1:A6,x)))	1
 ordinary	SUM(@IFERROR(1/0,LET(x,A1:A6,x)),1)	9	4
 ordinary	IF(TRUE,@IFERROR(1/0,LET(x,A1:A6,x)),5)	8	3
 ordinary	@IFERROR(1/0,LET(x,A1:A6,x))=8	TRUE	FALSE
 ordinary	ROWS(@IFERROR(1/0,LET(x,A1:A6,x)))	1
 ordinary	@IFERROR(1/0,(A1:A6))	8	3
-ordinary	@IFERROR(1/0,(A1:A6))&"x"	"8x"	3x
+ordinary	@IFERROR(1/0,(A1:A6))&"x"	"8x"	"3x"
 ordinary	LEN(@IFERROR(1/0,(A1:A6)))	1
 ordinary	SUM(@IFERROR(1/0,(A1:A6)),1)	9	4
 ordinary	IF(TRUE,@IFERROR(1/0,(A1:A6)),5)	8	3
@@ -11396,28 +11396,28 @@ array	IF(TRUE,@IFERROR(1/0,+A1:A6),5)	3
 array	@IFERROR(1/0,+A1:A6)=8	FALSE
 array	ROWS(@IFERROR(1/0,+A1:A6))	1
 ordinary	@IFERROR(1/0,A2:B2)	#VALUE!	8
-ordinary	@IFERROR(1/0,A2:B2)&"x"	#VALUE!	8x
+ordinary	@IFERROR(1/0,A2:B2)&"x"	#VALUE!	"8x"
 ordinary	LEN(@IFERROR(1/0,A2:B2))	#VALUE!	1
 ordinary	SUM(@IFERROR(1/0,A2:B2),1)	#VALUE!	9
 ordinary	IF(TRUE,@IFERROR(1/0,A2:B2),5)	#VALUE!	8
 ordinary	@IFERROR(1/0,A2:B2)=8	#VALUE!	TRUE
 ordinary	ROWS(@IFERROR(1/0,A2:B2))	#VALUE!	1
 ordinary	@IFERROR(1/0,A3:A6)	#VALUE!	1
-ordinary	@IFERROR(1/0,A3:A6)&"x"	#VALUE!	1x
+ordinary	@IFERROR(1/0,A3:A6)&"x"	#VALUE!	"1x"
 ordinary	LEN(@IFERROR(1/0,A3:A6))	#VALUE!	1
 ordinary	SUM(@IFERROR(1/0,A3:A6),1)	#VALUE!	2
 ordinary	IF(TRUE,@IFERROR(1/0,A3:A6),5)	#VALUE!	1
 ordinary	@IFERROR(1/0,A3:A6)=8	#VALUE!	FALSE
 ordinary	ROWS(@IFERROR(1/0,A3:A6))	#VALUE!	1
 ordinary	@IFERROR(1/0,2:2)	0	8
-ordinary	@IFERROR(1/0,2:2)&"x"	0	8x
+ordinary	@IFERROR(1/0,2:2)&"x"	0	"8x"
 ordinary	LEN(@IFERROR(1/0,2:2))	0	1
 ordinary	SUM(@IFERROR(1/0,2:2),1)	0	9
 ordinary	IF(TRUE,@IFERROR(1/0,2:2),5)	0	8
 ordinary	@IFERROR(1/0,2:2)=8	0	TRUE
 ordinary	ROWS(@IFERROR(1/0,2:2))	0	1
 ordinary	@IFERROR(1/0,B:B)	20	10
-ordinary	@IFERROR(1/0,B:B)&"x"	"20x"	10x
+ordinary	@IFERROR(1/0,B:B)&"x"	"20x"	"10x"
 ordinary	LEN(@IFERROR(1/0,B:B))	2
 ordinary	SUM(@IFERROR(1/0,B:B),1)	21	11
 ordinary	IF(TRUE,@IFERROR(1/0,B:B),5)	20	10
@@ -20596,7 +20596,7 @@ array	ARABIC(QR)	{#VALUE!;#VALUE!;#VALUE!;#VALUE!;0;#VALUE!;10;#VALUE!;#VALUE!}
 array	AREAS(QE)	#VALUE!
 array	AREAS(QR)	{#VALUE!;#VALUE!;#VALUE!;#VALUE!;#VALUE!;#VALUE!;#VALUE!;#VALUE!;#VALUE!}
 ordinary	ARRAYTOTEXT(QE,1)	#VALUE!
-ordinary	ARRAYTOTEXT(QR,1)	"{3;8;1;9;;5;\"x\";TRUE;\"7\"}"	{3;8;1;9;;5;"x";TRUE;"7"}
+ordinary	ARRAYTOTEXT(QR,1)	"{3;8;1;9;;5;\"x\";TRUE;\"7\"}"
 array	ARRAYTOTEXT(TEXTAFTER(N1:N5,"p"),QE)	"ple, #N/A, #N/A, ple pie, #N/A"
 array	ARRAYTOTEXT(TEXTAFTER(N1:N5,"p"),QR)	{#VALUE!;#VALUE!;"{\"ple\";#N/A;#N/A;\"ple pie\";#N/A}";#VALUE!;"ple, #N/A, #N/A, ple pie, #N/A";#VALUE!;#VALUE!;"{\"ple\";#N/A;#N/A;\"ple pie\";#N/A}";#VALUE!}
 array	ARRAYTOTEXT(TEXTSPLIT("a,b;c",",",";"),QE)	"a, b, c, #N/A"
@@ -25335,9 +25335,9 @@ ordinary	ARRAYTOTEXT(QR)	"3, 8, 1, 9, , 5, x, TRUE, 7"
 ordinary	ARRAYTOTEXT(QC)	"10, 20, 30, 40, 50, 60"
 ordinary	ARRAYTOTEXT(QA)	#VALUE!
 ordinary	ARRAYTOTEXT(QN,1)	"{3}"
-ordinary	ARRAYTOTEXT(QT,1)	"{\"x\"}"	{"x"}
+ordinary	ARRAYTOTEXT(QT,1)	"{\"x\"}"
 ordinary	ARRAYTOTEXT(QB,1)	"{TRUE}"
-ordinary	ARRAYTOTEXT(QS,1)	"{\"7\"}"	{"7"}
+ordinary	ARRAYTOTEXT(QS,1)	"{\"7\"}"
 ordinary	ARRAYTOTEXT(QX,1)	#N/A
 ordinary	ARRAYTOTEXT(QC,1)	"{10;20;30;40;50;60}"
 ordinary	ARRAYTOTEXT(QA,1)	#VALUE!
@@ -34983,8 +34983,8 @@ ordinary	ARRAYTOTEXT(QE,1)	#VALUE!
 ordinary	ARRAYTOTEXT((QE),1)	#VALUE!
 ordinary	ARRAYTOTEXT(IF(TRUE,QE),1)	#VALUE!
 ordinary	ARRAYTOTEXT(CHOOSE(1,QE),1)	#VALUE!
-ordinary	ARRAYTOTEXT(IFS(TRUE,QE),1)	#VALUE!	{0}
-ordinary	ARRAYTOTEXT(SWITCH(1,1,QE),1)	#VALUE!	{0}
+ordinary	ARRAYTOTEXT(IFS(TRUE,QE),1)	#VALUE!	"{0}"
+ordinary	ARRAYTOTEXT(SWITCH(1,1,QE),1)	#VALUE!	"{0}"
 ordinary	ARRAYTOTEXT(LET(q,QE,q),1)	#VALUE!
 array	ARRAYTOTEXT(IFERROR(QE,0),1)	#VALUE!
 array	ARRAYTOTEXT(IFNA(QE,0),1)	#VALUE!
@@ -35051,8 +35051,8 @@ ordinary	LOOKUP(2.5,QE,J1:J6)	#N/A	#VALUE!
 ordinary	LOOKUP(2.5,(QE),J1:J6)	#N/A	#VALUE!
 ordinary	LOOKUP(2.5,IF(TRUE,QE),J1:J6)	#N/A	#VALUE!
 ordinary	LOOKUP(2.5,CHOOSE(1,QE),J1:J6)	#N/A	#VALUE!
-ordinary	LOOKUP(2.5,IFS(TRUE,QE),J1:J6)	#N/A	a
-ordinary	LOOKUP(2.5,SWITCH(1,1,QE),J1:J6)	#N/A	a
+ordinary	LOOKUP(2.5,IFS(TRUE,QE),J1:J6)	#N/A	"a"
+ordinary	LOOKUP(2.5,SWITCH(1,1,QE),J1:J6)	#N/A	"a"
 ordinary	LOOKUP(2.5,LET(q,QE,q),J1:J6)	#N/A	#VALUE!
 array	LOOKUP(2.5,IFERROR(QE,0),J1:J6)	#VALUE!
 array	LOOKUP(2.5,IFNA(QE,0),J1:J6)	#VALUE!
@@ -35170,8 +35170,8 @@ ordinary	CONCAT(QE,"x")	"x"
 ordinary	CONCAT((QE),"x")	"x"
 ordinary	CONCAT(IF(TRUE,QE),"x")	"x"
 ordinary	CONCAT(CHOOSE(1,QE),"x")	"x"
-ordinary	CONCAT(IFS(TRUE,QE),"x")	"x"	0x
-ordinary	CONCAT(SWITCH(1,1,QE),"x")	"x"	0x
+ordinary	CONCAT(IFS(TRUE,QE),"x")	"x"	"0x"
+ordinary	CONCAT(SWITCH(1,1,QE),"x")	"x"	"0x"
 ordinary	CONCAT(LET(q,QE,q),"x")	"x"
 array	CONCAT(IFERROR(QE,0),"x")	"x"
 array	CONCAT(IFNA(QE,0),"x")	"x"
@@ -36343,8 +36343,8 @@ ordinary	TEXTJOIN("-",FALSE,QE,"","b")	"--b"
 ordinary	TEXTJOIN("-",FALSE,(QE),"","b")	"--b"
 ordinary	TEXTJOIN("-",FALSE,IF(TRUE,QE),"","b")	"--b"
 ordinary	TEXTJOIN("-",FALSE,CHOOSE(1,QE),"","b")	"--b"
-ordinary	TEXTJOIN("-",FALSE,IFS(TRUE,QE),"","b")	"--b"	0--b
-ordinary	TEXTJOIN("-",FALSE,SWITCH(1,1,QE),"","b")	"--b"	0--b
+ordinary	TEXTJOIN("-",FALSE,IFS(TRUE,QE),"","b")	"--b"	"0--b"
+ordinary	TEXTJOIN("-",FALSE,SWITCH(1,1,QE),"","b")	"--b"	"0--b"
 ordinary	TEXTJOIN("-",FALSE,LET(q,QE,q),"","b")	"--b"
 array	TEXTJOIN("-",FALSE,IFERROR(QE,0),"","b")	"--b"
 array	TEXTJOIN("-",FALSE,IFNA(QE,0),"","b")	"--b"
@@ -37040,8 +37040,8 @@ ordinary	TEXTJOIN(QE,FALSE,"a","","b")	"ab"
 ordinary	TEXTJOIN((QE),FALSE,"a","","b")	"ab"
 ordinary	TEXTJOIN(IF(TRUE,QE),FALSE,"a","","b")	"ab"
 ordinary	TEXTJOIN(CHOOSE(1,QE),FALSE,"a","","b")	"ab"
-ordinary	TEXTJOIN(IFS(TRUE,QE),FALSE,"a","","b")	"ab"	a00b
-ordinary	TEXTJOIN(SWITCH(1,1,QE),FALSE,"a","","b")	"ab"	a00b
+ordinary	TEXTJOIN(IFS(TRUE,QE),FALSE,"a","","b")	"ab"	"a00b"
+ordinary	TEXTJOIN(SWITCH(1,1,QE),FALSE,"a","","b")	"ab"	"a00b"
 ordinary	TEXTJOIN(LET(q,QE,q),FALSE,"a","","b")	"ab"
 array	TEXTJOIN(IFERROR(QE,0),FALSE,"a","","b")	"ab"
 array	TEXTJOIN(IFNA(QE,0),FALSE,"a","","b")	"ab"
@@ -40806,22 +40806,22 @@ ordinary	ARRAYTOTEXT(M_1,1)	"{3}"
 ordinary	ARRAYTOTEXT(M_2,1)	"{3}"
 ordinary	ARRAYTOTEXT(M_3,1)	"{3}"
 ordinary	ARRAYTOTEXT(M_4,1)	"{21}"
-ordinary	ARRAYTOTEXT(M_5,1)	"{\"x\"}"	{"x"}
+ordinary	ARRAYTOTEXT(M_5,1)	"{\"x\"}"
 ordinary	ARRAYTOTEXT(M_6,1)	"{3}"
 ordinary	ARRAYTOTEXT(M_7,1)	"{3}"
 ordinary	ARRAYTOTEXT(M_8,1)	#VALUE!
 ordinary	ARRAYTOTEXT(M_9,1)	#VALUE!
-ordinary	ARRAYTOTEXT(M_10,1)	"{\"x\"}"	{"x"}
+ordinary	ARRAYTOTEXT(M_10,1)	"{\"x\"}"
 ordinary	ARRAYTOTEXT(M_11,1)	"{3}"
 ordinary	ARRAYTOTEXT(M_12,1)	"{1.5}"
 ordinary	ARRAYTOTEXT(M_13,1)	"{3}"
 ordinary	ARRAYTOTEXT(M_14,1)	#VALUE!
 ordinary	ARRAYTOTEXT(M_15,1)	"{3}"
-ordinary	ARRAYTOTEXT(M_16,1)	"{\"x\"}"	{"x"}
+ordinary	ARRAYTOTEXT(M_16,1)	"{\"x\"}"
 ordinary	ARRAYTOTEXT(M_17,1)	#VALUE!
 ordinary	ARRAYTOTEXT(M_18,1)	"{5}"
 ordinary	ARRAYTOTEXT(M_19,1)	"{46386}"
-ordinary	ARRAYTOTEXT(M_20,1)	"{3;8;1;9;;5;\"x\";TRUE;\"7\"}"	{3;8;1;9;;5;"x";TRUE;"7"}
+ordinary	ARRAYTOTEXT(M_20,1)	"{3;8;1;9;;5;\"x\";TRUE;\"7\"}"
 ordinary	ARRAYTOTEXT(M_21,1)	"{1,2,3}"
 ordinary	ARRAYTOTEXT(M_22,1)	"{5}"
 ordinary	ARRAYTOTEXT(M_23,1)	"{3;8;1;9;0;5;#VALUE!;1;7}"

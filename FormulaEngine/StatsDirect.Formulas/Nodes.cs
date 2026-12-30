@@ -499,6 +499,8 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public bool OneWanted => OuterZone is Zone.Value or Zone.Row or Zone.Top;
     /// <summary>What IFERROR or IFNA gave last came from cells: a range in the place of an error, or a list that begins with an empty cell (SingleNode).</summary>
     public bool OfCells;
+    /// <summary>A name in an ordinary formula has handed on cells of IFERROR or IFNA (Handing.Cells).</summary>
+    public bool CellsOfName;
     /// <summary>What is taken of the cells that the LAMBDA being called hands on (CallNode.Takes).</summary>
     public Handing Takes = Handing.Values;
     /// <summary>What IF, CHOOSE, IFERROR or IFNA gave last is one of its arguments as it is, not an answer to each value of a list (CallNode.First).</summary>
@@ -622,7 +624,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Refused = false;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
         ReadBeyond = false; Lost = false;
-        OfCells = false; AsItIs = false; Takes = Handing.Values;
+        OfCells = false; AsItIs = false; CellsOfName = false; Takes = Handing.Values;
         Locals = null;
         CallDepth = 0;
         Depth = 0;

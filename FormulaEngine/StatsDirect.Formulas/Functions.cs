@@ -1320,7 +1320,7 @@ internal static partial class FunctionTable
         Use use = ctx.Use;
         bool one = ctx.Ordinary && ctx.OneWanted;
         // What a LAMBDA hands on is asked for by the call of it; what is worked out from here on has its own.
-        Handing hands = call.Hands == Handing.OfLambda && ctx.Takes == Handing.Cells ? Handing.Cells : call.Hands;
+        Handing hands = call.Hands == Handing.OfLambda ? ctx.Takes : call.Hands;
         ctx.Takes = Handing.Values;
         if (call.Args[0] is MissingNode) return EvalContext.LeftOut;
         Value v = Listed(ctx, call.Args[0]);
@@ -1332,7 +1332,7 @@ internal static partial class FunctionTable
             if (!of(v)) return v;
             // In the place of the first value of a list an argument left empty is 0, as it is among the answers to the whole list.
             if (ofList && call.Args[1] is MissingNode) return Value.Num(0);
-            if (hands > Handing.Values && !one) return HandedOn(ctx, call, hands, use);
+            if (hands != Handing.Plain && !one) return HandedOn(ctx, call, hands, use);
             bool unknown = one && (call.Hands == Handing.OfLambda || UnknownInLambda(ctx));
             Value other = Chosen(ctx, call.Args[1], unknown ? Use.Reference : one ? Use.One : Use.Whole);
             if (unknown && other.Kind == ValueKind.Range && !other.AsRange.Area.IsSingleCell) return ctx.Decline(RangeInLambda);

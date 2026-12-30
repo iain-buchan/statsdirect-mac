@@ -145,6 +145,8 @@ internal ref struct Parser
             if (t.Kind == TokenKind.End) return Unsupported();
             var node = Comparison();
             if (t.Kind != TokenKind.End) throw new FormulaSyntaxException("Unexpected text after the formula.");
+            // (A formula that is typed is a formula all the same: it is not calculated.)
+            if (Marks == null && !Settle()) { Why("a name for a formula with cells that IFERROR or IFNA hands on, beside a function that asks about cells"); return Unsupported(); }
             // An ordinary formula that is nothing but a range shows the one cell in its own row or column.
             if (ofCell) OneCell(node);
             if (ofCell && Marks != null && zone == Zone.Value) LeaveOut(node, top: true);
@@ -389,8 +391,6 @@ internal ref struct Parser
     {
         UsesSingle = true;
         if (inner is AreaRefNode) ReadAsNeeded(inner);
-        // Of the cells that a name hands on @ takes the one in the formula's row, as of a range written there.
-        if (fallbacks) FunctionTable.Tell(inner, inner is FuncNode { Hands: Handing.Values } ? Handing.Cells : Handing.Neither, Handing.Neither);
         return new SingleNode(Plain(inner));
     }
 
@@ -696,7 +696,7 @@ internal ref struct Parser
             Volatile = inner.Volatile && !moves, AtRunTime = inner.AtRunTime && !moves, ComplexText = inner.ComplexText && !moves,
             AsksWhere = inner.AsksWhere && !moves, Subtotals = inner.Subtotals && !moves, NamesMissingSheet = inner.NamesMissingSheet && !moves,
             UsesSingle = inner.UsesSingle && !moves, SpillOnSheet = inner.SpillOnSheet && !moves,
-            Readings = book.NamesRead - before, Deep = inner.namesDeep + 1, Parts = inner.deepest - nesting,
+            Readings = book.NamesRead - before, Deep = inner.namesDeep + 1, Parts = inner.deepest - nesting, Built = inner.fallbacks != null || inner.built,
         };
         if (inner.limited) limited = true;
         else if (!entry.Open && book.StructureAdopts) book.Formulas.NameReadings[use] = read;
@@ -723,6 +723,7 @@ internal ref struct Parser
         NamesMissingSheet |= read.NamesMissingSheet && Marks == null;
         UsesSingle |= read.UsesSingle;
         SpillOnSheet |= read.SpillOnSheet;
+        built |= read.Built;
         if (read.Reasons != null && Marks == null) foreach (string reason in read.Reasons) Why(reason);
         if (nameDepth > 0)
         {
@@ -731,13 +732,28 @@ internal ref struct Parser
             deepest = Math.Max(deepest, nesting + read.Parts);
         }
         if (read.Node is not FuncNode { Hands: Handing.Values }) return ofName = read.Node;
-        // Each use of such a name has a node of its own, which the functions round it tell what they take (FunctionTable.Tell).
-        fallbacks = true;
-        return FunctionTable.AsWhole(read.Node, Handing.Values);
+        // Each use of such a name has a node of its own, which Settle tells how much is known of what it hands on.
+        var use = (FuncNode)FunctionTable.AsWhole(read.Node, inLambda > 0 ? Handing.Neither : nameDepth > 0 ? Handing.Unsure : Handing.Values);
+        (fallbacks ??= []).Add(use);
+        return use;
     }
 
-    /// <summary>The formula uses a name whose whole formula is IFERROR or IFNA, and is a dynamic one.</summary>
-    bool fallbacks;
+    /// <summary>The names used in a dynamic formula whose whole formula is IFERROR or IFNA (Handing).</summary>
+    List<FuncNode>? fallbacks;
+    /// <summary>A name whose formula uses such a name was used, and a function that asks about cells.</summary>
+    bool built, asksAboutCells;
+
+    /// <summary>Whether what those names hand on is known, once the whole formula has been read. False where the formula is not calculated.</summary>
+    readonly bool Settle()
+    {
+        if (asksAboutCells && built) return false;
+        if (fallbacks != null)
+            foreach (var use in fallbacks)
+                if (asksAboutCells) use.Hands = Handing.Neither;
+                else if (use.Hands == Handing.Values && (built || fallbacks.Count > 1)) use.Hands = Handing.Unsure;
+        return true;
+    }
+
     /// <summary>What was last taken from a name's formula: other formulas have the same tree.</summary>
     Node? ofName;
 
@@ -841,12 +857,14 @@ internal ref struct Parser
                 t.Next();
                 // A value is read as the top of the formula is (EvalContext.Force), and so is the calculation.
                 zone = Top;
+                int before = fallbacks?.Count ?? 0;
                 Node value = t.IsOp(',') || t.IsOp(')') ? MissingNode.Instance : Comparison();
                 zone = outer;
                 scope.Names.Add(name.ToString());
                 scope.Values!.Add(value);
                 scope.Yields.Add(FunctionPlaces.MayYield(value));
-                if (fallbacks) FunctionTable.Tell(value, Handing.Unsure);
+                for (int i = before; i < fallbacks?.Count; i++)
+                    if (fallbacks[i].Hands == Handing.Values) fallbacks[i].Hands = Handing.Unsure;
                 (visible ??= []).Add((scope, scope.Names.Count - 1));
                 if (!t.IsOp(',')) break;
                 t.Next();
@@ -903,8 +921,8 @@ internal ref struct Parser
         // as a cell's formula does: =LAMBDA(x,x+0.2-0.3)(0.1) is 0 in Excel, and =LET(x,0.1,x+0.2-0.3) is 5.55E-17.
         if (body is BinaryNode { Op: '+' or '-' } last && !ReferenceEquals(body, bracketed)) last.Last = true;
         bool chooses = !ReferenceEquals(body, bracketed) && body is FuncNode { Def.Name: "IF" or "CHOOSE" or "IFERROR" or "IFNA" };
-        if (body is NameNode or FuncNode { Hands: Handing.Values }) body = FunctionTable.AsWhole(body, Handing.Neither);
-        else if (chooses && !ReferenceEquals(body, ofName)) body = FunctionTable.AsWhole(body, Handing.OfLambda);
+        if (body is NameNode) body = FunctionTable.AsWhole(body, Handing.Neither);
+        else if (chooses && !ReferenceEquals(body, ofName) && body is FuncNode { Hands: Handing.Plain }) body = FunctionTable.AsWhole(body, Handing.OfLambda);
         return new LambdaNode(scope, body, ofName: nameDepth > 0, chooses);
     }
 
@@ -1164,6 +1182,7 @@ internal ref struct Parser
         }
         if (Marks != null && !Enters(def, args)) throw new FormulaSyntaxException("Not what Excel lets a user enter.");
         NoteFunction(def);
+        asksAboutCells |= FunctionTable.AsksAboutCells(def);
         if (args.Count > 0 && args[^1] is CallNode last && !ReferenceEquals(last, ofName) && !ReferenceEquals(last, bracketed)) last.Takes = FunctionTable.AsLast(def);
         int lazy = FunctionTable.ArgumentsReadAsNeeded(def.Name);
         // The arguments of one value that read one cell of a range where the function stands.
@@ -1175,7 +1194,6 @@ internal ref struct Parser
             // A function where this one takes a value leaves the formula not calculated.
             if (!FunctionPlaces.Takes(def, i, args.Count)) args[i] = Plain(args[i]);
         }
-        if (fallbacks) FunctionTable.Tell(def, args);
         return new FuncNode(FunctionTable.For(def, args), [.. args]);
     }
 

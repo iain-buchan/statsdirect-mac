@@ -88,6 +88,8 @@ internal static partial class FunctionTable
             if (!area.IsSingleCell) return false;
             one = ctx.ReadCell(area.Sheet, area.Row0, area.Col0);
         }
+        // With A5 empty =SUM(MAP({1},LAMBDA(x,A5))) is 0, and with a name for =IFERROR(1/0,A5) in the place of A5 #N/A.
+        if (one.IsEmpty && !alone && ctx.CellsOfName) one = ctx.Decline("an empty cell that IFERROR or IFNA hands on as the formula of a name, as the answer of a LAMBDA");
         return true;
     }
 

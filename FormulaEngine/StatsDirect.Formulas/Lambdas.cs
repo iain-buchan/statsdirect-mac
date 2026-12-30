@@ -318,6 +318,8 @@ internal sealed class NameReading
     public required RefTemplate[] Refs;
     public required int[] Uses;
     public bool Volatile, AtRunTime, ComplexText, AsksWhere, Subtotals, NamesMissingSheet, UsesSingle, SpillOnSheet;
+    /// <summary>It uses a name whose whole formula is IFERROR or IFNA and may give cells, or one that does (Handing.Unsure).</summary>
+    public bool Built;
     /// <summary>How many readings of names it stands for, how many names deep it goes, itself among them, and how many parts deep.</summary>
     public int Readings, Deep, Parts;
     /// <summary>Why something in it was not read.</summary>

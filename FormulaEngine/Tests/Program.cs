@@ -67,6 +67,7 @@ WholeColumnTests.All();
 EdgeTests.All();
 ListTests.All();
 HandedOnTests.All();
+StoredAsTests.All();
 NumberTests.All();
 MiddleTests.All();
 TotalTests.All();

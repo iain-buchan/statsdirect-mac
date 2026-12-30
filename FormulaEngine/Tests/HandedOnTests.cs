@@ -7,20 +7,21 @@ namespace StatsDirect.Formulas.Tests;
 /// <summary>
 /// What IF, CHOOSE, IFS, SWITCH, IFERROR, IFNA, LET, LAMBDA and their kin hand on to what stands round them: an argument left
 /// empty, an empty cell, one cell, a range; and what each function makes of them in every place where one may stand. Excel for
-/// Windows answered each formula in the three ways of entering it (excel-handed-on.txt). What is given for use must be its
-/// answer, in every cell that is filled. Of the others those that are not its answer are counted, and the count may not grow.
+/// Windows answered each formula in the three ways of entering it (excel-handed-on.txt): as an ordinary formula, as an old array
+/// formula, and typed, which is one of the two forms that StoredAsTests looks at. What is given for use must be its answer, in
+/// every cell that is filled. Of the others those that are not its answer are counted, and the count may not grow.
 /// </summary>
 static class HandedOnTests
 {
     /// <summary>The most answers for viewing only, or not calculated, where Excel has another: as many as there are now.</summary>
-    const int MostOtherwise = 6488;
+    const int MostOtherwise = 3176;
     /// <summary>The fewest answers for use: as many as there are now.</summary>
-    const int FewestForUse = 60734;
+    const int FewestForUse = 39305;
 
     /// <summary>Where each formula stood in Excel, right of every cell that the formulas read: AH2.</summary>
     const int Row = 1, Col = 33;
 
-    static readonly (FormulaKind Kind, string Called)[] Ways = [(FormulaKind.Ordinary, ""), (FormulaKind.Fixed, " (array)"), (FormulaKind.Dynamic, " (dynamic)")];
+    static readonly (FormulaKind Kind, string Called)[] Ways = [(FormulaKind.Ordinary, ""), (FormulaKind.Fixed, " (array)")];
 
     /// <summary>The computer that Excel answered on was set to the United Kingdom: DOLLAR writes pounds there.</summary>
     static readonly Region Kingdom = new("dmy", false, "/", ".", ",", "\u00a3", false,
@@ -36,21 +37,22 @@ static class HandedOnTests
     /// <summary>The tree of a name's formula serves every formula that uses the name: what one place makes of it is not told to the others.</summary>
     static void OneNameTwice()
     {
-        // A5 is empty, B1:B3 are 10, 20, 30. Excel's answers, each in a workbook where the other formulas stand before it and after it.
-        (string Formula, string There)[] cases =
+        // A5 is empty, B1:B3 are 10, 20, 30. Excel's answers to each as an ordinary formula and as an array formula.
+        (string Formula, string Ordinary, string Array)[] asked =
         [
-            ("=Cells", "0"), ("=COUNTA(Cells)", "0"), ("=COUNTA(HSTACK(1,Cells))", "2"), ("=LEN(Cells)", "0"), ("=ISREF(Cells)", "TRUE"),
-            ("=COUNTA(1,Call)", "2"), ("=COUNTA(Call,1)", "2"), ("=ISREF(Call)", "FALSE"), ("=SUM(List)", "60"), ("=COUNT(List,1)", "4"),
+            ("Cells", "0", "0"), ("COUNTA(Cells)", "0", "1"), ("COUNTA(HSTACK(1,Cells))", "2", "1"), ("LEN(Cells)", "0", "0"), ("ISREF(Cells)", "TRUE", "FALSE"),
+            ("COUNTA(1,Call)", "2", "2"), ("COUNTA(Call,1)", "2", "2"), ("ISREF(Call)", "FALSE", "FALSE"), ("SUM(List)", "60", "60"), ("COUNT(List,1)", "4", "4"),
         ];
+        (string Formula, FormulaKind Kind, string There)[] cases = [.. asked.SelectMany(one => new[] { ("=" + one.Formula, FormulaKind.Ordinary, one.Ordinary), ("=" + one.Formula, FormulaKind.Dynamic, one.Array) })];
         for (int turn = 0; turn < cases.Length; turn++)
         {
             var (book, sheet) = Fresh([("B1", "10"), ("B2", "20"), ("B3", "30")], [("Cells", "IFERROR(1/0,Sheet1!$A$5)"), ("Call", "LAMBDA(x,IFERROR(1/0,x))(Sheet1!$A$5)"), ("List", "LAMBDA(x,IF(TRUE,x))(Sheet1!$B$1:$B$3)")]);
-            for (int i = 0; i < cases.Length; i++) sheet.SetFormula(10 + (i + turn) % cases.Length * 2, 6, cases[(i + turn) % cases.Length].Formula, FormulaKind.Dynamic, 1, 1);
+            for (int i = 0; i < cases.Length; i++) sheet.SetFormula(10 + (i + turn) % cases.Length * 2, 6, cases[(i + turn) % cases.Length].Formula, cases[(i + turn) % cases.Length].Kind, 1, 1);
             book.Recalculate();
             for (int i = 0; i < cases.Length; i++)
             {
                 var here = sheet.GetValue(10 + i * 2, 6);
-                T.True(!sheet.GetState(10 + i * 2, 6).Usable || EdgeTests.Judge(here, cases[i].There, 0) == EdgeTests.Judged.Same, $"{cases[i].Formula} beside the others, turn {turn}: {Book.Show(here)}, in Excel {cases[i].There}");
+                T.True(!sheet.GetState(10 + i * 2, 6).Usable || EdgeTests.Judge(here, cases[i].There, 0) == EdgeTests.Judged.Same, $"{cases[i].Formula} ({cases[i].Kind}) beside the others, turn {turn}: {Book.Show(here)}, in Excel {cases[i].There}");
             }
         }
     }
@@ -63,7 +65,8 @@ static class HandedOnTests
     /// </summary>
     static void AtSigns()
     {
-        var (cells, names, cases) = Read(Path.Combine(AppContext.BaseDirectory, "excel-handed-on.txt"))[^1];
+        var section = Read(Path.Combine(AppContext.BaseDirectory, "excel-handed-on.txt"))[^1];
+        var (names, cases) = (section.Names, section.Cases);
         var typed = cases.Select(parts => Regex.Replace(parts[0], @"(?<![\w.])QE(?![\w.])", "@AY1:AY9")).Where(text => text.Contains('@')).Distinct().ToList();
         var entry = new FormulaEntry(["Sheet1"], [.. names.Select(name => (name.Name, name.Formula, (string?)null))]);
         var wrong = new ConcurrentBag<string>();
@@ -71,7 +74,7 @@ static class HandedOnTests
         foreach (bool dynamic in new[] { false, true })
             Parallel.ForEach(Partitioner.Create(0, typed.Count, 250), range =>
             {
-                (Workbook Book, Sheet Sheet)[] both = [Fresh(cells, names), Fresh(cells, names)];
+                (Workbook Book, Sheet Sheet)[] both = [Fresh(section), Fresh(section)];
                 for (int i = range.Item1; i < range.Item2; i++)
                 {
                     string? file;
@@ -81,11 +84,9 @@ static class HandedOnTests
                     for (int k = 0; k < 2; k++)
                     {
                         var (book, sheet) = both[k];
-                        sheet.SetFormula(Row, Col, "=" + (k == 0 ? typed[i] : file), dynamic ? FormulaKind.Dynamic : FormulaKind.Ordinary, 1, 1);
-                        book.Recalculate();
-                        shown[k] = Shown(sheet) + (sheet.GetState(Row, Col).Usable ? "" : " (viewing only)");
-                        sheet.Clear(Row, Col);
-                        book.Recalculate();
+                        Enter(book, sheet, k == 0 ? typed[i] : file, dynamic ? FormulaKind.Dynamic : FormulaKind.Ordinary);
+                        shown[k] = Shown(sheet) + (Usable(sheet) ? "" : " (viewing only)");
+                        TakeOut(book, sheet);
                     }
                     Interlocked.Increment(ref compared);
                     if (shown[0] != shown[1]) wrong.Add($"={typed[i]}{(dynamic ? " (dynamic)" : "")}: {shown[0]}, and from the file ={file}: {shown[1]}");
@@ -102,20 +103,20 @@ static class HandedOnTests
         int formulas = 0, usable = 0, viewed = 0, otherwise = 0;
         var wrong = new ConcurrentBag<string>();
         var lines = new ConcurrentBag<string>();
-        foreach (var (cells, names, cases) in sections)
+        foreach (var section in sections)
         {
+            var cases = section.Cases;
             formulas += cases.Count;
             Parallel.ForEach(Partitioner.Create(0, cases.Count, 250), range =>
             {
-                var (book, sheet) = Fresh(cells, names);
+                var (book, sheet) = Fresh(section);
                 for (int i = range.Item1; i < range.Item2; i++)
-                    for (int k = 0; k < 3; k++)
+                    for (int k = 0; k < Ways.Length; k++)
                     {
                         string there = cases[i][cases[i].Length == 2 ? 1 : k + 1];
                         if (there == "-") continue;
-                        sheet.SetFormula(Row, Col, "=" + cases[i][0], Ways[k].Kind, 1, 1);
-                        book.Recalculate();
-                        bool forUse = sheet.GetState(Row, Col).Usable, same = Same(sheet, there);
+                        Enter(book, sheet, cases[i][0], Ways[k].Kind);
+                        bool forUse = Usable(sheet), same = Same(sheet, there, 1e-14);
                         if (forUse) Interlocked.Increment(ref usable); else Interlocked.Increment(ref same ? ref viewed : ref otherwise);
                         if (!same)
                         {
@@ -123,52 +124,108 @@ static class HandedOnTests
                             lines.Add((forUse ? "use\t" : "view\t") + what);
                             if (forUse) wrong.Add(what);
                         }
-                        sheet.Clear(Row, Col);
-                        book.Recalculate();
+                        TakeOut(book, sheet);
                     }
             });
         }
         if (Environment.GetEnvironmentVariable("LIST_DIFFERENCES") is { Length: > 0 } wanted) File.WriteAllLines(wanted + ".handed-on.txt", lines.Order(StringComparer.Ordinal));
-        T.Note($"{formulas} formulas in three ways: {usable} answers for use; for viewing only {viewed} as Excel has them and {otherwise} that are not, or are not calculated.");
+        T.Note($"{formulas} formulas in two ways: {usable} answers for use; for viewing only {viewed} as Excel has them and {otherwise} that are not, or are not calculated.");
         T.True(wrong.IsEmpty, $"{wrong.Count} answers for use are not Excel's: " + string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(12)));
         T.True(otherwise <= MostOtherwise, $"{otherwise} answers that are not for use are not Excel's either, where there were {MostOtherwise}");
         T.True(usable >= FewestForUse, $"{usable} answers are for use, where there were {FewestForUse}");
     }
 
-    /// <summary>The workbooks of the file: what stands in the cells, the names, and each formula with Excel's one answer or its three.</summary>
-    static List<(List<(string At, string Content)> Cells, List<(string Name, string Formula)> Names, List<string[]> Cases)> Read(string file)
+    /// <summary>
+    /// A workbook of the file: what stands in the cells, the rows that are hidden, the names, and the parts of each line with a formula.
+    /// An address and a name may have a worksheet before them, Data!B2; a name without one belongs to the workbook.
+    /// </summary>
+    internal sealed class Section
     {
-        var sections = new List<(List<(string, string)> Cells, List<(string, string)> Names, List<string[]> Cases)>();
+        public readonly List<(string At, string Content)> Cells = [];
+        public readonly List<string> Hidden = [];
+        public readonly List<(string Name, string Formula)> Names = [];
+        public readonly List<string[]> Cases = [];
+    }
+
+    internal static List<Section> Read(string file)
+    {
+        var sections = new List<Section>();
         foreach (string line in File.ReadLines(file))
         {
             if (line[0] == '#') continue;
             string[] parts = line.Split('\t');
-            if (parts[0].StartsWith("name ", StringComparison.Ordinal)) { sections[^1].Names.Add((parts[0][5..], parts[1])); continue; }
-            if (!parts[0].StartsWith("cell ", StringComparison.Ordinal)) { sections[^1].Cases.Add(parts); continue; }
-            if (sections.Count == 0 || sections[^1].Cases.Count > 0) sections.Add(([], [], []));
-            sections[^1].Cells.Add((parts[0][5..], parts[1]));
+            if (parts[0].StartsWith("name ", StringComparison.Ordinal)) sections[^1].Names.Add((parts[0][5..], parts[1]));
+            else if (parts[0].StartsWith("hidden ", StringComparison.Ordinal)) sections[^1].Hidden.Add(parts[0][7..]);
+            else if (!parts[0].StartsWith("cell ", StringComparison.Ordinal)) sections[^1].Cases.Add(parts);
+            else
+            {
+                if (sections.Count == 0 || sections[^1].Cases.Count > 0) sections.Add(new Section());
+                sections[^1].Cells.Add((parts[0][5..], parts[1]));
+            }
         }
         return sections;
     }
 
     static (Workbook, Sheet) Fresh(List<(string At, string Content)> cells, List<(string Name, string Formula)> names)
     {
+        var section = new Section();
+        section.Cells.AddRange(cells);
+        section.Names.AddRange(names);
+        return Fresh(section);
+    }
+
+    /// <summary>The workbook, and the worksheet of the formulas: the one that is named last.</summary>
+    internal static (Workbook, Sheet) Fresh(Section section)
+    {
         var book = new Workbook { Region = Kingdom };
-        var sheet = book.AddSheet("Sheet1");
-        sheet.SetHiddenRows([], false);
-        foreach (var (at, content) in cells)
+        // The worksheet that the names of the file mean.
+        string home = section.Names.Any(name => name.Formula.Contains("S1!", StringComparison.Ordinal)) ? "S1" : "Sheet1";
+        (Sheet Sheet, string Own) On(string at)
         {
-            var (row, col) = Book.At(at);
+            int mark = at.IndexOf('!');
+            string name = mark < 0 ? home : at[..mark];
+            var sheet = book.FindSheet(name);
+            if (sheet == null)
+            {
+                sheet = book.AddSheet(name);
+                sheet.SetHiddenRows([], false);
+            }
+            return (sheet, at[(mark + 1)..]);
+        }
+        Sheet last = On(section.Cells[^1].At).Sheet;
+        foreach (var (at, content) in section.Cells)
+        {
+            var (sheet, a1) = On(at);
+            var (row, col) = Book.At(a1);
             if (content[0] is '=' or '#') sheet.SetFormula(row, col, content[0] == '#' ? "=" + content : content);
             else sheet.SetValue(row, col, EdgeTests.Read(content));
         }
-        foreach (var (name, formula) in names) book.DefineName(name, formula);
+        foreach (var rows in section.Hidden.Select(On).GroupBy(row => row.Sheet, row => int.Parse(row.Own) - 1))
+            rows.Key.SetHiddenRows([.. rows.Order().Select(row => (row, row))], false);
+        foreach (var (name, formula) in section.Names)
+            if (name.Contains('!')) book.DefineName(On(name).Own, formula, On(name).Sheet);
+            else book.DefineName(name, formula);
         book.Recalculate();
-        return (book, sheet);
+        return (book, last);
     }
 
-    /// <summary>Whether the formula fills the cells that it filled in Excel, with the same in each: numbers to fifteen figures.</summary>
-    static bool Same(Sheet sheet, string there)
+    /// <summary>The formula alone in its place.</summary>
+    internal static void Enter(Workbook book, Sheet sheet, string formula, FormulaKind kind)
+    {
+        sheet.SetFormula(Row, Col, "=" + formula, kind, 1, 1);
+        book.Recalculate();
+    }
+
+    internal static void TakeOut(Workbook book, Sheet sheet)
+    {
+        sheet.Clear(Row, Col);
+        book.Recalculate();
+    }
+
+    internal static bool Usable(Sheet sheet) => sheet.GetState(Row, Col).Usable;
+
+    /// <summary>Whether the formula fills the cells that it filled in Excel, with the same in each: numbers to fifteen figures, or to the share that is allowed.</summary>
+    internal static bool Same(Sheet sheet, string there, double allowed)
     {
         var (rows, cols) = sheet.GetSpillSize(Row, Col) ?? (1, 1);
         if (there[0] != '{') return rows == 1 && cols == 1 && One(sheet.GetValue(Row, Col), there);
@@ -188,11 +245,11 @@ static class HandedOnTests
         }
         return r == rows;
 
-        static bool One(Value here, string there) => EdgeTests.Judge(here, there, 1e-14) is EdgeTests.Judged.Same or EdgeTests.Judged.Close;
+        bool One(Value here, string there) => EdgeTests.Judge(here, there, allowed) is EdgeTests.Judged.Same or EdgeTests.Judged.Close;
     }
 
     /// <summary>What the formula shows, with every cell that it fills, as the file writes it.</summary>
-    static string Shown(Sheet sheet)
+    internal static string Shown(Sheet sheet)
     {
         var (rows, cols) = sheet.GetSpillSize(Row, Col) ?? (1, 1);
         if (rows == 1 && cols == 1) return Book.Show(sheet.GetValue(Row, Col));

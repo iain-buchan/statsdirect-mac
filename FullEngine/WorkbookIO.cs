@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -36,7 +37,7 @@ public static partial class WorkbookIO {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var original in originals.Values) { try { File.Delete(original.path); } catch { } } };
     }
-    static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+    static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, Converters = { new RoundTripNumber.Converter() } };
     // SavedEmpty marks empty saved text, including an array/spill or data-table result without its own formula element.
     // Number is the one beneath a date or a time, whose text is to the millisecond.
     public sealed record Cell(int Col, int Row, string Text, string Kind, string Formula = "",
@@ -300,12 +301,12 @@ public static partial class WorkbookIO {
     }
 
     // JavaScript's Number-to-string form, so the grid stores the value as a double without
-    // keeping the file's own spelling (.NET's shortest round-trip digits are the same as JS's).
+    // keeping the file's own spelling. Start with digits that round-trip.
     public static string JsNumber(double v) {
         if (double.IsNaN(v)) return "NaN";
         if (double.IsInfinity(v)) return v > 0 ? "Infinity" : "-Infinity";
         if (v == 0) return "0";
-        var r = v.ToString("R", CultureInfo.InvariantCulture);
+        var r = RoundTripNumber.Text(v);
         bool negative = r[0] == '-'; if (negative) r = r.Substring(1);
         int e = r.IndexOf('E'); int exp = 0;
         if (e >= 0) { exp = int.Parse(r.Substring(e + 1), CultureInfo.InvariantCulture); r = r.Substring(0, e); }
@@ -2135,13 +2136,13 @@ public static partial class WorkbookIO {
         }
         switch (kind) {
             case 0: return;
-            case 1: w.WriteElementString("v", MainNs, col.Nums[i].ToString("R", CultureInfo.InvariantCulture)); return;
+            case 1: w.WriteElementString("v", MainNs, RoundTripNumber.Text(col.Nums[i])); return;
             case 5: w.WriteAttributeString("t", "b"); w.WriteElementString("v", MainNs, string.Equals(text, "TRUE", StringComparison.OrdinalIgnoreCase) ? "1" : "0"); return;
             case 6: w.WriteAttributeString("t", "e"); w.WriteElementString("v", MainNs, Escape(text)); return;
-            case 3 or 4 when col.HasSerial(i): w.WriteElementString("v", MainNs, col.Nums[i].ToString("R", CultureInfo.InvariantCulture)); return;
+            case 3 or 4 when col.HasSerial(i): w.WriteElementString("v", MainNs, RoundTripNumber.Text(col.Nums[i])); return;
             // Date and duration text that Excel cannot hold as a number is saved as the text (default).
-            case 3 when TryDateSerial(text, date1904, out var serial): w.WriteElementString("v", MainNs, serial.ToString("R", CultureInfo.InvariantCulture)); return;
-            case 4 when TryDuration(text, out var span) && !DurationBeyondLastDay(span.TotalDays, date1904): w.WriteElementString("v", MainNs, span.TotalDays.ToString("R", CultureInfo.InvariantCulture)); return;
+            case 3 when TryDateSerial(text, date1904, out var serial): w.WriteElementString("v", MainNs, RoundTripNumber.Text(serial)); return;
+            case 4 when TryDuration(text, out var span) && !DurationBeyondLastDay(span.TotalDays, date1904): w.WriteElementString("v", MainNs, RoundTripNumber.Text(span.TotalDays)); return;
             default:
                 w.WriteAttributeString("t", "inlineStr");
                 w.WriteStartElement("is", MainNs); w.WriteStartElement("t", MainNs);
@@ -2272,9 +2273,9 @@ public static partial class WorkbookIO {
                     case XLDataType.DateTime:
                         double ms = Milliseconds(value.GetDateTime().ToOADate());
                         ms -= (workbook.Use1904DateSystem ? 1462 : ms < 61 * MillisecondsPerDay ? 1 : 0) * MillisecondsPerDay;     // before the division, as in TryDateSerial
-                        text = (ms / MillisecondsPerDay).ToString("R", CultureInfo.InvariantCulture); break;
-                    case XLDataType.TimeSpan: text = value.GetTimeSpan().TotalDays.ToString("R", CultureInfo.InvariantCulture); break;
-                    default: text = value.GetNumber().ToString("R", CultureInfo.InvariantCulture); break;
+                        text = RoundTripNumber.Text(ms / MillisecondsPerDay); break;
+                    case XLDataType.TimeSpan: text = RoundTripNumber.Text(value.GetTimeSpan().TotalDays); break;
+                    default: text = RoundTripNumber.Text(value.GetNumber()); break;
                 }
                 xmlCell.Add(new XElement(s + "v", text));
             }

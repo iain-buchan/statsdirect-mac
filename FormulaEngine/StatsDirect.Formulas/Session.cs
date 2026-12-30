@@ -232,7 +232,7 @@ public sealed class FormulaSession
     {
         switch (value.Kind)
         {
-            case ValueKind.Number when double.IsFinite(value.Number): writer.WriteNumberValue(value.Number); break;
+            case ValueKind.Number when double.IsFinite(value.Number): RoundTripNumber.Write(writer, value.Number); break;
             case ValueKind.Text: writer.WriteStringValue(value.Text); break;
             case ValueKind.Boolean: writer.WriteBooleanValue(value.Boolean); break;
             case ValueKind.Error:

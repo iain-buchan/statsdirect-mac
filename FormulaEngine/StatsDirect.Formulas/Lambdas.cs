@@ -96,10 +96,29 @@ internal sealed class FunctionValue
 /// LET(name, value, ..., calculation). A name is seen by the values after it and by the calculation. In an ordinary
 /// formula the values and the calculation are read as the top of the formula is, inside SUMPRODUCT too; where one
 /// value is wanted of the whole, it is the first of an array, and the cell of a range in the formula's row or column.
+///
+/// What IF or CHOOSE makes of cells for a list of tests is not calculated there. Excel for Mac takes its first value. Excel for
+/// Windows, which has no @ to say what such a formula means, reads it in its older way: in row 2
+/// =LET(x,1,IF({TRUE,FALSE},A1:A6,B1:B6)) is #VALUE!, and so is that plus 1, though SUM of either adds twelve numbers and with
+/// single cells in the place of the ranges all is well (Tests/excel-let-lists.txt). Typed, such a formula is an array formula,
+/// in which the two agree.
 /// </summary>
 internal sealed class LetNode(Scope scope, Node calculation) : Node
 {
     public Node Calculation => calculation;
+    readonly bool ofCells = ListOfCells(calculation);
+
+    /// <summary>Whether a calculation, or what a name of LET in its place stands for, is an IF or CHOOSE that may answer a list of tests with cells.</summary>
+    static bool ListOfCells(Node node) => node switch
+    {
+        FuncNode { Def.Name: "IF" or "CHOOSE" } call => !Shape.OneValue(call.Args[0]) && Array.Exists(call.Args[1..], MayBeCells),
+        LetNode let => let.ofCells,
+        ValueOnlyNode only => ListOfCells(only.Inner),
+        LocalNode { Scope.Values: { } values } local when local.Index < values.Count => ListOfCells(values[local.Index]),
+        _ => false,
+    };
+
+    static bool MayBeCells(Node node) => node is AreaRefNode || node is ValueOnlyNode only && MayBeCells(only.Inner) || FunctionTable.MayRefer(node);
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
@@ -115,6 +134,7 @@ internal sealed class LetNode(Scope scope, Node calculation) : Node
         ctx.OuterZone = outer;
         ctx.Locals = around;
         ctx.Holding.EndLet(names, v);
+        if (ofCells && ctx.Ordinary && v.Kind == ValueKind.Array) return ctx.Decline("LET with a list that IF or CHOOSE makes of cells, in an ordinary formula");
         return use == Use.One ? ctx.FirstOf(v) : v;
     }
 }

@@ -17,6 +17,7 @@ static class StoredAsTests
         T.RunLong("names that hand on cells, and names whose formulas use such names", () => Asked("excel-names.txt", fewestForUse: 5596, mostOtherwise: 3744));
         T.RunLong("the names that people give: a range, a range that grows, a rate, a total, a LAMBDA", () => Asked("excel-names-everyday.txt", fewestForUse: 1996, mostOtherwise: 94));
         T.RunLong("names that hand on cells, with other contents of the cells", () => Asked("excel-names-contents.txt", fewestForUse: 4556, mostOtherwise: 3359));
+        T.RunLong("LET that ends in IF or CHOOSE with a list of tests", () => Asked("excel-let-lists.txt", fewestForUse: 10494, mostOtherwise: 5514));
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));
         T.RunLong("INDEX of cells, single values and lists, with the subscripts 0, 1 and none", () => Asked("excel-index.txt", fewestForUse: 4019, mostOtherwise: 432));
         T.RunLong("COUNTIF and others that need cells, given a list", () => Asked("excel-cells-of-lists.txt", fewestForUse: 797, mostOtherwise: 912));
@@ -75,7 +76,7 @@ static class StoredAsTests
                 }
             });
         }
-        if (Environment.GetEnvironmentVariable("LIST_DIFFERENCES") is { Length: > 0 } wanted) File.WriteAllLines(wanted + "." + file, lines.Order(StringComparer.Ordinal));
+        if (Environment.GetEnvironmentVariable("LIST_DIFFERENCES") is { Length: > 0 } wanted) File.WriteAllLines(wanted + "." + Path.GetFileName(file), lines.Order(StringComparer.Ordinal));
         T.Note($"{file}: {formulas} formulas; {usable} answers for use; for viewing only {viewed} as Excel has them and {otherwise} that are not, or are not calculated.");
         T.True(wrong.IsEmpty, $"{wrong.Count} answers for use are not Excel's: " + string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(12)));
         T.True(otherwise <= mostOtherwise, $"{otherwise} answers that are not for use are not Excel's either, where there were {mostOtherwise}");

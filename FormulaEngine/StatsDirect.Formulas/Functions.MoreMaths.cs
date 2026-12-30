@@ -130,7 +130,7 @@ internal static partial class FunctionTable
     /// a function, a name of the workbook. Where one value is wanted Excel takes what these give in one way, and what
     /// any other part of a formula gives in another.
     /// </summary>
-    static bool MayRefer(Node arg) =>
+    internal static bool MayRefer(Node arg) =>
         arg is LetNode or CallNode or LocalNode or GivenNode or NameNode or NameAgainNode or SpillRefNode
         || (arg is ValueOnlyNode only && MayRefer(only.Inner))
         || (arg is FuncNode f && f.Def.Name is "IF" or "IFS" or "CHOOSE" or "SWITCH" or "INDEX" or "OFFSET" or "INDIRECT" or "XLOOKUP" or "TAKE" or "DROP" or "TRIMRANGE" or "REDUCE");

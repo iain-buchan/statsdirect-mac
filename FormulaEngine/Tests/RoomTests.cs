@@ -32,6 +32,7 @@ static class RoomTests
         T.Run("an array of unknown size could have the cells that another one fills, and the blanks behind them", ReachedPast);
         T.Run("an array that one of unknown size could reach is for viewing only, whichever of the two was entered first", ReachedInAnyOrder);
         T.Run("arrays that read each other's cells: no doubt stays that rests on nothing but itself", NoDoubtOfItsOwn);
+        T.Run("an array whose size its ranges alone decide puts no cell beside it in doubt", CertainSizes);
         T.Run("the cells such an array fills carry its own marks, and not another array's", FilledCellsOnTheWay);
         T.Run("two arrays that want the same cells, and INDIRECT and OFFSET", RunTimeReadersOfRivals);
         T.Run("of two arrays that want the same cells the one that had them has them again when a change is taken back", CellsBack);
@@ -924,6 +925,82 @@ static class RoomTests
         }
     }
 
+    /// <summary>
+    /// =TEXT(A1:A5,"0") fills five cells in Excel whatever the format makes of the numbers. Its texts are for viewing only; that D2 and C7 are
+    /// empty is not in doubt, and the array of A8, which goes below it, is one to rely on.
+    /// </summary>
+    static void CertainSizes()
+    {
+        static Book Start(string formula, bool named = false)
+        {
+            var b = new Book();
+            for (int i = 1; i <= 5; i++) b.Set("A" + i, i);
+            if (named) b.W.DefineName("scores", "=Sheet1!$A$1:$A$5");
+            b.F("A8", "=SEQUENCE(1,8)").F("K1", "=ISBLANK(D3)").F("K2", "=COUNTBLANK(C20:F30)").F("K3", "=SUM(A8:H8)").F("C2", formula).Calc();
+            return b;
+        }
+        void Beside(Book b, bool usable, string what, bool calculated = true)
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                T.True(!b.Usable("C2"), $"{what}: C2 is offered for use");
+                T.True(b.Usable("D3") == usable && b.Usable("C20") == usable, $"{what}, round {round}: the blanks beside it are {(usable ? "in doubt" : "offered for use")}");
+                Value none = Value.Err(ErrorCode.Unsupported);
+                Shows(b, "K1", calculated ? Value.Bool(true) : none, usable, $"{what}, round {round}"); Shows(b, "K2", calculated ? N(44) : none, usable, $"{what}, round {round}");
+                Shows(b, "C8", N(3), usable, $"{what}, round {round}"); Shows(b, "K3", N(36), usable, $"{what}, round {round}");
+                if (round == 0) b.F("J40", "=A1+A5").Calc();
+            }
+        }
+        // Fills C2:C6, or the size told.
+        foreach (var (formula, size) in new (string, (int, int))[]
+        {
+            ("=TEXT(A1:A5,\"0\")", (5, 1)), ("=A1:A5*RAND()", (5, 1)), ("=RANDARRAY(5)", (5, 1)), ("=RANDARRAY(4,,1,6,TRUE)", (4, 1)), ("=ROUND(RANDARRAY(5)*100,0)", (5, 1)),
+            ("=SORT(A1:A5*RAND())", (5, 1)), ("=TRANSPOSE(TEXT(A1:E1,\"0\"))", (5, 1)), ("=-TEXT(+A1:A5,\"0\")%", (5, 1)), ("=A1:A3+{1;2;3;4}*RAND()", (4, 1)),
+            ("=TEXT($A$1:$A$5,\"0\")&LEFT(\"abc\",A1:A5)", (5, 1)), ("=TEXT(scores,\"0\")", (5, 1)),
+        })
+        {
+            var b = Start(formula, formula.Contains("scores"));
+            T.Same(b.S.GetSpillSize(1, 2), size, formula);
+            Beside(b, usable: true, formula);
+        }
+        // A size that turns on a value, on a choice, or on how far a column goes.
+        foreach (string formula in new[]
+        {
+            "=SEQUENCE(5+0*RAND())", "=RANDARRAY(A5)", "=RANDARRAY(5+0*RAND())", "=UNIQUE(TEXT(A1:A5,\"0\"))", "=FILTER(A1:A5,A1:A5*RAND()>=0)", "=IF(RAND()<2,A1:A5)", "=CHOOSE(1+0*RAND(),A1:A5,1)",
+            "=IFERROR(TEXT(A1:A5,\"0\"),0)", "=TAKE(TEXT(A1:A5,\"0\"),5)", "=SORT(TEXT(A1:A5,\"0\"),1+0*RAND())", "=LET(x,A1:A5,TEXT(x,\"0\"))", "=OFFSET(A1,0,0,5+0*RAND())", "=BESSELJ(A1:A5,1)",
+        })
+            Beside(Start(formula), usable: false, formula);
+
+        // Not calculated, nothing says how large it is here; without room it wants its five cells and no more.
+        var c = Start("=TEXT(A1:A5,\"0\")");
+        c.F("A3", "=NOSUCHFUNCTION(1)").Calc(); Beside(c, usable: false, "it reads a cell that is not calculated", calculated: false);
+        c.Set("A3", 3).Calc(); Beside(c, usable: true, "the cell is typed over");
+        c.Set("C4", 9).Calc();
+        Shows(c, "C2", NoRoom, usable: false, "no room"); Beside(c, usable: true, "no room");
+        T.True(!c.Usable("C3") && !c.Usable("C6"), "the blanks that it wants are offered for use");
+        c.Clear("C4").Calc(); Beside(c, usable: true, "room again");
+        // Beside another array that wants one of its cells, its own are in doubt, as they are anyhow; what lies behind both is not.
+        c.F("B4", "=SEQUENCE(1,3)").Calc(); Beside(c, usable: true, "a contest for a cell");
+        T.True(!c.Usable("D4"), "a cell that the other wants is offered for use");
+
+        // From a file: until it has been worked out here, only the file says how large it is. A result on hold may be another's.
+        foreach (bool agrees in new[] { true, false })
+        {
+            var b = new Book();
+            b.W.BeginLoad();
+            for (int i = 1; i <= 5; i++) b.Set("A" + i, i);
+            for (int i = 2; i <= 5; i++) b.S.SetText(i, 2, (agrees ? i : 9 - i).ToString());
+            b.S.LoadFormula(1, 2, "=TEXT(A1:A5,\"0\")", Value.Str("1"), hasSaved: true, held: false, FormulaKind.Dynamic, 5, 1);
+            b.W.EndLoad();
+            T.Same(b.W.VerifySaved().Count, agrees ? 0 : 1, "differences from the file");
+            b.Calc();
+            T.True(b.Usable("D3") == agrees && b.Usable("C20") == agrees && !b.Usable("C3"), agrees ? "after the check" : "on hold");
+            if (agrees) continue;
+            b.W.ReleaseHolds(); b.Calc();
+            T.True(b.Usable("D3") && b.Usable("C20") && !b.Usable("C3"), "the hold is released");
+        }
+    }
+
     /// <summary>E1 reads itself, and could reach down past what D3 fills. Whatever reads the filled cells alone has nothing to do with that ring.</summary>
     static void FilledCellsOnTheWay()
     {
@@ -1348,35 +1425,51 @@ static class RoomTests
     /// <summary>
     /// No blank is offered for use that an array formula could still fill: one whose result is not to be relied on
     /// could fill everything to the right of it and below up to what stands in its way; one that is known to have no
-    /// room wants the range its size says. What stands in its way is typed, a formula, or filled by an array to be relied
-    /// on: another array may be smaller, or have no room at all. Looked at cell by cell, from the values shown alone.
+    /// room wants the range its size says, and so does one whose size its ranges alone decide (SizeByText). What stands in
+    /// its way is typed or a formula. What another array fills is not, and that array is not for use then: had this one come
+    /// first, the other would have no room. Looked at cell by cell, from the values shown alone.
     /// </summary>
     static int BlanksStand(Workbook book, int seed, Model model, string when)
     {
         var sheet = book.Sheets[0];
         int found = 0;
-        bool Held(int i, int j) => sheet.HasFormula(i, j) || !sheet.GetValue(i, j).IsEmpty;
-        bool InTheWay(int i, int j) => Held(i, j) && (sheet.HasFormula(i, j) || sheet.SpillAt(i, j) is not { } area || !Doubtful(sheet, area.Row, area.Col));
-        void MustBeInDoubt(int i, int j, int r, int c, string text)
+        bool InTheWay(int i, int j) => sheet.HasFormula(i, j) || !sheet.GetValue(i, j).IsEmpty && sheet.SpillAt(i, j) == null;
+        void MustBeInDoubt(int i, int j, int r, int c, string text, bool inVain = false)
         {
-            if (Held(i, j)) return;
+            if (InTheWay(i, j) || sheet.SpillAt(i, j) is { } other && (inVain || (other.Row, other.Col) == (r, c))) return;
             if (sheet.IsUsable(i, j))
-                throw new Failed($"{Where(seed, model, when)}: the blank {At(i, j)} is offered for use, and {At(r, c)} ({text}, {Book.Show(sheet.GetValue(r, c))}) could fill it. {Cells(model)}");
+                throw new Failed($"{Where(seed, model, when)}: {(sheet.GetValue(i, j).IsEmpty ? "the blank" : "the filled cell")} {At(i, j)} is offered for use, and {At(r, c)} ({text}, {Book.Show(sheet.GetValue(r, c))}) could fill it. {Cells(model)}");
             found++;
+        }
+        // The range that an array without room wants. A typed value or a formula in it keeps the array out whoever comes first: then the others that fill its cells may count.
+        void Wants(int r, int c, int rows, int cols, string text)
+        {
+            bool inVain = false;
+            for (int j = c; j < c + cols; j++)
+                for (int i = r; i < r + rows; i++) inVain |= (i, j) != (r, c) && InTheWay(i, j);
+            for (int j = c; j < c + cols; j++)
+                for (int i = r; i < r + rows; i++) MustBeInDoubt(i, j, r, c, text, inVain);
         }
         foreach (var ((r, c), text) in model.Cells)
         {
             if (!text.StartsWith('=') || !MayGiveAnArray(text) || !Doubtful(sheet, r, c)) continue;
             // One that fills cells another wants, and would count but for that, has the size it has.
             if (sheet.SpillAnchoredAt(r, c) is { Contested: true, Sure: true }) continue;
-            if (sheet.GetValue(r, c) is { IsError: true, Error: ErrorCode.Spill })
+            Value shown = sheet.GetValue(r, c);
+            if (SizeByText(text) is { } size && !sheet.GetState(r, c).Held && !(shown is { IsError: true, Error: ErrorCode.Unsupported or ErrorCode.Circular }))
+            {
+                bool noRoom = shown is { IsError: true, Error: ErrorCode.Spill };
+                if (!noRoom && (sheet.GetSpillSize(r, c) ?? (1, 1)) != size) throw new Failed($"{Where(seed, model, when)}: {At(r, c)} ({text}) fills {sheet.GetSpillSize(r, c)}, not {size}. {Cells(model)}");
+                if (noRoom) Wants(r, c, size.Rows, size.Cols, text);
+                continue;
+            }
+            if (shown is { IsError: true, Error: ErrorCode.Spill })
             {
                 var high = Alone(sheet, r, c, $"=ROWS({text[1..]})", ownBlanks: true);
                 var wide = Alone(sheet, r, c, $"=COLUMNS({text[1..]})", ownBlanks: true);
                 if (high.IsUsable(r, c) && wide.IsUsable(r, c) && high.GetValue(r, c).IsNumber && wide.GetValue(r, c).IsNumber)
                 {
-                    for (int j = 0; j < wide.GetValue(r, c).Number; j++)
-                        for (int i = 0; i < high.GetValue(r, c).Number; i++) MustBeInDoubt(r + i, c + j, r, c, text);
+                    Wants(r, c, (int)high.GetValue(r, c).Number, (int)wide.GetValue(r, c).Number, text);
                     continue;
                 }
             }
@@ -1395,6 +1488,16 @@ static class RoomTests
         }
         T.Checks++;
         return found;
+    }
+
+    /// <summary>The size of an array whose ranges alone decide it, whatever the cells hold, for the formulas made here.</summary>
+    static (int Rows, int Cols)? SizeByText(string text)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(text, @"^=(SORT\(|TRANSPOSE\(|)([A-Z]+[0-9]+):([A-Z]+[0-9]+)(\)|\*2)$");
+        if (!m.Success) return null;
+        var ((r0, c0), (r1, c1)) = (Book.At(m.Groups[2].Value), Book.At(m.Groups[3].Value));
+        var (rows, cols) = (Math.Abs(r1 - r0) + 1, Math.Abs(c1 - c0) + 1);
+        return m.Groups[1].Value == "TRANSPOSE(" ? (cols, rows) : (rows, cols);
     }
 
     /// <summary>Of the formulas made here, those whose result may have more than one value.</summary>

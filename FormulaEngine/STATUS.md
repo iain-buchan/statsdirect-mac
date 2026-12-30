@@ -24,10 +24,16 @@ An empty cell is a missing value only where no array formula may still fill it. 
 and those that one without a result to rely on could fill, are refused by name. How far such an array could reach turns only
 on what is entered in the worksheet: a value or a formula is in its way, and what another array formula fills is not, for the
 one in doubt could have had those cells had it been entered first. So the array that fills them is for viewing only as well,
-and the empty cells behind it are refused too. (It used to end at an array that can be relied on, and then what was for use
-could turn on the order of the edits; found by the random edits of 30 December.) Doubts can rest on one another, so they are
-taken back and worked out again until they come out the same twice. While results are awaited, and once the calculation has
-stopped, every empty cell to the right of an array formula and below it is refused, for its size may have changed. Whether a formula may fill several cells is decided by what Excel does with it (`Shape` in
+and the empty cells behind it are refused too. (The reach used to end at an array that can be relied on, and then what was
+for use could turn on the order of the edits; found by the random edits of 30 December.) Doubts can rest on one another, so
+they are taken back and worked out again until they come out the same twice.
+
+An array whose size its ranges alone decide, such as `=TEXT(A1:A5,"0")`, puts nothing beside it in doubt once it has been
+worked out here: only its values are for viewing only. `CertainSize` in `Doubts.cs` says which formulas those are; the 1,387
+among the arrays recorded from Excel have the same size there.
+
+While results are awaited, and once the calculation has stopped, every empty cell to the right of an array formula and below
+it is refused, for its size may have changed. Whether a formula may fill several cells is decided by what Excel does with it (`Shape` in
 `Doubts.cs`): COUNTIF, SUMIF, RANK, SUBTOTAL, the database functions and their kin give one answer for a range, and an error for
 each value of a list. The tests go through arrays of Excel's 42,526 times, typed and from a file: whatever of them stays empty here
 is refused, and so is every formula that reads it (`Tests/FootprintTests.cs`).

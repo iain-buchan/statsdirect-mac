@@ -1260,6 +1260,23 @@ test('an array of unknown size reaches past what another one fills, before the w
   }
 });
 
+test('beside an array for viewing only whose size its ranges alone decide, blanks are blanks and other arrays count', async () => {
+  const p = page(loose('Untitled', [{name: 'Data', cells: {A1: 1, A2: 2, A3: 3, A4: 4, A5: 5, D1: 7, D5: 9}}]));
+  for (const [address, formula] of [['C2', '=TEXT(A1:A5,"0.0")'], ['A8', '=SEQUENCE(1,4)'], ['G1', '=COUNTBLANK(D1:D5)']]) await p.type(address, formula);
+  const check = (q, usable, when) => {
+    const {store} = q.w.sheets[0];
+    assert.match(store.whyUnusable(2, 2), usable ? /^Cell C3 is for viewing only/ : /./, when);
+    assert.equal(q.values(3, 1, 5).uncached, usable ? 0 : 3, when + ': column D'); assert.equal(q.values(2, 8, 8).uncached, usable ? 0 : 1, when + ': C8');
+    assert.equal(store.whyUnusable(6, 0) === '', usable, when + ': G1');
+    if (usable) assert.equal(q.get('G1'), '3', when);
+  };
+  check(p, true, 'typed');
+  const q = page((await p.save()).opened); await q.settled(); check(q, true, 'opened again');
+  // Not calculated, nothing says how large it is.
+  await q.type('A3', '=SUM(SEQUENCE(1000000,30))'); await q.settled(); assert.equal(q.get('A3'), '#UNSUPPORTED!'); check(q, false, 'it is not calculated');
+  await q.undo(); await q.settled(); check(q, true, 'taken back');
+});
+
 test('an array that one of unknown size could reach is for viewing only, whichever was entered first, and says why', async () => {
   // B2 fills two cells here, but how many it would fill in Excel is for viewing only: with three it would want B4, which A4 fills.
   const formulas = {B2: '=SEQUENCE(2)+BESSELJ(1,1)*0', A4: '=SEQUENCE(1,3,51)', G1: '=SUM(A4:C4)', G2: '=B4', G3: '=1+1'};

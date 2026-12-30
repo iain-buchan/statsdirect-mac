@@ -194,6 +194,45 @@ internal static class Shape
         }
     }
 
+    /// <summary>
+    /// Whether the size of the array that a formula gives turns on nothing but the ranges and constants written in it, whatever the cells
+    /// hold: =TEXT(A1:A5,"0") and =A1:A5*RAND() fill five cells. Once such a formula has been worked out here, its values may be in doubt,
+    /// but the cells beside it are not (Calculator.DoubtOf). A formula that is not named here may be of another size, which is the safe side.
+    /// Every array that Excel was asked for is held against this in FootprintTests.
+    /// </summary>
+    public static bool CertainSize(Node node, int depth = 0)
+    {
+        if (depth > 64) return false;
+        if (OneValue(node)) return true;
+        switch (node)
+        {
+            case ConstNode constant: return constant.Value.Kind == ValueKind.Array;
+            case AreaRefNode area: return !WholeLines(area.Ref);
+            case NameNode name: return CertainSize(name.Inner, depth + 1);
+            case ValueOnlyNode only: return CertainSize(only.Inner, depth + 1);
+            case UnaryNode unary: return CertainSize(unary.Operand, depth + 1);
+            case BinaryNode:
+                while (node is BinaryNode binary)
+                {
+                    if (!"+-*/^pm&=N<>LG".Contains(binary.Op) || !CertainSize(binary.Right, depth + 1)) return false;
+                    node = binary.Left;
+                }
+                return CertainSize(node, depth + 1);
+            case FuncNode call:
+                // How many random numbers there are is written out, or the size is not certain.
+                if (call.Def.Name == "RANDARRAY") return Array.TrueForAll(call.Args, given => given is MissingNode or ConstNode { Value.Kind: ValueKind.Number or ValueKind.Boolean });
+                // The choices hand on arrays of different sizes, and which one turns on a value.
+                bool each = call.Def.Name is "SORT" or "TRANSPOSE" ? call.Args.Length == 1 :
+                    FunctionTable.AnswersForEach(call.Def) == -1 && call.Def.Name is not ("IF" or "IFS" or "IFERROR" or "IFNA" or "CHOOSE" or "SWITCH");
+                return each && Array.TrueForAll(call.Args, given => given is MissingNode || CertainSize(given, depth + 1));
+            default: return false;
+        }
+    }
+
+    /// <summary>Whole columns or whole rows, of which a calculation reads the used part.</summary>
+    static bool WholeLines(in RefTemplate r) =>
+        r.Row0Fixed && r.Row1Fixed && r.Row0 == 0 && r.Row1 == Sheet.MaxRows - 1 || r.Col0Fixed && r.Col1Fixed && r.Col0 == 0 && r.Col1 == Sheet.MaxColumns - 1;
+
     /// <summary>The functions that need cells: of a list they give an error for each value (=COUNTIF({1,2,3},1) is three times #VALUE!).</summary>
     static readonly HashSet<string> needsCells = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -692,7 +731,7 @@ internal sealed partial class Calculator
         if (definition.Kind != FormulaKind.Dynamic && !HasRange(sheet, row, col, definition)) return;
         // Marked again while it was being stored: it is settled when it has been worked out again.
         if (column.IsDirty(row)) return;
-        Doubt kind = DoubtOf(sheet, column, row, col);
+        Doubt kind = DoubtOf(sheet, column, row, col, definition);
         if (kind != Doubt.None && definition.Kind == FormulaKind.Dynamic && Shape.OneValue(definition.Root)) kind = Doubt.None;
         doubtOf.TryGetValue((sheet, row, col), out var old);
         if (kind == Doubt.None && old == null) return;
@@ -778,9 +817,9 @@ internal sealed partial class Calculator
     /// <summary>
     /// What a formula's cell says of the array it may give. An array that only lacks room has a size, and that size is
     /// the range it wants (InWantedRange): nothing further is in doubt. One that lacks room and rests on something for
-    /// viewing only may be of another size, like any other for viewing only.
+    /// viewing only may be of another size, like any other for viewing only, unless its size is certain (Shape.CertainSize).
     /// </summary>
-    Doubt DoubtOf(Sheet sheet, Column column, int row, int col)
+    Doubt DoubtOf(Sheet sheet, Column column, int row, int col, FormulaDefinition definition)
     {
         if (column.Kinds[row] == (byte)ValueKind.Error)
         {
@@ -792,7 +831,19 @@ internal sealed partial class Calculator
         if (contested.Count + reached.Count != 0 && sheet.SpillAnchoredAt(row, col) is { Contested: true, Sure: true }) return Doubt.None;
         if (sized != 0 && column.Kinds[row] == (byte)ValueKind.Error && column.Numbers[row] == (double)ErrorCode.Spill &&
             wantingAt.TryGetValue((sheet, row, col), out var b) && b.Sized && b.Sure) return Doubt.None;
-        return Doubt.Viewing;
+        return definition.Kind == FormulaKind.Dynamic && SizedHere(sheet, column, row, col) && definition.SizeIsCertain ? Doubt.None : Doubt.Viewing;
+    }
+
+    /// <summary>
+    /// The array shows the size that it was found to have here: worked out here, or held against the file's result, which is of the same
+    /// size; or it has no room for that many cells. On hold it shows what the file gave it.
+    /// </summary>
+    bool SizedHere(Sheet sheet, Column column, int row, int col)
+    {
+        var state = (CellFlags)column.Flags![row];
+        if ((state & CellFlags.Held) != 0) return false;
+        if (column.Kinds[row] == (byte)ValueKind.Error && column.Numbers[row] == (double)ErrorCode.Spill && wantingAt.TryGetValue((sheet, row, col), out var wants)) return wants.Sized;
+        return (state & CellFlags.Saved) == 0 || sheet.SpillAnchoredAt(row, col) is { FromFile: false };
     }
 
     /// <summary>The formula's doubt is cast no longer. True when a formula had taken it on and has been marked.</summary>
@@ -1038,7 +1089,7 @@ internal sealed partial class Calculator
                     for (int r = rows.Start(i); r <= rows.End(i); r++)
                     {
                         if (r >= column.Capacity || column.IsDirty(r) || (definition.Kind != FormulaKind.Dynamic && !HasRange(p.Sheet, r, p.Col, definition))) continue;
-                        Doubt kind = DoubtOf(p.Sheet, column, r, p.Col);
+                        Doubt kind = DoubtOf(p.Sheet, column, r, p.Col, definition);
                         if (kind == Doubt.None) continue;
                         one ??= Shape.OneValue(definition.Root);
                         if (one == true) break;

@@ -128,6 +128,17 @@ internal sealed class FormulaDefinition
     public string Text = "";
     public int HomeRow, HomeCol;
     public Node Root = null!;
+    Node? sizedAs;
+    bool sizeIsCertain;
+    /// <summary>The size of the array that the formula gives turns on its text alone (Shape.CertainSize).</summary>
+    public bool SizeIsCertain
+    {
+        get
+        {
+            if (!ReferenceEquals(sizedAs, Root)) (sizedAs, sizeIsCertain) = (Root, Shape.CertainSize(Root));
+            return sizeIsCertain;
+        }
+    }
     public RefTemplate[] Refs = [];
     /// <summary>Beside each reference: the formula waits until every cell of it has been worked out. See <see cref="Parser.EagerUses"/>.</summary>
     public bool[] Waits = [];

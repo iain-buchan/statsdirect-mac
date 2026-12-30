@@ -35,7 +35,7 @@ static class FootprintTests
                 found.Look(arrays, 1, 33, () => HandedOnTests.Fresh(section));
             }
         found.Told("footprints");
-        T.True(found.Arrays > 28000, $"only {found.Arrays} arrays were looked at");
+        T.True(found.Arrays > 28000 && found.CertainInDoubt > 10, $"only {found.Arrays} arrays were looked at, {found.CertainInDoubt} of a certain size and for viewing only");
     }
 
     /// <summary>The older lists asked for =ARRAYTOTEXT(formula,1), which tells how large the array is.</summary>
@@ -61,7 +61,7 @@ static class FootprintTests
             foreach (var (name, list) in arrays) found.Look([.. list.Distinct()], 3, 1300, () => Workbook(lines, name));
         }
         found.Told("written");
-        T.True(found.Arrays > 1000, $"only {found.Arrays} arrays were looked at");
+        T.True(found.Arrays > 1000 && found.CertainInDoubt > 180, $"only {found.Arrays} arrays were looked at, {found.CertainInDoubt} of a certain size and for viewing only");
     }
 
     /// <summary>The cells and the names of such a list, without its formulas.</summary>
@@ -96,10 +96,12 @@ static class FootprintTests
 
     sealed class Found
     {
-        readonly ConcurrentBag<string> wrong = [];
-        int arrays, cells;
+        readonly ConcurrentBag<string> wrong = [], otherSizes = [];
+        int arrays, cells, certain, certainInDoubt;
 
         public int Arrays => arrays;
+        /// <summary>How often an array for viewing only had a size that is certain.</summary>
+        public int CertainInDoubt => certainInDoubt;
 
         /// <summary>Each formula alone in its cell of a worksheet: entered, and read from a file that names its first cell alone, with a result of any kind.</summary>
         public void Look(List<(string Formula, (int Rows, int Cols) Size)> asked, int row, int col, Func<(Workbook, Sheet)> fresh)
@@ -124,6 +126,14 @@ static class FootprintTests
                         else sheet.SetFormula(row, col, "=" + formula, FormulaKind.Dynamic, 1, 1);
                         book.Recalculate();
                         Interlocked.Increment(ref arrays);
+                        // A size that is called certain is Excel's, also where the values are for viewing only (Shape.CertainSize).
+                        if (!loaded && book.Formulas.Definition(sheet.Columns[col]!.Formulas![row] - 1).SizeIsCertain && sheet.GetValue(row, col) is not { IsError: true, Error: ErrorCode.Unsupported })
+                        {
+                            Interlocked.Increment(ref certain);
+                            if (!sheet.IsUsable(row, col)) Interlocked.Increment(ref certainInDoubt);
+                            var here = sheet.GetSpillSize(row, col) ?? (1, 1);
+                            if (here != (rows, cols)) otherSizes.Add($"={formula}: {here.Item1}x{here.Item2} here, {rows}x{cols} in Excel");
+                        }
                         for (int k = 0; k < Looked.Length; k++)
                         {
                             var (down, across) = Looked[k];
@@ -143,7 +153,8 @@ static class FootprintTests
         public void Told(string called)
         {
             if (Environment.GetEnvironmentVariable("LIST_DIFFERENCES") is { Length: > 0 } wanted) File.WriteAllLines($"{wanted}.{called}.txt", wrong.Order(StringComparer.Ordinal));
-            T.Note($"{arrays} times an array of Excel's, {cells} of its cells looked at");
+            T.Note($"{arrays} times an array of Excel's, {cells} of its cells looked at; the size of {certain} is certain from their text, and {certainInDoubt} of them are for viewing only");
+            T.True(otherSizes.IsEmpty, $"{otherSizes.Count} arrays called certain in size have another in Excel: " + string.Join("; ", otherSizes.Order(StringComparer.Ordinal).Take(8)));
             T.True(wrong.IsEmpty, $"{wrong.Count} cells count as empty: " + string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(8)));
         }
     }

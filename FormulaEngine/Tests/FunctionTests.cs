@@ -1832,6 +1832,27 @@ static class FunctionTests
         b.IsError("=IMLN(0)", ErrorCode.Num); b.IsError("=IMDIV(\"1+i\",0)", ErrorCode.Num); b.IsError("=IMARGUMENT(0)", ErrorCode.Div0); b.IsError("=IMABS(\"abc\")", ErrorCode.Num);
         b.IsError("=IMABS(TRUE)", ErrorCode.Value); b.IsError("=COMPLEX(3,4,\"k\")", ErrorCode.Value); b.IsText("=IMPOWER(0,2)", "0"); b.IsError("=IMPOWER(0,0)", ErrorCode.Num);
         b.IsText("=IMPOWER(\"3+4i\",2)", "-7+24i"); b.IsText("=IMSQRT(\"3+4i\")", "2+i"); b.IsText("=IMSUM(\"0.5-i\",\"-0.5+i\")", "0"); b.IsText("=COMPLEX(1.5,-1)", "1.5-i");
+        // Each part of a product, a quotient or a whole power is exact and rounded once: also where two products cancel out, wholly or but for
+        // their last figures, and where a step on the way is beyond the numbers there are.
+        foreach (var (formula, text) in (ReadOnlySpan<(string, string)>)
+        [
+            ("IMPRODUCT(\"1.1+1.21i\",\"1.1+i\")", "2.431i"), ("IMPRODUCT(\"1.1+1.2100000000001i\",\"1.1+i\")", "-0.0000000000001+2.43100000000011i"), ("IMDIV(\"1.1+1.21i\",\"1.1-i\")", "1.1i"),
+            ("IMPRODUCT(\"1E200\",\"1E200\",\"1E-300\")", "1E+100"), ("IMPRODUCT(\"1E-200\",\"1E-200\",\"1E300\")", "1E-100"), ("IMPRODUCT(\"1E-200i\",\"1E-200i\")", "0"),
+            ("IMDIV(\"1E-200+2E-200i\",\"3E-200+4E-200i\")", "0.44+0.08i"), ("IMDIV(\"3E200+4E200i\",\"1E200i\")", "4-3i"),
+            ("IMPOWER(\"1+1.73205080756888i\",3)", "-8.00000000000003-1.6238835321951E-14i"), ("IMPOWER(\"1.1+1.1i\",4)", "-5.8564"), ("IMPOWER(\"1E-30+i\",1024)", "1-1.024E-27i"),
+            ("IMPOWER(\"1+i\",2000)", "1.07150860718627E+301"), ("IMPOWER(\"-1\",0.5)", "i"), ("IMLN(\"0.6+0.8i\")", "0.927295218001612i"), ("IMLOG10(\"0.28+0.96i\")", "0.558937961295095i"),
+            ("IMLN(\"0.600000000001+0.8i\")", "6.0000000000014E-13+0.927295218000812i"),
+        ])
+        {
+            Value shown = b.Eval("=" + formula, "Z102");
+            T.True(shown.IsText && shown.Text == text && b.Usable("Z102"), $"={formula} is {text}, got {Book.Show(shown)}");
+        }
+        // The error of a power that is no whole one, or too long to be multiplied out, grows with it; a part may be all error.
+        foreach (string formula in (string[])["IMPOWER(\"1.0000001+0.0000001i\",134217728)", "IMPOWER(\"1+1.73205080756888i\",1.5)", "IMPOWER(\"2+3i\",70.5)"])
+        {
+            Value shown = b.Eval("=" + formula, "Z102");
+            T.True(shown.IsText && !b.Usable("Z102"), $"={formula} is for viewing only, got {Book.Show(shown)}");
+        }
         b.Set("D1", "1+2i").Set("D2", 3).Set("D3", "-i");
         b.IsText("=IMSUM(D1:D4)", "4+i"); b.IsText("=IMPRODUCT(D1:D3)", "6-3i"); b.IsText("=IMPRODUCT(D1:D4)", "0");
 

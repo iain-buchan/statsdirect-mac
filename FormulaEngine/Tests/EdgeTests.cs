@@ -74,6 +74,7 @@ static partial class EdgeTests
             """IMLOG10("1E+154+1E+154i")""", """IMLOG10("1E-160+1E-160i")""", """IMLOG2("1E+154+1E+154i")""", """IMLOG2("1E-160+1E-160i")""",
             """IMSIN("1E-300i")""", """IMSIN("1E-160+1E-160i")""", """IMSQRT("1E-300")""", """IMSQRT("1E-300i")""",
             """IMSQRT("9.99999999999999E+307")""", """IMSQRT("1E+154+1E+154i")""", """IMSQRT("1E-160+1E-160i")""",
+            """IMPRODUCT("1E+200","1E+200","1E-200i")""",
         ]),
         ("a complex number: right to the last figure here, and to eight to fifteen figures in Excel",
         [

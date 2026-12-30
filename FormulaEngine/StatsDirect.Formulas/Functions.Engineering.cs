@@ -364,20 +364,14 @@ internal static partial class FunctionTable
         return Value.Str(x == 0 ? imaginary : Value.NumberText(x, 21) + (y > 0 ? "+" : "") + imaginary);
     }
 
-    /// <summary>a / b by Smith's method; nothing for b = 0.</summary>
-    static (double, double)? ComplexDivide(double a, double b, double c, double d)
+    /// <summary>The numbers that the two parts stand for, held exactly.</summary>
+    static (Written Re, Written Im) InFull(double re, double im) => (Written.Of(re), Written.Of(im));
+
+    /// <summary>a / b, each part rounded once; nothing for b = 0.</summary>
+    static (double Re, double Im)? ComplexDivide((Written Re, Written Im) a, (Written Re, Written Im) b)
     {
-        if (c == 0 && d == 0) return null;
-        if (Math.Abs(c) >= Math.Abs(d))
-        {
-            double r = d / c, den = c + d * r;
-            return ((a + b * r) / den, (b - a * r) / den);
-        }
-        else
-        {
-            double r = c / d, den = c * r + d;
-            return ((a * r + b) / den, (b * r - a) / den);
-        }
+        Written size = b.Re * b.Re + b.Im * b.Im;
+        return size.IsZero ? null : (Written.Ratio(a.Re * b.Re + a.Im * b.Im, size), Written.Ratio(a.Im * b.Re - a.Re * b.Im, size));
     }
 
     /// <summary>sinh and cosh through exp: they overflow at 710 as Excel's do, and sinh is exact near 0.</summary>
@@ -425,13 +419,18 @@ internal static partial class FunctionTable
     /// <summary>tan z is -cot(z + pi/2).</summary>
     static (double Re, double Im)? ComplexTan(double x, double y) => CosineOverSine(Math.Cos(x), -Math.Sin(x), y) is { } w ? (-w.Re, -w.Im) : null;
 
-    /// <summary>ln z. Near |z| = 1 the logarithm of the modulus is worked out from what |z|² has over 1.</summary>
+    /// <summary>ln z. Near |z| = 1 the logarithm of the modulus is worked out from what |z|² has over 1, which is nothing for 0.6+0.8i.</summary>
     static (double Re, double Im)? ComplexLog(double x, double y)
     {
         if (x == 0 && y == 0) return null;
-        double a = Math.Max(Math.Abs(x), Math.Abs(y)), b = Math.Min(Math.Abs(x), Math.Abs(y));
-        double over = a is > 0.5 and < 2 ? (a - 1) * (a + 1) + b * b : 1;
-        return (Math.Abs(over) < 0.5 ? Base.log1p(over) / 2 : Math.Log(double.Hypot(x, y)), Math.Atan2(y, x));
+        // A real number is taken as LN takes it: as the double it is.
+        double size = double.Hypot(x, y), over = 1;
+        if (y != 0 && size is > 0.7 and < 1.3)
+        {
+            var (re, im) = InFull(x, y);
+            over = (re * re + im * im - Written.One).Rounded();
+        }
+        return (Math.Abs(over) < 0.5 ? Base.log1p(over) / 2 : Math.Log(size), Math.Atan2(y, x));
     }
 
     /// <summary>The square root with its real part not below 0: each part from a sum, so sqrt(-1) is i.</summary>
@@ -446,29 +445,30 @@ internal static partial class FunctionTable
     }
 
     /// <summary>
-    /// z^n. A whole power up to 1,024 is multiplied out by squaring, so whole numbers stay whole; any other power goes
-    /// by the modulus and the angle in half turns, whose sine and cosine are exact at the quarters.
+    /// z^n. A whole power is multiplied out by squaring, and nothing is rounded on the way, as long as the numbers do not become too
+    /// long (up to the 1,024th they do not). Any other power goes by the modulus and the angle in half turns, whose sine and cosine are
+    /// exact at the quarters. The error of both grows with the power, and a part that is next to nothing beside the other may be all
+    /// error: such answers are for viewing only.
     /// </summary>
     static (double Re, double Im)? ComplexPower(double x, double y, double n)
     {
         if (y == 0 && (x > 0 || n == Math.Truncate(n))) return (Math.Pow(x, n), 0);
-        if (n == Math.Truncate(n) && Math.Abs(n) <= 1024)
+        if (n == Math.Truncate(n) && Math.Abs(n) <= int.MaxValue)
         {
-            double re = 1, im = 0, a = x, b = y;
-            for (int k = (int)Math.Abs(n); ; )
+            (Written Re, Written Im) power = (Written.One, default), square = InFull(x, y);
+            bool all = true;
+            for (int k = (int)Math.Abs(n); all; )
             {
-                if ((k & 1) != 0) (re, im) = (re * a - im * b, re * b + im * a);
+                if ((k & 1) != 0) all = Written.Multiply(ref power, square);
                 if ((k >>= 1) == 0) break;
-                (a, b) = ((a - b) * (a + b), 2 * a * b);
+                all &= Written.Multiply(ref square, square);
             }
-            if (double.IsFinite(re) && double.IsFinite(im) && (re != 0 || im != 0))
-            {
-                if (n > 0) return (re, im);
-                if (ComplexDivide(1, 0, re, im) is { } one && double.IsFinite(one.Item1) && double.IsFinite(one.Item2)) return one;
-            }
+            if (all) return n < 0 ? ComplexDivide((Written.One, default), power) : (power.Re.Rounded(), power.Im.Rounded());
         }
-        double size = Math.Pow(double.Hypot(x, y), n), turns = double.Atan2Pi(y, x) * n;
-        return (size * double.CosPi(turns), size * double.SinPi(turns));
+        double size = Math.Pow(double.Hypot(x, y), n), turns = double.Atan2Pi(y, x) * n, re = double.CosPi(turns), im = double.SinPi(turns);
+        bool quarter = x == 0 || y == 0 || Math.Abs(x) == Math.Abs(y);
+        if (Math.Abs(n) > 64 || !quarter && Math.Min(Math.Abs(re), Math.Abs(im)) < 1e-6) Value.Unsure++;
+        return (size * re, size * im);
     }
 
     /// <summary>A function of one complex number that gives complex text; #NUM! where it has no value. <paramref name="limited"/> names the part Excel holds below 2^27: 1 the real part, 2 the imaginary.</summary>
@@ -769,7 +769,7 @@ internal static partial class FunctionTable
         Reg("IMCSC", 1, 1, ComplexFn((x, y) => OverSine(Math.Sin(x), Math.Cos(x), y), 1));
         // csch z is i csc(iz), and sech z is sec(iz).
         Reg("IMCSCH", 1, 1, ComplexFn((x, y) => OverSine(-Math.Sin(y), Math.Cos(y), x) is { } w ? (-w.Im, w.Re) : null, 2));
-        Reg("IMDIV", 2, 2, ComplexPair((a, b) => ComplexDivide(a.Re, a.Im, b.Re, b.Im)));
+        Reg("IMDIV", 2, 2, ComplexPair((a, b) => ComplexDivide(InFull(a.Re, a.Im), InFull(b.Re, b.Im))));
         Reg("IMEXP", 1, 1, ComplexFn((x, y) => (Math.Exp(x) * Math.Cos(y), Math.Exp(x) * Math.Sin(y)), 2));
         Reg("IMLN", 1, 1, ComplexFn(ComplexLog));
         foreach (var (name, of) in (ReadOnlySpan<(string, double)>)[("IMLOG10", Math.Log(10)), ("IMLOG2", Math.Log(2))])
@@ -786,8 +786,17 @@ internal static partial class FunctionTable
         })));
         Reg("IMPRODUCT", 1, Any, ComplexOverAll((zs, unit) =>
         {
+            (Written Re, Written Im) product = (Written.One, default);
+            bool all = true;
+            foreach (var z in zs) if (!(all = Written.Multiply(ref product, InFull(z.Re, z.Im)))) break;
             double re = 1, im = 0;
-            foreach (var z in zs) (re, im) = (re * z.Re - im * z.Im, re * z.Im + im * z.Re);
+            if (all) (re, im) = (product.Re.Rounded(), product.Im.Rounded());
+            else
+            {
+                // Too many numbers to be multiplied out: for viewing only, as Excel works them out.
+                Value.Unsure++;
+                foreach (var z in zs) (re, im) = (re * z.Re - im * z.Im, re * z.Im + im * z.Re);
+            }
             // Excel: a product that overflows is #VALUE!.
             return double.IsFinite(re) && double.IsFinite(im) ? ComplexText(re, im, unit) : VALUE;
         }));

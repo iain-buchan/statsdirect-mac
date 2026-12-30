@@ -78,10 +78,10 @@ static class TotalTests
 
     static void Orders()
     {
-        T.Covers("SUM AVERAGE AVERAGEA AVERAGEIF SUBTOTAL AGGREGATE SUMIF SUMPRODUCT MMULT");
+        T.Covers("SUM AVERAGE AVERAGEA AVERAGEIF SUBTOTAL AGGREGATE SUMIF SUMPRODUCT MMULT TREND");
         // Their total is -0.5. Added one after another, with the lost figures kept in a second number, 1E+33 leaves 0.5 in some orders.
         string[] formulas = ["SUM(A#:F#)", "SUMIF(A#:F#,\"<>x\")", "SUBTOTAL(9,A#:F#)", "AGGREGATE(9,6,A#:F#)", "SUMPRODUCT(A#:F#)", "MMULT(A#:F#,{1;1;1;1;1;1})",
-            "AVERAGE(A#:F#)", "AVERAGEA(A#:F#)", "AVERAGEIF(A#:F#,\"<>x\")", "SUBTOTAL(1,A#:F#)", "AGGREGATE(1,6,A#:F#)"];
+            "AVERAGE(A#:F#)", "AVERAGEA(A#:F#)", "AVERAGEIF(A#:F#,\"<>x\")", "SUBTOTAL(1,A#:F#)", "AGGREGATE(1,6,A#:F#)", "TREND(A#:F#,{1,1,1,1,1,1},1)"];
         foreach (bool kept in new[] { false, true })
         {
             RangeCache.KeepAlways(kept);

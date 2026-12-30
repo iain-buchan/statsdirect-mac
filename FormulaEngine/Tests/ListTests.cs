@@ -18,11 +18,11 @@ static class ListTests
     /// <summary>The most answers that may be otherwise than Excel's among those that are not for use: as many as there are now.</summary>
     static readonly Dictionary<EdgeTests.Judged, int> Most = new()
     {
-        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 464, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 23,
+        [EdgeTests.Judged.OtherError] = 72, [EdgeTests.Judged.NotCalculated] = 422, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 23,
     };
     static readonly Dictionary<EdgeTests.Judged, int> MostNested = new()
     {
-        [EdgeTests.Judged.OtherError] = 19, [EdgeTests.Judged.NotCalculated] = 780, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        [EdgeTests.Judged.OtherError] = 19, [EdgeTests.Judged.NotCalculated] = 517, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
     };
     /// <summary>The most cells of the array formulas over several cells that are not calculated: as many as there are now.</summary>
     const int MostOfAreas = 15;

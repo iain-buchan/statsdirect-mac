@@ -219,7 +219,9 @@ Each was held to exact arithmetic or to R before it was listed.
 - YIELD, ODDFYIELD, XIRR and RATE where Excel gives its search up, and the first three also where it stops a little
   before the answer. RATE and IRR take Excel's own steps and end where Excel ends: within 1E-7 of the rate, and mostly
   within 1E-10.
-- Complex numbers: 937 of 989 answers right to the fifteenth figure here, 883 in Excel.
+- Complex numbers: each part of a product, a quotient or a whole power is exact and rounded once, so that a part which cancels out
+  is 0 and not what rounding leaves. (Before that 937 of 989 answers of all functions were right to the fifteenth figure here, and
+  883 in Excel.) Powers above 64 that are no whole ones, or that are too long to be multiplied out, are for viewing only.
 - LINEST's r squared, and slopes and correlations of nothing, where Excel shows what its rounding leaves.
 - MINVERSE and MDETERM give the exact answer rounded once, whatever the order and the size of the rows and columns, or none.
 

@@ -18,7 +18,9 @@ static class NumberTests
 
     static readonly Dictionary<EdgeTests.Judged, int> MostEveryday = new()
     {
-        [EdgeTests.Judged.OtherError] = 0, [EdgeTests.Judged.NotCalculated] = 103, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        [EdgeTests.Judged.OtherError] = 0, [EdgeTests.Judged.NotCalculated] = 103, [EdgeTests.Judged.Viewing] = 0,
+        // The 134,217,728th power of a complex number near 1: neither Excel nor this engine has it right beyond the seventh figure.
+        [EdgeTests.Judged.Other] = 1,
     };
 
     /// <summary>One formula for each of the numbers.</summary>
@@ -127,7 +129,7 @@ static class NumberTests
         ("the power itself: Excel multiplies step by step, and what it rounds off adds up",
         [
             "(-1.0000001)^(1E6)", "(-1.0000001)^(1E9)", "(-1.0000001)^(-1E9)", "(-1.0000001)^(2147483649)", "(-0.999999999)^4294967294",
-            "IMPOWER(\"-1\",42722829)", "IMPOWER(\"1+i\",1000)", "IMPOWER(\"1+i\",2000)", "IMPOWER(\"1.0000001+0.0000001i\",134217728)",
+            "IMPOWER(\"-1\",42722829)", "IMPOWER(\"1+i\",1000)", "IMPOWER(\"1+i\",2000)",
         ]),
         ("nothing, where Excel shows what its rounding leaves",
         [

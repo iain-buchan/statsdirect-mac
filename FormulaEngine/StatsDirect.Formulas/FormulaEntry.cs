@@ -100,8 +100,12 @@ public sealed class FormulaEntry
 
     /// <summary>
     /// What the page has to know of the names of a workbook, to check a formula that uses one: "call" for one that may be a
-    /// function, "one" for a single value ("worked": of a calculation), "cells" for a "column", a "row" or an "area" of cells, and
-    /// nothing for any other formula. Excel's own names (Print_Area) are left out: they are not typed here.
+    /// function, "one" for a single value, "cells" for a "column", a "row" or an "area" of cells (or a range of one "cell"), and nothing for
+    /// any other formula. A single value is to Excel a cell, a text, TRUE, FALSE, an error or a number with one sign at most: (5), 5%, --5 and
+    /// a name for another name are calculations, whatever they give, and so are cells in brackets. "whole" is a whole number from 1 on, which INDEX takes for one row or
+    /// column; "leads" the range that a calculation begins with in Excel's memory, where each function stands after its arguments: XLOOKUP
+    /// takes it for all of it. A formula with NOW, OFFSET or the like begins there with a word that says so. (Asked of Excel for Windows:
+    /// excel-shown.txt, -5 and -6.) Excel's own names (Print_Area) are left out: they are not typed here.
     /// </summary>
     internal static void WriteNames(System.Text.Json.Utf8JsonWriter writer, Workbook book)
     {
@@ -118,20 +122,64 @@ public sealed class FormulaEntry
             // A name of the workbook is read on a worksheet that has none of its own spelt the same.
             var home = scope ?? book.Sheets.FirstOrDefault(s => s.Names?.ContainsKey(name) != true);
             if (home == null) return;
-            var node = new Parser(book, home, 0, 0).NameAlone(name, scope);
+            var parser = new Parser(book, home, 0, 0);
+            var node = parser.NameAlone(name, scope);
             writer.WriteStartObject();
             writer.WriteString("name", name);
             if (scope != null) writer.WriteString("sheet", scope.Name);
+            string text = (scope?.Names ?? book.Names)[name];
+            bool ofName = BeginsWithName(text), direct = !ofName && !text.TrimStart().StartsWith('(');
             if (FunctionPlaces.MayYield(node)) writer.WriteBoolean("call", true);
-            else if (Shape.OneValue(node))
+            else if (direct && node is AreaRefNode area) writer.WriteString("cells", Kind(area));
+            else if (direct && IsOne(node, text))
             {
                 writer.WriteBoolean("one", true);
-                if (node is not (ConstNode or CellRefNode or UnaryNode { Op: '-', Operand: ConstNode })) writer.WriteBoolean("worked", true);
+                if ((node is UnaryNode { Op: '+' } sign ? sign.Operand : node) is ConstNode { Value: { IsNumber: true, Number: >= 1 and <= Sheet.MaxRows and var n } } && n == Math.Floor(n))
+                    writer.WriteBoolean("whole", true);
             }
-            else if (node is AreaRefNode area)
-                writer.WriteString("cells", Shape.OneColumn(area.Ref) ? "column" : Shape.OneRow(area.Ref) ? "row" : "area");
+            else if (!ofName && !parser.Volatile && First(node) is { } first) writer.WriteString("leads", Kind(first));
             writer.WriteEndObject();
         }
+
+        static string Kind(AreaRefNode area) => (Shape.OneColumn(area.Ref), Shape.OneRow(area.Ref)) switch
+        {
+            (true, true) => "cell",
+            (true, false) => "column",
+            (false, true) => "row",
+            _ => "area",
+        };
+
+        // Whether another name stands first, after signs, brackets and functions. (The reader has put its cells there already.)
+        static bool BeginsWithName(string text)
+        {
+            for (var t = new Tokenizer(text); ;)
+            {
+                if (t.Kind == TokenKind.Op && t.Op is '+' or '-' or '(') { t.Next(); continue; }
+                bool word = Word(t);
+                t.Next();
+                if (word && t.Kind == TokenKind.Op && t.Op == '(') { t.Next(); continue; }
+                if (t.Kind == TokenKind.Op && t.Op == '!') { t.Next(); word = Word(t); t.Next(); }
+                return word && !(t.Kind == TokenKind.Op && t.Op == ':');
+            }
+        }
+        static bool Word(Tokenizer t) => t.Kind == TokenKind.Name && !t.Span.Equals("TRUE", StringComparison.OrdinalIgnoreCase) && !t.Span.Equals("FALSE", StringComparison.OrdinalIgnoreCase);
+
+        static bool IsOne(Node node, string text) => node switch
+        {
+            ConstNode constant => constant.Value.Kind != ValueKind.Array,
+            CellRefNode => true,
+            UnaryNode { Op: '-' or '+', Operand: ConstNode { Value.IsNumber: true } } => !text.Contains('('),
+            _ => false,
+        };
+
+        static AreaRefNode? First(Node node) => node switch
+        {
+            AreaRefNode area => area,
+            UnaryNode unary => First(unary.Operand),
+            BinaryNode binary => First(binary.Left),
+            FuncNode { Args.Length: > 0 } call => First(call.Args[0]),
+            _ => null,
+        };
     }
 
     /// <summary>
@@ -241,18 +289,18 @@ internal static partial class FunctionTable
     };
 
     /// <summary>
-    /// The table that the page's check goes by, as Grid/formula-functions.json holds it: for each function the least and the
-    /// most arguments, the file's mark (0 none, 1 _xlfn., 2 _xlfn._xlws.), how an ordinary formula reads what stands in
-    /// its brackets (Reading, with r for AtRow and h for one that may hand a reference on), which arguments take one value, what makes its result one value
-    /// (Shape.Of), and which arguments must be references.
+    /// The table that the page's check goes by, as Grid/formula-functions.json holds it (there with one part more, from excel-places.txt: how
+    /// Excel decides in which form a typed formula is stored; EntryTests.PageTable): for each function the least and the
+    /// most arguments, the file's mark (0 none, 1 _xlfn., 2 _xlfn._xlws.), whether it may hand a reference on (1), and which arguments
+    /// must be references.
     /// </summary>
     internal static string PageTable()
     {
         var text = new StringBuilder("{\n");
         foreach (var def in table.Values.Where(d => d.Name != "ECMA.CEILING").OrderBy(d => d.Name, StringComparer.Ordinal))
         {
-            string mark = FileMark(def), reads = def.Reads switch { Reading.Single => "S", Reading.Whole => "W", Reading.Arrays => "A", Reading.Row => "R", _ => "U" };
-            text.Append(CultureInfo.InvariantCulture, $"\"{def.Name}\":[{def.MinArgs},{def.MaxArgs},{(mark.Length == 0 ? 0 : mark.Length == 6 ? 1 : 2)},\"{reads}{(def.AtRow ? "r" : "")}{(HandsReference(def) ? "h" : "")}\",{def.Ones},{Shape.Of(def)},{ReferencesOnly(def)}],\n");
+            string mark = FileMark(def);
+            text.Append(CultureInfo.InvariantCulture, $"\"{def.Name}\":[{def.MinArgs},{def.MaxArgs},{(mark.Length == 0 ? 0 : mark.Length == 6 ? 1 : 2)},{(HandsReference(def) ? 1 : 0)},{ReferencesOnly(def)}],\n");
         }
         text.Length -= 2;
         return text.Append("\n}\n").ToString();

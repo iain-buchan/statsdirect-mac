@@ -363,12 +363,12 @@ internal ref struct Parser
         return Postfix();
     }
 
-    /// <summary>@ and what it stands before: a reference, a name, a call or brackets. A sign or % outside it is not its.</summary>
+    /// <summary>@ and what it stands before: a reference, a name, a call or brackets, or a sign and what this one stands before. What follows is not its.</summary>
     Node At()
     {
         int at = t.Start;
         t.Next();
-        var one = Single(Called());
+        var one = Single(t.IsOp('-') || t.IsOp('+') ? Sign() : Called());
         if (Marks != null)
         {
             (signs ??= new(ReferenceEqualityComparer.Instance)).Add(one, Marks.Count);
@@ -933,7 +933,7 @@ internal ref struct Parser
             if (t.IsOp(',')) { args.Add(MissingNode.Instance); t.Next(); if (t.IsOp(')')) { args.Add(MissingNode.Instance); t.Next(); break; } continue; }
             args.Add(Comparison());
             // (A function of the former Analysis ToolPak refuses a range, =ERFC(A1:A5) is #VALUE!: there the @ has to stay.)
-            if (Marks != null && def is { HandsOn: false } && zone == Zone.Value && (def.Ones == -1 || args.Count < 32 && (def.Ones >> (args.Count - 1) & 1) != 0)) LeaveOut(args[^1]);
+            if (Marks != null && def != null && zone == Zone.Value && FunctionTable.TakesOne(def, args.Count - 1) && !FunctionTable.HasRange(def, args.Count - 1)) LeaveOut(args[^1]);
             if (t.IsOp(',')) { t.Next(); if (t.IsOp(')')) { args.Add(MissingNode.Instance); t.Next(); break; } continue; }
             Expect(')');
             break;

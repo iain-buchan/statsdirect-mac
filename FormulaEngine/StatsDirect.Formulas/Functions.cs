@@ -291,6 +291,13 @@ internal static partial class FunctionTable
     /// <summary>Whether a function takes one value of the argument with this number, the first being 0.</summary>
     internal static bool TakesOne(FunctionDef def, int argument) => def.Ones == -1 || argument < 31 && (def.Ones >> argument & 1) != 0;
 
+    /// <summary>
+    /// Whether an ordinary formula too hands the function a range there as it is, though it takes one value: the functions of the former
+    /// Analysis ToolPak and the database functions refuse it, and MATCH has the type in its first cell. A file needs the @ that is typed before one.
+    /// </summary>
+    internal static bool HasRange(FunctionDef def, int argument) =>
+        def.HandsOn || def.Name == "MATCH" && argument == 2 || IsOfDatabase(def) && argument == 1;
+
     /// <summary>The same for the argument with this number, the first being 0.</summary>
     internal static Zone Inside(FunctionDef def, int argument, Zone outer) =>
         TakesOne(def, argument) ? InsideOne(def, outer) : Inside(def.Reads, outer);

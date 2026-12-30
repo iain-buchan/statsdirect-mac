@@ -281,11 +281,12 @@ internal static partial class FunctionTable
                 rows = keys;
             }
             if (mode != 0 && mode != 1) return VALUE;
-            // What fills the short rows is one value; an error may be it, and left empty between commas it is a blank.
+            // What fills the short rows is one value; an error may be it, and left empty between commas it is a blank. (Of a range an ordinary
+            // formula takes the cell in its own row or column.)
             Value pad = NA;
             if (args.Length > 5)
             {
-                var cells = GridOf(ctx, args[5], out pad);
+                var cells = ctx.Ordinary ? AllOf(ctx, args[5], out pad) : GridOf(ctx, args[5], out pad);
                 if (cells != null)
                 {
                     if (cells.Count != 1) return VALUE;

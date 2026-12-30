@@ -1,8 +1,8 @@
 # How Excel for Windows 16.0 (build 20625, United Kingdom) shows ordinary formulas for editing, asked on 30 December 2026 for questions-5.txt.
 # "entered" and "both" as in excel-shown.txt: a tab, the formula, a tab and what Range.Formula2 shows for it after Range.Formula was given it; for "both"
 # after one more tab the form in which Excel stores the formula when it is typed, "array" or "ordinary". "value": the formula, a tab and the number that the
-# cell holds when it is typed, or the error. A - for what Excel does not take. (One1 is the address of a cell, and so no name for Excel: these formulas were
-# asked with another name in its place, and the answers written with One1.)
+# cell holds when it is typed, or the error. A - for what Excel does not take. (OneItem is the address of a cell, and so no name for Excel: these formulas were
+# asked with another name in its place, and the answers written with OneItem.)
 cell A1	3
 cell A2	8
 cell A3	1
@@ -53,7 +53,7 @@ name PlusLg	+TRUE
 name TrueF	TRUE()
 name Er	#N/A
 name NaF	NA()
-name One1	{5}
+name OneItem	{5}
 name Lst	{1,2,3}
 name AgainFive	Five
 name AgainTwo	Two
@@ -3325,31 +3325,31 @@ both	XLOOKUP(3,A1:A5,NaF)	@XLOOKUP(3,A1:A5,NaF)	array
 both	XLOOKUP(3,NaF,B1:B5)	@XLOOKUP(3,NaF,B1:B5)	array
 both	XLOOKUP(NaF,A1:A5,B1:B5)	XLOOKUP(@NaF,A1:A5,B1:B5)	array
 both	@NaF	@NaF	ordinary
-both	One1	@One1	array
-both	One1+1	@One1+1	array
-both	-One1	-@One1	array
-both	+One1	+@One1	array
-both	LEN(One1)	LEN(@One1)	array
-both	SUM(One1)	SUM(One1)	ordinary
-both	SUMPRODUCT(One1)	SUMPRODUCT(One1)	ordinary
-both	IF(One1,1,2)	IF(@One1,1,2)	array
-both	IF(TRUE,One1)	@IF(TRUE,One1)	array
-both	IFERROR(One1,0)	IFERROR(@One1,0)	array
-both	IFERROR(1,One1)	@IFERROR(1,One1)	array
-both	INDEX(One1,1)	@INDEX(One1,1)	array
-both	INDEX(A1:A5,One1)	@INDEX(A1:A5,@One1)	array
-both	INDEX(A1:B5,One1,1)	@INDEX(A1:B5,@One1,1)	array
-both	INDEX(A1:B5,2,One1)	@INDEX(A1:B5,2,@One1)	array
-both	VLOOKUP(One1,A1:B5,2,0)	VLOOKUP(@One1,A1:B5,2,0)	array
-both	VLOOKUP(1,A1:B5,One1,0)	VLOOKUP(1,A1:B5,@One1,0)	array
-both	ROW(One1)	@ROW(One1)	array
-both	N(One1)	N(One1)	array
-both	ERFC(One1)	ERFC(One1)	array
-both	OFFSET(A1,One1,0)	OFFSET(A1,@One1,0)	array
-both	XLOOKUP(3,A1:A5,One1)	@XLOOKUP(3,A1:A5,One1)	array
-both	XLOOKUP(3,One1,B1:B5)	@XLOOKUP(3,One1,B1:B5)	array
-both	XLOOKUP(One1,A1:A5,B1:B5)	XLOOKUP(@One1,A1:A5,B1:B5)	array
-both	@One1	@One1	ordinary
+both	OneItem	@OneItem	array
+both	OneItem+1	@OneItem+1	array
+both	-OneItem	-@OneItem	array
+both	+OneItem	+@OneItem	array
+both	LEN(OneItem)	LEN(@OneItem)	array
+both	SUM(OneItem)	SUM(OneItem)	ordinary
+both	SUMPRODUCT(OneItem)	SUMPRODUCT(OneItem)	ordinary
+both	IF(OneItem,1,2)	IF(@OneItem,1,2)	array
+both	IF(TRUE,OneItem)	@IF(TRUE,OneItem)	array
+both	IFERROR(OneItem,0)	IFERROR(@OneItem,0)	array
+both	IFERROR(1,OneItem)	@IFERROR(1,OneItem)	array
+both	INDEX(OneItem,1)	@INDEX(OneItem,1)	array
+both	INDEX(A1:A5,OneItem)	@INDEX(A1:A5,@OneItem)	array
+both	INDEX(A1:B5,OneItem,1)	@INDEX(A1:B5,@OneItem,1)	array
+both	INDEX(A1:B5,2,OneItem)	@INDEX(A1:B5,2,@OneItem)	array
+both	VLOOKUP(OneItem,A1:B5,2,0)	VLOOKUP(@OneItem,A1:B5,2,0)	array
+both	VLOOKUP(1,A1:B5,OneItem,0)	VLOOKUP(1,A1:B5,@OneItem,0)	array
+both	ROW(OneItem)	@ROW(OneItem)	array
+both	N(OneItem)	N(OneItem)	array
+both	ERFC(OneItem)	ERFC(OneItem)	array
+both	OFFSET(A1,OneItem,0)	OFFSET(A1,@OneItem,0)	array
+both	XLOOKUP(3,A1:A5,OneItem)	@XLOOKUP(3,A1:A5,OneItem)	array
+both	XLOOKUP(3,OneItem,B1:B5)	@XLOOKUP(3,OneItem,B1:B5)	array
+both	XLOOKUP(OneItem,A1:A5,B1:B5)	XLOOKUP(@OneItem,A1:A5,B1:B5)	array
+both	@OneItem	@OneItem	ordinary
 both	Lst	@Lst	array
 both	Lst+1	@Lst+1	array
 both	-Lst	-@Lst	array

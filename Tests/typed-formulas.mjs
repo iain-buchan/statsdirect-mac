@@ -1421,10 +1421,34 @@ test('an @ stays in the file where the formula would mean something else without
   assert.deepEqual([once, p].map(x => x.values(2, 3, 5).columns[0].values), [['16', '', '901'], ['16', '', '901']]);
   const twice = page((await once.save()).opened);
   await twice.settled(); gives(twice, 'opened after a second save');
-  // An ordinary formula of a file that works through the whole range is not shown as one that reads a cell of it.
+  // An ordinary formula of a file that works through the whole range has its @ before IFERROR, as Excel shows it, and none before the range.
   const file = page(await excelWithResults([{name: 'Data', cells: {A1: 3, A2: 8, B2: ['IFERROR(_xlfn.IFS(TRUE,A1:A2),991)', 3], C2: ['IFERROR(IF(TRUE,A1:A2),991)', 8]}}]));
   await file.settled();
-  assert.deepEqual([file.get('B2'), file.get('C2'), file.w.sheets[0].store.editableExpression(1, 1), file.w.sheets[0].store.editableExpression(2, 1)], ['3', '8', null, 'IFERROR(@IF(TRUE,A1:A2),991)']);
+  assert.deepEqual([file.get('B2'), file.get('C2'), file.w.sheets[0].store.editableExpression(1, 1), file.w.sheets[0].store.editableExpression(2, 1)], ['3', '8', '@IFERROR(IFS(TRUE,A1:A2),991)', 'IFERROR(@IF(TRUE,A1:A2),991)']);
+});
+
+test('an older formula is entered as Excel shows it, stays what it is where nothing was changed, and is in the file without the @ that Excel shows by itself', async () => {
+  const older = {C2: ['ABS(Lst)', 'ABS(@Lst)', '4'], D2: ['IF(A1:A3<0,1,2)', 'IF(@A1:A3<0,1,2)', '1'], E2: ['SUMPRODUCT(A1:A3*1)', 'SUMPRODUCT(A1:A3*1)', '0'], F2: ['VLOOKUP(3,A1:B3,{1,0}+1,0)', 'VLOOKUP(3,A1:B3,@({1,0}+1),0)', '20'],
+    G2: ['LARGE(A1:A3,B1:B3/10)', 'LARGE(A1:A3,@B1:B3/10)', '3'], H2: ['SUM(A1:A3)', 'SUM(A1:A3)', '0']};
+  const p = page(await excelWithResults([{name: 'Data', cells: {A1: 3, A2: -8, A3: 5, B1: 20, B2: 20, B3: 30, ...Object.fromEntries(Object.entries(older).map(([x, [formula, , value]]) => [x, [formula, Number(value)]]))}}], {Lst: '{4,-7}'}));
+  await p.settled();
+  const {store} = p.w.sheets[0], at = x => [x.charCodeAt(0) - 65, 1], reads = q => Object.fromEntries(Object.keys(older).map(x => [x, q.get(x)])), values = Object.fromEntries(Object.entries(older).map(([x, [, , value]]) => [x, value]));
+  assert.deepEqual(reads(p), values);
+  // Return in the editor of each: nothing is a change, and nothing can be taken back.
+  for (const [x, [, shown]] of Object.entries(older)) {
+    assert.equal(store.editorText(...at(x)), '=' + shown);
+    assert.equal(store.type([[...at(x), '=' + shown]]), false, x);
+    assert.equal(p.changed(), undefined);
+  }
+  assert.ok(!p.w.canUndo && !store.authoredFormulas.size);
+  assert.deepEqual(Object.fromEntries(Object.entries(fileFormulas((await p.save()).opened))), Object.fromEntries(Object.entries(older).map(([x, [formula]]) => [x, formula])));
+  // A change that leaves the form as it was keeps the file's text as Excel writes it; what works through a range for each value becomes a formula that may fill cells.
+  await p.type('C2', '=ABS(@Lst)+1'); await p.type('D2', '=IF(@A1:A3<0,1,2)*2'); await p.type('F2', '=VLOOKUP(-8,A1:B3,@({1,0}+1),0)'); await p.type('E2', '=SUMPRODUCT(A1:A3*2)');
+  assert.deepEqual(['C2', 'D2', 'E2', 'F2'].map(x => p.get(x)), ['5', '2', '0', '20']);
+  const {opened} = await p.save(), q = page(opened); await q.settled();
+  assert.deepEqual(['C2', 'D2', 'E2', 'F2', 'G2'].map(x => fileFormulas(opened)[x]), ['ABS(Lst)+1', 'IF(A1:A3<0,1,2)*2', 'SUMPRODUCT(A1:A3*2)', 'VLOOKUP(-8,A1:B3,_xlfn.SINGLE(({1,0}+1)),0)', 'LARGE(A1:A3,B1:B3/10)']);
+  assert.deepEqual(['C2', 'D2', 'E2', 'F2'].map(x => q.get(x)), ['5', '2', '0', '20']);
+  assert.deepEqual(opened.sheets[0].formulaRegions?.filter(a => a.arrayKind === 'dynamic').map(a => a.firstColumn) ?? [], [4, 5]);
 });
 
 test('a file has quotation marks round the name of a worksheet that could be read as something else, however it was typed', async () => {

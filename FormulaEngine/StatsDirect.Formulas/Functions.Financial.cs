@@ -698,6 +698,8 @@ internal static partial class FunctionTable
         if (rate <= 0 || nper <= 0 || pv <= 0 || start < 1 || end < start || end > nper || (type != 0 && type != 1)) return NUM;
         double from0 = Math.Ceiling(start), to = Math.Floor(end);
         if (from0 > to) return Value.Num(0);
+        // From 2^53 on a period and the one after it are the same number.
+        if (to > 9007199254740991) return NotCalculatedHere;
         double step = Base.log1p(rate);
         // With payments in advance the first payment is all principal, and the series starts at the second.
         double from = type != 0 && from0 == 1 ? 2 : from0;

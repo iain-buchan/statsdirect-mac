@@ -12,7 +12,7 @@
     <ProjectReference Include="../StatsDirect.Formulas/StatsDirect.Formulas.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="reference.tsv;exact-lists.txt;reference-data.tsv;excel-edges.txt;excel-lists.txt;excel-nested.txt;excel-numbers.txt;excel-everyday.txt;excel-subtotal.txt;entry-cases.txt;entry-refused.txt;reference-dates.txt;reference-structure.txt;excel-text.txt;reference-regex.txt;reference-xml.txt;reference-ets.txt;excel-clinic.json;excel-everyday.json;excel-regions.txt;excel-region-uses.txt;excel-text-dates.txt;excel-handed-on.txt;excel-stored-as.txt;excel-names.txt;excel-names-everyday.txt;excel-two-answers.txt;excel-names-scopes.txt;excel-names-contents.txt;excel-index.txt;excel-cells-of-lists.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="reference.tsv;exact-lists.txt;reference-data.tsv;excel-edges.txt;excel-lists.txt;excel-nested.txt;excel-numbers.txt;excel-everyday.txt;excel-subtotal.txt;entry-cases.txt;entry-refused.txt;reference-dates.txt;reference-structure.txt;excel-text.txt;reference-regex.txt;reference-xml.txt;reference-ets.txt;excel-clinic.json;excel-everyday.json;excel-regions.txt;excel-region-uses.txt;excel-text-dates.txt;excel-handed-on.txt;excel-stored-as.txt;excel-names.txt;excel-names-everyday.txt;excel-two-answers.txt;excel-names-scopes.txt;excel-names-contents.txt;excel-index.txt;excel-cells-of-lists.txt;excel-places.txt;excel-at.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../Grid/formula-functions.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -27,8 +27,12 @@ for(const [kind,page] of Object.entries({source,bundle})) test(kind+': what may 
     if(decision==='no') assert.throws(()=>page.parseNewEntry('='+text,sheets,names),Error,text);
     else if(decision==='shown') {
       assert.equal(page.editableFormula(text,sheets,names) ?? '',other,text);
-      // Entered as it is shown, it stays an ordinary formula.
-      if(other) assert.deepEqual(page.parseNewEntry('='+other,sheets,names),{body:other,dynamic:false},text);
+      // Entered as it is shown it is the same formula again, unless Excel stores it as one that may fill cells.
+      if(other) {
+        const {body,dynamic}=page.parseNewEntry('='+other,sheets,names);
+        assert.equal(body,other);
+        if(!dynamic) assert.equal(page.savedFormula(body,sheets,names),page.visibleFormula(text),text);
+      }
     } else {
       assert.deepEqual(page.parseNewEntry('='+text,sheets,names),{body:text,dynamic:decision==='d'},text);
       if(decision==='d') assert.equal(bare(page.editableDynamic(other,sheets,names)),bare(held(text)));
@@ -59,40 +63,29 @@ for(const [kind,page] of Object.entries({source,bundle})) test(kind+': a workshe
 });
 
 // Every formula of which Excel's answers are recorded is taken here, but for the few in entry-refused.txt (x), and none
-// that Excel refuses is (r). One that is entered as an ordinary formula has to give in Excel what the dynamic one gives.
-test('the formulas with Excel\'s answers are taken, those it refuses are not, and an ordinary one means the same as a dynamic one',()=>{
+// that Excel refuses is (r). An older one is taken again as it is shown. (Tests/formula-entries.mjs asks for Excel's form and signs.)
+test('the formulas with Excel\'s answers are taken, older ones as they are shown, and those it refuses are not',()=>{
   const known=source.namesOf(namesIn(refused)), names=(name,sheet)=>known(name,sheet ?? 'S1');
   const left=new Set(refused.filter(([kind])=>kind==='x').map(([,text])=>text));
   const here=['S1','V1','E1','T2'], seen=new Set(), decide=text=>{ try { return source.parseNewEntry('='+text,here,names); } catch { return null; } };
-  // What works with a function is entered again as a formula that may fill cells: see withFunction in formula-entry.mjs.
-  const withFunction=new RegExp('LAMBDA\\(|_xleta\\.|[(,](?:SUM|ABS|PI|PERCENTOF)[,)]|\\b(?:'+namesIn(refused).filter(n=>n.call).map(n=>n.name).join('|')+')\\b');
-  let ordinary=0, alike=0, shown=0;
-  const wrong=[], other=[];
+  let shown=0;
+  const wrong=[];
   for(const file of ['excel-lists','excel-edges','excel-nested','excel-everyday','excel-subtotal'])
-    for(const [row,recorded,first,,dynamic] of lines(file+'.txt')) {
+    for(const [row,recorded,first] of lines(file+'.txt')) {
       if(!/^(?:\d+|-)$/.test(row) || first===undefined) continue;
       const text=source.visibleFormula(recorded);
-      if(!seen.has(text)) {
-        seen.add(text);
-        const entry=decide(text);
-        if(left.has(text)===!!entry || entry && entry.body!==text) wrong.push(text);
-        if(entry && !entry.dynamic) {
-          ordinary++;
-          // (One answer stands for all three kinds where they are alike.)
-          if(dynamic===undefined || dynamic===first) alike++;
-          else other.push(text);
-        }
-      }
+      if(seen.has(text)) continue;
+      seen.add(text);
+      const entry=decide(text);
+      if(left.has(text)===!!entry || entry && entry.body!==text) wrong.push(text);
       const older=source.editableFormula(text,here,names);
       if(older===null) continue;
       shown++;
       const again=decide(older);
-      if(!again || again.dynamic && !withFunction.test(recorded) || source.editableFormula(older.replaceAll('@',''),here,names)!==source.editableFormula(text.replaceAll('@',''),here,names)) wrong.push(older);
+      if(!again || again.body!==older || !again.dynamic && !text.includes('@') && source.savedFormula(older,here,names)!==text) wrong.push(older);
     }
   assert.deepEqual(wrong.slice(0,10),[]);
-  // Forecasts by smoothing over whole columns are for viewing only; COLUMN() was asked in two columns.
-  assert.deepEqual(other,['COLUMN()','FORECAST.ETS.CONFINT(7,O:O,I:I)','FORECAST.ETS(6,A:A,B:B)']);
-  assert.ok(ordinary>75000 && alike===ordinary-3 && shown>60000,[ordinary,alike,shown].join());
+  assert.ok(seen.size>75000 && shown>60000,[seen.size,shown].join());
   for(const [kind,text] of refused) if(kind==='r') assert.equal(decide(text),null,text);
 });
 

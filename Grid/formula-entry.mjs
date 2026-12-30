@@ -4,10 +4,9 @@
 // that it does not take, so whatever passes here has to pass there.
 import table from './formula-functions.json' with {type:'json'};
 
-// Of each function (FunctionTable.PageTable): the fewest and the most arguments, the mark a file puts before it, how an
-// ordinary formula reads what stands in its brackets, the arguments that are one value, what makes its result one
-// value, and the arguments that have to be references.
-const LEAST=0, MOST=1, MARK=2, READS=3, ONES=4, GIVES=5, REFERENCES=6;
+// Of each function (EntryTests.PageTable): the fewest and the most arguments, the mark a file puts before it, whether it may hand a
+// reference on, the arguments that have to be references, and what Excel goes by when it stores or shows a formula (below).
+const LEAST=0, MOST=1, MARK=2, HANDS=3, REFERENCES=4, PLACES=5;
 const marks=['','_xlfn.','_xlfn._xlws.'];
 // LET and LAMBDA give names and are read apart.
 const named={LET:[2,255], LAMBDA:[1,254]};
@@ -20,46 +19,167 @@ export const formulaSuggestions = Object.freeze([...formulaFunctions, ...Object.
 const ODD=1<<30, EVEN=1<<29, REST=1<<28, FROM_FIFTH=1<<27;
 const said=(places,i)=>i<27 && (places & 1<<i)!==0 || (places & FROM_FIFTH)!==0 && i>3 || (places & ODD)!==0 && i%2===1 ||
   (places & EVEN)!==0 && i%2===0 || (places & REST)!==0 && i>0;
-// The functions that may give back a range, and the arguments that may be the one they give (Shape.OneRange).
-const givesRange={OFFSET:1, INDIRECT:0, INDEX:1, TAKE:1, DROP:1, TRIMRANGE:1, XLOOKUP:2|4|8, IF:2|4, IFS:ODD, CHOOSE:REST,
-  IFERROR:3, IFNA:3, SWITCH:0, REDUCE:0};
-// These give back one of their arguments as it stands, a range too. Of a range from the first two an ordinary formula reads the
-// one cell that @ takes; one from IFS it works through.
-const choices=/^(?:IF|CHOOSE|IFS)$/, handsCells=/^(?:IF|CHOOSE)$/;
-// Where one value stands and Excel still expects several: what these give, and these once more when it does of one of their arguments.
-const expectsMore=/^(?:IFS|SWITCH|CELL)$/, handsMoreOn=/^(?:IF|CHOOSE|IFS|SWITCH|IFERROR|IFNA)$/;
 // The places of a function that may be handed on (FunctionPlaces.Takes).
 const handsOn={IF:i=>i>0, CHOOSE:i=>i>0, IFS:i=>i%2===1, SWITCH:(i,count)=>i>1 && (i%2===0 || i===count-1)};
 // How many arguments go together, after the first ones: a range and what is looked for in it.
 const pairs={COUNTIFS:0, IFS:0, SUMIFS:1, AVERAGEIFS:1, MAXIFS:1, MINIFS:1};
-// These take one of several values here in an ordinary formula, wherever they stand.
-const firstOnly={AGGREGATE:3, FILTER:2, MATCH:2, XLOOKUP:3, REGEXEXTRACT:0};
 const cellFacts=/^(address|col|color|contents|format|parentheses|prefix|protect|row|type|width)$/i;
 const errors=/#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A)/iy;
 const maxRows=1048576, maxCols=16384, mostBytes=16000, mostLevels=65;
 const ordinals=['first','second','third','fourth','fifth','sixth'];
 
-// Where in a formula something stands, for one that is entered in the older way (Zone in the engine): inside
-// SUMPRODUCT and its kin whole ranges are worked with; elsewhere a place for one value reads one cell of a range.
-const ARRAYS=0, SHALLOW=1, VALUE=2, UNKNOWN=5;
-function inside(reads,outer) {
-  switch(reads[0]) {
-    case 'A': return ARRAYS;
-    case 'R': return VALUE;
-    case 'S': return outer===SHALLOW ? VALUE : outer;
-    case 'W': return outer===ARRAYS ? SHALLOW : outer===UNKNOWN ? outer : VALUE;
-    default: return UNKNOWN;
+// How Excel stores what is typed. It goes by the text alone: the formula becomes one that may fill cells as soon as one place finds
+// more than it takes, and is an ordinary one otherwise, whatever it gives. The rule was found by asking Excel for Windows and is written down
+// in FormulaEngine/Tests/excel-places.txt. A part is one of these kinds: one value; a range; a list; worked, several or a spill, as some functions
+// give; open, as a name for a calculation is and what a LAMBDA gives; or maybe, which is one but for INDEX. Of each function the table
+// has the kind that it gives and two letters for each argument: what is too much there, and in which surroundings its content stands.
+const kindGiven={1:'one', l:'list', m:'several', w:'worked', r:'range', o:'open'};
+const PLAIN=0, FULL=1, ONCE=2, CALLED=3;
+const several=/^(?:range|list|worked|several|spill|open)$/, notRange=/^(?:list|worked|several|open)$/, lists=/^(?:list|worked)$/, cellsOrOpen=/^(?:range|worked|open)$/;
+// By letter: in the plain surroundings, and inside a place for arrays.
+const tooMuch={V:[several,several], X:[notRange,lists], C:[notRange], W:[cellsOrOpen,cellsOrOpen], L:[lists,lists], P:[several], H:[several,cellsOrOpen], N:[]};
+const isTooMuch=(letter,around,kind)=>!!tooMuch[letter][around===PLAIN || around===ONCE && (letter==='P' || letter==='H') ? 0 : 1]?.test(kind);
+const contentOf=(around,letter)=>letter==='a' ? FULL : letter==='p' || around!==FULL ? PLAIN : letter==='s' ? FULL : ONCE;
+const inTurn=/^(?:AVERAGEIFS|COUNTIFS|IFS|MAXIFS|MINIFS|SORTBY|SUMIFS)$/;
+// The two letters of an argument. (Of SWITCH the last one alone is a result; it is known when all have been read.)
+function lettersOf(key,places,i,count=Infinity) {
+  const known=(places.length-1)/2;
+  if(!known) return 'Ns';
+  if(key==='SWITCH' && i>0) i=i%2===1 && i<count-1 ? 1 : 2;
+  while(i>=known) i=inTurn.test(key) ? i-2 : known-1;
+  return places.slice(1+2*i,3+2*i);
+}
+const isMany=kind=>kind!=='one' && kind!=='maybe';
+// What a call gives, in these words.
+function kindOfCall(key,gives,parts,maybe) {
+  if(gives!=='x') return gives==='1' && maybe ? 'maybe' : kindGiven[gives];
+  const [first='one',second='one',third='one',fourth='one']=parts.map(part=>part.kind);
+  switch(key) {
+    case 'IF': case 'CHOOSE': {
+      const others=parts.slice(1).map(part=>part.kind).filter(isMany);
+      return first!=='one' ? 'open' : !others.length ? 'one' : others.every(kind=>kind==='range' || kind==='spill') ? 'range' : 'open';
+    }
+    case 'IFERROR': case 'IFNA': return isMany(first) || isMany(second) ? 'worked' : 'one';
+    case 'ROW': case 'COLUMN': case 'ISFORMULA': case 'FORMULATEXT': return isMany(first) ? 'worked' : 'one';
+    case 'VLOOKUP': case 'HLOOKUP': return isMany(third) ? 'worked' : 'one';
+    case 'HYPERLINK': return isMany(second) ? 'worked' : 'one';
+    case 'INDEX': {
+      const sure=parts.slice(1,3).every(part=>part.whole);
+      return first==='one' || sure && (parts.length>2 || first==='range') ? 'one' : first==='range' ? 'range' : 'open';
+    }
+    case 'OFFSET':
+      return (parts.length===3 ? first==='one' : parts.length===4 ? first==='one' && parts[3].single : parts[3].single && parts[4].single) ? 'one' : 'range';
+    case 'XLOOKUP': {
+      // (Excel takes a name for a calculation for the range that it begins with.)
+      const [looked,given]=parts.slice(1,3).map(({leads,size})=>leads ?? size), isLine=size=>!!size && size.rows!==size.columns;
+      if(notRange.test(third) && !parts[2].leads || notRange.test(fourth)) return 'several';
+      if(fourth!=='one') return 'spill';
+      return third==='one' || isLine(looked) && isLine(given) ? 'one' : 'spill';
+    }
+    default: return 'one';
   }
 }
-const insideOne=(reads,outer)=>reads.includes('r') ? VALUE : reads[0]==='U' && outer===SHALLOW ? ARRAYS : inside('S',outer);
 
-// What is known of a part of a formula. one: it is certain to be one value; made: an array that was written out or
-// made of one, which every kind of formula works through; ranges: it is certain to be no list of ranges; refers: Excel
-// takes it for a reference; cells: it is one value or a range of cells, never an array; call: it may be a function;
-// more: it is one value, but Excel expects that it could be several; lost: a reference that reads #REF!.
-const value={one:true, ranges:true}, missing={...value, missing:true};
-const array={made:true, ranges:true};
-const cell={one:true, ranges:true, refers:true, cell:true};
+// How Excel shows an ordinary formula that a file holds: with an @ before each part that may give several values where the formula takes one of
+// them. It still goes by the rule of its old files. A part is a reference, a value or an array, and its place leaves it as it is, takes one
+// value or takes arrays; or it does as was done with the function itself, always or once. Each place is told by the same two letters, and the
+// rule was compared with what Excel for Windows shows for some 30,000 formulas (excel-at.txt and excel-shown*.txt there).
+const AS_IS=0, ONE_VALUE=1, ARRAYS=2, AS_FUNCTION=3, FUNCTION_ONCE=4, BY_FUNCTION=5;
+// What a place does with the part in it, whether it takes the value of a reference, and what it does with one otherwise.
+function doneBy(key,[letter,content]) {
+  switch(letter) {
+    case 'N': {
+      const gives=table[key][PLACES][0];
+      return content==='a' ? [ARRAYS, key==='SUMPRODUCT', ofArrays.test(key) ? ARRAYS : gives==='1' ? FUNCTION_ONCE : gives==='r' ? AS_FUNCTION : AS_IS] :
+        [key==='OFFSET' ? AS_FUNCTION : content==='p' ? AS_IS : FUNCTION_ONCE, false];
+    }
+    case 'V': return [content==='p' ? ONE_VALUE : AS_FUNCTION, true];
+    case 'W': return [content==='o' ? FUNCTION_ONCE : AS_IS, true];
+    case 'H': return [AS_IS, true];
+    case 'P': return /^[HV]LOOKUP$/.test(key) ? [BY_FUNCTION, true] : [AS_IS, false, /^(?:FORMULATEXT|ISFORMULA)$/.test(key) ? FUNCTION_ONCE : AS_IS];
+    case 'X': return [AS_FUNCTION, false];
+    case 'L': return [ONE_VALUE, false];
+    default: return [FUNCTION_ONCE, false];
+  }
+}
+// The functions that take arrays also of a reference that works through a list. The others with such a place do as was done with them, or leave it.
+const ofArrays=new RegExp('^(?:ARRAYTOTEXT|CHI(?:SQ\\.)?TEST|CORREL|COVAR(?:IANCE\\.[PS])?|EXPAND|F\\.?TEST|FORECAST(?:\\.LINEAR)?|INTERCEPT|MDETERM|MINVERSE|MMULT|'+
+  'MODE(?:\\.(?:MULT|SNGL))?|PEARSON|PROB|RSQ|SLOPE|SORT|STEYX|SUMPRODUCT|SUMX(?:MY|2MY|2PY)2|T\\.?TEST|UNIQUE|WRAP(?:COLS|ROWS)|(?:GROUP|PIVOT|SORT)BY)$');
+const REFERENCE=0, VALUE=1, ARRAY=2, EITHER=3;
+// (IFS, SWITCH, XLOOKUP, TAKE, DROP and REDUCE: a reference where a place takes one, and an array elsewhere.)
+const givesReference=/^(?:IF|CHOOSE|INDEX|OFFSET)$/;
+function handedAs({by,kind,written}) {
+  if(!by) return written ? ARRAY : REFERENCE;
+  if(!Object.hasOwn(table,by)) return /^(?:let|call)$/.test(by) ? REFERENCE : VALUE;
+  const gives=table[by][PLACES][0];
+  return gives==='l' ? ARRAY : gives==='m' || by==='XLOOKUP' ? EITHER : gives==='r' || gives==='o' || givesReference.test(by) ? REFERENCE : VALUE;
+}
+function signsOf(formula) {
+  const signs=[], known=new Map();
+  let clear=true;
+  // outer: of the function round it, what its own place does, what was done with it, whether it is a reference, and whether an @ stands right before it.
+  function shown(part,[place,values,ofReference=place],outer) {
+    const {by,args=[]}=part, given=handedAs(part), reference=given===REFERENCE || given===EITHER, refers=!values && reference, does=refers ? ofReference : place;
+    const done=does===AS_FUNCTION ? outer.does===AS_FUNCTION ? outer.done : outer.does===FUNCTION_ONCE ? outer.refers ? outer.done : AS_IS : outer.refers && outer.done!==ARRAYS ? ONE_VALUE : outer.done :
+      does===FUNCTION_ONCE ? refers || outer.done===ARRAYS && outer.does!==FUNCTION_ONCE ? outer.done : AS_IS :
+      does===BY_FUNCTION ? outer.done===ARRAYS || outer.marked ? ARRAYS : ONE_VALUE : does;
+    // (The third place of a lookup takes one value of the whole that stands there.)
+    const ofLookup=does===BY_FUNCTION;
+    if(by==='op') {
+      const parts=args.map(arg=>shown(arg,[ofLookup ? AS_IS : does,true],outer));
+      const kind=parts.some(({kind})=>isMany(kind)) ? 'list' : parts.some(({kind})=>kind==='maybe') ? 'maybe' : 'one';
+      if(ofLookup && done===ONE_VALUE && kind!=='one') return signBefore(part);
+      return {kind, whole:part.whole && parts[0].whole};
+    }
+    const marked=!!outer.sign && Object.hasOwn(table,by ?? ''), own=ofLookup ? {does:AS_IS, done:AS_IS, refers:reference, marked} : {does, done, refers, marked};
+    let {kind,whole,size,single,leads}=part;
+    if(by==='@') args.forEach(arg=>shown(arg,[AS_IS,false],{...own, sign:!part.brackets && arg.by!=='op'}));
+    else if(by==='call' || by==='lambda') args.forEach(arg=>shown(arg,[AS_IS,false],own));
+    else if(by==='let') {
+      const parts=args.map((arg,i)=>{
+        const found=shown(arg,[AS_IS,false],own), as={kind:found.kind==='maybe' ? 'open' : kindOfPart(found), whole:found.whole};
+        if(part.names[i]) known.set(part.names[i],as);
+        return as;
+      });
+      ({kind,whole}=parts.at(-1));
+    } else if(by) {
+      const places=table[by][PLACES], letters=args.map((_,i)=>lettersOf(by,places,i,args.length));
+      const parts=args.map((arg,i)=>shown(arg,doneBy(by,letters[i]),own)), first=parts[0];
+      kind=kindOfCall(by,places[0],parts.map(found=>found.kind==='maybe' ? {...found, kind:'list'} : found),false);
+      if(kind==='one' && places[0]==='1' && parts.some((found,i)=>letters[i][0]!=='N' && (found.kind==='maybe' || isTooMuch(letters[i][0],PLAIN,found.kind)))) kind='maybe';
+      if(kind==='one' && /^(?:OFFSET|XLOOKUP)$/.test(by) && parts.some((found,i)=>letters[i][0]==='V' && found.kind!=='one')) kind='open';
+      whole=by==='MATCH' && kind==='one';
+      // A lookup that may look for several values takes one value in its third place all the same.
+      if(/^[HV]LOOKUP$/.test(by) && first.kind==='maybe' && done!==ARRAYS && !marked && !parts[2].signed) signBefore(args[2]);
+      // (Not asked: these are not shown for editing.)
+      if(/^[HV]LOOKUP$/.test(by) && parts[3]?.kind==='maybe' && done!==ARRAYS || by==='XLOOKUP' && [1,2].some(i=>args[i].named?.kind==='open')) clear=false;
+      // Where one of several references is chosen by a list, the test takes one value too.
+      if(/^(?:IF|CHOOSE)$/.test(by) && first.kind!=='one' && !refers && done!==ARRAYS && parts.some((found,i)=>i>0 && isMany(found.kind) && handedAs(args[i])===REFERENCE))
+        signBefore(args[0]);
+    } else if(known.has(part.named)) ({kind,whole}=known.get(part.named));
+    if(!marked && !refers && (ofLookup ? done===ONE_VALUE ? kind!=='one' : kind==='worked' :
+      isMany(kind) && (done===ONE_VALUE || done===AS_IS && given!==ARRAY && given!==EITHER))) return signBefore(part);
+    return {kind,whole,size,single,leads};
+  }
+  // (What an operator makes of two parts gets brackets for the sign where it has none.)
+  function signBefore({at,from,to}) {
+    if(at!==undefined) signs.push([at,'@']);
+    else if(from!==undefined) signs.push([from,'@('],[to,')']);
+    else clear=false;
+    return {kind:'one', signed:true};
+  }
+  shown(formula,[ONE_VALUE,true],{does:ONE_VALUE, done:ONE_VALUE, refers:false});
+  return clear ? signs : undefined;
+}
+
+// A part of a formula. kind: as above; refers: Excel takes it for a reference; call: it may be a function; whole: it is a whole number from 1
+// on as it is typed, MATCH, or a name for either; single: it is the number 1 itself; size: whether a range has several rows and several columns;
+// written: a list that is written out; at: where an @ before it stands; from and to: where it begins, and where an operator's part ends; by: what
+// made it, a function or one of the words op, @, call, let and lambda; args: the parts it was made of; named: the name of LET or LAMBDA that it is.
+const value={kind:'one'}, array={kind:'list', written:true};
+const cell={kind:'one', refers:true, cell:true, size:{rows:false, columns:false}};
+// (A name of LET, and what LET gives, is one value or a range as its part is, and otherwise open.)
+const kindOfPart=({kind})=>kind==='range' ? kind : isMany(kind) ? 'open' : 'one';
 
 /** Capitals as the engine and the file's reader compare names: letter by letter, and no letter beyond ASCII as one of ASCII (a long s is no s). */
 export const capitals=text=>/^[\0-\x7f]*$/.test(text) ? text.toUpperCase() : Array.from(text,ch=>{
@@ -79,10 +199,10 @@ function columnNumber(letters) {
   for(const letter of letters.toUpperCase()) n=n*26+letter.charCodeAt(0)-64;
   return n;
 }
+const area={kind:'range', refers:true};
+const sizes={cell:{rows:false, columns:false}, column:{rows:true, columns:false}, row:{rows:false, columns:true}, area:{rows:true, columns:true}};
 // A name of the workbook as the engine describes it (FormulaEntry.WriteNames).
-const area={ranges:true, refers:true, area:true, cells:true};
-const nameKinds={column:{...area, column:true}, row:{...area, row:true}, area, formula:{refers:true, formula:true}};
-const describe=name=>name.call ? {refers:true, call:true} : name.one ? {one:true, ranges:true, refers:true, more:name.worked, worked:name.worked} : nameKinds[name.cells ?? 'formula'];
+const describe=({call,one,cells,whole,leads})=>({...cells ? {...area, size:sizes[cells]} : {kind:one ? 'one' : 'open', refers:true}, call, whole, leads:sizes[leads]});
 
 function numberAllowed(written) {
   const [digits,power='0']=written.split(/[Ee]/), figures=digits.replace('.','').replace(/^0+|0+$/g,''), number=Number(written);
@@ -104,11 +224,10 @@ function bytes(body) {
 /**
  * Reads a formula. sheets: the names of the workbook's worksheets, or undefined to take any. names: what the workbook
  * says of a name, (name, sheet or undefined) => description or undefined. Gives the text without = and the spaces round
- * it, and whether it may fill more cells than its own (a dynamic array formula); or throws the reason why it cannot be
- * entered. older: the text is of a formula that a file holds in the older way, and signs are the places where Excel shows
- * it with @, or undefined where @ would not say what the formula does.
+ * it, whether it may fill more cells than its own (a dynamic array formula), and the formula as a part; or throws the
+ * reason why it cannot be entered.
  */
-function read(text,sheets,names,older) {
+function read(text,sheets,names) {
   if(typeof text!=='string' || !text.startsWith('=')) throw new Error('Begin a formula with =.');
   if(text.length>8192) throw new Error('Shorten the formula to 8,192 characters including =.');
   if(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u.test(text)) throw new Error('Remove line breaks and invisible control characters.');
@@ -117,11 +236,8 @@ function read(text,sheets,names,older) {
   // (The engine reads a name by UTF-16 units, in which a rare letter is two halves and none a letter.)
   if(/[\u{10000}-\u{10ffff}]/u.test(body.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g,''))) throw new Error('Put text and symbols in quotation marks.');
   const start=text.indexOf(body[0],1);
-  let pos=0, level=0, zone=VALUE, dynamic=false, length=body.length, sheetIndex;
-  const locals=[], signs=[];
-  // A formula that works with functions goes into the file as one that may fill cells, whatever it gives: with ROW, COLUMN or IFNA
-  // inside a LAMBDA, one entered in the older way makes Excel for Windows close when it calculates the file.
-  const withFunction=part=>{ if(!older) dynamic=true; return part; };
+  let pos=0, level=0, around=PLAIN, fills=false, length=body.length, sheetIndex;
+  const locals=[];
 
   const fail=reason=>{throw new Error(reason+' Check character '+(start+pos+1)+'.');};
   function take(pattern) {
@@ -148,88 +264,70 @@ function read(text,sheets,names,older) {
   }
   const local=name=>locals.findLast(entry=>entry.key===capitals(name));
 
-  // In an ordinary formula a place for one value reads one cell of a range, and of some arrays the first value. A
-  // formula that would lose something that way is entered as one that may fill cells.
-  // (A list goes through a function of single values, and through a criterion, the same way in both. IF, the searches in
-  // a table and what gives a range or an array take the first of its values in an ordinary formula, wherever they stand.)
-  // What is one value though Excel expects more is the same in both ways, and is entered and shown as Excel does it.
-  function wantsOne(part,def) {
-    if(part.one) return part.more && zone===VALUE ? oneOf(part) : part;
-    return (def && (def[GIVES]===null || def[READS][0]==='R') || zone>SHALLOW && !part.made) ? oneOf(part) : part;
-  }
-  // One of a range of cells, by the formula's own row or column: what @ says.
-  function oneOf(part) {
-    if(older && (part.cells || part.more) && zone===VALUE) signs.push(part.at);
-    else dynamic=true;
-    return {...cell, call:part.call};
-  }
-  // What an operator or a function of single values makes of its parts.
-  function madeOf(parts) {
-    return parts.every(part=>part.one) ? value : parts.every(part=>part.one || part.made) ? array : {ranges:true};
-  }
-
   function comparison() {
     let left=concat();
-    while(take(/<>|<=|>=|[=<>]/y)) left=operation(left,concat());
+    while(take(/<>|<=|>=|[=<>]/y)) left=operation(left.from,left,concat());
     return left;
   }
   function concat() {
     let left=additive();
-    while(take(/&/y)) left=operation(left,additive());
+    while(take(/&/y)) left=operation(left.from,left,additive());
     return left;
   }
   function additive() {
     let left=multiplicative();
-    while(take(/[+-]/y)) left=operation(left,multiplicative());
+    while(take(/[+-]/y)) left=operation(left.from,left,multiplicative());
     return left;
   }
   function multiplicative() {
     let left=power();
-    while(take(/[*/]/y)) left=operation(left,power());
+    while(take(/[*/]/y)) left=operation(left.from,left,power());
     return left;
   }
   function power() {
     let left=signed();
-    while(take(/\^/y)) left=operation(left,signed());
+    while(take(/\^/y)) left=operation(left.from,left,signed());
     return left;
   }
-  function operation(left,right) {
-    return madeOf([wantsOne(left),wantsOne(right)]);
+  function operation(from,...parts) {
+    if(parts.some(part=>isMany(part.kind))) fills=true;
+    let to=pos;
+    while(body[to-1]===' ') to--;
+    return {kind:parts.some(part=>part.kind==='maybe') ? 'maybe' : 'one', by:'op', args:parts, from, to};
   }
   function signed() {
     if(++level>mostLevels) throw new Error('Simplify the formula or split it across several cells: 64 levels of calls and parentheses at most.');
     let part;
-    if(take(/[+-]/y)) {
-      part=madeOf([wantsOne(signed())]);
+    const sign=take(/[+-]/y), from=sign ? pos-1 : pos;
+    if(sign) {
+      part=signed();
+      part={...operation(from,part), at:from, whole:sign[0]==='+' && part.whole};
     } else {
       if(take(/@/y)) {
-        // (@ before an array takes its first value, which an ordinary formula is certain to do only at its top, and there
-        // not of IF and CHOOSE with a list of tests: see LeaveOut in the engine's Parser.cs.)
-        const first=pos===1;
-        part=called();
-        if(!part.one && !part.cells && (!(first && pos===body.length) || part.chooses)) dynamic=true;
+        const outer=around, brackets=next('(');
+        around=/[\p{L}_\\][\p{L}\p{Nd}_.\\?]* *\(/uy.exec(body.slice(pos)) ? CALLED : PLAIN;
+        part={...cell, by:'@', args:[/[+-]/.test(body[pos]) ? signed() : called()], brackets};
+        around=outer;
         mark('_xlfn.SINGLE()');
-        part=cell;
       } else part=called();
-      while(take(/%/y)) part=madeOf([wantsOne(part)]);
+      while(take(/%/y)) part=operation(from,part);
     }
     level--;
-    return part;
+    return {...part, from};
   }
   function called() {
     const brackets=next('('), at=pos;
     let part=primary();
-    if(older && (part.at===undefined || brackets && !part.cells && !part.more)) part={...part, at};
     while(next('(') && (brackets || part.closed)) {
       if(!part.call) fail('Only LAMBDA, or a name that stands for one, can be called.');
       pos++;
-      part=callOf();
+      part=callOf(part);
     }
     if(part.cell && !brackets && body[pos]==='#') {
       spillSign();
-      part={ranges:true, refers:true};
+      part={kind:'spill', refers:true};
     }
-    return part;
+    return part.at===undefined ? {...part, at} : part;
   }
   // The # of a reference to a spilled range, for which a file has a function; a lost one can have it too.
   function spillSign() {
@@ -237,46 +335,43 @@ function read(text,sheets,names,older) {
     mark('_xlfn.ANCHORARRAY()');
   }
   function lostReference() {
-    if(body[pos]==='#') spillSign();
-    return {...value, refers:true, lost:true};
+    const spill=body[pos]==='#';
+    if(spill) spillSign();
+    return {kind:spill ? 'spill' : 'one', refers:true};
   }
   // What a function that was made in the formula, or a name of one, gives: anything, another function too.
-  function callOf() {
-    const outer=zone;
-    zone=VALUE;
-    givenArguments();
-    zone=outer;
-    return {refers:true, call:true, closed:true};
+  function callOf(made) {
+    const within=around;
+    around=PLAIN;
+    const {parts}=givenArguments();
+    around=within;
+    return {kind:'open', refers:true, call:true, closed:true, by:'call', args:made ? [made,...parts] : parts};
   }
   // What stands between a call's brackets, after the opening one: an empty place is an argument left out.
-  function givenArguments(def,outer,key) {
-    const args=[];
-    if(take(/\)/y)) return args;
+  // (maybe: a place for arrays holds what is too much outside one.)
+  function givenArguments(key,def) {
+    const parts=[], within=around, places=def?.[PLACES], given={parts, maybe:false};
+    if(take(/\)/y)) return given;
     do {
-      const i=args.length;
-      if(i===255) throw new Error('Use at most 255 arguments in one function.');
-      const one=def && (def[ONES]===-1 || i<31 && (def[ONES]>>i & 1)!==0);
-      if(def) zone=one ? insideOne(def[READS],outer) : inside(def[READS],outer);
-      const part=next(',') || next(')') ? missing : comparison();
-      if(one) args.push(part.one && handsMoreOn.test(key) ? part : wantsOne(part,def));
-      else {
-        // IF and its kin hand a range on as it is. Of any other place where a list is not expected little is known.
-        if(typeof def?.[GIVES]==='number' && !said(def[GIVES],i) && !part.one && !(choices.test(key) && part.cells)) {
-          if(older) dynamic=true;
-          else wantsOne(part,def);
-        }
-        args.push(part);
-      }
+      if(parts.length===255) throw new Error('Use at most 255 arguments in one function.');
+      if(def) around=contentOf(within,lettersOf(key,places,parts.length)[1]);
+      parts.push(next(',') || next(')') ? value : comparison());
     } while(take(/,/y));
     if(!take(/\)/y)) fail('Separate arguments with commas and close the parentheses with ).');
-    return args;
+    around=within;
+    if(def) parts.forEach((part,i)=>{
+      const letter=lettersOf(key,places,i,parts.length)[0];
+      if(isTooMuch(letter,around,part.kind)) fills=true;
+      else if(letter!=='N' && (part.kind==='maybe' || isTooMuch(letter,PLAIN,part.kind))) given.maybe=true;
+    });
+    return given;
   }
 
   function primary() {
     if(take(/\(/y)) {
       const part=comparison();
       if(!take(/\)/y)) fail('Close the parentheses with ).');
-      return part;
+      return part.single || part.local ? {...part, single:false, local:undefined} : part;
     }
     if(take(/\{/y)) return arrayConstant();
     const literal=take(/"((?:[^"]|"")*)"/y);
@@ -293,7 +388,7 @@ function read(text,sheets,names,older) {
     const number=take(/(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?/y);
     if(number) {
       const n=numberAllowed(number[0]);
-      return {...value, place:n>=1 && Number.isInteger(n), number:n};
+      return {...value, number:n, whole:n>=1 && n<=maxRows && Number.isInteger(n), single:n===1};
     }
     const sheet=take(/(?:'((?:[^']|'')+)'|([\p{L}_\\][\p{L}\p{Nd}_.\\?]*))!/uy);
     if(sheet) {
@@ -305,15 +400,9 @@ function read(text,sheets,names,older) {
       const word=take(/[\p{L}_\\][\p{L}\p{Nd}_.\\?]*/uy);
       const known=word && !/^[(:!]/.test(body.slice(pos).trimStart()) && names?.(word[0],name);
       if(!known) fail('Put a cell, a range or a name of that worksheet after !.');
-      return nameOf(known);
+      return describe(known);
     }
     return reference() ?? word();
-  }
-  // The formula of a name is worked out as an array formula even where an ordinary one uses it.
-  function nameOf(known) {
-    const part=describe(known);
-    if(part.formula) dynamic=true;
-    return part;
   }
   const quoted=text=>{
     const plain=text.replaceAll('""','"');
@@ -322,7 +411,7 @@ function read(text,sheets,names,older) {
   };
   const wholeRows=([,first,last])=>{
     if(Number(first)>maxRows || Number(last)>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
-    return {...area, row:Number(first)===Number(last)};
+    return {...area, size:{rows:Number(first)!==Number(last), columns:true}};
   };
 
   // A cell, a range, whole columns or whole rows.
@@ -337,7 +426,7 @@ function read(text,sheets,names,older) {
       if(!to) fail('Write a range from one cell to another, such as A1:B5.');
       const lastCol=columnNumber(to[2]), lastRow=Number(to[4]);
       if(lastCol>maxCols || lastRow>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
-      return {...area, column:col===lastCol && at[1]===to[1], row:row===lastRow && at[3]===to[3]};
+      return {...area, size:{rows:row!==lastRow, columns:col!==lastCol}};
     }
     const rows=take(/\$?0*([1-9]\d{0,6}):\$?0*([1-9]\d{0,6})(?![\p{L}\p{Nd}_.\\?])/uy);
     if(rows) return wholeRows(rows);
@@ -346,7 +435,7 @@ function read(text,sheets,names,older) {
       const first=columnNumber(columns[1]), last=columnNumber(columns[2]);
       if(first>maxCols || last>maxCols) fail('Use whole columns from A to XFD, such as B:B.');
       if(local(columns[1]) || local(columns[2])) fail('Write the range with cells: '+columns[0]+' may be columns or your names.');
-      return {...area, column:first===last};
+      return {...area, size:{rows:true, columns:first!==last}};
     }
   }
 
@@ -388,14 +477,14 @@ function read(text,sheets,names,older) {
     const own=local(name);
     if(own) {
       mark('_xlpm.');
-      return {refers:true, call:own.call!==false, one:own.one, ranges:own.one, more:own.more};
+      return {kind:own.kind ?? 'open', refers:true, call:own.call!==false, whole:own.whole, local:own, named:own};
     }
     const known=names?.(name);
-    if(known) return known.call ? withFunction(nameOf(known)) : nameOf(known);
+    if(known) return describe(known);
     // A function's name without brackets hands the function over: BYROW(A1:C3,SUM).
     if(Object.hasOwn(table,key)) {
       mark('_xleta.');
-      return withFunction({call:true});
+      return {kind:'one', call:true};
     }
     throw new Error('This workbook has no name '+name.slice(0,40)+'. Put text in quotation marks, and brackets after a function.');
   }
@@ -409,65 +498,28 @@ function read(text,sheets,names,older) {
       if(own ? own.call===false : !known?.call) throw new Error(own || known ? name.slice(0,40)+' is not a function.' :
         'StatsDirect does not calculate '+name.slice(0,40).toUpperCase()+'. Check the spelling or use another function.');
       if(own) mark('_xlpm.');
-      return withFunction(callOf());
+      return callOf();
     }
     mark(marks[def[MARK]]);
-    const outer=zone, args=givenArguments(def,outer,key);
-    zone=outer;
+    const {parts,maybe}=givenArguments(key,def);
     const least=def[LEAST], most=def[MOST];
-    if(args.length<least || args.length>most)
+    if(parts.length<least || parts.length>most)
       throw new Error(key+' needs '+(least===most ? least : least+' to '+most)+(most===1 ? ' argument.' : ' arguments.'));
-    if(Object.hasOwn(pairs,key) && (args.length-pairs[key])%2) throw new Error(key==='IFS' ? 'Give each test in IFS a value.' : 'Give each criteria range in '+key+' a criterion.');
-    args.forEach((part,i)=>{
-      const wanted=said(def[REFERENCES],i);
-      if(wanted && !part.refers) throw new Error(key+' needs cells or a range as its '+(ordinals[i] ?? (i+1)+'th')+' argument, not a value.');
-      // Where cells are wanted, a name that stands for a calculation (IFERROR(1/0,A5)) gives them in an older formula alone.
-      if(part.worked && (wanted || key==='AGGREGATE' && i>2)) dynamic=true;
+    if(Object.hasOwn(pairs,key) && (parts.length-pairs[key])%2) throw new Error(key==='IFS' ? 'Give each test in IFS a value.' : 'Give each criteria range in '+key+' a criterion.');
+    parts.forEach((part,i)=>{
+      if(said(def[REFERENCES],i) && !part.refers) throw new Error(key+' needs cells or a range as its '+(ordinals[i] ?? (i+1)+'th')+' argument, not a value.');
     });
-    if(key==='CELL' && !cellFacts.test(args[0].text ?? '')) throw new Error('Choose a local cell property such as "col" or "row".');
-    if(key==='HYPERLINK' && !/^#\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}$/.test(args[0].text ?? ''))
+    if(key==='CELL' && !cellFacts.test(parts[0].text ?? '')) throw new Error('Choose a local cell property such as "col" or "row".');
+    if(key==='HYPERLINK' && !/^#\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}$/.test(parts[0].text ?? ''))
       throw new Error('Use a link within this worksheet, such as "#A1", in HYPERLINK.');
-    if(key==='SORTBY' && args.length!==2 && args.length%2===0) throw new Error('Give each range in SORTBY an order: 1 or -1.');
-    if(key==='AGGREGATE' && args.length!==4 && args[0].number>=14) throw new Error('Give AGGREGATE a range and one number for functions 14 to 19.');
-    if(Object.hasOwn(firstOnly,key) && args[firstOnly[key]] && !args[firstOnly[key]].one && !(key==='AGGREGATE' && args[0].number<14)) dynamic=true;
-    if(zone>ARRAYS && (key==='ROW' || key==='COLUMN') && args[0] && !args[0].cell && !args[0].lost) dynamic=true;
-    return {...gives(key,def,args), closed:true, refers:def[READS].includes('h')};
+    if(key==='SORTBY' && parts.length!==2 && parts.length%2===0) throw new Error('Give each range in SORTBY an order: 1 or -1.');
+    if(key==='AGGREGATE' && parts.length!==4 && parts[0].number>=14) throw new Error('Give AGGREGATE a range and one number for functions 14 to 19.');
+    const gives=def[PLACES][0];
+    // (CELL and FILTERXML by themselves.)
+    if(gives==='w' && (around===PLAIN || around===ONCE)) fills=true;
+    return {kind:kindOfCall(key,gives,parts,maybe), by:key, args:parts, refers:!!def[HANDS], closed:true, whole:key==='MATCH',
+      call:key==='REDUCE' || Object.hasOwn(handsOn,key) && parts.some((part,i)=>part.call && handsOn[key](i,parts.length))};
   }
-  // Whether the function's result is certain to be one value (Shape.OneValue).
-  function gives(key,def,args) {
-    const ranges=!Object.hasOwn(givesRange,key) || args.every((part,i)=>said(givesRange[key],i) ? part.ranges : part.one);
-    const place=part=>part.place;
-    const passes=key==='REDUCE' || Object.hasOwn(handsOn,key) && args.some((part,i)=>part.call && handsOn[key](i,args.length)) ? {call:true} : undefined;
-    let one;
-    switch(key) {
-      case 'ROW': case 'COLUMN': one=args.length===0 || args[0].cell || args[0].lost; break;
-      case 'TEXTJOIN': one=args[1].one; break;
-      case 'OFFSET': one=(args.length===3 && args[0].cell || args[0].lost) && args.slice(1).every(part=>part.one); break;
-      case 'INDEX': one=args[0].lost ? args.every(part=>part.one) : args.length>2 ? args.slice(1).every(place) : args.length===2 && args[0].area && (args[0].column || args[0].row) && args[1].place; break;
-      case 'XLOOKUP': {
-        const [,looked,returned]=args;
-        one=args.every((part,i)=>i===1 || i===2 || part.one) && (looked.lost || returned.lost || looked.area && returned.area &&
-          (looked.column && looked.row ? returned.column && returned.row : looked.column && returned.column || looked.row && returned.row));
-        break;
-      }
-      default: {
-        const kind=def[GIVES];
-        if(kind==='t') one=true;
-        else if(kind==='r') one=args.every(part=>part.ranges);
-        else if(kind!==null) {
-          if(!args.every((part,i)=>said(kind,i) ? part.ranges : part.one || part.made)) break;
-          one=args.every((part,i)=>said(kind,i) || part.one);
-          if(!one && !passes && def[READS][0]!=='R') return {made:true, ranges};
-        }
-      }
-    }
-    const cells=!one && (handsCells.test(key) ? args[0].one && args.every(part=>part.one || part.cells) :
-      /^(?:OFFSET|INDIRECT|INDEX)$/.test(key) && (args[0].one || args[0].cells) && args.slice(1).every(part=>part.one));
-    const more=!!one && (expectsMore.test(key) || handsMoreOn.test(key) && args.some(part=>part.more));
-    return {one:!!one, ranges, cells, more, ...passes, place:one && key==='MATCH',
-      chooses:!one && !cells && (handsCells.test(key) || /^(?:IFS|SWITCH)$/.test(key) && args.some(part=>part.chooses))};
-  }
-
   // The name that LET or LAMBDA declares here: a word with a comma after it, that reads neither as a cell nor as a logical value.
   function declared() {
     while(body[pos]===' ') pos++;
@@ -486,32 +538,32 @@ function read(text,sheets,names,older) {
   };
   function letNames() {
     mark('_xlfn.');
-    const outer=zone, seen=locals.length;
+    const within=around, seen=locals.length, args=[];
     for(;;) {
       const entry=declared();
-      zone=VALUE;
+      around=PLAIN;
       if(!entry) {
         if(locals.length===seen) fail('Begin LET with a name, a comma and its value. A name cannot look like a cell.');
         if(next(')')) fail('End LET with its calculation.');
-        const result=comparison();
-        zone=outer;
+        const result=comparison(), whole=!!result.whole && locals.indexOf(result.local)>=seen, names=locals.slice(seen);
+        around=within;
         locals.length=seen;
         if(!take(/\)/y)) fail('Separate arguments with commas and close LET with ).');
-        return {refers:true, call:result.call, one:result.one, ranges:result.one, more:result.more, closed:true};
+        return {kind:kindOfPart(result), refers:true, call:result.call, closed:true, whole, by:'let', args:[...args,result], names};
       }
       if(locals.slice(seen).some(other=>other.key===entry.key)) fail('LET gives the name '+entry.name.slice(0,40)+' twice.');
-      const part=next(',') || next(')') ? missing : comparison();
-      zone=outer;
+      const part=next(',') || next(')') ? value : comparison();
       entry.call=!!part.call;
-      entry.one=part.one;
-      entry.more=part.more;
+      entry.kind=kindOfPart(part);
+      entry.whole=part.whole;
+      args.push(part);
       locals.push(entry);
       if(!take(/,/y)) fail('End LET with its calculation.');
     }
   }
   function lambda() {
     mark('_xlfn.');
-    const outer=zone, seen=locals.length, given=[];
+    const within=around, seen=locals.length, given=[];
     for(let entry; (entry=declared());) {
       if(entry.name.includes('.') || given.some(other=>other.key===entry.key)) fail('Give each parameter of LAMBDA a name of its own, without a dot.');
       given.push(entry);
@@ -519,32 +571,27 @@ function read(text,sheets,names,older) {
     if(given.length>253) throw new Error('Use at most 253 parameters in LAMBDA.');
     if(next(')') || next(',')) fail('End LAMBDA with its calculation. A parameter cannot look like a cell.');
     locals.push(...given);
-    zone=VALUE;
-    comparison();
-    zone=outer;
+    around=PLAIN;
+    const args=[comparison()];
+    around=within;
     locals.length=seen;
     if(!take(/\)/y)) fail('Separate arguments with commas and close LAMBDA with ).');
-    return withFunction({call:true, closed:true});
+    return {kind:'one', call:true, closed:true, by:'lambda', args};
   }
 
   const result=comparison();
-  // (At its top an ordinary formula shows the first value of an array, or the cell of a range that @ would take.)
-  if(!result.one || result.more) {
-    if(older && result.at!==undefined) signs.push(result.at);
-    else dynamic=true;
-  }
+  if(isMany(result.kind)) fills=true;
   while(body[pos]===' ') pos++;
   if(pos<body.length) fail(/^[A-Za-z$'"\d({]/.test(body.slice(pos).trimStart()) ? 'Put an operator or a comma between the two parts.' :
     /\d$/.test(body.slice(0,pos)) && /^,\d/.test(body.slice(pos)) ? 'Write decimals with a point, such as 1.5.' : 'Check the operator or reference.');
   if(bytes(body)>mostBytes) throw new Error('Split the formula across several cells: Excel cannot hold one this long.');
-  return {body, dynamic, signs:older && !dynamic ? signs : undefined};
+  return {body, dynamic:fills, formula:result};
 }
 
 /**
- * A formula as it is typed: its text without =, and whether it goes into the file as a formula that may fill cells. One
- * that is certain to give one value, and is worked out alike in both ways, is written in the older way, as Excel writes
- * it; but for those of which Excel expects several (IFS, SWITCH, CELL and a name that stands for a calculation), which it
- * would show with an @ that nobody typed. @ before a range takes the cell in the formula's own row or column, as in Excel.
+ * A formula as it is typed: its text without =, and whether it goes into the file as a formula that may fill cells. Excel
+ * decides that by the text alone, and so does this: the same formula may give another answer in the other form.
+ * @ before a range takes the cell in the formula's own row or column, as in Excel.
  */
 export function parseNewEntry(text,sheets,names) {
   const {body,dynamic}=read(text,sheets,names);
@@ -582,22 +629,42 @@ export function visibleFormula(body) {
 
 /**
  * What may be edited of a formula that a file holds, as it is shown; null for one that cannot be entered here. A formula
- * that was entered in the older way is shown with @ where it takes one cell of a range, as Excel shows it.
+ * that was entered in the older way is shown with @ where it takes one of several values, as Excel shows it.
  */
 export function editableFormula(body,sheets,names) {
-  const entry=editable(body,sheets,names,true);
-  if(!entry?.signs) return null;
+  const entry=editable(body,sheets,names), signs=entry && signsOf(entry.formula);
+  return signs ? withSigns(entry.body,signs) : null;
+}
+function withSigns(body,signs) {
   const parts=[];
   let from=0;
-  for(const at of entry.signs.sort((a,b)=>a-b)) { parts.push(entry.body.slice(from,at)); from=at; }
-  return [...parts,entry.body.slice(from)].join('@');
+  // (Of two signs at one place the one round the other comes first. It was found last.)
+  for(const [at,sign] of signs.reverse().sort(([a],[b])=>a-b)) { parts.push(body.slice(from,at),sign); from=at; }
+  return parts.join('')+body.slice(from);
+}
+/**
+ * An ordinary formula as it goes into the file: without each @ that Excel shows there by itself, and so as it was where a file's formula was
+ * edited. Excel writes it so too, since its versions before 2021 do not know what stands for an @ in a file. An @ that says more than that stays.
+ */
+export function savedFormula(body,sheets,names) {
+  if(!body.includes('@')) return body;
+  const signs=new Set(), parts=[];
+  let length=0;
+  for(const [part] of body.matchAll(/"(?:[^"]|"")*"|'(?:[^']|'')*'|[^]/g)) {
+    if(part==='@') signs.add(length);
+    else { parts.push(part); length+=part.length; }
+  }
+  const bare=parts.join(''), entry=editable(bare,sheets,names);
+  for(const [at,sign] of entry && signsOf(entry.formula) || []) if(sign!=='@' || !signs.delete(at)) return body;
+  const saved=withSigns(bare,[...signs].map(at=>[at,'@']));
+  return editableFormula(saved,sheets,names)===body ? saved : body;
 }
 export function editableDynamic(body,sheets,names) {
-  return editable(body,sheets,names,false)?.body ?? null;
+  return editable(body,sheets,names)?.body ?? null;
 }
-function editable(body,sheets,names,older) {
+function editable(body,sheets,names) {
   if(typeof body!=='string' || body.length>8191) return;
-  try { return read('='+visibleFormula(body),sheets,names,older); }
+  try { return read('='+visibleFormula(body),sheets,names); }
   catch {}
 }
 

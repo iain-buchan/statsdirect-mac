@@ -272,6 +272,8 @@ internal static partial class FunctionTable
         };
     }
 
+    static bool IsOfDatabase(FunctionDef def) => def.Name is "DAVERAGE" or "DCOUNT" or "DCOUNTA" or "DGET" or "DMAX" or "DMIN" or "DPRODUCT" or "DSTDEV" or "DSTDEVP" or "DSUM" or "DVAR" or "DVARP";
+
     static void RegisterDatabase()
     {
         Reg("DAVERAGE", 3, 3, Database(Db.Average));

@@ -29,7 +29,7 @@ using StatsDirect.Formulas.Tests;
 //   FORMULA_TEST_REGION=<name>    runs under that region's rules (de-DE writes 1.5 as 1,5). The engine must give the same
 //                                  answers under every region: it reads and writes numbers its own way.
 
-if (Environment.GetEnvironmentVariable("FORMULA_TEST_TABLE") is { Length: > 0 } tableFile) { File.WriteAllText(tableFile, FunctionTable.PageTable()); return 0; }
+if (Environment.GetEnvironmentVariable("FORMULA_TEST_TABLE") is { Length: > 0 } tableFile) { File.WriteAllText(tableFile, EntryTests.PageTable()); return 0; }
 if (Environment.GetEnvironmentVariable("FORMULA_TEST_TYPED") is { Length: > 0 } typedFile) return EntryTests.Write(typedFile);
 if (Environment.GetEnvironmentVariable("FORMULA_TEST_ASK") is { Length: > 0 } askFile) return Ask.Run(askFile);
 if (Environment.GetEnvironmentVariable("FORMULA_TEST_DIFF") is { Length: > 0 } diffFile)

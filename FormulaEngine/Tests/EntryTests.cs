@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
@@ -21,6 +22,7 @@ internal static class EntryTests
         T.Run("how long a typed formula and its parts may be", Limits);
         T.Run("every formula that Excel took may be typed, and none that it refuses", Recorded);
         T.Run("a formula with @ gives from the file what it gave where it was typed", Meaning);
+        T.Run("a file holds the @ that Excel's file holds", Signs);
     }
 
     /// <summary>FORMULA_TEST_TYPED: what becomes of each line of a file. Names stand first: name, a tab, the name, a tab, what it refers to.</summary>
@@ -38,9 +40,54 @@ internal static class EntryTests
     static IEnumerable<(string, string, string?)> Names(IEnumerable<string> lines) =>
         lines.Where(line => line.StartsWith("name\t", StringComparison.Ordinal)).Select(line => line.Split('\t')).Select(p => (p[1], p[2], p.Length > 3 ? p[3] : null));
 
-    static void Table() =>
-        T.Same(string.Join('\n', Lines("formula-functions.json").Except(FunctionTable.PageTable().Split('\n')).Take(5)), "",
+    static void Table()
+    {
+        string[] page = Lines("formula-functions.json"), own = PageTable().Split('\n');
+        T.Same(string.Join('\n', page.Except(own).Concat(own.Except(page).Where(line => line.Length > 0)).Take(5)), "",
             "lines of Grid/formula-functions.json that are not the engine's; FORMULA_TEST_TABLE writes the file anew");
+    }
+
+    /// <summary>
+    /// excel-at.txt: a range where a function wants one value, typed with an @, with the text of Excel's own file. (The page leaves out an @ that
+    /// Excel shows there by itself before the formula comes here: Tests/formula-entries.mjs.)
+    /// </summary>
+    static void Signs()
+    {
+        var other = new List<string>();
+        int typed = 0;
+        foreach (string line in Lines("excel-at.txt"))
+        {
+            string[] p = line.Split('\t');
+            if (p[0] != "typed" || atSigns.ToFile(p[1], "S1", p[3] == "array") is not { } file) continue;
+            typed++;
+            // (An @ before the pattern of days off, beside a list of holidays, stays here. It says nothing that the formula would not.)
+            if (file != p[4] && !Regex.IsMatch(p[1], @"^(?:NETWORKDAYS|WORKDAY)\.INTL\(.*\{")) other.Add($"={p[1]}: {file}, in Excel {p[4]}");
+        }
+        T.True(typed > 1400, $"{typed} formulas typed with @ were compared");
+        T.Same(string.Join("; ", other.Take(8)), "", $"{other.Count} formulas that a file holds otherwise than Excel's");
+    }
+    static readonly FormulaEntry atSigns = new(["S1"], []);
+
+    static readonly HashSet<string> inTurn = ["AVERAGEIFS", "COUNTIFS", "IFS", "MAXIFS", "MINIFS", "SORTBY", "SUMIFS", "SWITCH"];
+
+    /// <summary>
+    /// The table that the page checks typed formulas by: the engine's, and for each function what excel-places.txt says of it, as one text. Its
+    /// first letter is what the function gives (1 one value, l list, m several, w worked, r range, o open, x by its own rule), then two letters stand for
+    /// each argument, without those at the end that repeat the last ones.
+    /// </summary>
+    internal static string PageTable()
+    {
+        var places = new Dictionary<string, string>();
+        foreach (string line in Lines("excel-places.txt"))
+        {
+            string[] p = line.Split('\t');
+            if (p.Length < 2 || line[0] == '#') continue;
+            var letters = p.Length > 2 ? p[2].Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList() : [];
+            if (!inTurn.Contains(p[0])) while (letters.Count > 1 && letters[^1] == letters[^2]) letters.RemoveAt(letters.Count - 1);
+            places.Add(p[0], p[1] switch { "one" => "1", "list" => "l", "several" => "m", "worked" => "w", "range" => "r", "open" => "o", "own" => "x", _ => throw new InvalidDataException(line) } + string.Concat(letters));
+        }
+        return string.Join('\n', FunctionTable.PageTable().Split('\n').Select(line => line.IndexOf("\":[", StringComparison.Ordinal) is > 0 and var end ? line.Insert(line.LastIndexOf(']'), $",\"{places[line[1..end]]}\"") : line));
+    }
 
     static void Cases()
     {
@@ -62,9 +109,11 @@ internal static class EntryTests
                     break;
                 case "shown" when p[2].Length > 0:
                     // An older formula that is shown for editing and entered as it is shown stays what it was, but for the
-                    // cells of a deleted worksheet: a file holds #REF! alone for them.
-                    T.Same(entry.ToFile(p[2], "S1", false) ?? "refused", System.Text.RegularExpressions.Regex.Replace(p[1], @"#REF![$\w]+(:[$\w]+)?", "#REF!"),
-                        "what a file holds of =" + p[2]);
+                    // cells of a deleted worksheet: a file holds #REF! alone for them. (The page takes away each @ that Excel
+                    // shows by itself, with the brackets that Excel puts round what it stands before.)
+                    T.True(entry.Reads(p[1], "S1", false), "the engine reads =" + p[1]);
+                    if (p[2].Contains("@(")) break;
+                    T.Same(entry.ToFile(p[2].Replace("@", ""), "S1", false) ?? "refused", Regex.Replace(p[1], @"#REF![$\w]+(:[$\w]+)?", "#REF!"), "what a file holds of =" + p[2]);
                     break;
                 case "known":
                     T.Same(Told(entry), p[1], "what the page is told of the names");

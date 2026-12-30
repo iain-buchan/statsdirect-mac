@@ -1,3 +1,4 @@
+using System.Globalization;
 using StatsDirect.Formulas;
 
 namespace StatsDirect.Formulas.Tests;
@@ -11,6 +12,7 @@ static class LossTests
     public static void All()
     {
         T.Run("every function ends for equal numbers, odd ones, text, blanks, ranges and arrays", Ends);
+        T.Run("every function ends for several very large numbers at once", EndsForLarge);
         T.Run("an answer that is less than any number is 0 for viewing only", Vanishing);
         T.Run("an answer that is 0 is for use", Nothing);
         T.Run("a number that was lost is told to all that read it", Readers);
@@ -58,6 +60,80 @@ static class LossTests
     }
 
     /// <summary>
+    /// From 2^53 on a double and the next whole number are the same, and a count of periods from one to the other did not end:
+    /// CUMIPMT(1,1E16,4,1E16,1E16,0). So two or more number arguments of every function are made that large at once, and the
+    /// others are those of the list of numbers.
+    /// </summary>
+    static void EndsForLarge()
+    {
+        T.Covers("CUMIPMT CUMPRINC");
+        var b = new Book();
+        b.Set("A1", 9007199254740991).Set("A2", 9007199254740992);
+        foreach (string f in (string[])["CUMIPMT(1,1E16,4,1E16,1E16,0)", "CUMPRINC(1,1E16,4,1E16,1E16,0)", "CUMIPMT(0.0075,1E300,125000,1E300,1E300,1)", "CUMPRINC(0.0075,1E17,125000,1,1E17,0)", "CUMIPMT(0.01,1E16,125000,A2,A2,0)", "CUMPRINC(0.01,1E16,125000,A2,A2,1)"])
+        {
+            b.Eval("=" + f);
+            T.True(!b.Usable("Z100"), f + " is for viewing only");
+        }
+        // The last period that can be told from the one after it, and the first few of very many: 1250 a period, which are all interest.
+        Is(b, "=CUMIPMT(0.01,A1,125000,A1,A1,0)", -1250 / 101.0, within: 1e-14); Is(b, "=CUMPRINC(0.01,A1,125000,A1,A1,0)", -125000 / 101.0, within: 1e-14); Is(b, "=CUMIPMT(0.01,1E16,125000,1,3,0)", -3750, within: 1e-15);
+        var known = new Dictionary<(string, int), (string[] Args, List<int> Places)>();
+        foreach (string line in File.ReadLines(Path.Combine(AppContext.BaseDirectory, "excel-numbers.txt")))
+        {
+            if (line.StartsWith('#')) continue;
+            string[] parts = line.Split('\t');
+            string at = Array.Find(parts, p => p.Contains('~')) ?? "";
+            if (at.Length == 0)
+            {
+                if (parts.Length < 2 || !char.IsAsciiDigit(parts[0][^1])) continue;
+                if (double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)) b.Set(parts[0], x);
+                else if (parts[1] is "TRUE" or "FALSE") b.Set(parts[0], parts[1] == "TRUE");
+                else b.Set(parts[0], parts[1].Trim('"'));
+                continue;
+            }
+            int open = at.IndexOf('(');
+            if (open < 1 || !at[..open].All(c => char.IsAsciiLetterOrDigit(c) || c == '.')) continue;
+            string[] args = Arguments(at[(open + 1)..^1]);
+            int place = Array.IndexOf(args, "~");
+            if (place < 0) continue;
+            if (!known.TryGetValue((at[..open], args.Length), out var one)) known.Add((at[..open], args.Length), one = ((string[])args.Clone(), []));
+            if (!one.Places.Contains(place)) one.Places.Add(place);
+            for (int i = 0; i < args.Length; i++) if (one.Args[i] == "~") one.Args[i] = args[i];
+        }
+        int asked = 0;
+        foreach (var ((name, _), (args, places)) in known)
+            for (int some = 3; some < 1 << places.Count; some++)
+            {
+                if (int.PopCount(some) is < 2 or > 4) continue;
+                foreach (string large in (string[])["9007199254740990", "1E16", "1E17", "1E300"])
+                {
+                    var given = args.Select(a => a == "~" ? "1" : a).ToArray();
+                    for (int i = 0; i < places.Count; i++) if ((some >> i & 1) != 0) given[places[i]] = large;
+                    b.Eval($"={name}({string.Join(",", given)})"); asked++;
+                }
+            }
+        T.True(asked > 9_000, $"{asked} formulas were asked");
+        T.Note($"{asked} formulas ended.");
+    }
+
+    /// <summary>What stands between the brackets of a call, in its arguments.</summary>
+    static string[] Arguments(string text)
+    {
+        var parts = new List<string>();
+        int depth = 0, from = 0;
+        bool quoted = false;
+        for (int i = 0; i <= text.Length; i++)
+        {
+            char c = i < text.Length ? text[i] : ',';
+            if (c == '"') quoted = !quoted;
+            if (quoted) continue;
+            if (c is '(' or '{') depth++;
+            else if (c is ')' or '}') depth--;
+            else if (c == ',' && depth == 0) { parts.Add(text[from..i]); from = i + 1; }
+        }
+        return [.. parts];
+    }
+
+    /// <summary>
     /// The difference of two amounts that are nearly equal has few figures left as doubles: 1000 less 999.999999 is 9.99999997475E-07 there. The
     /// expected answers are those of exact arithmetic on the numbers as they are written.
     /// </summary>
@@ -83,6 +159,9 @@ static class LossTests
         Is(b, "=YIELDMAT(39522,39755,39394,0,100,0)", 0); Is(b, "=TBILLEQ(39538,39800,0.0000000001)", 1.0138888889471341e-10, within: 1e-13);
         // One coupon left: 103 paid for 100 and a coupon of 3 yield nothing, on a day when none has run up.
         Is(b, "=YIELD(39493,39600,0,100,100,2,0)", 0); Is(b, "=YIELD(DATE(2008,5,15),DATE(2008,11,15),0.06,103,100,2,0)", 0); Is(b, "=YIELD(DATE(2008,5,15),DATE(2008,11,15),0.06,102.9999,100,2,0)", 0.0002 / 102.9999, within: 1e-14);
+        // Two coupons left and none to be paid: 2((redemption / price)^(1 / (1 + 110/180)) - 1), also where most is lost and Excel's search ends without an answer.
+        foreach (var (redemption, yield) in new (string, double)[] { ("8", -1.56957805101543656), ("50", -0.657578487391092198), ("99.5", 0.0577088059954469126), ("200", 1.17381283141418324) })
+            Is(b, $"=YIELD(DATE(2011,1,25),DATE(2011,11,15),0,95.04287,{redemption},2,0)", yield, within: 1e-13);
         // -218.52 degrees of Réaumur are absolute nothing, and so are the others.
         Is(b, """=CONVERT(-218.52,"Reau","K")""", 0); Is(b, """=CONVERT(-459.67,"F","K")""", 0); Is(b, """=CONVERT(-273.15,"C","Rank")""", 0); Is(b, """=CONVERT(-17.7777777777778,"C","F")""", -4e-14, within: last);
         Is(b, """=CONVERT(68,"F","C")""", 20); Is(b, """=CONVERT(37,"C","F")""", 98.6); Is(b, """=CONVERT(-40,"F","C")""", -40); Is(b, """=CONVERT(80,"Reau","F")""", 212); Is(b, """=CONVERT(0.1,"C","K")""", 273.25);

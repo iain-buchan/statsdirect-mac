@@ -144,15 +144,6 @@ internal static class Shape
         ["FORECAST.ETS.SEASONALITY"] = 1 << 0 | 1 << 1, ["FORECAST.ETS.STAT"] = 1 << 0 | 1 << 1,
     };
 
-    /// <summary>
-    /// What makes a function's result one value, for the page's own check (FunctionTable.PageTable): "t" nothing is needed;
-    /// "r" each argument is one range; a number: each is one value, but for the ranges it says; null: never certain.
-    /// </summary>
-    internal static string Of(FunctionDef def) =>
-        totals.Contains(def.Name) ? "\"t\"" : ofOneRange.Contains(def.Name) ? "\"r\"" :
-        searches.TryGetValue(def.Name, out int ranges) ? ranges.ToString(System.Globalization.CultureInfo.InvariantCulture) :
-        def.Name is not ("ROW" or "COLUMN" or "TEXTJOIN" or "INDEX" or "XLOOKUP" or "OFFSET") && (FunctionTable.IsOfSingleValues(def) || singles.Contains(def.Name)) ? "0" : "null";
-
     /// <summary>Whether bit i of such a number is set.</summary>
     internal static bool Said(int ranges, int i) =>
         (i < 27 && (ranges & 1 << i) != 0) || ((ranges & FromFifth) != 0 && i > 3) || ((ranges & OddOnes) != 0 && (i & 1) == 1) || ((ranges & EvenOnes) != 0 && (i & 1) == 0) || ((ranges & Rest) != 0 && i > 0);

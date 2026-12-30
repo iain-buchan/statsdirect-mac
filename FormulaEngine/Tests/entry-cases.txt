@@ -2,10 +2,10 @@
 # (Grid/formula-entry.test.mjs), so that both sides decide alike.
 # name, a tab, a name, a tab, what it refers to, and after another tab its worksheet when it belongs to one; sheet, a tab, a
 # worksheet; known, a tab, what the engine tells the page of the names.
-# o (an ordinary formula) or d (one that may fill cells), a tab, what is typed after =, a tab, what the file holds.
+# o (an ordinary formula) or d (one that may fill cells), as Excel stores it (excel-places.txt), a tab, what is typed after =, a tab, what the file holds.
 # no, a tab, what is typed and refused.
-# shown, a tab, an ordinary formula of a file, a tab, how it is shown for editing: with @ where it takes one cell of a range,
-# as Excel shows it; nothing for one that is not to be edited.
+# shown, a tab, an ordinary formula of a file, a tab, how it is shown for editing: with @ where it takes one of several values,
+# as Excel shows it (some 30,000 formulas with Excel's own signs are in excel-shown*.txt); nothing for one that cannot be entered here.
 name	Rate	S1!$B$1
 name	Weights	S1!$A$1:$A$5
 name	Block	S1!$A$1:$B$5
@@ -26,7 +26,7 @@ sheet	TRUE
 sheet	false
 sheet	R1C1
 sheet	Data.1
-known	[{"name":"Rate","one":true},{"name":"Weights","cells":"column"},{"name":"Block","cells":"area"},{"name":"Lst"},{"name":"Total","one":true,"worked":true},{"name":"Twice","call":true},{"name":"Low","one":true},{"name":"Pct","one":true,"worked":true},{"name":"Total","sheet":"T2","one":true}]
+known	[{"name":"Rate","one":true},{"name":"Weights","cells":"column"},{"name":"Block","cells":"area"},{"name":"Lst"},{"name":"Total"},{"name":"Twice","call":true},{"name":"Low","one":true},{"name":"Pct"},{"name":"Total","sheet":"T2","one":true}]
 o	A1+B$2*$C3	A1+B$2*$C3
 o	SUM( A1:A3 )	SUM( A1:A3 )
 o	sum(a1:a3)	sum(a1:a3)
@@ -46,7 +46,7 @@ o	T.TEST(A1:A5,B1:B5,2,3)	_xlfn.T.TEST(A1:A5,B1:B5,2,3)
 o	VLOOKUP(A1,T2!$A$2:$C$10,3,FALSE)	VLOOKUP(A1,'T2'!$A$2:$C$10,3,FALSE)
 o	INDEX(A2:A8,MATCH(B3,B2:B8,0))	INDEX(A2:A8,MATCH(B3,B2:B8,0))
 o	COUNTIFS(A2:A4,1,C2:C4,"<"&D1)	COUNTIFS(A2:A4,1,C2:C4,"<"&D1)
-o	SUMPRODUCT((A1:A5>2)*(B1:B5))	SUMPRODUCT((A1:A5>2)*(B1:B5))
+d	SUMPRODUCT((A1:A5>2)*(B1:B5))	SUMPRODUCT((A1:A5>2)*(B1:B5))
 o	SUM(A:A)	SUM(A:A)
 o	COUNTIF($A:$A,">2")	COUNTIF($A:$A,">2")
 o	SUM(2:3)	SUM(2:3)
@@ -64,8 +64,8 @@ o	SUM(#REF!A1#)	SUM(_xlfn.ANCHORARRAY(#REF!))
 o	SUM(#REF!#)	SUM(_xlfn.ANCHORARRAY(#REF!))
 o	ROW(#REF!)+COLUMN(#REF!A1:B2)	ROW(#REF!)+COLUMN(#REF!)
 o	INDEX(#REF!,A1)	INDEX(#REF!,A1)
-o	OFFSET(#REF!,0,0,3,1)	OFFSET(#REF!,0,0,3,1)
-o	XLOOKUP(1,#REF!,A1:A3)	_xlfn.XLOOKUP(1,#REF!,A1:A3)
+d	OFFSET(#REF!,0,0,3,1)	OFFSET(#REF!,0,0,3,1)
+d	XLOOKUP(1,#REF!,A1:A3)	_xlfn.XLOOKUP(1,#REF!,A1:A3)
 d	XLOOKUP(A1:A3,#REF!,#REF!)	_xlfn.XLOOKUP(A1:A3,#REF!,#REF!)
 o	COUNT(#REF!#REF!#,1)	COUNT(_xlfn.ANCHORARRAY(#REF!),1)
 o	@#REF!B2:B3+1	#REF!+1
@@ -143,12 +143,12 @@ d	TRANSPOSE(A1:A5)	TRANSPOSE(A1:A5)
 d	MMULT(A1:B2,C1:D2)	MMULT(A1:B2,C1:D2)
 d	LINEST(B1:B5,A1:A5,TRUE,TRUE)	LINEST(B1:B5,A1:A5,TRUE,TRUE)
 d	@A1:A5*{1,2}	_xlfn.SINGLE(A1:A5)*{1,2}
-d	IFERROR(@IFS(TRUE,A1:A2),991)	IFERROR(_xlfn.SINGLE(_xlfn.IFS(TRUE,A1:A2)),991)
-d	SUM(IFERROR(@IFS(TRUE,A1:A2),900))	SUM(IFERROR(_xlfn.SINGLE(_xlfn.IFS(TRUE,A1:A2)),900))
-d	IFNA(@IF(TRUE,IFS(TRUE,A1:A2)),9)	_xlfn.IFNA(_xlfn.SINGLE(IF(TRUE,_xlfn.IFS(TRUE,A1:A2))),9)
-d	@IF({TRUE,FALSE},A1:A5,B1:B5)	_xlfn.SINGLE(IF({TRUE,FALSE},A1:A5,B1:B5))
+o	IFERROR(@IFS(TRUE,A1:A2),991)	IFERROR(_xlfn.SINGLE(_xlfn.IFS(TRUE,A1:A2)),991)
+o	SUM(IFERROR(@IFS(TRUE,A1:A2),900))	SUM(IFERROR(_xlfn.SINGLE(_xlfn.IFS(TRUE,A1:A2)),900))
+o	IFNA(@IF(TRUE,IFS(TRUE,A1:A2)),9)	_xlfn.IFNA(_xlfn.SINGLE(IF(TRUE,_xlfn.IFS(TRUE,A1:A2))),9)
+o	@IF({TRUE,FALSE},A1:A5,B1:B5)	_xlfn.SINGLE(IF({TRUE,FALSE},A1:A5,B1:B5))
 o	@IFS(TRUE,A1:A5)	_xlfn.IFS(TRUE,A1:A5)
-d	@IFS(TRUE,IF({TRUE,FALSE},A1:A5,B1:B5))	_xlfn.SINGLE(_xlfn.IFS(TRUE,IF({TRUE,FALSE},A1:A5,B1:B5)))
+o	@IFS(TRUE,IF({TRUE,FALSE},A1:A5,B1:B5))	_xlfn.SINGLE(_xlfn.IFS(TRUE,IF({TRUE,FALSE},A1:A5,B1:B5)))
 d	ABS(@CHOOSE(A1:A2,A1:A5,B1:B5))	ABS(_xlfn.SINGLE(CHOOSE(A1:A2,A1:A5,B1:B5)))
 d	ABS(@INDEX(A1:B5,{1,2},1))	ABS(_xlfn.SINGLE(INDEX(A1:B5,{1,2},1)))
 d	LET(x,A1:A5,m,AVERAGE(x),SUM((x-m)^2))	_xlfn.LET(_xlpm.x,A1:A5,_xlpm.m,AVERAGE(_xlpm.x),SUM((_xlpm.x-_xlpm.m)^2))
@@ -157,12 +157,12 @@ d	MAP(A1:A5,LAMBDA(v,v*2))	_xlfn.MAP(A1:A5,_xlfn.LAMBDA(_xlpm.v,_xlpm.v*2))
 d	BYROW(A1:B5,SUM)	_xlfn.BYROW(A1:B5,_xleta.SUM)
 d	REDUCE(0,A1:A5,LAMBDA(t,v,t+v))	_xlfn.REDUCE(0,A1:A5,_xlfn.LAMBDA(_xlpm.t,_xlpm.v,_xlpm.t+_xlpm.v))
 d	Twice(A1)	Twice(A1)
-d	SUM(Twice(A1))	SUM(Twice(A1))
-d	SUM(MAP(A1:A5,Twice))	SUM(_xlfn.MAP(A1:A5,Twice))
-d	SUM(LAMBDA(v,SUM(v)+ROW(A1))(2))	SUM(_xlfn.LAMBDA(_xlpm.v,SUM(_xlpm.v)+ROW(A1))(2))
-d	MAX(BYROW(A1:C3,SUM))	MAX(_xlfn.BYROW(A1:C3,_xleta.SUM))
+o	SUM(Twice(A1))	SUM(Twice(A1))
+o	SUM(MAP(A1:A5,Twice))	SUM(_xlfn.MAP(A1:A5,Twice))
+o	SUM(LAMBDA(v,SUM(v)+ROW(A1))(2))	SUM(_xlfn.LAMBDA(_xlpm.v,SUM(_xlpm.v)+ROW(A1))(2))
+o	MAX(BYROW(A1:C3,SUM))	MAX(_xlfn.BYROW(A1:C3,_xleta.SUM))
 d	SORTBY(A1:A5,B1:B5,1,C1:C5,-1)	_xlfn.SORTBY(A1:A5,B1:B5,1,C1:C5,-1)
-d	AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)	_xlfn.AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)
+o	AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)	_xlfn.AGGREGATE(9,6,A1:A5,B1:B5,C1:C5)
 d	IFS(A1>2,"high",TRUE,"low")	_xlfn.IFS(A1>2,"high",TRUE,"low")
 d	SWITCH(A1,1,"one",2,"two","many")	_xlfn.SWITCH(A1,1,"one",2,"two","many")
 d	CELL("row",A1)	CELL("row",A1)
@@ -287,7 +287,7 @@ shown	_xlfn.XLOOKUP(A1,A1:A5,B1:B5)	XLOOKUP(A1,A1:A5,B1:B5)
 shown	_xlfn.LET(_xlpm.x,A1,_xlpm.x+1)	LET(x,A1,x+1)
 shown	TREND(B1:B5,A1:A5,A7)	@TREND(B1:B5,A1:A5,A7)
 shown	Total	@Total
-shown	SUM(FREQUENCY(A1:A5,B1:B3)*{1;10;100;1000})	
+shown	SUM(FREQUENCY(A1:A5,B1:B3)*{1;10;100;1000})	SUM(FREQUENCY(A1:A5,B1:B3)*{1;10;100;1000})
 shown	IFERROR(A1:A5,0)	IFERROR(@A1:A5,0)
 shown	A1:INDEX(A1:A5,3)	
 shown	[1]S1!A1	
@@ -297,6 +297,11 @@ shown	_xlfn.IFS(A1>2,1,TRUE,2)	@IFS(A1>2,1,TRUE,2)
 shown	LEN(_xlfn.IFS(A1>2,"a",TRUE,"b"))	LEN(@IFS(A1>2,"a",TRUE,"b"))
 shown	IF(_xlfn.IFS(A1>2,1,TRUE,2),1,2)	@IF(IFS(A1>2,1,TRUE,2),1,2)
 shown	IFERROR(_xlfn.IFS(A1>2,1,TRUE,2),0)	@IFERROR(IFS(A1>2,1,TRUE,2),0)
+shown	CHOOSE({1,2}*1,5,B1:B3,{1,2})	@CHOOSE(@({1,2}*1),5,B1:B3,{1,2})
+shown	CHOOSE(({1,0}=1),B1:B3,A1)	@CHOOSE(@({1,0}=1),B1:B3,A1)
+shown	IF(-{1,0},A1:A3)	@IF(@-{1,0},A1:A3)
+shown	VLOOKUP(1,A1:B3,{1,0}=1,0)&"x"	VLOOKUP(1,A1:B3,@({1,0}=1),0)&"x"
+shown	HLOOKUP(1,A1:B3,(LEN({"a","bb"})+0),0)	HLOOKUP(1,A1:B3,@(LEN({"a","bb"})+0),0)
 shown	(_xlfn.SWITCH(A1,1,2,3))	(@SWITCH(A1,1,2,3))
 shown	CELL("row",A1)+1	@CELL("row",A1)+1
 shown	INDEX(A1:A5,_xlfn.IFS(A1>2,1,TRUE,2))	@INDEX(A1:A5,@IFS(A1>2,1,TRUE,2))

@@ -1,6 +1,6 @@
 import {loadLayout,layoutEdit} from './worksheet-layout.mjs';
 import { loadGraphicalModels } from './graphical-book.mjs';
-import { capitals, namesOf } from './formula-entry.mjs';
+import { capitals, namesOf, savedFormula } from './formula-entry.mjs';
 import { GridStore, columnName, kindIndex, editHistory } from './store.mjs';
 import { hasArrays } from './formula-session.mjs';
 import { rangeNow } from './worksheet-shifts.mjs';
@@ -411,7 +411,7 @@ export class WorkbookStore {
         released(col,row);
         if(store.formula(col,row)!==body.replace(/^~[CD]~/,''))throw Error('An edited formula moved. Undo the layout change before saving.');
         if(body==='~C~' && !store.formulaResult(col,row))visit(sheetIndex,col,row,store.get(col,row),store.kind(col,row),'='+body,store.serialAt(col,row));
-        else visit(sheetIndex,col,row,'','blank','='+body);
+        else visit(sheetIndex,col,row,'','blank','='+(/^~[CD]~/.test(body) ? body : savedFormula(body,store.formulaSheetNames?.(),store.formulaNames)));
       }
       for(const [x,y,body] of repeat.values())visit(sheetIndex,x,y,'','blank',body ? '=~D~'+body : '=~K~');
     });

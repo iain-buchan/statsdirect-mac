@@ -674,6 +674,16 @@ internal sealed partial class Calculator
             room.OneRange = true;
             return room;
         }
+        // A file gives #SPILL! as its result, and what stands in the way may stand anywhere in the range that it wants: how large
+        // that is will be known when it has been worked out here (SavedWithoutRoom).
+        if (wantingAt.TryGetValue((sheet, row, col), out var pending) && !pending.Sized)
+        {
+            room.ColEnd = Sheet.MaxColumns - 1;
+            room.StepCols = [col];
+            room.StepRows = [Sheet.MaxRows - 1];
+            room.Through = true;
+            return room;
+        }
         stepCols.Clear();
         stepRows.Clear();
         var columns = sheet.Columns;

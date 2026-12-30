@@ -402,8 +402,9 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
         // COUNTIF and its kin need cells. Of a list, which INDEX, IF or CHOOSE may hand them, Excel for Windows gives an error for
         // each value in an array formula: =SUM(IFERROR(COUNTIF(INDEX({1,2},1,0),1),-1)) is -2. Excel for Mac gave one error where
         // the list came of a name for IFERROR (30 December 2026), and has not been asked about others. What a formula makes of
-        // such an error is for viewing only.
-        if (ctx.ListForCells && result.Kind == ValueKind.Error && !ctx.Ordinary && FunctionTable.AsksAboutCells(Def)) ctx.TaintedByFunction = true;
+        // such an error is for viewing only, even if a file has the same: the first value says nothing of how many there are.
+        // Nor is the error certain that is made of a number standing for a cell (NumberForCell): of the cell =ROW(F(A1)) is its row.
+        if ((ctx.ListForCells && !ctx.Ordinary || ctx.NumberForCell) && result.Kind == ValueKind.Error && FunctionTable.AsksAboutCells(Def)) ctx.TaintedByInput = true;
         ctx.ListForCells = list;
         // Excel has no infinity: a number too large to hold is #NUM! where it arises, alone or in an array, so that no
         // later step of the formula makes an ordinary number of it again (1 divided by it is 0).
@@ -511,6 +512,8 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public bool CellsOfName;
     /// <summary>An argument of the function being worked out was to be cells, and is a list of several values (AreaOf). Kept by FuncNode.As.</summary>
     public bool ListForCells;
+    /// <summary>IFERROR or IFNA, as the whole calculation of a LAMBDA, has given a place that takes cells what stands in a cell. Excel may give it the cell.</summary>
+    public bool NumberForCell;
     /// <summary>What is taken of the cells that the LAMBDA being called hands on (CallNode.Takes).</summary>
     public Handing Takes = Handing.Values;
     /// <summary>What IF, CHOOSE, IFERROR or IFNA gave last is one of its arguments as it is, not an answer to each value of a list (CallNode.First).</summary>
@@ -634,7 +637,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Refused = false;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
         ReadBeyond = false; Lost = false;
-        OfCells = false; AsItIs = false; CellsOfName = false; ListForCells = false; Takes = Handing.Values;
+        OfCells = false; AsItIs = false; CellsOfName = false; ListForCells = false; NumberForCell = false; Takes = Handing.Values;
         Locals = null;
         CallDepth = 0;
         Depth = 0;

@@ -23,14 +23,11 @@ const held = formula => (/\b(?:LAMBDA|LET)\(/.test(formula) ? formula.replace('[
 /** The worksheets of a list: what stands in the cells, the names, and each formula with Excel's answers. */
 function recorded(list) {
   const sections = [];
-  let note = '';
   for (const line of readFileSync(new URL('../FormulaEngine/Tests/' + list, import.meta.url), 'utf8').split('\n')) {
-    if (line[0] === '#') note = line;
     if (!line || line[0] === '#') continue;
     const [what, ...answers] = line.split('\t'), head = /^(cell|name) (.+)/.exec(what);
     if (!head) { sections.at(-1).asked.push([what, ...answers]); continue; }
-    // (Of formulas that were placed as ordinary ones Excel was not asked how it stores them.)
-    if (!sections.length || sections.at(-1).asked.length) sections.push({cells: {}, names: {}, asked: [], placed: /\(placed as ordinary formulas\b/.test(note)});
+    if (!sections.length || sections.at(-1).asked.length) sections.push({cells: {}, names: {}, asked: []});
     if (head[1] === 'name') sections.at(-1).names[head[2]] = held(answers[0]);
     else sections.at(-1).cells[head[2]] = content(answers[0]);
   }
@@ -59,9 +56,9 @@ test('typed in the page, a formula gives what it gives in Excel, or is for viewi
   let typed = 0, used = 0, n = 0;
   const wrong = [];
   // (The lines of the other lists begin with the form in which Excel stores the formula, and the answer in that form comes first.)
-  for (const {cells, names, asked, placed} of lists.flatMap(recorded)) {
+  for (const {cells, names, asked} of lists.flatMap(recorded)) {
     // (What tells its own place would tell another one here.)
-    const own = asked.map(([form, ...line]) => !/^(?:array|ordinary)$/.test(form) ? [form, line.at(-1)] : placed ? [line[0], line[1], line.at(-1)] : line.slice(0, 2))
+    const own = asked.map(([form, ...line]) => !/^(?:array|ordinary)$/.test(form) ? [form, line.at(-1)] : line.slice(0, 2))
       .filter(([formula]) => n++ % every === from && !formula.includes('COLUMN()'));
     for (let k = 0; k < own.length; k += abreast) {
       const p = page(await excelWithResults([{name: Object.values(names).some(name => name.includes('S1!')) ? 'S1' : 'Sheet1', cells: {...cells, [letters(first + (abreast + 1) * apart) + '60']: 'end'}}], names)), {store} = p.w.sheets[0], entered = [];
@@ -116,8 +113,7 @@ test('a formula is stored in the form in which Excel stores it, and what Excel d
   let safe = 0;
   for (const list of ['excel-stored-as.txt', 'excel-stored-places.txt', 'excel-shown.txt', 'excel-shown-5.txt', 'excel-shown-6.txt', 'excel-at.txt',
     'excel-errors-and-lists.txt', 'excel-inside-others.txt', 'excel-row-in-arrays.txt', 'excel-list-of-one.txt', 'excel-lambda-forms.txt', 'excel-named-lookups.txt', 'excel-near-whole.txt'])
-    for (const {names, asked, placed} of recorded(list)) {
-      if (placed) continue;
+    for (const {names, asked} of recorded(list)) {
       const known = await told(names);
       for (const [what, formula, , form] of asked) {
         // (A name for a reference that is gone stands for several cells to Excel, and is the error here. The result is the error in both forms.)
@@ -136,7 +132,7 @@ test('a formula is stored in the form in which Excel stores it, and what Excel d
   assert.deepEqual(wrong.slice(0, 20), [], wrong.length + ' otherwise');
   assert.deepEqual(taken, []);
   // Refused with the reason: numbers of 17 figures, links to other places, unions and the like.
-  assert.ok(count.array > 53000 && count.ordinary > 45700 && count.refused < 2300, JSON.stringify(count));
+  assert.ok(count.array > 55000 && count.ordinary > 55000 && count.refused < 2300, JSON.stringify(count));
   assert.ok(safe > 240 && safe < 260, safe + ' as array formulas, for Excel\'s sake');
   console.log(`the form of ${count.array + count.ordinary} formulas is Excel's, but for ${safe}`);
 });

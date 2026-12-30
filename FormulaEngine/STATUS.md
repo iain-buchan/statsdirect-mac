@@ -101,7 +101,7 @@ kinds (SORTBY and AGGREGATE); none of them can be entered now.
 - A formula goes into the file in the form in which Excel stores it: as an ordinary one, or as one that may fill cells. Excel goes by the
   text alone, by the kind of each part and by what each place of each function takes, and never by the values. `Tests/excel-places.txt`
   has that rule in words and a table of 505 functions, from 92,000 formulas typed into Excel for Windows, and `Grid/formula-entry.mjs`
-  follows it. Each of the 110,774 recorded formulas that may be typed gets Excel's form, but for 252. In the file of an ordinary formula
+  follows it. Each of the 111,278 recorded formulas that may be typed gets Excel's form, but for 252. In the file of an ordinary formula
   Excel leaves out an `@` before eight functions (ROW, COLUMN, CELL, FORMULATEXT, ISFORMULA, FILTERXML, IFERROR and IFNA), and where
   such a call is the whole calculation of a LAMBDA, as in `=1+LAMBDA(x,@ROW(x))(A5)`, Excel for Windows closes when it opens the file that
   it has saved. Typed here, such a formula goes into the file as an array formula, in which each `@` stays: that is safe and reads the same.

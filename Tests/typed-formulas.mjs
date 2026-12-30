@@ -1243,6 +1243,46 @@ test('a formula that cells share goes round the edge of the worksheet as in Exce
   check(q, 'changed'); check(await reopenedOnce(q), 'changed and saved');
 });
 
+test('a formula that cells share, with a space between two ranges, a name in quotation marks, mixed $ and an @, follows what moves', async () => {
+  const shared = "SUM('My sheet'!$A1:B$3 'My sheet'!A2:C2)*SUM(@$C$1:$C$9)+A$1-@A1:A3";
+  const book = () => excelWithResults([{name: 'Data', cells: {A1: 1, A2: 2, A3: 3, C1: 1, C2: 2, C9: 5}, shared: {'D1:E3': shared}},
+    {name: 'My sheet', cells: {A1: 1, B2: 5, C3: 7, D9: 1}}]);
+  const texts = async (p, sheet = '') => {
+    const all = fileFormulas((await p.save()).opened);
+    return Object.fromEntries(Object.entries(all).filter(([cell]) => !sheet || cell.startsWith(sheet)).map(([cell, text]) =>
+      [cell.replace(sheet, ''), String(text).replace(/_xlfn\.SINGLE\(([^()]*)\)/g, '@$1')]));
+  };
+  const after = async (...steps) => {
+    const p = page(await book());
+    await p.settled();
+    for (const step of steps) { await p.run(...step); await p.settled(); }
+    return p;
+  };
+  // Every cell has the references of the first one, moved as far as it lies from it.
+  assert.deepEqual(await texts(await after()), {
+    D1: "SUM('My sheet'!$A1:B$3 'My sheet'!A2:C2)*SUM(@$C$1:$C$9)+A$1-@A1:A3", D2: "SUM('My sheet'!$A2:B$3 'My sheet'!A3:C3)*SUM(@$C$1:$C$9)+A$1-@A2:A4",
+    D3: "SUM('My sheet'!$A3:B$3 'My sheet'!A4:C4)*SUM(@$C$1:$C$9)+A$1-@A3:A5", E1: "SUM('My sheet'!$A1:C$3 'My sheet'!B2:D2)*SUM(@$C$1:$C$9)+B$1-@B1:B3",
+    E2: "SUM('My sheet'!$A2:C$3 'My sheet'!B3:D3)*SUM(@$C$1:$C$9)+B$1-@B2:B4", E3: "SUM('My sheet'!$A3:C$3 'My sheet'!B4:D4)*SUM(@$C$1:$C$9)+B$1-@B3:B5"});
+  let found = await texts(await after(['insertRow', 0, 1, 1, 1]));
+  assert.deepEqual([Object.keys(found).sort().join(' '), found.D1, found.E4], ['D1 D3 D4 E1 E3 E4',
+    "SUM('My sheet'!$A1:B$3 'My sheet'!A2:C2)*SUM(@$C$1:$C$10)+A$1-@A1:A4", "SUM('My sheet'!$A3:C$3 'My sheet'!B4:D4)*SUM(@$C$1:$C$10)+B$1-@B4:B6"], 'a row put in on their own worksheet');
+  found = await texts(await after(['insertRow', 0, 1, 1, 1, {}, 1]));
+  assert.deepEqual([found.D1, found.E3], ["SUM('My sheet'!$A1:B$4 'My sheet'!A3:C3)*SUM(@$C$1:$C$9)+A$1-@A1:A3",
+    "SUM('My sheet'!$A4:C$4 'My sheet'!B5:D5)*SUM(@$C$1:$C$9)+B$1-@B3:B5"], 'a row put in on the other one');
+  found = await texts(await after(['insertColumn', 1, 0, 1, 1, {}, 1]));
+  assert.deepEqual([found.D1, found.E3], ["SUM('My sheet'!$A1:C$3 'My sheet'!A2:D2)*SUM(@$C$1:$C$9)+A$1-@A1:A3",
+    "SUM('My sheet'!$A3:D$3 'My sheet'!C4:E4)*SUM(@$C$1:$C$9)+B$1-@B3:B5"], 'a column put in on the other one');
+  found = await texts(await after(['renameSheet', 0, 0, 1, 1, {name: "O'Neil 2"}, 1]));
+  assert.deepEqual([found.D1, found.E3], ["SUM('O''Neil 2'!$A1:B$3 'O''Neil 2'!A2:C2)*SUM(@$C$1:$C$9)+A$1-@A1:A3",
+    "SUM('O''Neil 2'!$A3:C$3 'O''Neil 2'!B4:D4)*SUM(@$C$1:$C$9)+B$1-@B3:B5"], 'the other one renamed');
+  // A worksheet that has gone is not found again in one that takes its name later.
+  const p = await after(['deleteSheet', 0, 0, 1, 1, {confirmed: true}, 1], ['insertSheet', 0, 0, 1, 1]);
+  await p.run('renameSheet', 0, 0, 1, 1, {name: 'My sheet'}, p.w.sheets.findIndex(sheet => sheet.name !== 'Data'));
+  await p.type('B2', '5', p.w.sheets.findIndex(sheet => sheet.name === 'My sheet')); await p.settled();
+  found = await texts(p, 'Data!');
+  assert.deepEqual([p.w.sheets.map(sheet => sheet.name).sort().join(), found.D1, found.E3], ['Data,My sheet', 'SUM(#REF! #REF!)*SUM(@$C$1:$C$9)+A$1-@A1:A3', 'SUM(#REF! #REF!)*SUM(@$C$1:$C$9)+B$1-@B3:B5']);
+});
+
 test('spaces inside a reference of a file, and an @ of its own, change nothing: opened, edited and saved', async () => {
   // Whole columns and rows that cells share, as other programs may write them.
   for (const [columns, rows] of [['A : A', '1 : 1'], ['A :A', '1: 1'], ['A: A', '1 :1'], ['A\n:\tA', '1  :\n1'], ['a : a', '01 : 1'], ['A\u00a0: A', '001:01'], ['A:A', '1:1']]) {

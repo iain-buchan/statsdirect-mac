@@ -85,7 +85,6 @@ internal ref struct Parser
     public bool SpillOnSheet;
     public const string ExcelsOwnName = "a name of Excel's own (Print_Area and its kin) that the workbook reader did not hand on";
     public const string MovesWithCell = "a name with a reference that moves with the cell that uses it";
-    public const string NameOfWhich = "a name inside a name of the workbook, where the worksheet has a name of its own spelt the same";
     /// <summary>The text held something this engine does not read: the tree is "not calculated", and the references after that point were not noted.</summary>
     public bool Failed;
     /// <summary>Why something in the text was not read (Why).</summary>
@@ -622,21 +621,17 @@ internal ref struct Parser
     Node? Defined(ReadOnlySpan<char> name, Sheet? on = null)
     {
         // A name that belongs to a worksheet goes before a name of the workbook that is spelt the same: the worksheet
-        // written before the name (North!Total), or else the worksheet of the formula. Inside a name's formula it is
-        // the worksheet that name belongs to. Inside a name of the whole workbook there is none: if the worksheet of
-        // the formula has a name of its own spelt so, which of the two Excel reads has not been seen here.
+        // written before the name (North!Total), or else the worksheet of the formula. Inside a name's formula there is
+        // none but a written one: Excel writes North!Total in a file where it means the worksheet's name, also for a name
+        // that belongs to North itself. Total alone is the workbook's there, and #NAME? where only a worksheet has it.
+        // (A file in which the workbook's Total stands before North's is read otherwise by Excel itself: there North!Total
+        // in a name is the workbook's. Excel writes the worksheets' names first.)
         name = WithoutMark(name);
         if (Marks != null && IsExcelsOwn(name)) return null;
         string? refersTo = null;
         Sheet? scope = null;
         if (on != null) { if (Own(on, name, out refersTo)) scope = on; }
-        else if (trail == null) { if (Own(home, name, out refersTo)) scope = home; }
-        else if (trail.Scope != null) { if (Own(trail.Scope, name, out refersTo)) scope = trail.Scope; }
-        else if (Own(home, name, out _))
-        {
-            Why(NameOfWhich);
-            return Unsupported();
-        }
+        else if (trail == null && Own(home, name, out refersTo)) scope = home;
         if (scope == null && !book.Names.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out refersTo)) return null;
         for (var at = trail; at != null; at = at.Up)
         {
@@ -650,7 +645,7 @@ internal ref struct Parser
         // In an ordinary formula, and in an old array formula, a name's own formula is worked out as an old array
         // formula (NameNode), and in a dynamic one as part of it. The calculation of a LAMBDA in a name is dynamic.
         bool apart = kind is FormulaKind.Ordinary or FormulaKind.Fixed && !(nameDepth > 0 && inLambda > 0);
-        var use = new NameUse(key, home.Names == null ? null : home, scope ?? unqualified, apart);
+        var use = new NameUse(key, scope ?? unqualified, apart);
         if (book.StructureAdopts && book.Formulas.NameReadings.TryGetValue(use, out var known) && nameDepth + known.Deep - 1 <= MostNamesDeep &&
             nesting + known.Parts <= MostNesting && book.NamesRead + known.Readings <= book.MostNamesInFormula && !Within(known))
         {

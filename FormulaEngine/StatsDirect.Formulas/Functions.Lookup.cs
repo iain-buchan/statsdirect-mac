@@ -441,8 +441,10 @@ internal static partial class FunctionTable
                 r > 0 ? area.Row0 + r - 1 : area.Row1, c > 0 ? area.Col0 + c - 1 : area.Col1), use);
         }
         if (ctx.Blocked) return Value.Empty;
-        if (given.Kind != ValueKind.Array) return r > 1 || c > 1 ? REF : given;
-        var array = given.AsArray;
+        // So is what is taken out of a single value that is no cell: =SUM(INDEX("12",0)) is 0, for SUM passes over a text in
+        // an array, and =SUM(INDEX("12",1)) is 12. An error stays the one value that it is.
+        if (given.IsError) return r > 1 || c > 1 ? REF : given;
+        var array = ctx.ToArray(given);
         if (oneIndex && array.Rows == 1) { c = r; r = 1; }
         if (r > array.Rows || c > array.Cols) return REF;
         if (r > 0 && c > 0) return array[r - 1, c - 1];

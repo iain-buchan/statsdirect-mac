@@ -91,7 +91,7 @@ name AliasChoice	IF(TRUE,Fallback,123)
 name AliasNested	IFERROR(1/0,Fallback)
 name LocalFall	IFERROR(1/0,Data!$B$2)
 name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
-name Trial!LocalChain	LocalFall
+name Trial!LocalChain	Trial!LocalFall
 name Data!DataOnly	IFNA(NA(),Data!$A$3)
 name MissingValue	IF(TRUE,,5)
 name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
@@ -322,15 +322,15 @@ ordinary	IFERROR(ROWS(Data!DataOnly),-4)	1	-4
 ordinary	IF(ISREF(Data!DataOnly),COUNTA(Data!DataOnly),99)	0	99
 ordinary	COUNTA(LocalChain)	0	1
 ordinary	COUNT(LocalChain)	0	1
-ordinary	PRODUCT(LocalChain,3)	3	60
-ordinary	SUM(LocalChain,3)	3	23
+ordinary	PRODUCT(LocalChain,3)	3	0
+ordinary	SUM(LocalChain,3)	3
 array	COUNTBLANK(LocalChain)	#VALUE!
 ordinary	ISREF(LocalChain)	TRUE	FALSE
 array	ISBLANK(LocalChain)	TRUE
 array	ISNUMBER(LocalChain)	FALSE
 array	TYPE(LocalChain)	1
 array	LEN(LocalChain)	0
-ordinary	ROWS(LocalChain)	1
+ordinary	ROWS(LocalChain)	1	#VALUE!
 array	SUBTOTAL(109,LocalChain)	#VALUE!
 ordinary	AGGREGATE(9,5,LocalChain)	0	#VALUE!
 ordinary	COUNTA(IF(TRUE,LocalChain,9))	0	1
@@ -339,7 +339,7 @@ ordinary	COUNTA(INDEX(LocalChain,1))	0	1
 ordinary	COUNTA(1,LocalChain)	1	2
 ordinary	COUNTA(LocalChain,1)	1	2
 ordinary	COUNT(LocalChain)+COUNTA(LocalChain)	0	2
-ordinary	IFERROR(ROWS(LocalChain),-4)	1
+ordinary	IFERROR(ROWS(LocalChain),-4)	1	-4
 ordinary	IF(ISREF(LocalChain),COUNTA(LocalChain),99)	0	99
 ordinary	COUNTA(MissingValue)	1
 ordinary	COUNT(MissingValue)	1
@@ -5188,7 +5188,7 @@ ordinary	COUNTA(VarCol)	1	-
 ordinary	SUM(VarCol)	#NAME?	-
 ordinary	ISREF(VarCol)	FALSE	-
 ordinary	IFERROR(AGGREGATE(9,5,VarCol),-1)	-1	-
-ordinary	SUM(LocalChain)	0	20
+ordinary	SUM(LocalChain)	0
 ordinary	IFERROR(AGGREGATE(9,5,LocalChain),-1)	0	-1
 ordinary	SUM(AliasNext)	0
 ordinary	ISREF(Fallback)+1	2	1

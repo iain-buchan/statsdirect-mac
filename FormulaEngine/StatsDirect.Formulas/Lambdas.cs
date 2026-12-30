@@ -299,10 +299,9 @@ internal sealed class NameTrail(string name, NameTrail? up)
 
 /// <summary>What the reading of a name depends on, beside the names and worksheets of the workbook as they are.</summary>
 /// <param name="Key">The name and the worksheet it belongs to.</param>
-/// <param name="Home">The worksheet of the formula, where it has names of its own (Parser.NameOfWhich).</param>
 /// <param name="Unqualified">The worksheet that a reference written without one belongs to; null for the formula's.</param>
 /// <param name="Apart">Used in an ordinary formula or an old array formula, where a name's own formula is worked out apart (NameNode).</param>
-internal readonly record struct NameUse(string Key, Sheet? Home, Sheet? Unqualified, bool Apart);
+internal readonly record struct NameUse(string Key, Sheet? Unqualified, bool Apart);
 
 /// <summary>
 /// What a name of the workbook stands for, read once and used by every formula with that name in it: its tree, and

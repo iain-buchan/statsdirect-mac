@@ -86,9 +86,14 @@ static class NameTests
         b.W.DefineName("All", "Sheet1!$A$1:$A$3");
         b.W.DefineName("Share", "Rate*2");
         b.W.DefineName("Total", "Sheet1!$A$1:$A$3", b.S);
-        b.W.DefineName("Double", "SUM(Total)*2", b.S);
+        // In a file Excel writes the worksheet where a name uses a worksheet's name, its own too.
+        b.W.DefineName("Double", "SUM(Sheet1!Total)*2", b.S);
         b.W.DefineName("Total", "South!$A$1:$A$3", south);
         b.W.DefineName("Rate", "2", south);
+        b.W.DefineName("Half", "Rate/2", south);
+        b.W.DefineName("OwnHalf", "South!Rate/2", south);
+        b.W.DefineName("SouthHalf", "South!Rate/2");
+        b.W.DefineName("Bare", "SUM(Total)", south);
         return (b, south, east);
     }
 
@@ -99,6 +104,7 @@ static class NameTests
         b.F("C6", "=South!Rate*10").F("C7", "=Sheet1!Rate*10").F("C8", "=Double").F("C9", "=Share").F("C10", "=SUM(total)+SUM(TOTAL)");
         b.F("C1", "=SUM(Total)", south).F("C2", "=Rate*10", south).F("C3", "=SUM(Sheet1!Total)", south).F("C4", "=SUM(All)", south);
         b.F("C5", "=Sheet1!Double", south).F("C6", "=Share", south).F("C7", "=Double", south).F("C8", "=SUM('Sheet1'!Total)+SUM(south!total)", south);
+        b.F("C9", "=Half", south).F("C10", "=OwnHalf", south).F("C11", "=SouthHalf+South!Half*10", east).F("C12", "=Bare", south).F("C13", "=OwnHalf*10+Half", south);
         b.F("C1", "=SUM(Total)", east).F("C2", "=Rate*10", east).F("C3", "=SUM(South!Total)+SUM(Sheet1!Total)", east);
         b.F("C4", "=SUM(East!Total)", east).F("C5", "=SUM(Nowhere!Total)", east).F("C6", "=Share", east);
         b.Calc();
@@ -119,9 +125,16 @@ static class NameTests
         Is(b, "C3", south, 6, "South: Sheet1's name, written with Sheet1");
         Is(b, "C4", south, 6, "South: a name of the workbook");
         Is(b, "C5", south, 12, "South: inside a name of Sheet1, a name is Sheet1's");
-        NotCalculated(b, "C6", south, "South: a name of the workbook that uses Rate, where South has a Rate of its own");
+        Is(b, "C6", south, 1, "South: inside a name of the workbook Rate is the workbook's, though South has a Rate of its own");
         IsError(b, "C7", south, ErrorCode.Name, "South: a name that belongs to Sheet1 alone is no name on South");
         Is(b, "C8", south, 66, "South: names written with worksheets, in quotation marks and in small letters");
+
+        // As Excel reads a file (30 December 2026): inside the formula of a name, a name alone is always the workbook's.
+        Is(b, "C9", south, 0.25, "South: inside a name of South too, Rate alone is the workbook's");
+        Is(b, "C10", south, 1, "South: inside a name, South!Rate is South's");
+        Is(b, "C11", east, 3.5, "East: the same two names, used on another worksheet");
+        IsError(b, "C12", south, ErrorCode.Name, "South: inside a name, a name alone that only worksheets have is no name");
+        Is(b, "C13", south, 10.25, "South: both in one formula");
 
         IsError(b, "C1", east, ErrorCode.Name, "East: a name that only other worksheets have is no name there");
         Is(b, "C2", east, 5, "East: the workbook's Rate");
@@ -129,7 +142,6 @@ static class NameTests
         NotCalculated(b, "C4", east, "East: a name written with a worksheet that has no such name, where the workbook has none either");
         NotCalculated(b, "C5", east, "East: a name written with a worksheet the workbook does not have");
         Is(b, "C6", east, 1, "East: a name of the workbook that uses Rate, where East has no Rate of its own");
-        T.True(b.W.NotCalculated.Contains(Parser.NameOfWhich), "the workbook's list says why South's formula is not calculated");
 
         // A cell changes: what reads it through a name of a worksheet follows, and nothing else does.
         b.Set("A1", 11);

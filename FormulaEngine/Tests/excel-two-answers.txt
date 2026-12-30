@@ -2,6 +2,7 @@
 # (build 20625) and Excel for Mac 16.118.1, December 2026, asked by Codex. "cell", "hidden", "name": as in excel-names.txt; the formulas
 # stand in the worksheet that is named last. Then the form that the formula had in the file ("array"), a tab, the formula, a tab, the answer
 # of Excel for Windows, a tab and that of Excel for Mac. What is given for use has to be the answer of both.
+# The sections at the end are the same cases after an edit: Data!A3 holds 7, or the cell that chooses holds 2 and no longer 1.
 cell Data!B1	10
 cell Data!B2	20
 cell Data!B3	30
@@ -119,3 +120,119 @@ array	LET(tmp,ChoiceHere,ISREF(tmp)+N(tmp))	0	1
 array	LET(tmp,ChoiceHere,ISREF(tmp)+COUNTA(tmp))	1	1
 array	ISREF(Fallback)+LEN(Fallback)	0	1
 array	LEN(Fallback)+ISREF(Fallback)	0	1
+cell Data!A3	7
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+hidden Data!2
+hidden Data!4
+cell Trial!A1	1
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasChoice	IF(TRUE,Fallback,123)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name EmptyNegative	-Fallback
+name RowNegative	-GivenRow
+name ColNegative	-GivenCol
+name RowAt	@GivenRow
+name ColAt	@GivenCol
+name EmptyNegativeVia	EmptyNegative
+name RowNegativeVia	RowNegative
+name ColNegativeVia	ColNegative
+name RowAtVia	RowAt
+name ColAtVia	ColAt
+array	ISREF(EmptyNegative)	FALSE	FALSE
+array	ISREF(EmptyNegativeVia)	FALSE	FALSE
+array	ISREF(RowNegative)	FALSE	FALSE
+array	ISREF(RowNegativeVia)	FALSE	FALSE
+array	ISBLANK(RowAt)	FALSE	FALSE
+array	ISBLANK(RowAtVia)	FALSE	FALSE
+array	ISREF(ColNegative)	FALSE	FALSE
+array	ISREF(ColNegativeVia)	FALSE	FALSE
+array	ISBLANK(ColAt)	FALSE	FALSE
+array	ISNUMBER(ColAt)	TRUE	TRUE
+array	ISBLANK(ColAtVia)	FALSE	FALSE
+array	ISNUMBER(ColAtVia)	TRUE	TRUE
+array	COUNTA(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	COUNT(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	ISREF(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISBLANK(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	TRUE	TRUE
+array	IFERROR(ROWS(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(COLUMNS(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(AGGREGATE(9,5,LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	-8	-8
+array	IF(ISREF(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),COUNTA(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-1)	-1	-1
+array	LET(temp,AliasChoice,temp)	7	7
+array	ISBLANK(LET(temp,AliasChoice,temp))	FALSE	FALSE
+array	ISNUMBER(LET(temp,AliasChoice,temp))	TRUE	TRUE
+array	IFERROR(LET(temp,AliasChoice,temp),-8)	7	7
+array	IFERROR(INDEX(LET(temp,AliasChoice,temp),1),-8)	7	7
+array	1+LET(temp,AliasChoice,temp)	8	8
+array	LET(temp,AliasChoice,IF(TRUE,temp,2))	7	7
+array	ISBLANK(LET(temp,AliasChoice,IF(TRUE,temp,2)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,AliasChoice,IF(TRUE,temp,2)))	TRUE	TRUE
+array	IFERROR(LET(temp,AliasChoice,IF(TRUE,temp,2)),-8)	7	7
+array	IFERROR(INDEX(LET(temp,AliasChoice,IF(TRUE,temp,2)),1),-8)	7	7
+array	1+LET(temp,AliasChoice,IF(TRUE,temp,2))	8	8
+array	COUNTA(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	COUNT(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	ISREF(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISBLANK(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	TRUE	TRUE
+array	IFERROR(ROWS(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(COLUMNS(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(AGGREGATE(9,5,LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	-8	-8
+array	IF(ISREF(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),COUNTA(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-1)	-1	-1
+array	ISREF(IFERROR(1/0,AliasChoice))	FALSE	FALSE
+array	IF(ISREF(IFERROR(1/0,AliasChoice)),COUNTA(IFERROR(1/0,AliasChoice)),-1)	-1	-1
+array	ISREF(IFNA(NA(),AliasChoice))	FALSE	FALSE
+array	IF(ISREF(IFNA(NA(),AliasChoice)),COUNTA(IFNA(NA(),AliasChoice)),-1)	-1	-1
+array	ISREF(IFERROR(AliasChoice,12))	FALSE	FALSE
+array	IF(ISREF(IFERROR(AliasChoice,12)),COUNTA(IFERROR(AliasChoice,12)),-1)	-1	-1
+array	@IF(TRUE,AliasChoice,2)	7	7
+array	1+@IF(TRUE,AliasChoice,2)	8	8
+array	SUM(@IF(TRUE,AliasChoice,2))	7	7
+array	ISNUMBER(@IF(TRUE,AliasChoice,2))	TRUE	TRUE
+array	IFERROR(@IF(TRUE,AliasChoice,2),7)	7	7
+array	@CHOOSE(2,3,AliasChoice)	7	7
+array	1+@CHOOSE(2,3,AliasChoice)	8	8
+array	SUM(@CHOOSE(2,3,AliasChoice))	7	7
+array	ISNUMBER(@CHOOSE(2,3,AliasChoice))	TRUE	TRUE
+array	IFERROR(@CHOOSE(2,3,AliasChoice),7)	7	7
+array	@IFERROR(1/0,AliasChoice)	7	7
+array	1+@IFERROR(1/0,AliasChoice)	8	8
+array	SUM(@IFERROR(1/0,AliasChoice))	7	7
+array	ISREF(@IFERROR(1/0,AliasChoice))	FALSE	FALSE
+array	COUNTA(@IFERROR(1/0,AliasChoice))	1	1
+array	ISNUMBER(@IFERROR(1/0,AliasChoice))	TRUE	TRUE
+array	IFERROR(@IFERROR(1/0,AliasChoice),7)	7	7
+array	@AliasChoice	7	7
+array	1+@AliasChoice	8	8
+array	SUM(@AliasChoice)	7	7
+array	ISNUMBER(@AliasChoice)	TRUE	TRUE
+array	IFERROR(@AliasChoice,7)	7	7
+array	LET(v,IF(TRUE,GivenCol,2),ISREF(v)+IFERROR(INDEX(v,1),-1))	10	11
+array	ISBLANK(LET(v,AliasChoice,v))	FALSE	FALSE
+array	ISBLANK(LET(v,AliasChoice,IF(1,v,2)))	FALSE	FALSE
+array	LET(v,AliasChoice,ISREF(v)+IFERROR(INDEX(v,1),-1))	7	8
+array	ISREF(LET(v,AliasChoice,v))+IFERROR(INDEX(LET(v,AliasChoice,v),1),-1)	7	8
+array	ISREF(LET(v,AliasChoice,IF(1,v,2)))+IFERROR(INDEX(LET(v,AliasChoice,IF(1,v,2)),1),-1)	7	8
+cell S1!A1	2
+cell S1!A2	2
+cell S1!B1	10
+cell S1!B2	20
+cell S1!B3	30
+name Fallback	IFERROR(1/0,S1!$A$3)
+name ChoiceHere	IF(S1!$A$1=1,Fallback,0)
+array	LET(tmp,ChoiceHere,ISREF(tmp)+LEN(tmp))	1	1
+array	LET(tmp,ChoiceHere,ISREF(tmp)+ISBLANK(tmp))	0	0
+array	LET(tmp,ChoiceHere,ISREF(tmp)+N(tmp))	0	0
+array	LET(tmp,ChoiceHere,ISREF(tmp)+COUNTA(tmp))	1	1

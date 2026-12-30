@@ -33,7 +33,7 @@ const handsOn={IF:i=>i>0, CHOOSE:i=>i>0, IFS:i=>i%2===1, SWITCH:(i,count)=>i>1 &
 // How many arguments go together, after the first ones: a range and what is looked for in it.
 const pairs={COUNTIFS:0, IFS:0, SUMIFS:1, AVERAGEIFS:1, MAXIFS:1, MINIFS:1};
 // These take one of several values here in an ordinary formula, wherever they stand.
-const firstOnly={AGGREGATE:3, MATCH:2, XLOOKUP:3, REGEXEXTRACT:0};
+const firstOnly={AGGREGATE:3, FILTER:2, MATCH:2, XLOOKUP:3, REGEXEXTRACT:0};
 const cellFacts=/^(address|col|color|contents|format|parentheses|prefix|protect|row|type|width)$/i;
 const errors=/#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A)/iy;
 const maxRows=1048576, maxCols=16384, mostBytes=16000, mostLevels=65;
@@ -82,7 +82,7 @@ function columnNumber(letters) {
 // A name of the workbook as the engine describes it (FormulaEntry.WriteNames).
 const area={ranges:true, refers:true, area:true, cells:true};
 const nameKinds={column:{...area, column:true}, row:{...area, row:true}, area, formula:{refers:true, formula:true}};
-const describe=name=>name.call ? {refers:true, call:true} : name.one ? {one:true, ranges:true, refers:true, more:name.worked} : nameKinds[name.cells ?? 'formula'];
+const describe=name=>name.call ? {refers:true, call:true} : name.one ? {one:true, ranges:true, refers:true, more:name.worked, worked:name.worked} : nameKinds[name.cells ?? 'formula'];
 
 function numberAllowed(written) {
   const [digits,power='0']=written.split(/[Ee]/), figures=digits.replace('.','').replace(/^0+|0+$/g,''), number=Number(written);
@@ -419,8 +419,10 @@ function read(text,sheets,names,older) {
       throw new Error(key+' needs '+(least===most ? least : least+' to '+most)+(most===1 ? ' argument.' : ' arguments.'));
     if(Object.hasOwn(pairs,key) && (args.length-pairs[key])%2) throw new Error(key==='IFS' ? 'Give each test in IFS a value.' : 'Give each criteria range in '+key+' a criterion.');
     args.forEach((part,i)=>{
-      if(said(def[REFERENCES],i) && !part.refers)
-        throw new Error(key+' needs cells or a range as its '+(ordinals[i] ?? (i+1)+'th')+' argument, not a value.');
+      const wanted=said(def[REFERENCES],i);
+      if(wanted && !part.refers) throw new Error(key+' needs cells or a range as its '+(ordinals[i] ?? (i+1)+'th')+' argument, not a value.');
+      // Where cells are wanted, a name that stands for a calculation (IFERROR(1/0,A5)) gives them in an older formula alone.
+      if(part.worked && (wanted || key==='AGGREGATE' && i>2)) dynamic=true;
     });
     if(key==='CELL' && !cellFacts.test(args[0].text ?? '')) throw new Error('Choose a local cell property such as "col" or "row".');
     if(key==='HYPERLINK' && !/^#\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}$/.test(args[0].text ?? ''))

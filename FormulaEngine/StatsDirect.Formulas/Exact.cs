@@ -242,12 +242,14 @@ internal sealed class ExactFit
     readonly BigInteger[] top;
     /// <summary>For each variable the products with y, about the means where there is a constant, and then n times.</summary>
     readonly BigInteger[] products;
-    readonly BigInteger below, times;
+    /// <summary>The diagonal of the inverse of the equations, times below, and the squares of y about the line, times below.</summary>
+    readonly BigInteger[] spread;
+    readonly BigInteger below, times, left;
 
-    ExactFit(int k, int unitY, int[] units, BigInteger[] top, BigInteger[] products, BigInteger below, BigInteger times)
+    ExactFit(int k, int unitY, int[] units, BigInteger[] top, BigInteger[] products, BigInteger[] spread, BigInteger below, BigInteger times, BigInteger left)
     {
         this.k = k; this.unitY = unitY; this.units = units;
-        this.top = top; this.products = products; this.below = below; this.times = times;
+        this.top = top; this.products = products; this.spread = spread; this.below = below; this.times = times; this.left = left;
     }
 
     /// <summary>Null when the equations have no one answer.</summary>
@@ -256,8 +258,10 @@ internal sealed class ExactFit
         int k = xs.Length, size = k + (constant ? 1 : 0), unitY = Exact.Unit(ys);
         var units = new int[k];
         for (int j = 0; j < k; j++) units[j] = Exact.Unit(xs[j]);
-        var m = new BigInteger[size, size + 1];
+        // The equations, y beside them, and then a 1 for each on the diagonal, which becomes their inverse.
+        var m = new BigInteger[size, 2 * size + 1];
         var row = new BigInteger[size + 1];
+        BigInteger squares = BigInteger.Zero;
         for (int i = 0; i < ys.Length; i++)
         {
             for (int j = 0; j < k; j++) row[j] = Exact.Whole(xs[j][i], units[j]);
@@ -265,8 +269,15 @@ internal sealed class ExactFit
             row[size] = Exact.Whole(ys[i], unitY);
             for (int a = 0; a < size; a++)
                 for (int b = a; b <= size; b++) m[a, b] += row[a] * row[b];
+            squares += row[size] * row[size];
         }
-        for (int a = 0; a < size; a++) for (int b = 0; b < a; b++) m[a, b] = m[b, a];
+        var withY = new BigInteger[size];
+        for (int a = 0; a < size; a++)
+        {
+            for (int b = 0; b < a; b++) m[a, b] = m[b, a];
+            withY[a] = m[a, size];
+            m[a, size + 1 + a] = BigInteger.One;
+        }
         var products = new BigInteger[k];
         for (int j = 0; j < k; j++) products[j] = constant ? ys.Length * m[j, size] - m[j, k] * m[k, size] : m[j, size];
         BigInteger before = BigInteger.One;
@@ -278,26 +289,31 @@ internal sealed class ExactFit
             {
                 if (a == p) continue;
                 BigInteger by = m[a, p];
-                for (int b = 0; b <= size; b++) m[a, b] = (pivot * m[a, b] - by * m[p, b]) / before;
+                // (Columns of the inverse that no equation has reached yet are still nothing but their 1.)
+                for (int b = 0; b <= 2 * size; b++)
+                    if (!m[a, b].IsZero || !m[p, b].IsZero) m[a, b] = (pivot * m[a, b] - by * m[p, b]) / before;
             }
             before = pivot;
         }
-        var top = new BigInteger[size];
-        for (int j = 0; j < size; j++) top[j] = m[j, size];
-        return new ExactFit(k, unitY, units, top, products, before, constant ? ys.Length : 1);
+        BigInteger[] top = new BigInteger[size], spread = new BigInteger[size];
+        BigInteger left = before * squares;
+        for (int j = 0; j < size; j++)
+        {
+            top[j] = m[j, size];
+            spread[j] = m[j, size + 1 + j];
+            left -= withY[j] * top[j];
+        }
+        return new ExactFit(k, unitY, units, top, products, spread, before, constant ? ys.Length : 1, left);
     }
 
-    /// <summary>Whether every response is exactly on this line, in the units in which it was fitted.</summary>
-    public bool PassesThrough(double[][] xs, double[] ys)
-    {
-        for (int i = 0; i < ys.Length; i++)
-        {
-            BigInteger sum = top.Length > k ? top[k] : BigInteger.Zero;
-            for (int j = 0; j < k; j++) sum += top[j] * Exact.Whole(xs[j][i], units[j]);
-            if (sum != below * Exact.Whole(ys[i], unitY)) return false;
-        }
-        return true;
-    }
+    /// <summary>Whether the line goes through every point.</summary>
+    public bool Through => left.IsZero;
+
+    /// <summary>The squares of y about the line.</summary>
+    public Wide LeftOver(int by) => Exact.RatioInFull(left, below, 2 * unitY + by);
+
+    /// <summary>The standard error of coefficient j, or of the constant (j = the number of variables), for so many degrees of freedom.</summary>
+    public double Error(int j, int df, int by) => Exact.Root(left * spread[j], below * below * df, unitY - (j < k ? units[j] : 0) + by);
 
     public Wide Coefficient(int j, int by) => Exact.RatioInFull(top[j], below, unitY - units[j] + by);
 

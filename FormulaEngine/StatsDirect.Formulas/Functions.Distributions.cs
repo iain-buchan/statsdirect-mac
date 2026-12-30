@@ -43,7 +43,32 @@ internal static partial class FunctionTable
         return double.IsFinite(from) ? Value.Kept(from / sd, from) : (x / 2 - mean / 2) / (sd / 2);
     }
 
-    static double NormalDensity(double z) => Math.Exp(-0.5 * z * z - LogRootTwoPi);
+    /// <summary>
+    /// What an answer is worked out from, such as x / scale. One that is too small for a double to hold in full has lost figures, and the
+    /// answer them too, though it may be of any size itself: the square root of a chance, a quantile times its scale. It is for viewing only
+    /// (<paramref name="nothing"/>: the step is 0 itself, and that is right).
+    /// </summary>
+    static double Held(double step, bool nothing = false)
+    {
+        if (Math.Abs(step) < Value.SmallestKept && !(step == 0 && nothing)) Value.Unsure++;
+        return step;
+    }
+
+    /// <summary>x as a share of a number.</summary>
+    static double Share(double x, double of) => Held(x / of, nothing: x == 0);
+
+    /// <summary>An F ratio of which d1 x / d2, or one over it, can be held in full: the routines go by these.</summary>
+    static double Ratio(double x, double d1, double d2)
+    {
+        Share(x, d2 / d1);
+        Share(d2 / d1, x);
+        return x;
+    }
+
+    /// <summary>The normal density of a number of standard deviations, as a chance that may have to be divided by the standard deviation.</summary>
+    static PointProbability.Chance NormalAt(double z, double over = 1) => new(-0.5 * z * z - LogRootTwoPi, over);
+
+    static double NormalDensity(double z) => NormalAt(z).Value;
 
     /// <summary>
     /// The chance of a count up to k in n trials, each of chance p strictly between 0 and 1. It comes from the
@@ -101,7 +126,7 @@ internal static partial class FunctionTable
 
     /// <summary>The gamma density above nothing.</summary>
     static double GammaDensity(double x, double shape, double scale) =>
-        shape < 1 ? PointProbability.Poisson(shape, x / scale) * shape / x : PointProbability.Poisson(shape - 1, x / scale) / scale;
+        shape < 1 ? PointProbability.PoissonAt(shape, Share(x, scale)).Times(shape, x) : PointProbability.PoissonAt(shape - 1, Share(x, scale)).Times(1, scale);
 
     static double ChiDensity(double x, double df)
     {
@@ -113,8 +138,9 @@ internal static partial class FunctionTable
     {
         if (x == 0) return d1 < 2 ? double.PositiveInfinity : d1 == 2 ? 1 : 0;
         double f = 1 / (d2 + x * d1), q = d2 * f, p = x * d1 * f;
-        return d1 >= 2 ? d1 * q / 2 * PointProbability.Binomial((d1 - 2) / 2, (d1 + d2 - 2) / 2, p, q)
-                       : d1 * d1 * q / (2 * p * (d1 + d2)) * PointProbability.Binomial(d1 / 2, (d1 + d2) / 2, p, q);
+        if (f == 0) return 0;       // x is above 1E298, and the density less than any double
+        return d1 >= 2 ? PointProbability.BinomialAt((d1 - 2) / 2, (d1 + d2 - 2) / 2, p, q).Times(d1 * q / 2)
+                       : PointProbability.BinomialAt(d1 / 2, (d1 + d2) / 2, p, q).Times(d1 * d1 * q / (2 * p * (d1 + d2)));
     }
 
     static void RegisterDistributions()
@@ -131,7 +157,7 @@ internal static partial class FunctionTable
             if (!ToNum(v[0], out double x, out var e) || !ToNum(v[1], out double mean, out e) || !ToNum(v[2], out double sd, out e) || !Flag(v[3], out bool cumulative, out e)) return e;
             if (sd <= 0) return NUM;
             double z = Deviations(x, mean, sd);
-            return Finite(cumulative ? PDF.alnorm(z) : NormalDensity(z) / sd, above: true);
+            return Finite(cumulative ? PDF.alnorm(z) : NormalAt(z).Times(1, sd), above: true);
         }));
         Reg("NORM.S.INV|NORMSINV", 1, 1, F1(p => p <= 0 || p >= 1 ? NUM : Finite(PDF.gauinv(p))));
         Reg("NORM.INV|NORMINV", 3, 3, Each(v =>
@@ -203,25 +229,25 @@ internal static partial class FunctionTable
         {
             if (!ToNum(v[0], out double x, out var e) || !ToNum(v[1], out double g1, out e) || !ToNum(v[2], out double g2, out e) || !Flag(v[3], out bool cumulative, out e)) return e;
             if (x < 0 || !Df(g1, out double d1) || !Df(g2, out double d2)) return NUM;
-            return Finite(cumulative ? PDF.FProbability(x, d1, d2, lowerTail: true) : FDensity(x, d1, d2), above: x > 0);
+            return Finite(cumulative ? PDF.FProbability(Ratio(x, d1, d2), d1, d2, lowerTail: true) : FDensity(Ratio(x, d1, d2), d1, d2), above: x > 0);
         }));
         Reg("F.DIST.RT|FDIST", 3, 3, Each(v =>
         {
             if (!ToNum(v[0], out double x, out var e) || !ToNum(v[1], out double g1, out e) || !ToNum(v[2], out double g2, out e)) return e;
             if (x < 0 || !Df(g1, out double d1) || !Df(g2, out double d2)) return NUM;
-            return Finite(PDF.FProbability(x, d1, d2), above: true);
+            return Finite(PDF.FProbability(Ratio(x, d1, d2), d1, d2), above: true);
         }));
         Reg("F.INV", 3, 3, Each(v =>
         {
             if (!ToNum(v[0], out double p, out var e) || !ToNum(v[1], out double g1, out e) || !ToNum(v[2], out double g2, out e)) return e;
             if (p < 0 || p >= 1 || !Df(g1, out double d1) || !Df(g2, out double d2)) return NUM;
-            return Finite(PDF.FQuantile(p, d1, d2, lowerTail: true), above: p > 0);
+            return Finite(Ratio(PDF.FQuantile(p, d1, d2, lowerTail: true), d1, d2), above: p > 0);
         }));
         Reg("F.INV.RT|FINV", 3, 3, Each(v =>
         {
             if (!ToNum(v[0], out double p, out var e) || !ToNum(v[1], out double g1, out e) || !ToNum(v[2], out double g2, out e)) return e;
             if (p <= 0 || p > 1 || !Df(g1, out double d1) || !Df(g2, out double d2)) return NUM;
-            return Finite(PDF.FQuantile(p, d1, d2), above: p < 1);
+            return Finite(Ratio(PDF.FQuantile(p, d1, d2), d1, d2), above: p < 1);
         }));
 
         // ---- counts ----
@@ -250,7 +276,7 @@ internal static partial class FunctionTable
             if (!ToNum(v[0], out double x, out var e) || !ToNum(v[1], out double rate, out e) || !Flag(v[2], out bool cumulative, out e)) return e;
             if (x < 0 || rate <= 0) return NUM;
             // Not the framework's ExpM1, which is e^x - 1 worked out plainly and loses the figures close to nothing.
-            return Finite(cumulative ? -Base.expm1(-rate * x) : rate * Math.Exp(-rate * x), above: !cumulative || x > 0);
+            return Finite(cumulative ? -Base.expm1(-rate * x) : new PointProbability.Chance(-rate * x).Times(rate), above: !cumulative || x > 0);
         }));
         Reg("GAMMALN|GAMMALN.PRECISE", 1, 1, F1(x => x <= 0 ? NUM : Finite(StatsDirect.Numerics.SpecialFunctions.MathSupport.LogGamma(x))));       // the later of StatsDirect's two: alogam loses figures near 1 and 2
     }

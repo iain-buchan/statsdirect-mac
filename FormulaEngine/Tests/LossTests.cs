@@ -24,6 +24,8 @@ static class LossTests
         T.Run("what Excel's rounding leaves of nothing is the saved answer", SavedTraces);
         T.Run("a saved answer is the same but for rounding only within the size of what it was made of", Sizes);
         T.Run("a power of two is told from the number before it", Powers);
+        T.Run("a chance too small for a double, times a scale, is the density that it makes", Densities);
+        T.Run("what is worked out from a share too small for a double is for viewing only", Shares);
     }
 
     static void Is(Book b, string formula, double expected, bool usable = true, double within = 0)
@@ -393,6 +395,80 @@ static class LossTests
             var v = b.Eval(f);
             T.True(v.IsNumber && (v.Number != 0 || !b.Usable("Z100")), $"{f}: thirds that leave something are never nothing for use, got {Book.Show(v)}");
         }
+    }
+
+    /// <summary>
+    /// EXPON.DIST(7.45E-298,1E300,FALSE) is e^-745 times 1E300. The least number there is stood for the first, and the density was 4.94E-24
+    /// instead of 2.82E-24, for use (Codex, 30 December 2026). All densities against exact decimals: compare-density.py.
+    /// </summary>
+    static void Densities()
+    {
+        T.Covers("EXPON.DIST EXPONDIST WEIBULL.DIST WEIBULL NORM.DIST NORMDIST GAMMA.DIST GAMMADIST LOGNORM.DIST BETA.DIST CHISQ.DIST F.DIST T.DIST");
+        var b = new Book();
+        foreach (string f in new[] { "EXPON.DIST(7.45E-298,1E300,FALSE)", "EXPONDIST(7.45E-298,1E300,FALSE)", "WEIBULL.DIST(7.45E-298,1,1E-300,FALSE)", "WEIBULL(7.45E-298,1,1E-300,FALSE)", "GAMMA.DIST(7.45E-298,1,1E-300,FALSE)", "GAMMADIST(7.45E-298,1,1E-300,FALSE)" })
+        {
+            Is(b, $"={f}*1E24", 2.8223507304717746, within: 2e-13);
+            Is(b, $"=IF({f}*1E24>4,77,33)", 33);
+        }
+        foreach (string f in new[] { "NORM.DIST(3.856E-299,0,1E-300,FALSE)", "NORMDIST(3.856E-299,0,1E-300,FALSE)", "NORM.DIST(-3.856E-299,0,1E-300,FALSE)" }) Is(b, $"={f}*1E24", 5.3753925121631124, within: 2e-13);
+        Is(b, "=GAMMA.DIST(7.45E-298,3,1E-300,FALSE)*1E24", 783237.60709009353, within: 2e-13); Is(b, "=LOGNORM.DIST(1E-300,-653,1,FALSE)", 5.4182419186654826e-11, within: 1e-11);
+        Is(b, "=WEIBULL.DIST(1E-33,110,1E-30,FALSE)", 1.0999999999999966e-295, within: 1e-12); Is(b, "=BETA.DIST(1E-307,50,2,FALSE,0,1E-300)", 2.5499997449999855e-40, within: 1e-12);
+        // Twice the scale is half the density, to the last figure, wherever the two lie.
+        var dice = new Random(30);
+        int compared = 0;
+        double Two(double low, double high) => low + dice.NextDouble() * (high - low);
+        for (int i = 0; i < 400; i++)
+        {
+            double far = Two(600, 1300), scale = Two(1, 2);
+            var (name, x, before, after, by) = (i % 6) switch
+            {
+                0 => ("EXPON.DIST", far, "", "", -1),
+                1 => ("NORM.DIST", Math.Sqrt(2 * far), "0,", "", 1),
+                2 => ("GAMMA.DIST", far, $"{dice.Next(1, 9) / 2.0},", "", 1),
+                3 => ("WEIBULL.DIST", Math.Sqrt(far), "2,", "", 1),
+                4 => ("BETA.DIST", Two(0.0001, 0.02), $"{dice.Next(150, 300)},3,", "0,", 1),
+                _ => ("NORMDIST", -Math.Sqrt(2 * far), "0,", "", 1),
+            };
+            double Density(int power)
+            {
+                b.Set("A1", Math.ScaleB(x * scale, power)).Set("B1", Math.ScaleB(by < 0 ? 1 / scale : scale, by * power));
+                var v = b.Eval(after == "" ? $"={name}(A1,{before}B1,FALSE)" : $"={name}(A1,{before}FALSE,{after}B1)");
+                return v.IsNumber && b.Usable("Z100") ? v.Number : double.NaN;
+            }
+            int least = (int)Two(-1000, -900), other = (int)Two(-900, -700);
+            double one = Density(least), two = Density(other);
+            if (double.IsNaN(one) || double.IsNaN(two)) continue;
+            compared++;
+            T.True(Math.Abs(Math.ScaleB(one, least - other) - two) <= 4e-16 * two, $"{name} at {x:R} scales of {scale:R}: {one:R} at 2^{least} and {two:R} at 2^{other}");
+        }
+        T.True(compared > 150, $"{compared} densities compared");
+        T.Note($"{compared} densities at two scales.");
+    }
+
+    /// <summary>x / scale and its like may be less than a double holds in full, and an answer made of them of any size: the root of a chance, a quantile times its scale.</summary>
+    static void Shares()
+    {
+        T.Covers("GAMMA.DIST GAMMA.INV GAMMAINV BETA.DIST BETADIST BETA.INV BETAINV F.DIST F.DIST.RT FDIST F.INV F.INV.RT FINV");
+        var b = new Book();
+        foreach (string f in new[]
+        {
+            "GAMMA.DIST(1.234E-200,0.5,1E120,TRUE)", "GAMMA.DIST(1.234E-200,0.5,1E120,FALSE)", "GAMMA.INV(1E-155,0.5,1E300)", "GAMMAINV(1E-155,0.5,1E300)", "BETA.DIST(1.234E-300,0.5,0.5,TRUE,0,1E20)", "BETADIST(1.234E-300,0.5,0.5,0,1E20)",
+            "BETA.INV(1E-155,0.5,0.5,0,1E300)", "BETAINV(1E-155,0.5,0.5,0,1E300)", "BETA.INV(1E-200,0.5,0.5,0,1E300)", "F.DIST(1E-307,1,1E10,TRUE)", "F.DIST(1E-307,1,1E10,FALSE)", "F.DIST.RT(1E305,1E10,1)", "FDIST(1E305,1E10,1)", "F.INV(1E-150,1,1E10)",
+            "F.INV.RT(1E-150,1E10,1)", "FINV(1E-150,1E10,1)", "F.DIST(1E305,1E10,1,FALSE)", "BETA.DIST(0,2,2,FALSE,-1E308,1E308)",
+        })
+            foreach (string whole in new[] { "=" + f, $"=IFERROR({f},5)", $"=IF({f}>1,2,3)" })
+            {
+                b.Eval(whole);
+                T.True(!b.Usable("Z100"), $"{whole}: for viewing only, found {Book.Show(b.V("Z100"))}");
+            }
+        Is(b, "=GAMMA.DIST(1.234E-180,0.5,1E100,TRUE)", 1.2534662333717613e-140, within: 1e-13); Is(b, "=GAMMA.DIST(1.234E-180,0.5,1E100,FALSE)", 5.0788745274382547e39, within: 1e-13);
+        Is(b, "=F.DIST(1E-290,1,1E10,TRUE)", 7.978845607829183e-146, within: 1e-12); Is(b, "=GAMMA.INV(0.5,1,1E300)", 6.9314718055994531e299, within: 1e-14); Is(b, "=BETA.INV(0.25,1,1,0,1E300)", 2.5e299, within: 1e-14);
+        // A file that agrees was made from the same few figures.
+        var v = b.Eval("=GAMMA.DIST(1.234E-200,0.5,1E120,TRUE)");
+        var c = new Book();
+        c.Saved("A1", "=GAMMA.DIST(1.234E-200,0.5,1E120,TRUE)", v).Saved("A2", "=A1*2", Value.Num(2 * v.Number));
+        c.W.VerifySaved();
+        T.True(!c.Usable("A1") && !c.Usable("A2"), "a saved answer that agrees does not make it fit for use");
     }
 
     /// <summary>

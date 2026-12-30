@@ -50,7 +50,7 @@ internal static partial class FunctionTable
         if (a <= 0 || b <= 0 || low >= high || x < low || x > high) return NUM;
         // The two shares of the width are each worked out from their own end, so that neither has lost figures near
         // nothing; the larger is then made to fit the smaller exactly.
-        double width = high - low, z = (x - low) / width, y = (high - x) / width;
+        double width = high - low, z = Share(x - low, width), y = Share(high - x, width);
         if (z <= y) y = 1 - z; else z = 1 - y;
         if (cumulative)
         {
@@ -62,16 +62,16 @@ internal static partial class FunctionTable
         double ends = z == 0 ? a : y == 0 ? b : 0;
         if (ends > 0) return ends > 1 ? Value.Num(0) : ends < 1 || (low == 0 && high == 1) ? NUM : NotCalculatedHere;
         double density = a >= 1
-            ? (b >= 1 ? (a + b - 1) * PointProbability.Parts(a - 1, b - 1, z, y) : b / y * PointProbability.Parts(a - 1, b, z, y))
-            : (b >= 1 ? a / z * PointProbability.Parts(a, b - 1, z, y) : Math.Min(a, b) * (Math.Max(a, b) / (a + b)) / (z * y) * PointProbability.Parts(a, b, z, y));
-        return Finite(density / width, above: true);
+            ? (b >= 1 ? PointProbability.Parts(a - 1, b - 1, z, y).Times(a + b - 1, width) : PointProbability.Parts(a - 1, b, z, y).Times(b / y, width))
+            : (b >= 1 ? PointProbability.Parts(a, b - 1, z, y).Times(a / z, width) : PointProbability.Parts(a, b, z, y).Times(Math.Min(a, b) * (Math.Max(a, b) / (a + b)) / (z * y), width));
+        return Finite(density, above: true);
     }
 
     static Value LogNormalAt(double x, double mean, double sd, bool cumulative)
     {
         if (x <= 0 || sd <= 0) return NUM;
         double z = (Math.Log(x) - mean) / sd;
-        return Finite(cumulative ? PDF.alnorm(z) : NormalDensity(z) / x / sd, above: true);
+        return Finite(cumulative ? PDF.alnorm(z) : NormalAt(z, over: x).Times(1, sd), above: true);
     }
 
     /// <summary>
@@ -183,7 +183,7 @@ internal static partial class FunctionTable
             if (a <= 0 || b <= 0 || p <= 0 || p >= 1 || low >= high) return NUM;
             // The middle of a curve that is the same on both sides is known.
             if (p == 0.5 && a == b) return Real(low / 2 + high / 2);
-            double z = PDF.xinbta(Followed(a), Followed(b), p, out int fault), x = low + z * (high - low);
+            double z = Held(PDF.xinbta(Followed(a), Followed(b), p, out int fault)), x = low + z * (high - low);
             return Worked(low == 0 ? x : Remains(x, low), fault, above: low >= 0);
         }));
 
@@ -194,7 +194,7 @@ internal static partial class FunctionTable
             if (x < 0 || shape <= 0 || scale <= 0) return NUM;
             if (cumulative)
             {
-                double p = PDF.gammad(x / scale, Followed(shape), out int fault);
+                double p = PDF.gammad(Share(x, scale), Followed(shape), out int fault);
                 return Worked(p, fault, above: x > 0);
             }
             // At nothing: without limit for a shape below 1, nothing above 1; at exactly 1 it is 1 / scale, and #NUM! in Excel.
@@ -207,7 +207,7 @@ internal static partial class FunctionTable
             if (p < 0 || p >= 1 || shape <= 0 || scale <= 0) return NUM;
             if (p == 0) return Value.Num(0);
             double x = PDF.ppchi2(p, 2 * Followed(shape), out int fault);
-            return Worked(x / 2 * scale, fault, above: true);
+            return Worked(Held(x / 2) * scale, fault, above: true);
         }));
         Reg("GAMMA", 1, 1, F1(x =>
         {
@@ -242,8 +242,10 @@ internal static partial class FunctionTable
             if (cumulative) return Finite(-Base.expm1(-Raised(shape)), above: x > 0);
             // At nothing: nothing for a shape above 1. For a shape of 1 or below it is 1 / scale or without limit, and 0 in Excel.
             if (x == 0) return shape > 1 ? Value.Num(0) : NotCalculatedHere;
-            double power = Raised(shape - 1), whole = Raised(shape);
-            return Finite(shape * power * Math.Exp(-whole) / scale, above: true);
+            double power = Raised(shape - 1), whole = Raised(shape), chance = Math.Exp(-whole), first = shape * power, product = first * chance;
+            // Each part of the product may be too large or too small for a double where their product is not.
+            return Finite(Math.Min(Math.Min(power, chance), Math.Min(first, product)) >= Value.SmallestKept && first < double.PositiveInfinity ? product / scale
+                : new PointProbability.Chance((shape - 1) * (plain ? Math.Log(x / scale) : Math.Log(x) - Math.Log(scale)) - whole).Times(shape, scale), above: true);
         }));
 
         // ---- counts ----

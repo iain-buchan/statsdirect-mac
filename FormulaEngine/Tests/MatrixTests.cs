@@ -13,6 +13,7 @@ static class MatrixTests
         T.Run("a matrix whose pivots would double at every step", Growing);
         T.Run("matrices whose rows and columns are of very different sizes", FarApart);
         T.Run("a line where x does not vary says y at that x and nothing else", Flat);
+        T.Run("a variable is measured against all the others, in whatever order they stand", CloseTogether);
         T.Run("lines through numbers of every size against exact arithmetic", AnySize);
     }
 
@@ -312,6 +313,95 @@ static class MatrixTests
             if (x == 0) return 0;
             int e = Math.ILogB(x) - 52;
             return (BigInteger)Math.ScaleB(x, -e) << (e + 1200);
+        }
+    }
+
+    /// <summary>
+    /// Six variables that are each a share h away from the one before (Codex, 30 December 2026). Beside the one before it every variable has
+    /// h of itself left, and beside all of them h^5: at h = 2^-22 a line was given whose residual squares were 1.76 and are 0.5, for use, and
+    /// for another order of the columns none. With 0 in the last place the sixth variable is a combination of the others.
+    /// </summary>
+    static void CloseTogether()
+    {
+        T.Covers("LINEST LOGEST TREND GROWTH");
+        int[][] orders = [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0], [2, 0, 5, 1, 4, 3], [4, 2, 0, 5, 3, 1]];
+        double[] wide = [1.7320508075688773, 1.6583123951776999, 1.4142135623730951, 1.3228756555322953, 1, 0.86602540378443865],
+            close = [891853.21342514094, 891853.49006661402, 55740.566484383705, 3484.0619971521747, 217.47643550509099, 13.856406460551018];
+        foreach (var (h, last, given) in new[] { (1.0, 1.0, true), (0.0625, 0.0625, true), (0.03125, 0.03125, false), (Math.ScaleB(1, -22), Math.ScaleB(1, -22), false), (Math.ScaleB(1, -22), 0.0, false), (0.0625, 0.0, false) })
+            foreach (int[] order in orders)
+            {
+                var b = new Book();
+                for (int c = 0; c < 6; c++)
+                {
+                    char at = (char)('A' + c);
+                    int v = order[c];
+                    for (int r = 0; r < 8; r++) b.Set($"{at}{r + 1}", r == v - 1 || v == 0 && r == 0 ? 1 : v > 0 && r == v ? (v == 5 ? last : h) : 0);
+                    b.Set($"{at}10", v == 5 ? 1 : 0);
+                }
+                for (int r = 1; r <= 8; r++) b.Set($"K{r}", r);
+                void Is(string formula, double value)
+                {
+                    var v = b.Eval("=" + formula);
+                    T.True(v.IsNumber && Math.Abs(v.Number - value) <= 4e-15 * Math.Abs(value) && b.Usable("Z100"), $"{formula}, variables {string.Join(",", order)} at {h}: wanted {value:R}, found {Book.Show(v)}");
+                }
+                if (given)
+                {
+                    const string line = "LINEST(K1:K8,A1:F8,TRUE,TRUE)";
+                    Is($"INDEX({line},5,2)", 0.5); Is($"INDEX({line},5,1)", 41.5); Is($"INDEX({line},4,1)", 83.0 / 6); Is($"INDEX({line},4,2)", 1); Is($"INDEX({line},3,1)", 41.5 / 42);
+                    Is($"INDEX({line},1,7)", 7.5); Is($"INDEX({line},2,7)", 0.5);
+                    for (int c = 0; c < 6; c++) Is($"INDEX({line},2,{6 - c})", (h == 1 ? wide : close)[order[c]]);
+                    Is("TREND(K1:K8,A1:F8,A10:F10)", h == 1 ? 6 : -16.5); Is("INDEX(TREND(K1:K8,A1:F8),8)", 7.5);
+                    // As many numbers to find as there are observations.
+                    Is("INDEX(LINEST(K1:K7,A1:F7),7)", 7); Is("INDEX(TREND(K1:K7,A1:F7),3)", 3);
+                    continue;
+                }
+                b.F("M1", "=LINEST(K1:K8,A1:F8,TRUE,TRUE)").F("M8", "=IFERROR(INDEX(M1#,5,2),3)").Calc();
+                foreach (string formula in new[]
+                {
+                    "LINEST(K1:K8,A1:F8,TRUE,TRUE)", "LINEST(K1:K8,A1:F8)", "LOGEST(K1:K8,A1:F8,TRUE,TRUE)", "LOGEST(K1:K8,A1:F8)", "TREND(K1:K8,A1:F8,A10:F10)", "TREND(K1:K8,A1:F8)", "GROWTH(K1:K8,A1:F8,A10:F10)",
+                    "GROWTH(K1:K8,A1:F8)", "INDEX(LINEST(K1:K8,A1:F8,TRUE,TRUE),5,2)", "IFERROR(INDEX(LINEST(K1:K8,A1:F8,TRUE,TRUE),5,2),1)", "IFERROR(TREND(K1:K8,A1:F8,A10:F10),1)", "LINEST(K1:K7,A1:F7)", "TREND(K1:K7,A1:F7,A10:F10)", "M8*2",
+                })
+                {
+                    b.Eval("=" + formula);
+                    T.True(!b.Usable("Z100"), $"{formula}, variables {string.Join(",", order)} at {h} and {last}: not for use, found {Book.Show(b.V("Z100"))}");
+                }
+                // Neither the right answer nor the wrong one of a file makes it fit for use.
+                foreach (double saved in new[] { 0.5, 1.7640443550129628 })
+                {
+                    var w = new Workbook { AgreementCountsAsChecked = true };
+                    var s = w.AddSheet("Fit");
+                    w.BeginLoad();
+                    for (int r = 0; r < 8; r++)
+                    {
+                        for (int c = 0; c < 6; c++) s.SetNumber(r, c, b.S.GetValue(r, c).Number);
+                        s.SetNumber(r, 10, r + 1);
+                    }
+                    s.LoadFormula(0, 12, "INDEX(LINEST(K1:K8,A1:F8,TRUE,TRUE),5,2)", Value.Num(saved), true, false, FormulaKind.Dynamic);
+                    s.LoadFormula(1, 12, "IFERROR(M1,3)", Value.Num(saved), true, false, FormulaKind.Dynamic);
+                    w.EndLoad();
+                    w.Recalculate();
+                    w.VerifySaved();
+                    T.True(!s.IsUsable(0, 12) && !s.IsUsable(1, 12), $"a saved {saved} for variables {string.Join(",", order)} at {h} and {last}");
+                }
+            }
+        // The constant is a variable like the others: it is next to the sum of these two, which are at right angles themselves.
+        double e = Math.ScaleB(3, -24);
+        foreach (bool turned in new[] { false, true })
+        {
+            var b = new Book();
+            string one = turned ? "B" : "A", two = turned ? "A" : "B";
+            b.Set(one + "1", 1).Set(two + "1", 0).Set(one + "2", 0).Set(two + "2", 1).Set(one + "3", 1 + e).Set(two + "3", 0).Set(one + "4", 0).Set(two + "4", 1 + e);
+            for (int r = 1; r <= 4; r++) b.Set($"D{r}", r);
+            foreach (string formula in new[] { "=LINEST(D1:D4,A1:B4,TRUE,TRUE)", "=LINEST(D1:D4,A1:B4)", "=TREND(D1:D4,A1:B4,{1,1})", "=LOGEST(D1:D4,A1:B4)", "=LINEST(D1:D3,A1:B3)" })
+            {
+                b.Eval(formula);
+                T.True(!b.Usable("Z100"), $"{formula} beside a constant: not for use, found {Book.Show(b.V("Z100"))}");
+            }
+            foreach (var (formula, value) in new[] { ($"=INDEX(LINEST(D1:D4,A1:B4,FALSE),{(turned ? 1 : 2)})", 1.9999999105930168), ($"=INDEX(LINEST(D1:D4,A1:B4,FALSE),{(turned ? 2 : 1)})", 2.9999998211860497), ("=INDEX(LINEST(D1:D4,A1:B4,FALSE,TRUE),5,2)", 3.9999982118609925) })
+            {
+                var v = b.Eval(formula);
+                T.True(v.IsNumber && Math.Abs(v.Number - value) <= 4e-15 * value && b.Usable("Z100"), $"{formula}: wanted {value:R}, found {Book.Show(v)}");
+            }
         }
     }
 

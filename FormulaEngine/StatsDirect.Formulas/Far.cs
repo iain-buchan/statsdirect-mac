@@ -78,7 +78,7 @@ internal readonly struct Far
     const double MostSquared = 1L << 40;
 
     /// <summary>e^x with a power of two of its own. Where that power is beyond 2^40 the doubles have no figures left for the rest.</summary>
-    static Far Exp(double x)
+    public static Far Exp(double x)
     {
         double power = Math.Round(x / LogOfTwo);
         return new(Math.Abs(power) < MostSquared ? Math.Exp(x - power * LogOfTwo) : 1, power);

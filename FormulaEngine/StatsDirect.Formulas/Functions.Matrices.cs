@@ -21,8 +21,9 @@ namespace StatsDirect.Formulas;
 internal static partial class FunctionTable
 {
     /// <summary>
-    /// A variable counts as a combination of the ones before it when what is left of it, once they are taken out, is
-    /// less than this share of its size. It is R's measure (lm, 1e-7).
+    /// A variable counts as a combination of the others when what is left of it, once they are taken out, is less than this share of
+    /// its size, and so does the constant beside them. The share is R's (lm, 1e-7), which takes out the variables before it alone, so
+    /// that there the order of them decides.
     /// </summary>
     const double LeftOfVariable = 1e-7;
 
@@ -115,7 +116,7 @@ internal static partial class FunctionTable
         /// <summary>The coefficients in the order of the variables, the constant, and the means the line was fitted about.</summary>
         public Wide[] M = [], MeanX = [];
         public Wide B, MeanY;
-        /// <summary>The roots of the squares of y, and of each variable about its mean.</summary>
+        /// <summary>The roots of the squares of y, and of each variable, as they were given.</summary>
         public double SizeY;
         public double[] Size = [];
         /// <summary>What a coefficient times the size of its variable may be off by. 0 when they were worked out in whole numbers.</summary>
@@ -255,11 +256,12 @@ internal static partial class FunctionTable
     /// <summary>
     /// The least-squares line, by Householder's reflections. With a constant, y and every variable are taken about
     /// their means and the constant comes back from the means afterwards. Null when there are more numbers to find
-    /// than observations, and when a variable, once the ones before it are taken out of it, is next to nothing: it is
+    /// than observations, and when a variable, once the others are taken out of it, is next to nothing: it is
     /// a combination of them or, beside a constant, does not vary. R leaves such a variable out and says so; Excel
     /// leaves one out too, but not always the same one. A single variable that does not vary has the coefficient 0.
+    /// With <paramref name="errors"/> also what is left over and the standard errors.
     /// </summary>
-    static LineFit? Fit(KnownData d, bool constant)
+    static LineFit? Fit(KnownData d, bool constant, bool errors = false)
     {
         int n = d.N, k = d.K, found = k + (constant ? 1 : 0);
         if (k == 1 && Array.TrueForAll(d.X[0], x => x == (constant ? d.X[0][0] : 0)))
@@ -283,7 +285,6 @@ internal static partial class FunctionTable
         var a = new Wide[k][];
         var diagonal = new Wide[k];
         for (int j = 0; j < k; j++) a[j] = AboutMean(d.X[j], constant, out fit.MeanX[j]);
-        double closest = 1;         // the least that the variables before it leave of one, as a share of it
         for (int j = 0; j < k; j++)
         {
             // The rows of this column above j already hold its part along the earlier variables; left is the size of
@@ -291,9 +292,8 @@ internal static partial class FunctionTable
             Wide left = Wide.Sqrt(SumOfSquares(a[j], j, n));
             double given = 0;
             foreach (double x in d.X[j]) given += x * x;
-            if (!(left.Hi > LeftOfVariable * Math.Sqrt(given))) return null;
-            fit.Size[j] = Math.Sqrt(SumOfSquares(a[j], 0, n).Hi);
-            closest = Math.Min(closest, left.Hi / fit.Size[j]);
+            fit.Size[j] = Math.Sqrt(given);
+            if (!(left.Hi > LeftOfVariable * fit.Size[j])) return null;
             Wide alpha = a[j][j].Hi > 0 ? -left : left;
             a[j][j] -= alpha;
             Wide vv = SumOfSquares(a[j], j, n);
@@ -301,7 +301,49 @@ internal static partial class FunctionTable
             Reflect(a[j], y, j, vv);
             diagonal[j] = alpha;
         }
-        // What the reflections leave is a triangle: its diagonal is kept apart, and row i of column c stands in a[c][i].
+        // What the reflections leave is a triangle: its diagonal is kept apart, and row i of column c stands in a[c][i]. Its inverse says
+        // what is left of each variable beside all the others, before and after it: 1 over the root of the squares of its row. Many
+        // variables that are each a little apart from the one before can together be next to nothing apart (Codex, 30 December 2026).
+        var inverse = new Wide[k, k];
+        for (int j = k - 1; j >= 0; j--)
+        {
+            inverse[j, j] = (Wide)1 / diagonal[j];
+            for (int i = j - 1; i >= 0; i--)
+            {
+                Wide s = default;
+                for (int c = i + 1; c <= j; c++) s += a[c][i] * inverse[c, j];
+                inverse[i, j] = -s / diagonal[i];
+            }
+        }
+        var spread = new Wide[k];
+        double closest = 1;         // the least that the others leave of a variable, as a share of its size
+        for (int j = 0; j < k; j++)
+        {
+            for (int c = j; c < k; c++) spread[j] += inverse[j, c] * inverse[j, c];
+            double left = 1 / Math.Sqrt(spread[j].Hi) / fit.Size[j];
+            if (!(left > LeftOfVariable)) return null;
+            closest = Math.Min(closest, left);
+        }
+        Wide spreadOfConstant = default;
+        double parts = 0;
+        if (constant)
+        {
+            // The constant is the mean of y less each coefficient times its variable's mean.
+            spreadOfConstant = (Wide)1 / n;
+            for (int c = 0; c < k; c++)
+            {
+                Wide t = default;
+                for (int i = 0; i <= c; i++)
+                {
+                    Wide part = inverse[i, c] * fit.MeanX[i];
+                    t += part;
+                    parts += Math.Abs(part.Hi);
+                }
+                spreadOfConstant += t * t;
+            }
+            // A column of ones is as much a variable as the others.
+            if (!(1 / Math.Sqrt(spreadOfConstant.Hi * n) > LeftOfVariable)) return null;
+        }
         var m = fit.M;
         double size = 0, sizes = 0;
         foreach (double given in d.Y) size += given * given;
@@ -318,17 +360,24 @@ internal static partial class FunctionTable
         fit.SsReg = explained;
         fit.SsResid = rest;
         fit.Exact = fit.Df == 0 || !(fit.SsResid.Value > 1e-56 * size);
-        // What the last figures of this arithmetic may make of a coefficient: the more, the closer the variables lie together. Where that
-        // shows, as where next to nothing is left of a coefficient or of the constant, they are worked out in whole numbers (second
-        // review of 1.4.0, finding 10).
-        double over = Math.Sqrt(rest.Hi);
-        fit.Off = (Math.Sqrt((explained + rest).Hi) + sizes + over / closest) / closest * fit.Rounding;
+        // What the last figures of this arithmetic may make of a coefficient times the size of its variable: the more, the closer the
+        // variables lie together. Where that shows, as where next to nothing is left of a coefficient, of the constant or of the distances
+        // from the line, all of it is worked out in whole numbers (second review of 1.4.0, finding 10).
+        double over = Math.Sqrt(rest.Hi), sum = fit.SizeY + sizes, sumToo = sum + k * over / closest;
+        fit.Off = sumToo / closest * fit.Rounding;
         bool doubtful = false;
         for (int j = 0; j < k; j++) doubtful |= fit.Off != 0 && !(Math.Abs(m[j].Hi) * fit.Size[j] > fit.Off * AllFigures);
         if (constant)
         {
             fit.B = fit.At(null, 0, out bool constantDoubtful);
             doubtful |= constantDoubtful;
+        }
+        if (errors && fit.Df > 0)
+        {
+            // The same of the squares that the line leaves and explains, and of the standard errors.
+            double least = 2 * AllFigures * fit.Rounding;
+            doubtful |= !(over > sum * least) || !(Math.Sqrt(explained.Hi) > sumToo * least) || !(closest > k * least)
+                || constant && !(Math.Sqrt(spreadOfConstant.Hi) > parts * k / closest * least);
         }
         if (doubtful)
         {
@@ -342,44 +391,18 @@ internal static partial class FunctionTable
                 }
                 if (constant) fit.B = whole.Constant(0);
                 fit.SsReg = whole.Explained(0);
+                fit.SsResid = whole.LeftOver(0);
+                fit.Exact = fit.Df == 0 || !(fit.SsResid.Value > 1e-56 * size);
                 fit.Off = 0;
             }
             else Value.Unsure++;
         }
-        if (fit.Df > 0)
+        if (errors && fit.Df > 0 && fit.InWhole == null)
         {
-            // The inverse of the triangle gives the standard errors: the variance of each coefficient is what is left
-            // over for each degree of freedom, times the sum of the squares of its row.
-            var inverse = new Wide[k, k];
-            for (int j = k - 1; j >= 0; j--)
-            {
-                inverse[j, j] = (Wide)1 / diagonal[j];
-                for (int i = j - 1; i >= 0; i--)
-                {
-                    Wide s = default;
-                    for (int c = i + 1; c <= j; c++) s += a[c][i] * inverse[c, j];
-                    inverse[i, j] = -s / diagonal[i];
-                }
-            }
+            // The variance of each coefficient is what is left over for each degree of freedom, times the sum of the squares of its row.
             Wide variance = rest / fit.Df;
-            for (int j = 0; j < k; j++)
-            {
-                Wide s = default;
-                for (int c = j; c < k; c++) s += inverse[j, c] * inverse[j, c];
-                fit.SeM[j] = Wide.Sqrt(variance * s).Value;
-            }
-            if (constant)
-            {
-                // The constant is the mean of y less each coefficient times its variable's mean.
-                Wide s = (Wide)1 / n;
-                for (int c = 0; c < k; c++)
-                {
-                    Wide t = default;
-                    for (int i = 0; i <= c; i++) t += inverse[i, c] * fit.MeanX[i];
-                    s += t * t;
-                }
-                fit.SeB = Wide.Sqrt(variance * s).Value;
-            }
+            for (int j = 0; j < k; j++) fit.SeM[j] = Wide.Sqrt(variance * spread[j]).Value;
+            if (constant) fit.SeB = Wide.Sqrt(variance * spreadOfConstant).Value;
         }
         return fit;
     }
@@ -566,7 +589,7 @@ internal static partial class FunctionTable
         if (!Choice(ctx, call, 2, true, out bool constant, out var error) || !Choice(ctx, call, 3, false, out bool statistics, out error)) return error;
         var data = Known(ctx, call, log, out var early);
         if (data == null) return early;
-        var fit = Fit(data, constant);
+        var fit = Fit(data, constant, statistics);
         if (fit == null) return log ? NotCalculatedHere : PolynomialView(ctx, data, call, constant, statistics);
         // Neither the coefficient of a variable that does not vary is known nor, beside it, the constant.
         if (fit.Flat) { ctx.TaintedByInput = true; Value.Unsure++; }
@@ -583,6 +606,12 @@ internal static partial class FunctionTable
         }
         Wide alone = fit.Flat ? fit.Mean : fit.InWhole is { } all ? all.Constant(data.UnitY) : fit.B.Times(data.UnitY);
         Value InUnitsOfY(double x, int times) => Real(Value.Scaled(x, times * data.UnitY));
+        // The standard error of a coefficient, or of the constant, which comes last.
+        Value ErrorOf(int j, double given)
+        {
+            int unit = data.UnitY - (j < k ? data.UnitX[j] : 0);
+            return Real(fit.Exact ? 0 : fit.InWhole is { } whole ? whole.Error(j, fit.Df, unit) : Value.Scaled(given, unit));
+        }
         // On a line there is no finite F. A tiny residual alone cannot prove
         // a perfect fit. Retain the per-cell precision check for ordinary lines
         // and growth curves. In several predictors an exact decimal solution
@@ -590,8 +619,7 @@ internal static partial class FunctionTable
         if (statistics)
         {
             if (fit.Flat && fit.N > 1) return NotCalculatedHere;
-            bool unresolved = fit.Exact && !fit.Flat && fit.Df > 0 && !log &&
-                fit.WholeLine(data)?.PassesThrough(data.X, data.Y) != true;
+            bool unresolved = fit.Exact && !fit.Flat && fit.Df > 0 && !log && fit.InWhole is not { Through: true };
             if (unresolved || !fit.Exact && !(fit.SsResid.Value > 1e-24 * total.Value))
             {
                 if (log || k == 1 && !unresolved)
@@ -611,8 +639,7 @@ internal static partial class FunctionTable
                 // A matching cache cannot validate an undefined F or the decimal interpretation.
                 ctx.TaintedByInput = true;
                 Value.Unsure++;
-                fit.SsResid = fit.SeB = 0;
-                Array.Clear(fit.SeM);
+                fit.SsResid = 0;
             }
         }
         var result = new ArrayValue(statistics ? 5 : 1, width);
@@ -621,14 +648,14 @@ internal static partial class FunctionTable
         if (statistics)
         {
             for (int i = width; i < 5 * width; i++) result.Set(i, NA);
-            for (int j = 0; j < k; j++) result.Set(width + j, Real(Value.Scaled(fit.SeM[k - 1 - j], data.UnitY - data.UnitX[k - 1 - j])));
-            if (constant) result.Set(width + k, InUnitsOfY(fit.SeB, 1));
+            for (int j = 0; j < k; j++) result.Set(width + j, ErrorOf(k - 1 - j, fit.SeM[k - 1 - j]));
+            if (constant) result.Set(width + k, ErrorOf(k, fit.SeB));
             result.Set(2 * width, fit.Exact ? Value.Num(1) : Real((fit.SsReg / total).Value));
             result.Set(2 * width + 1, fit.Exact ? Value.Num(0) : InUnitsOfY(Wide.Sqrt(fit.SsResid / fit.Df).Value, 1));
             result.Set(3 * width, fit.Exact ? NUM : Real((fit.SsReg / k / (fit.SsResid / fit.Df)).Value));
             result.Set(3 * width + 1, Value.Num(fit.Df));
             result.Set(4 * width, shown != null ? Real(shown[k + 1]) : fit.InWhole is { } line ? Real(line.Explained(2 * data.UnitY).Value) : InUnitsOfY(fit.SsReg.Value, 2));
-            result.Set(4 * width + 1, InUnitsOfY(fit.SsResid.Value, 2));
+            result.Set(4 * width + 1, !fit.Exact && fit.InWhole is { } about ? Real(about.LeftOver(2 * data.UnitY).Value) : InUnitsOfY(fit.SsResid.Value, 2));
         }
         result.DetectNumbers();
         return Value.Arr(result);

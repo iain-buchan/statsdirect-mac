@@ -51,31 +51,56 @@ internal static class PointProbability
         return x * Math.Log(x / m) + m - x;
     }
 
-    /// <summary>The probability of x for a Poisson count of mean m.</summary>
-    public static double Poisson(double x, double m)
+    /// <summary>
+    /// A probability as e^log / over. Most are given as the double that is. Of a density that is one of them times or divided by a number,
+    /// the probability alone may be too small for a double to hold in full where the density is not: it is worked out in one.
+    /// </summary>
+    public readonly struct Chance(double log, double over = 1)
     {
-        if (m == 0) return x == 0 ? 1 : 0;
-        if (x < 0 || double.IsInfinity(m)) return 0;
-        if (x <= m * LeastNormal) return Math.Exp(-m);
-        if (m < x * LeastNormal) return double.IsInfinity(x) ? 0 : Math.Exp(-m + x * Math.Log(m) - PDF.alogam(x + 1));
-        return Math.Exp(-StirlingError(x) - Deviance(x, m)) / Math.Sqrt(TwoPi * x);
+        public static readonly Chance None = new(double.NegativeInfinity), Certain = new(0);
+
+        public double Value => Math.Exp(log) / over;
+
+        /// <summary>
+        /// The probability times one number and divided by another. In doubles, and where one of these steps leaves too little for a double
+        /// to hold in full, with a power of two kept apart until the last (Codex, 30 December 2026).
+        /// </summary>
+        public double Times(double times, double by = 1)
+        {
+            double e = Math.Exp(log), chance = e / over, product = chance * times;
+            return Math.Min(Math.Min(e, chance), product) >= LeastNormal || double.IsNegativeInfinity(log) ? product / by : (Far.Exp(log) / over * times / by).Value;
+        }
+    }
+
+    /// <summary>The probability of x for a Poisson count of mean m.</summary>
+    public static double Poisson(double x, double m) => PoissonAt(x, m).Value;
+
+    public static Chance PoissonAt(double x, double m)
+    {
+        if (m == 0) return x == 0 ? Chance.Certain : Chance.None;
+        if (x < 0 || double.IsInfinity(m)) return Chance.None;
+        if (x <= m * LeastNormal) return new(-m);
+        if (m < x * LeastNormal) return double.IsInfinity(x) ? Chance.None : new(-m + x * Math.Log(m) - PDF.alogam(x + 1));
+        return new(-StirlingError(x) - Deviance(x, m), Math.Sqrt(TwoPi * x));
     }
 
     /// <summary>
     /// The probability of x successes in n trials of probability p each. q is 1 - p, given beside it so that neither
     /// has lost figures to the subtraction.
     /// </summary>
-    public static double Binomial(double x, double n, double p, double q) => x < 0 || x > n ? 0 : Parts(x, n - x, p, q);
+    public static double Binomial(double x, double n, double p, double q) => BinomialAt(x, n, p, q).Value;
+
+    public static Chance BinomialAt(double x, double n, double p, double q) => x < 0 || x > n ? Chance.None : Parts(x, n - x, p, q);
 
     /// <summary>The same with the successes and the failures given: for the density of the beta distribution one of them may be far less than the other, and would lose its figures in their sum.</summary>
-    public static double Parts(double x, double rest, double p, double q)
+    public static Chance Parts(double x, double rest, double p, double q)
     {
         double n = x + rest;
-        if (p == 0) return x == 0 ? 1 : 0;
-        if (q == 0) return rest == 0 ? 1 : 0;
-        if (x == 0) return n == 0 ? 1 : Math.Exp(p < 0.1 ? -Deviance(n, n * q) - n * p : n * Math.Log(q));
-        if (rest == 0) return Math.Exp(q < 0.1 ? -Deviance(n, n * p) - n * q : n * Math.Log(p));
+        if (p == 0) return x == 0 ? Chance.Certain : Chance.None;
+        if (q == 0) return rest == 0 ? Chance.Certain : Chance.None;
+        if (x == 0) return n == 0 ? Chance.Certain : new(p < 0.1 ? -Deviance(n, n * q) - n * p : n * Math.Log(q));
+        if (rest == 0) return new(q < 0.1 ? -Deviance(n, n * p) - n * q : n * Math.Log(p));
         double exponent = StirlingError(n) - StirlingError(x) - StirlingError(rest) - Deviance(x, n * p) - Deviance(rest, n * q);
-        return Math.Exp(exponent - 0.5 * (LogTwoPi + Math.Log(x) + (x < rest ? Base.log1p(-x / n) : Math.Log(rest / n))));
+        return new(exponent - 0.5 * (LogTwoPi + Math.Log(x) + (x < rest ? Base.log1p(-x / n) : Math.Log(rest / n))));
     }
 }

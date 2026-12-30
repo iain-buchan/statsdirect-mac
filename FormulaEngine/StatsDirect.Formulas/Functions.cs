@@ -985,7 +985,7 @@ internal static partial class FunctionTable
         Reg("FLOOR", 2, 2, F2((x, s) => s == 0 ? (x == 0 ? Value.Num(0) : DIV0) : x > 0 && s < 0 ? NUM : Steps(x, s, false)));
         Reg("MROUND", 2, 2, F2(MRound, toolPak: true));
         Reg("EVEN", 1, 1, F1(x => Value.Num(Math.Sign(x) * Math.Ceiling(Math.Abs(x) / 2) * 2)));
-        Reg("ODD", 1, 1, F1(x => Value.Num(x == 0 ? 1 : Math.Sign(x) * (Math.Ceiling((Math.Abs(x) + 1) / 2) * 2 - 1))));
+        Reg("ODD", 1, 1, F1(x => { double up = Math.Ceiling(Math.Abs(x)); return Value.Num(x == 0 ? 1 : Math.Sign(x) * (up % 2 == 0 ? up + 1 : up)); }));      // 3 and the last figure is 5
         // Excel gives #NUM! for sine, cosine and tangent from 2^27 on.
         Reg("SIN", 1, 1, F1(x => Math.Abs(x) >= 134217728 ? NUM : Value.Num(Math.Sin(x))));
         Reg("COS", 1, 1, F1(x => Math.Abs(x) >= 134217728 ? NUM : Value.Num(Math.Cos(x))));

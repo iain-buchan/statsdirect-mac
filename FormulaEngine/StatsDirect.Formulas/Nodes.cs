@@ -552,6 +552,15 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Scale = Math.Max(Scale, Math.Max(Math.Abs(min), Math.Abs(max)));
     }
 
+    /// <summary>
+    /// Called, once what was read is noted, by a function whose answer is made of other numbers than those: payments at what they are worth
+    /// now, the two numbers that a percentile lies between. A rounding is a share of these.
+    /// </summary>
+    public void MadeOf(double a, double b)
+    {
+        if (Nudge != 0) Scale = Math.Max(Math.Abs(a), Math.Abs(b));
+    }
+
     /// <summary>Whether this is the second look: a kept answer is that of the first.</summary>
     public bool Looking => Nudge != 0 || SumsAs != 0;
     /// <summary>A look in which the cells hold the file's own numbers (Calculator.PutTheirs): nothing that was worked out before it is true, and nothing in it is kept.</summary>

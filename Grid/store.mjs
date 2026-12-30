@@ -512,10 +512,10 @@ export class GridStore {
       held: 'is on hold, because its result here differs from the one saved in the file. Choose Review results to compare them.',
       saved: 'shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).',
       unchecked: contest ? 'is for viewing only (≈). ' + contest : this.arraysContested ?
-        'is for viewing only (≈). It reads cells that two array formulas want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.' :
-        'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.',
+        'is for viewing only (≈). It reads cells that two array formulas want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.' :
+        'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.',
     }[this.calcWarnings?.get(key)] ?? {
-      '#UNSUPPORTED!': 'holds a formula that StatsDirect does not calculate. It may read a date without its year, such as 5/6, which means another day each year. ' +
+      '#UNSUPPORTED!': 'holds a formula that StatsDirect does not calculate. It may read a date without its year, such as 5/6, which means another day each year, or need more figures than a cell holds. ' +
         'Write the year, leave the cell out, or type its value over the formula.',
       '#CIRCULAR!': 'holds a formula that reads its own result. Correct the formula.',
       '#SPILL!': 'holds an array formula that has no room for its results. ' + (contest || 'Clear the cells in its way.'),

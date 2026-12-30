@@ -588,12 +588,14 @@ internal static partial class FunctionTable
         if (Middling(Math.Pow(1 + rate, last)) && Array.TrueForAll(payments, x => x == 0 || Middling(x)))
         {
             var terms = new double[payments.Length];
-            double size = 0;
+            double size = 0, largest = 0;
             for (int i = 0; i < terms.Length; i++)
             {
                 terms[i] = payments[i] / Math.Pow(1 + rate, periods[i]);
                 size += Math.Abs(terms[i]);
+                largest = Math.Max(largest, Math.Abs(terms[i]));
             }
+            EvalContext.Now?.MadeOf(largest, 0);
             return Left(Added.Total(terms), size, last, numbers, InFull);
         }
         Far total = default, sizes = default, one = Wide.Sum(1, rate), growth = 1;
@@ -609,6 +611,7 @@ internal static partial class FunctionTable
             total += term;
             sizes += term.Size;
         }
+        EvalContext.Now?.MadeOf(sizes.Value, 0);
         return Left(total, sizes, last, numbers, InFull);
     }
 

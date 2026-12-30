@@ -275,6 +275,7 @@ internal static partial class FunctionTable
             off = size / (1L << 51) + (WrittenTotal.Reads(k) ? 0 : Math.Abs(b / 2 - a / 2) * (steps + 1.0) / (1L << 51));
             if (Math.Abs(answer) < size / 1024) answer = Written.Left((Written.Of(a) * (Written.One - rest) + Written.Of(b) * rest).Rounded(), off, [a, b, k]);
         }
+        EvalContext.Now?.MadeOf(size, 0);
         if (EvalContext.Now is not { SumsAs: not 0 } looking) return Value.Num(answer);
         // In the second look at a saved result, what the place and the numbers give as doubles.
         double place = Math.Clamp(k * steps - first, 0, sorted.Length - 1);
@@ -1099,6 +1100,7 @@ internal static partial class FunctionTable
             if (share < 0 || share >= 1 || s.Count == 0) return NUM;
             var sorted = s.Sorted;
             int drop = StepsOf(share, sorted.Length, 0, out _) / 2;
+            ctx.MadeOf(sorted[drop], sorted[sorted.Length - 1 - drop]);
             return PlainTotal(ctx, sorted[drop..(sorted.Length - drop)], mean: true);
         });
         Reg("STANDARDIZE", 3, 3, (ctx, call) =>

@@ -115,7 +115,7 @@ test('what cannot be used in an analysis is refused by its cell, with the reason
     await p.type('C1', text);
     assert.throws(() => checkColumnData(p.values(2, 1, 1)), {message: reason}, text);
   };
-  await refused('=TODAY()', 'Cell C1 is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses.');
+  await refused('=TODAY()', 'Cell C1 is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.');
   assert.match(worksheetPrintHTML(p.w.sheets[0].store), /<td>≈ \d{5}<\/td>/, 'it can be printed, with its mark');
   assert.throws(() => p.w.sheets[0].store.csvFile(), /^Error: Cell C1 is for viewing only/);
   await refused('=A1/A2', 'Cell C1 shows the error #DIV/0!. Correct its formula or the cells that it reads.');

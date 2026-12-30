@@ -133,14 +133,14 @@ internal static partial class FunctionTable
     /// <summary>The function's result; in the second look at a saved result that differs, moved by a hair as the function of that name has it moved (FuncNode.Moved).</summary>
     static Value Statistic(EvalContext ctx, int function, Counted read, double k)
     {
-        Value result = StatisticOf(ctx, function, read, k);
-        if (ctx.Nudge == 0 || result.Kind != ValueKind.Number || !table[Numbered[function]].Inexact) return result;
+        if (ctx.Nudge == 0 || !table[Numbered[function]].Inexact) return StatisticOf(ctx, function, read, k);
         double scaleOutside = ctx.Scale;
         long termsOutside = ctx.Terms;
         ctx.Scale = 0;
         ctx.Terms = 0;
         ctx.NoteRead(read.A);
-        result = Value.Result(ctx.Move(result.Number, table[Numbered[function]].Scale));
+        Value result = StatisticOf(ctx, function, read, k);
+        if (result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, table[Numbered[function]].Scale));
         ctx.Scale = scaleOutside;
         ctx.Terms = termsOutside;
         return result;

@@ -20,6 +20,7 @@ static class LossTests
         T.Run("what is left of nearly equal amounts is that of the numbers as they are written", Remaining);
         T.Run("what may be nothing but the rounding of its parts is for viewing only", Uncertain);
         T.Run("what Excel's rounding leaves of nothing is the saved answer", SavedTraces);
+        T.Run("a saved answer is the same but for rounding only within the size of what it was made of", Sizes);
         T.Run("a power of two is told from the number before it", Powers);
     }
 
@@ -147,6 +148,43 @@ static class LossTests
         b.W.VerifySaved();
         foreach (var (at, formula, saved) in traces) T.True(!b.State(at).Held && b.Usable(at), $"{formula} saved as {saved:R} is the same answer");
         T.True(b.State("E1").Held && b.State("E2").Held, "another answer is another answer");
+    }
+
+    /// <summary>
+    /// A payment of 2^1023 in 1024 years is worth 0.5 now, and a saved 0 is another answer, however large the payment is. So is any other
+    /// median of 1, 2, 3 and 1E300 than 2.5.
+    /// </summary>
+    static void Sizes()
+    {
+        T.Covers("NPV XNPV PERCENTILE PERCENTILE.EXC QUARTILE QUARTILE.EXC TRIMMEAN GEOMEAN HARMEAN SERIESSUM AGGREGATE");
+        (string Formula, double Right, double[] Others)[] cases =
+        [
+            ("=NPV(1,VSTACK(SEQUENCE(1023,1,0,0),2^1023))", 0.5, [0, 0.3, 1]),
+            ("=NPV(1,VSTACK(SEQUENCE(900,1,0,0),2^900))*4", 2, [0, 1.9]),
+            ("=NPV(1E3,A5,A5)", 0, [1, 1E9]),
+            ("=PERCENTILE(A1:A4,0.5)", 2.5, [0, 2, 7]), ("=PERCENTILE.EXC(A1:A4,0.5)", 2.5, [0, 3]), ("=QUARTILE(A1:A4,2)", 2.5, [0, 7]), ("=QUARTILE.EXC(A1:A4,1)", 1.25, [0, 1.2]),
+            ("=AGGREGATE(16,6,A1:A4,0.5)", 2.5, [0, 2, 7]), ("=AGGREGATE(17,6,A1:A4,2)", 2.5, [0, 7]), ("=AGGREGATE(18,6,A1:A4,0.5)", 2.5, [0, 7]), ("=AGGREGATE(19,6,A1:A4,1)", 1.25, [0, 1.2]),
+            ("=AGGREGATE(12,6,A1:A4)", 2.5, [0, 7]), ("=MEDIAN(A1:A4)", 2.5, [0, 7]),
+            ("=TRIMMEAN(B1:B5,0.4)", 7.0 / 3, [0, 2, 9]), ("=GEOMEAN(C1:C2)", 1, [0, 5]), ("=HARMEAN(A1,A4)", 2, [0, 3, 7]),
+            ("=SERIESSUM(1E-100,1,1,D1:D2)", 1, [0, 3]),
+        ];
+        // The same answer in its last figures is no other answer.
+        foreach (var (formula, right, others) in cases)
+        {
+            var b = new Book();
+            b.Set("A1", 1).Set("A2", 2).Set("A3", 3).Set("A4", 1E300).Set("A5", 0).Set("B1", 1E300).Set("B2", 1).Set("B3", 2).Set("B4", 4).Set("B5", -1E300).Set("C1", 1E-300).Set("C2", 1E300).Set("D1", 1E100).Set("D2", 1E50);
+            b.Saved("F1", formula, Value.Num(right)).Saved("F2", formula, Value.Num(right * (1 + 1e-12)));
+            for (int i = 0; i < others.Length; i++) b.Saved($"G{i + 1}", formula, Value.Num(others[i]));
+            b.W.VerifySaved();
+            T.True(!b.State("F1").Held && !b.State("F2").Held, $"{formula}: {right:R} is accepted");
+            for (int i = 0; i < others.Length; i++) T.True(b.State($"G{i + 1}").Held, $"{formula}: {others[i]:R} is another answer than {right:R}");
+        }
+        // Payments whose worth now cancels out leave the roundings of what each is worth.
+        var c = new Book().Set("A1", 0.1).Set("A2", -1000).Set("A3", 1000).Set("A4", 110.00000001);
+        double left = c.Eval("=NPV(A1,A2:A4)").Number;
+        c.Saved("B1", "=NPV(A1,A2:A4)", Value.Num(left + 2e-13)).Saved("B2", "=NPV(A1,A2:A4)", Value.Num(left + 1e-6));
+        c.W.VerifySaved();
+        T.True(!c.State("B1").Held && c.State("B2").Held, $"what is left of 909 less 909 and more, {left:R}");
     }
 
     static void Vanishing()

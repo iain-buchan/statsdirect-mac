@@ -151,6 +151,10 @@ internal sealed class SingleNode(Node inner) : Node
         }
         else
         {
+            // =LAMBDA(v,@VLOOKUP(2,A1:C5,v,FALSE))(D1:D2): of the columns that cells name, Excel takes the first in one place and the one in the
+            // formula's own row in another, in an ordinary formula.
+            if (ctx.Ordinary && ValueOnlyNode.Within(Inner) is FuncNode lookup && NameNode.ListsColumns(lookup)
+                && ValueOnlyNode.Within(lookup.Args[2]) is LocalNode index && index.TryArea(ctx, out var columns) && !columns.IsSingleCell) ctx.TaintedByInput = true;
             Value v = Inner.As(ctx, use == Use.Reference ? use : Use.Whole);
             if (v.Kind == ValueKind.Array)
             {
@@ -415,7 +419,9 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
         // such an error is for viewing only, even if a file has the same: the first value says nothing of how many there are.
         // Nor is the error certain that is made of a number standing for a cell (NumberForCell): of the cell =ROW(F(A1)) is its row, and
         // =ISREF(F(A1)), with F for LAMBDA(x,IFERROR(1/0,x)), is FALSE in Excel for Windows and TRUE in Excel for Mac.
-        if ((ctx.ListForCells && !ctx.Ordinary || ctx.NumberForCell) && (result.Kind == ValueKind.Error || Def.Name == "ISREF") && FunctionTable.AsksAboutCells(Def)) ctx.TaintedByInput = true;
+        // An ordinary formula has such a list for OFFSET alone, from a name of LET or a parameter: =LET(v,{3,3},COUNTA(OFFSET(v,0,0))) is 2.
+        if ((ctx.ListForCells && (!ctx.Ordinary || Def.Name == "OFFSET") || ctx.NumberForCell) && (result.Kind == ValueKind.Error || Def.Name == "ISREF")
+            && FunctionTable.AsksAboutCells(Def)) ctx.TaintedByInput = true;
         ctx.ListForCells = list;
         // Excel has no infinity: a number too large to hold is #NUM! where it arises, alone or in an array, so that no
         // later step of the formula makes an ordinary number of it again (1 divided by it is 0).
@@ -529,6 +535,14 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public bool ListForCells;
     /// <summary>IFERROR or IFNA, as the whole calculation of a LAMBDA, has given a place that takes cells what stands in a cell. Excel may give it the cell.</summary>
     public bool NumberForCell;
+    /// <summary>
+    /// What is being worked out is the calculation of a LAMBDA that is written in a name, and the formula is an ordinary one. A lookup, or a function that
+    /// gives an array, takes the first value of a list alone there in Excel for Windows, and an answer for each in Excel for Mac: with F a name for
+    /// =LAMBDA(x,VLOOKUP(x,A1:B5,2,FALSE)) =SUM(F({1,2})) is one value there and the sum of two here (FunctionTable.ForEach). Kept by Call.
+    /// </summary>
+    public bool OfName;
+    /// <summary>The LAMBDA called last is a lookup that has answered for several columns or rows (CallNode).</summary>
+    public bool OfColumns;
     /// <summary>What is taken of the cells that the LAMBDA being called hands on (CallNode.Takes).</summary>
     public Handing Takes = Handing.Values;
     /// <summary>What IF, CHOOSE, IFERROR or IFNA gave last is one of its arguments as it is, not an answer to each value of a list (CallNode.First).</summary>
@@ -652,7 +666,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Refused = false;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
         ReadBeyond = false; Lost = false;
-        OfCells = false; AsItIs = false; CellsOfName = false; ListForCells = false; NumberForCell = false; Takes = Handing.Values;
+        OfCells = false; AsItIs = false; CellsOfName = false; ListForCells = false; NumberForCell = false; OfName = false; OfColumns = false; Takes = Handing.Values;
         Locals = null;
         CallDepth = 0;
         Depth = 0;

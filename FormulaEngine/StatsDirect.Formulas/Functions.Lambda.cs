@@ -157,6 +157,7 @@ internal static partial class FunctionTable
         }
         // Where its LAMBDA is only the call of another that ends in IFERROR or IFNA, a function round REDUCE has the cells themselves.
         if (!call.Alone && f.Lambda?.Body is CallNode && ctx.AsItIs && ctx.OfCells && acc.Kind != ValueKind.Number) return ctx.Decline("cells that a LAMBDA in the LAMBDA of REDUCE hands on");
+        if (ctx.OfColumns && f.Lambda?.Body is CallNode && i > 0) return ctx.Decline(CallNode.ListOfColumns);
         // REDUCE gives what the last call gave, or where nothing was called the one value there was.
         if (acc.Kind == ValueKind.Range) return ctx.CellsFor(acc.AsRange.Area, use);
         return acc;

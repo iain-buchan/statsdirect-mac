@@ -171,6 +171,7 @@ static partial class EdgeTests
     {
         "TRUE" or "FALSE" => Value.Bool(text == "TRUE"),
         ['"', ..] => Value.Str(Quoted(text)),
+        ['#', ..] when Value.TryParseError(text, out var code) => Value.Err(code),
         _ => Value.Num(double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)),
     };
 

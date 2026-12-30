@@ -248,6 +248,25 @@ static class HandedOnTests
         bool One(Value here, string there) => EdgeTests.Judge(here, there, allowed) is EdgeTests.Judged.Same or EdgeTests.Judged.Close;
     }
 
+    /// <summary>The values of an answer, row by row: {1,"a";2,TRUE}, or one value alone.</summary>
+    internal static List<List<Value>> Table(string answer)
+    {
+        if (answer[0] != '{') return [[EdgeTests.Read(answer)]];
+        var rows = new List<List<Value>> { new() };
+        bool quoted = false;
+        for (int i = 1, start = 1; i < answer.Length; i++)
+        {
+            char at = answer[i];
+            if (quoted && at == '\\') { i++; continue; }
+            if (at == '"') quoted = !quoted;
+            if (quoted || at is not (',' or ';' or '}')) continue;
+            rows[^1].Add(EdgeTests.Read(answer[start..i]));
+            if (at == ';') rows.Add([]);
+            start = i + 1;
+        }
+        return rows;
+    }
+
     /// <summary>What the formula shows, with every cell that it fills, as the file writes it.</summary>
     internal static string Shown(Sheet sheet)
     {

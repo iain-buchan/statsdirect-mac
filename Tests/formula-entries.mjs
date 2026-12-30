@@ -1,7 +1,8 @@
 // formula-entries.mjs DRIVER ENGINE : formulas that Excel for Windows answered, typed in the page. The page decides whether a formula is stored as an
 // ordinary one or as one that may fill cells, and with that what it means in the file. So each is typed as a user types it, and what is
-// for use must be what Excel gave for it when it was typed there (the last answer of its line in excel-handed-on.txt). The formulas stand
-// in row 2, as they did in Excel, twelve columns apart. ENTRIES (4: every fourth formula), ENTRY (0: from which on).
+// for use must be what Excel gave for it when it was typed there (the last answer of its line in excel-handed-on.txt, and that in
+// excel-lambda-forms.txt). The formulas stand in row 2, as they did in Excel, twelve columns apart. ENTRIES (4: every fourth formula),
+// ENTRY (0: from which on), LISTS.
 // The page has to store each formula in the form in which Excel stores it, and to show an older one as Excel shows it.
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
@@ -10,6 +11,7 @@ import {page, excelWithResults} from './formula-page.mjs';
 import {editableFormula, parseNewEntry, visibleFormula} from '../Grid/formula-entry.mjs';
 
 const every = Number(process.env.ENTRIES ?? 4), from = Number(process.env.ENTRY ?? 0), apart = 12, first = 700, abreast = 180;
+const lists = (process.env.LISTS ?? 'excel-handed-on.txt excel-lambda-forms.txt').split(' ');
 const letters = c => c < 26 ? String.fromCharCode(65 + c) : letters(Math.floor(c / 26) - 1) + String.fromCharCode(65 + c % 26);
 const plain = text => text.slice(1, -1).replace(/\\(.)/g, '$1');
 const content = v => v.startsWith('"') ? plain(v) : /^(?:TRUE|FALSE)$|^[=#]/.test(v) ? [v.replace(/^=/, ''), undefined] : Number(v);
@@ -52,11 +54,13 @@ function otherwise(p, c, answer) {
 test('typed in the page, a formula gives what it gives in Excel, or is for viewing only', async () => {
   let typed = 0, used = 0, n = 0;
   const wrong = [];
-  for (const {cells, names, asked} of recorded('excel-handed-on.txt')) {
+  // (The lines of the second list begin with the form in which Excel stores the formula.)
+  for (const {cells, names, asked} of lists.flatMap(recorded)) {
     // (What tells its own place would tell another one here.)
-    const own = asked.filter(([formula]) => n++ % every === from && !formula.includes('COLUMN()')).map(([formula, ...answers]) => [formula, answers.at(-1)]);
+    const own = asked.map(line => /^(?:array|ordinary)$/.test(line[0]) ? line.slice(1) : line)
+      .filter(([formula]) => n++ % every === from && !formula.includes('COLUMN()')).map(([formula, ...answers]) => [formula, answers.at(-1)]);
     for (let k = 0; k < own.length; k += abreast) {
-      const p = page(await excelWithResults([{name: 'Sheet1', cells: {...cells, [letters(first + (abreast + 1) * apart) + '60']: 'end'}}], names)), {store} = p.w.sheets[0], entered = [];
+      const p = page(await excelWithResults([{name: Object.values(names).some(name => name.includes('S1!')) ? 'S1' : 'Sheet1', cells: {...cells, [letters(first + (abreast + 1) * apart) + '60']: 'end'}}], names)), {store} = p.w.sheets[0], entered = [];
       await p.settled();
       await p.act(() => {
         for (const [i, [formula, answer]] of own.slice(k, k + abreast).entries()) {

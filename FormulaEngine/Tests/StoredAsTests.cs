@@ -30,6 +30,7 @@ static class StoredAsTests
         T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 2961, mostOtherwise: 916, asArrays: false));
         T.Run("nothing for use where Excel for Windows and Excel for Mac have two answers", TwoAnswers);
         T.Run("nothing for use in any cell of the arrays that Excel for Mac fills otherwise", MacDiffers);
+        T.RunLong("the same from a file with either Excel's result, and nothing that reads them", MacDiffersInFiles);
     }
 
     /// <summary>Answers for use that are not Excel's, by their reason.</summary>
@@ -150,5 +151,44 @@ static class StoredAsTests
             }
         }
         T.True(read == 735, $"{read} formulas were read");
+    }
+
+    /// <summary>
+    /// The same formulas read from a file: without a result, with that of either Excel and with another one; before the check, after it, and when
+    /// the user has taken the results worked out here for those that differ. Neither they nor what reads their cells is ever for use.
+    /// </summary>
+    static void MacDiffersInFiles()
+    {
+        foreach (var section in HandedOnTests.Read(Path.Combine(AppContext.BaseDirectory, "excel-mac-differs.txt")))
+            foreach (string[] parts in section.Cases)
+                foreach (string saved in new[] { "", parts[2], parts[3], "-4711" })
+                {
+                    if (saved == "...") continue;
+                    var (book, sheet) = HandedOnTests.Fresh(section);
+                    var readers = book.AddSheet("Readers");
+                    var cells = saved.Length == 0 ? [[default]] : HandedOnTests.Table(saved);
+                    book.BeginLoad();
+                    for (int r = 0; r < cells.Count; r++)
+                        for (int c = 0; c < cells[r].Count; c++)
+                            if (r + c > 0) sheet.SetValue(HandedOnTests.Row + r, HandedOnTests.Col + c, cells[r][c]);
+                    sheet.LoadFormula(HandedOnTests.Row, HandedOnTests.Col, "=" + parts[1], cells[0][0], saved.Length > 0, false,
+                        parts[0] == "ordinary" ? FormulaKind.Ordinary : FormulaKind.Dynamic, cells.Count, cells[0].Count);
+                    string at = $"'{sheet.Name}'!AH2";
+                    string[] reading = [$"=IFERROR({at},0)", $"=SUM({at},1)", $"=IFERROR(N({at}),0)", $"=COUNT({at}:AS13)"];
+                    for (int c = 0; c < reading.Length; c++) readers.SetFormula(0, c, reading[c]);
+                    book.EndLoad();
+                    Check("read");
+                    book.VerifySaved();
+                    Check("checked");
+                    book.ReleaseHolds();
+                    Check("taken");
+
+                    void Check(string when)
+                    {
+                        bool usable = sheet.IsUsable(HandedOnTests.Row, HandedOnTests.Col);
+                        for (int c = 0; c < reading.Length; c++) usable |= readers.IsUsable(0, c);
+                        T.True(!usable, $"={parts[1]} with {(saved.Length == 0 ? "no result" : saved)} in the file, {when}: for use");
+                    }
+                }
     }
 }

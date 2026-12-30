@@ -351,10 +351,11 @@ internal static partial class FunctionTable
     /// <summary>The largest or the smallest of the numbers but so many.</summary>
     static Value NthOf(RangeStats s, double k, bool largest)
     {
-        // A place that is not whole: LARGE takes the next one up, SMALL the one below (LARGE(…,1.5) is the second largest).
+        // A place that is not whole: LARGE takes the next one up, SMALL the one below (LARGE(…,1.5) is the second largest). LARGE counts from the other end, so
+        // that a place a hair above a whole number is that number, as in Excel: =LARGE(A1:A9,(0.1+0.2)*10) is the third, not the fourth largest of nine.
         if (!(k >= 1 && k <= s.Count)) return NUM;
         var sorted = s.Sorted;
-        return Value.Num(largest ? sorted[sorted.Length - (int)Math.Ceiling(k)] : sorted[(int)Math.Floor(k) - 1]);
+        return Value.Num(sorted[(int)Math.Floor(largest ? sorted.Length - k + 1 : k) - 1]);
     }
 
     /// <summary>

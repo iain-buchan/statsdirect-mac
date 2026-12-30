@@ -1,0 +1,561 @@
+# How Excel decides whether a typed formula is stored as an array formula (t="array" with cm="1") or as an ordinary one.
+# Found by typing 92,000 formulas into Excel for Windows 16.0 (build 20625, United Kingdom) on 30 December 2026.
+#
+# Excel goes by the text alone, never by the values. The formula becomes an array formula as soon as one place finds more
+# than it takes; nothing else makes one, neither a LAMBDA nor a name nor a function that gives arrays. The top of the formula
+# and both sides of every operator take one value (or a union); each argument takes what its letter below says.
+#
+# What a part counts as:
+#   one       a constant, a cell, a name for either, @ before anything, a function or a LAMBDA that is only named, and all that
+#             is not listed here
+#   range     A1:A3, A:A, a name for one, A1:INDEX(...), what crosses (A1:A3 A2:B2; with a single cell on one side: one)
+#   list      {1,2}, {5}, and what the functions marked "list" give, SEQUENCE(1) too
+#   spill     A1#, and what XLOOKUP gives in the cases below
+#   several   what the functions marked "several" give, always: IFS(TRUE,5) too
+#   worked    what CELL and FILTERXML give; and what IFERROR, IFNA, ROW, COLUMN, ISFORMULA, FORMULATEXT, HYPERLINK, VLOOKUP and
+#             HLOOKUP give when their first argument (IFERROR, IFNA: any; HYPERLINK: the second; the lookups: the third) is not one
+#   open      a name for a calculation, whatever it is (=TODAY(), =SUM(A1:A3), =$A$1*1, ={1,2}); what a call of a LAMBDA gives;
+#             a parameter inside its LAMBDA
+#   union     (A1,B1); unsure: a union with a part that is open, a list, several or worked. IFERROR(1/0,(A1,B1)) is worked
+#   maybe     counts as one, except that INDEX(it,1) is open: what a function gives that took something at a place for arrays
+#             which it does not take outside (COUNTBLANK(QE) in SUMPRODUCT), and an operator on that or on a union
+# IF, CHOOSE  a condition that is not one: open. Else all branches one: one; ranges, spills and unions only: range; else open.
+# INDEX       of one: one. INDEX(x,i) of a range or union: one if i is a whole number from 1 on as it is typed (2, not 1+1, A1, "1"
+#             or 0), MATCH(...), or a name of LET or of the workbook for either; else range. Of anything else: open.
+#             With two indexes both have to be so: one, whatever x is; else range or open in the same way.
+# OFFSET      of one with neither height nor width, or with the height 1: one. With height and width both 1: one. Else range.
+# XLOOKUP     a list, open, several or worked in its third or fourth argument: several. Else a fourth argument that is not one:
+#             spill. A return array of one cell: one. A column or row looked in and a column or row returned, both written as
+#             ranges or as names for them: one. Else spill.
+# LET         each value and the last part stand in the plain zone. A name of LET is one or range as its value is, else open; so
+#             is what LET gives. LAMBDA: its body stands in the plain zone.
+#
+# Each argument has two letters. The first says what makes the formula an array formula there; "in arrays" is the zone in
+# which the function itself stands:
+#       in the plain zone                                              in arrays
+#   V   everything but one                                             everything but one, union and unsure
+#   X   list, worked, several, open, unsure (a range never)            list, worked
+#   C   list, worked, several, open, unsure (a range never)            nothing
+#   W   range, worked, open                                            range, worked, open
+#   L   list, worked                                                   list, worked
+#   P   everything but one                                             nothing
+#   H   everything but one                                             range, worked, open
+#   N   nothing                                                        nothing
+# CELL and FILTERXML make an array formula by themselves in the plain zone, wherever they stand.
+# The second letter says in which zone its content stands: a: in arrays; p: in the plain zone; s: in the zone of the function
+# itself; o: as s, but for its content only and not for what stands deeper: there X, C, W and L read "in arrays", P, H, CELL and
+# FILTERXML as in the plain zone, and s and o arguments further inside lead back to the plain zone. The formula itself stands in
+# the plain zone; operators and brackets hand their zone on. @ in front of a function: that function alone is in arrays, its s and
+# o arguments are in the plain zone.
+# Further arguments are as the last one; in AVERAGEIFS, COUNTIFS, IFS, MAXIFS, MINIFS, SORTBY and SUMIFS as the last two in turn; in
+# SWITCH the second and third in turn, the last one alone as the third.
+#
+# Not asked: Excel for Mac. Rare and left out: a union in the second to fifth argument of OFFSET makes no array formula there, one
+# in the third of FILTER does.
+#
+# Function, a tab, what it gives ("own": see above), a tab, its arguments.
+ABS	one	Vs
+ACCRINT	one	Xs Xs Xs Xs Xs Xs Xs Xs
+ACCRINTM	one	Xs Xs Xs Xs Xs
+ACOS	one	Vs
+ACOSH	one	Vs
+ACOT	one	Vs
+ACOTH	one	Vs
+ADDRESS	one	Vs Vs Vs Vs Vs
+AGGREGATE	one	Vs Vs Na Xs
+AMORDEGRC	one	Xs Xs Xs Xs Xs Xs Xs
+AMORLINC	one	Xs Xs Xs Xs Xs Xs Xs
+AND	one	No No
+ARABIC	one	Vs
+AREAS	one	Cp
+ARRAYTOTEXT	one	Na Vs
+ASC	one	Vs
+ASIN	one	Vs
+ASINH	one	Vs
+ATAN	one	Vs
+ATAN2	one	Vs Vs
+ATANH	one	Vs
+AVEDEV	one	No
+AVERAGE	one	No No No
+AVERAGEA	one	No
+AVERAGEIF	one	Cp Vs Cp
+AVERAGEIFS	one	Cp Cp Vs
+BAHTTEXT	one	Vs
+BASE	one	Vs Vs Vs
+BESSELI	one	Xs Xs
+BESSELJ	one	Xs Xs
+BESSELK	one	Xs Xs
+BESSELY	one	Xs Xs
+BETA.DIST	one	Vs Vs Vs Vs Vs Vs
+BETA.INV	one	Vs Vs Vs Vs Vs
+BETADIST	one	Vs Vs Vs Vs Vs
+BETAINV	one	Vs Vs Vs Vs Vs
+BIN2DEC	one	Xs
+BIN2HEX	one	Xs Xs
+BIN2OCT	one	Xs Xs
+BINOM.DIST	one	Vs Vs Vs Vs
+BINOM.DIST.RANGE	one	Vs Vs Vs Vs
+BINOM.INV	one	Vs Vs Vs
+BINOMDIST	one	Vs Vs Vs Vs
+BITAND	one	Vs Vs
+BITLSHIFT	one	Vs Vs
+BITOR	one	Vs Vs
+BITRSHIFT	one	Vs Vs
+BITXOR	one	Vs Vs
+BYCOL	list	Na Vp
+BYROW	list	Na Vp
+CEILING	one	Vs Vs
+CEILING.MATH	one	Vs Vs Vs
+CEILING.PRECISE	one	Vs Vs
+CELL	worked	Vp Pp
+CHAR	one	Vs
+CHIDIST	one	Vs Vs
+CHIINV	one	Vs Vs
+CHISQ.DIST	one	Vs Vs Vs
+CHISQ.DIST.RT	one	Vs Vs
+CHISQ.INV	one	Vs Vs
+CHISQ.INV.RT	one	Vs Vs
+CHISQ.TEST	one	Na Na
+CHITEST	one	Na Na
+CHOOSE	own	Wp Np Np
+CHOOSECOLS	list	Na Wp Wp
+CHOOSEROWS	list	Na Wp Wp
+CLEAN	one	Vs
+CODE	one	Vs
+COLUMN	own	Pp
+COLUMNS	one	Na
+COMBIN	one	Vs Vs
+COMBINA	one	Vs Vs
+COMPLEX	one	Xs Xs Xs
+CONCAT	one	No No
+CONCATENATE	one	Vs Vs Vs
+CONFIDENCE	one	Vs Vs Vs
+CONFIDENCE.NORM	one	Vs Vs Vs
+CONFIDENCE.T	one	Vs Vs Vs
+CONVERT	one	Xs Xs Xs
+CORREL	one	Na Na
+COS	one	Vs
+COSH	one	Vs
+COT	one	Vs
+COTH	one	Vs
+COUNT	one	No No
+COUNTA	one	No
+COUNTBLANK	one	Cp
+COUNTIF	one	Cp Vs
+COUNTIFS	one	Cp Vs Cp Vs
+COUPDAYBS	one	Xs Xs Xs Xs
+COUPDAYS	one	Xs Xs Xs Xs
+COUPDAYSNC	one	Xs Xs Xs Xs
+COUPNCD	one	Xs Xs Xs Xs
+COUPNUM	one	Xs Xs Xs Xs
+COUPPCD	one	Xs Xs Xs Xs
+COVAR	one	Na Na
+COVARIANCE.P	one	Na Na
+COVARIANCE.S	one	Na Na
+CRITBINOM	one	Vs Vs Vs
+CSC	one	Vs
+CSCH	one	Vs
+CUMIPMT	one	Xs Xs Xs Xs Xs Xs
+CUMPRINC	one	Xs Xs Xs Xs Xs Xs
+DATE	one	Vs Vs Vs
+DATEDIF	one	Vs Vs Vs
+DATEVALUE	one	Vs
+DAVERAGE	one	Cp Xs Xs
+DAY	one	Vs
+DAYS	one	Vs Vs
+DAYS360	one	Vs Vs Vs
+DB	one	Vs Vs Vs Vs Vs
+DBCS	one	Vs
+DCOUNT	one	Cp Xs Xs
+DCOUNTA	one	Cp Xs Xs
+DDB	one	Vs Vs Vs Vs Vs
+DEC2BIN	one	Xs Xs
+DEC2HEX	one	Xs Xs
+DEC2OCT	one	Xs Xs
+DECIMAL	one	Vs Vs
+DEGREES	one	Vs
+DELTA	one	Xs Xs
+DEVSQ	one	No
+DGET	one	Cp Xs Xs
+DISC	one	Xs Xs Xs Xs Xs
+DMAX	one	Cp Xs Xs
+DMIN	one	Cp Xs Xs
+DOLLAR	one	Vs Vs
+DOLLARDE	one	Xs Xs
+DOLLARFR	one	Xs Xs
+DPRODUCT	one	Cp Xs Xs
+DROP	several	Na Vp Vp
+DSTDEV	one	Cp Xs Xs
+DSTDEVP	one	Cp Xs Xs
+DSUM	one	Cp Xs Xs
+DURATION	one	Xs Xs Xs Xs Xs Xs
+DVAR	one	Cp Xs Xs
+DVARP	one	Cp Xs Xs
+ECMA.CEILING	one	Vs Vs
+EDATE	one	Xs Xs
+EFFECT	one	Xs Xs
+ENCODEURL	one	Vs
+EOMONTH	one	Xs Xs
+ERF	one	Xs Xs
+ERF.PRECISE	one	Xs
+ERFC	one	Xs
+ERFC.PRECISE	one	Xs
+ERROR.TYPE	one	Vs
+EVEN	one	Vs
+EXACT	one	Vs Vs
+EXP	one	Vs
+EXPAND	list	Na Vp Vp Wp
+EXPON.DIST	one	Vs Vs Vs
+EXPONDIST	one	Vs Vs Vs
+F.DIST	one	Vs Vs Vs Vs
+F.DIST.RT	one	Vs Vs Vs
+F.INV	one	Vs Vs Vs
+F.INV.RT	one	Vs Vs Vs
+F.TEST	one	Na Na
+FACT	one	Vs
+FACTDOUBLE	one	Xs
+FALSE	one	
+FDIST	one	Vs Vs Vs
+FILTER	list	Na Na Wp
+FILTERXML	worked	Vp Vp
+FIND	one	Vs Vs Vs
+FINDB	one	Vs Vs
+FINV	one	Vs Vs Vs
+FISHER	one	Vs
+FISHERINV	one	Vs
+FIXED	one	Vs Vs Vs
+FLOOR	one	Vs Vs
+FLOOR.MATH	one	Vs Vs Vs
+FLOOR.PRECISE	one	Vs Vs
+FORECAST	one	Vs Na Na
+FORECAST.ETS	one	Vs Na Na Vs Vs Vs
+FORECAST.ETS.CONFINT	one	Vs Na Na Vs Vs Vs Vs
+FORECAST.ETS.SEASONALITY	one	Na Na Vs Vs
+FORECAST.ETS.STAT	one	Na Na Vs Vs
+FORECAST.LINEAR	one	Vs Na Na
+FORMULATEXT	own	Pp
+FREQUENCY	list	Na Na
+FTEST	one	Na Na
+FV	one	Vs Vs Vs Vs Vs
+FVSCHEDULE	one	Xs No
+GAMMA	one	Vs
+GAMMA.DIST	one	Vs Vs Vs Vs
+GAMMA.INV	one	Vs Vs Vs
+GAMMADIST	one	Vs Vs Vs Vs
+GAMMAINV	one	Vs Vs Vs
+GAMMALN	one	Vs
+GAMMALN.PRECISE	one	Vs
+GAUSS	one	Vs
+GCD	one	No No
+GEOMEAN	one	No
+GESTEP	one	Xs Xs
+GROUPBY	list	Na Na Na Vs Vs Na Na Vs
+GROWTH	list	Na Na Na Lp
+HARMEAN	one	No
+HEX2BIN	one	Xs Xs
+HEX2DEC	one	Xs
+HEX2OCT	one	Xs Xs
+HLOOKUP	own	Vp Np Pp Vp
+HOUR	one	Vs
+HSTACK	list	Na Na Na
+HYPERLINK	own	Vp Hp
+HYPGEOM.DIST	one	Vs Vs Vs Vs Vs
+HYPGEOMDIST	one	Vs Vs Vs Vs
+IF	own	Wp Np Np
+IFERROR	own	Hp Pp
+IFNA	own	Hp Pp
+IFS	several	Wp Np Wp Np
+IMABS	one	Xs
+IMAGINARY	one	Xs
+IMARGUMENT	one	Xs
+IMCONJUGATE	one	Xs
+IMCOS	one	Xs
+IMCOSH	one	Xs
+IMCOT	one	Xs
+IMCSC	one	Xs
+IMCSCH	one	Xs
+IMDIV	one	Xs Xs
+IMEXP	one	Xs
+IMLN	one	Xs
+IMLOG10	one	Xs
+IMLOG2	one	Xs
+IMPOWER	one	Xs Xs
+IMPRODUCT	one	No No
+IMREAL	one	Xs
+IMSEC	one	Xs
+IMSECH	one	Xs
+IMSIN	one	Xs
+IMSINH	one	Xs
+IMSQRT	one	Xs
+IMSUB	one	Xs Xs
+IMSUM	one	No No
+IMTAN	one	Xs
+INDEX	own	Na Vp Vp Vp
+INDIRECT	range	Vs Vs
+INT	one	Vs
+INTERCEPT	one	Na Na
+INTRATE	one	Xs Xs Xs Xs Xs
+IPMT	one	Vs Vs Vs Vs Vs Vs
+IRR	one	Na Vs
+ISBLANK	one	Vs
+ISERR	one	Vs
+ISERROR	one	Vs
+ISEVEN	one	Xs
+ISFORMULA	own	Pp
+ISLOGICAL	one	Vs
+ISNA	one	Vs
+ISNONTEXT	one	Vs
+ISNUMBER	one	Vs
+ISO.CEILING	one	Vs Vs
+ISODD	one	Xs
+ISOMITTED	one	No
+ISOWEEKNUM	one	Vs
+ISPMT	one	Vs Vs Vs Vs
+ISREF	one	No
+ISTEXT	one	Vs
+JIS	open	Np
+KURT	one	No
+LAMBDA	own	
+LARGE	one	No Vs
+LCM	one	No No
+LEFT	one	Vs Vs
+LEFTB	one	Vs Vs
+LEN	one	Vs
+LENB	one	Vs
+LET	own	
+LINEST	list	Na Na Lp Lp
+LN	one	Vs
+LOG	one	Vs Vs
+LOG10	one	Vs
+LOGEST	list	Na Na Lp Lp
+LOGINV	one	Vs Vs Vs
+LOGNORM.DIST	one	Vs Vs Vs Vs
+LOGNORM.INV	one	Vs Vs Vs
+LOGNORMDIST	one	Vs Vs Vs
+LOOKUP	one	Vs Na Na
+LOWER	one	Vs
+MAKEARRAY	list	Vp Vp Np
+MAP	list	Na Np Np
+MATCH	one	Vs No Xs
+MAX	one	No
+MAXA	one	No
+MAXIFS	one	Cp Cp Vs
+MDETERM	one	Na
+MDURATION	one	Xs Xs Xs Xs Xs Xs
+MEDIAN	one	No
+MID	one	Vs Vs Vs
+MIDB	one	Vs Vs Vs
+MIN	one	No
+MINA	one	No
+MINIFS	one	Cp Cp Vs Cp Vs
+MINUTE	one	Vs
+MINVERSE	list	Na
+MIRR	one	Na Vs Vs
+MMULT	list	Na Na
+MOD	one	Vs Vs
+MODE	one	Na
+MODE.MULT	list	Na
+MODE.SNGL	one	Na
+MONTH	one	Vs
+MROUND	one	Xs Xs
+MULTINOMIAL	one	No No
+MUNIT	list	Vp
+N	one	Xs
+NA	one	
+NEGBINOM.DIST	one	Vs Vs Vs Vs
+NEGBINOMDIST	one	Vs Vs Vs
+NETWORKDAYS	one	Xs Xs No
+NETWORKDAYS.INTL	one	Xs Xs Vs No
+NOMINAL	one	Xs Xs
+NORM.DIST	one	Vs Vs Vs Vs
+NORM.INV	one	Vs Vs Vs
+NORM.S.DIST	one	Vs Vs
+NORM.S.INV	one	Vs
+NORMDIST	one	Vs Vs Vs Vs
+NORMINV	one	Vs Vs Vs
+NORMSDIST	one	Vs
+NORMSINV	one	Vs
+NOT	one	Vs
+NOW	one	
+NPER	one	Vs Vs Vs Vs Vs
+NPV	one	Vs No No No No No
+NUMBERVALUE	one	Vs Vs Vs
+OCT2BIN	one	Xs Xs
+OCT2DEC	one	Xs
+OCT2HEX	one	Xs Xs
+ODD	one	Vs
+ODDFPRICE	one	Xs Xs Xs Xs Xs Xs Xs Xs Xs
+ODDFYIELD	one	Xs Xs Xs Xs Xs Xs Xs Xs Xs
+ODDLPRICE	one	Xs Xs Xs Xs Xs Xs Xs Xs
+ODDLYIELD	one	Xs Xs Xs Xs Xs Xs Xs Xs
+OFFSET	own	Np Vs Vs Vs Vs
+OR	one	No No
+PDURATION	one	Vs Vs Vs
+PEARSON	one	Na Na
+PERCENTILE	one	No Vs
+PERCENTILE.EXC	one	No Vs
+PERCENTILE.INC	one	No Vs
+PERCENTOF	one	No No
+PERCENTRANK	one	No Vs Vs
+PERCENTRANK.EXC	one	No Vs Vs
+PERCENTRANK.INC	one	No Vs Vs
+PERMUT	one	Vs Vs
+PERMUTATIONA	one	Vs Vs
+PHI	one	Vs
+PHONETIC	one	Cp
+PI	one	
+PIVOTBY	list	Na Na Na Na Vs Vs Na Vs Na Na Vs
+PMT	one	Vs Vs Vs Vs Vs
+POISSON	one	Vs Vs Vs
+POISSON.DIST	one	Vs Vs Vs
+POWER	one	Vs Vs
+PPMT	one	Vs Vs Vs Vs Vs Vs
+PRICE	one	Xs Xs Xs Xs Xs Xs Xs
+PRICEDISC	one	Xs Xs Xs Xs Xs
+PRICEMAT	one	Xs Xs Xs Xs Xs Xs
+PROB	one	Na Na Vs Vs
+PRODUCT	one	No
+PROPER	one	Vs
+PV	one	Vs Vs Vs Vs Vs
+QUARTILE	one	No Vs
+QUARTILE.EXC	one	No Vs
+QUARTILE.INC	one	No Vs
+QUOTIENT	one	Xs Xs
+RADIANS	one	Vs
+RAND	one	
+RANDARRAY	list	Vp Vp Vp Vp Vp
+RANDBETWEEN	one	Xs Xs
+RANK	one	Vs Cp Vs
+RANK.AVG	one	Vs Cp
+RANK.EQ	one	Vs Cp
+RATE	one	Vs Vs Vs Vs Vs Vs
+RECEIVED	one	Xs Xs Xs Xs Xs
+REDUCE	several	Np Na Vp
+REGEXEXTRACT	list	Vp Vp Vp Vp
+REGEXREPLACE	one	Vs Vs Vs Vs Vs
+REGEXTEST	one	Vs Vs Vs
+REPLACE	one	Vs Vs Vs Vs
+REPLACEB	one	Vs Vs Vs Vs
+REPT	one	Vs Vs
+RIGHT	one	Vs Vs
+RIGHTB	one	Vs Vs
+ROMAN	one	Vs Vs
+ROUND	one	Vs Vs
+ROUNDDOWN	one	Vs Vs
+ROUNDUP	one	Vs Vs
+ROW	own	Pp
+ROWS	one	Na
+RRI	one	Vs Vs Vs
+RSQ	one	Na Na
+SCAN	list	Np Na Vp
+SEARCH	one	Vs Vs Vs
+SEARCHB	one	Vs Vs
+SEC	one	Vs
+SECH	one	Vs
+SECOND	one	Vs
+SEQUENCE	list	Vp Vp Vp Vp
+SERIESSUM	one	Xs Xs Xs No
+SHEET	one	No
+SHEETS	one	Na
+SIGN	one	Vs
+SIN	one	Vs
+SINGLE	own	Na
+SINH	one	Vs
+SKEW	one	No
+SKEW.P	one	No
+SLN	one	Vs Vs Vs
+SLOPE	one	Na Na
+SMALL	one	No Vs
+SORT	list	Na Na Na Vp
+SORTBY	list	Na Na Vp Na Vp
+SQRT	one	Vs
+SQRTPI	one	Xs
+STANDARDIZE	one	Vs Vs Vs
+STDEV	one	No
+STDEV.P	one	No
+STDEV.S	one	No
+STDEVA	one	No
+STDEVP	one	No
+STDEVPA	one	No
+STEYX	one	Na Na
+SUBSTITUTE	one	Vs Vs Vs Vs
+SUBTOTAL	one	Vs Cp Cp Cp
+SUM	one	No
+SUMIF	one	Cp Vs Cp
+SUMIFS	one	Cp Cp Vs
+SUMPRODUCT	one	Na Na
+SUMSQ	one	No
+SUMX2MY2	one	Na Na
+SUMX2PY2	one	Na Na
+SUMXMY2	one	Na Na
+SWITCH	several	Wp Wp Np Np
+SYD	one	Vs Vs Vs Vs
+T	one	Xs
+T.DIST	one	Vs Vs Vs
+T.DIST.2T	one	Vs Vs
+T.DIST.RT	one	Vs Vs
+T.INV	one	Vs Vs
+T.INV.2T	one	Vs Vs
+T.TEST	one	Na Na Vs Vs
+TAKE	several	Na Vp Vp
+TAN	one	Vs
+TANH	one	Vs
+TBILLEQ	one	Xs Xs Xs
+TBILLPRICE	one	Xs Xs Xs
+TBILLYIELD	one	Xs Xs Xs
+TDIST	one	Vs Vs Vs
+TEXT	one	Vs Vs
+TEXTAFTER	one	Vs Wo Vs Vs Vs Vs
+TEXTBEFORE	one	Vs Wo Vs Vs Vs Vs
+TEXTJOIN	one	No Vs No No
+TEXTSPLIT	list	Vp Wp Wp Vp Vp Wp
+TIME	one	Vs Vs Vs
+TIMEVALUE	one	Vs
+TINV	one	Vs Vs
+TOCOL	list	Na Vp Vp
+TODAY	one	
+TOROW	list	Na Vp Vp
+TRANSPOSE	list	Wp
+TREND	list	Na Na Na Lp
+TRIM	one	Vs
+TRIMMEAN	one	No Vs
+TRIMRANGE	range	Na Vs Vs
+TRUE	one	
+TRUNC	one	Vs Vs
+TTEST	one	Na Na Vs Vs
+TYPE	one	Wo
+UNICHAR	one	Vs
+UNICODE	one	Vs
+UNIQUE	list	Na Vp Vp
+UPPER	one	Vs
+VALUE	one	Vs
+VALUETOTEXT	one	Vs Vs
+VAR	one	No
+VAR.P	one	No
+VAR.S	one	No
+VARA	one	No
+VARP	one	No
+VARPA	one	No
+VDB	one	Vs Vs Vs Vs Vs Vs Vs
+VLOOKUP	own	Vp Np Pp Vp
+VSTACK	list	Na Na
+WEEKDAY	one	Vs Vs
+WEEKNUM	one	Xs Xs
+WEIBULL	one	Vs Vs Vs Vs
+WEIBULL.DIST	one	Vs Vs Vs Vs
+WORKDAY	one	Xs Xs No
+WORKDAY.INTL	one	Xs Xs Vs No
+WRAPCOLS	list	Na Vp Vp
+WRAPROWS	list	Na Vp Vp
+XIRR	one	No No Xs
+XLOOKUP	own	Vp Na Na Np Vp Vp
+XMATCH	one	Vs Na Vs Vs
+XNPV	one	Xs No No
+XOR	one	No No
+YEAR	one	Vs
+YEARFRAC	one	Xs Xs Xs
+YIELD	one	Xs Xs Xs Xs Xs Xs Xs
+YIELDDISC	one	Xs Xs Xs Xs Xs
+YIELDMAT	one	Xs Xs Xs Xs Xs Xs
+Z.TEST	one	No Vs Vs
+ZTEST	one	No Vs Vs

@@ -23,7 +23,8 @@ static class ListTests
     };
     static readonly Dictionary<EdgeTests.Judged, int> MostNested = new()
     {
-        [EdgeTests.Judged.OtherError] = 19, [EdgeTests.Judged.NotCalculated] = 537, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        // Of those not calculated 96 are a function of the former Analysis ToolPak given several cells beside a list (ToolPak).
+        [EdgeTests.Judged.OtherError] = 13, [EdgeTests.Judged.NotCalculated] = 633, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
     };
     /// <summary>The most cells of the array formulas over several cells that are not calculated: as many as there are now.</summary>
     const int MostOfAreas = 15;
@@ -70,24 +71,6 @@ static class ListTests
             "ARRAYTOTEXT(VLOOKUP(H1:H3,I1:O6,-1,ISBLANK(O1:O6)),1)",
             "ARRAYTOTEXT(IF(HLOOKUP(10,A1:C5,-1,L1:L6=2.5),RNc(I1:J6),INDEX(RNb,{1;2;3})),1)",
             "ARRAYTOTEXT(HLOOKUP(LAMBDA(va,COUNTBLANK(E1:E8))(CHOOSEROWS(10,{1;2;3})),A1:C5,0,(OFFSET(A1,1,0)>LET(va,{0.5,2},va))),1)",
-        ]),
-        ("a function that came with the Analysis ToolPak, given several cells beside a list: Excel hands the cells' values on one place late",
-        [
-            "ARRAYTOTEXT(QUOTIENT(D1:D2,{2;3}),1)",
-            "ARRAYTOTEXT(QUOTIENT(D1:D2,{2;3;4}),1)",
-            "ARRAYTOTEXT(QUOTIENT(O1:O2,{2;3;4}),1)",
-            "ARRAYTOTEXT(QUOTIENT({20;30},O1:O2),1)",
-            "ARRAYTOTEXT(MROUND(O1:O2,{3;4;7}),1)",
-            "ARRAYTOTEXT(EDATE(O1:O2,{3;4;7}),1)",
-            "ARRAYTOTEXT(WEEKNUM(O1:O2,{1;2}),1)",
-            "ARRAYTOTEXT(YEARFRAC(O1:O2,{1;2}),1)",
-            """ARRAYTOTEXT(VLOOKUP(XLOOKUP(QUOTIENT(A4:A8,{2;3}),I1:I6,J1:J6,"none"),N1:O6,2,FALSE),1)""",
-            """ARRAYTOTEXT(XLOOKUP(QUOTIENT(IF(1,H1:H3,{3;1;2;5}),{2,3}),I1:I6,O1:O6,IF(EXACT(E1:E8,"a-p"),MAP(10,LAMBDA(vc,ABS(vc))),IFNA(RNa,10))),1)""",
-            "ARRAYTOTEXT((MROUND(I1:J6,{2;3})=SUMSQ(A1:B5)),1)",
-            "ARRAYTOTEXT((INDEX(QUOTIENT(A1:A5,{2;3}),3,1)={1,2,3}),1)",
-            "ARRAYTOTEXT((CEILING(FILTER(H1:H3,I1:I6>{2,4}),2)-RNc(MROUND(A1:B3,{2;3}))),1)",
-            "ARRAYTOTEXT(SORT(MROUND(A1:B3,{2;3})),1)",
-            "ARRAYTOTEXT(MROUND(TRIMRANGE(B1:B5),{2,3}),1)",
         ]),
         ("one value that Excel takes for a list of one",
         [

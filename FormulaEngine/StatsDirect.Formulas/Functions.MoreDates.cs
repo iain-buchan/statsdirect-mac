@@ -352,7 +352,7 @@ internal static partial class FunctionTable
                 return Value.Num(NetworkDays(start, end, weekend, []) - sign * HolidaysWorked(holidays, Math.Min(start, end), Math.Max(start, end), SaturdayAndSunday));
             }
             return Value.Num(NetworkDays(start, end, weekend, holidays));
-        }, 1 | 2 | 4), refused: 1 | 2));
+        }, 1 | 2 | 4), refused: 1 | 2, each: 1 | 2 | 4));
         Reg("WORKDAY", 2, 3, ToolPak(2, ForEach((ctx, call) =>
         {
             if (!DayArg(ctx, call.Args[0], out double start, out var e) || !DaysArg(ctx, call.Args[1], out double days, out e)) return e;
@@ -368,6 +368,6 @@ internal static partial class FunctionTable
             if (DaysWorkedAWeek(weekend) == 0) return VALUE;
             var holidays = Holidays(ctx, call, 3, out _, out e);
             return holidays == null ? e : WorkDay(start, days, weekend, holidays);
-        }, 1 | 2 | 4), refused: 1 | 2));
+        }, 1 | 2 | 4), refused: 1 | 2, each: 1 | 2 | 4));
     }
 }

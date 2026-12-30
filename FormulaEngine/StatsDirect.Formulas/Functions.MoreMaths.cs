@@ -144,9 +144,12 @@ internal static partial class FunctionTable
     /// it comes from what may hand a reference on: =EDATE(IF(TRUE,{1,2}),1) is #VALUE!, and
     /// =SUM(EDATE(IF(TRUE,{1,2}),1)) adds two dates. <paramref name="mayOmit"/>
     /// has a bit for each argument that may be left out between commas though it stands before a required one (the par
-    /// value of ACCRINT).
+    /// value of ACCRINT). Beside a list in another argument, one of <paramref name="each"/>, there is an answer for each
+    /// of its values: =EDATE(,{3;4;7}) is three times #N/A. Beside a range of several cells only the first of them is
+    /// known. Then Excel hands the cells' values on, one place late: =QUOTIENT(A1:A2,{2;3;4}) for 10 and 20 is #VALUE!,
+    /// 3 and 5.
     /// </summary>
-    static Fn ToolPak(int required, Fn fn, int refused = -1, bool list = false, int mayOmit = 0)
+    static Fn ToolPak(int required, Fn fn, int refused = -1, bool list = false, int mayOmit = 0, int? each = null)
     {
         Fn wrapped = (ctx, call) =>
         {
@@ -181,17 +184,44 @@ internal static partial class FunctionTable
         ofToolPak.Add(wrapped);
         return wrapped;
 
-        // The first error among the arguments before this one, or what is wrong with this one.
-        static Value ErrorBefore(EvalContext ctx, Node[] args, int place, Value wrong)
+        // The first error among the arguments before this one, or what is wrong with this one; where others hold lists, one for each value.
+        Value ErrorBefore(EvalContext ctx, Node[] args, int place, Value wrong)
         {
+            int refusedPlace = place;
             for (int j = 0; j < place; j++)
             {
                 if (args[j] is MissingNode) continue;
                 Value before = args[j].Eval(ctx);
                 if (ctx.Blocked) return Value.Empty;
-                if (before.IsError) return before;
+                if (before.IsError) (place, wrong) = (j, before);
             }
-            return wrong;
+            if (list) return wrong;
+            var lists = new ArrayValue?[args.Length];
+            int rows = 1, cols = 1;
+            for (int j = 0; j < args.Length; j++)
+            {
+                if (j == refusedPlace || args[j] is MissingNode || ((each ?? refused) >> Math.Min(j, 30) & 1) == 0 || Shape.OneValue(args[j])) continue;
+                Value v = ctx.OneOf(args[j]);
+                if (ctx.Blocked) return Value.Empty;
+                // (Another range of several cells is refused as this one is.)
+                if (v.Kind < ValueKind.Range || v.Kind == ValueKind.Range && (refused >> Math.Min(j, 30) & 1) != 0) continue;
+                var values = lists[j] = ctx.ToArray(v);
+                rows = Math.Max(rows, values.Rows);
+                cols = Math.Max(cols, values.Cols);
+            }
+            if (rows == 1 && cols == 1) return wrong;
+            var result = new ArrayValue(rows, cols);
+            for (int r = 0, k = 0; r < rows; r++)
+                for (int c = 0; c < cols; c++, k++)
+                {
+                    ctx.Tick();
+                    Value item = wrong;
+                    for (int j = 0; j < place; j++)
+                        if (lists[j] != null && Pick(lists[j], default, r, c) is { IsError: true } before) { item = before; break; }
+                    result.Set(k, k > 0 && args[refusedPlace] is not MissingNode ? NotCalculatedHere : item);
+                }
+            if (args[refusedPlace] is not MissingNode) ctx.TaintedByFunction = ctx.NotCalculated = true;
+            return Value.Arr(result);
         }
     }
 

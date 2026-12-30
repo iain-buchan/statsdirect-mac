@@ -1171,7 +1171,11 @@ public static partial class WorkbookIO {
                 if (rid == null || !rels.TryGetValue(rid, out var rel)) continue;
                 // Chart, dialog and macro sheets are not worksheets and hold no cells.
                 if (!rel.type.EndsWith("/worksheet", StringComparison.OrdinalIgnoreCase)) continue;
-                Sheets.Add(new SheetInfo { Name = (string)sheet.Attribute("name"), Entry = ResolveTarget(rel.target), Hidden = (string)sheet.Attribute("state") is "hidden" or "veryHidden" });
+                // Such as µ and μ, which have one capital letter: to this reader, the formula engine and the page they are one name.
+                var name = (string)sheet.Attribute("name");
+                if (Sheets.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)) is { } same)
+                    throw new InvalidDataException($"This workbook has the worksheets {same.Name} and {name}, which are the same name in capital letters. Rename one of them in another program, then open the workbook again.");
+                Sheets.Add(new SheetInfo { Name = name, Entry = ResolveTarget(rel.target), Hidden = (string)sheet.Attribute("state") is "hidden" or "veryHidden" });
             }
             if (calculation != null) {
                 calculation.TableNames(zip, Sheets);

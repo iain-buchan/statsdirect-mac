@@ -3,6 +3,8 @@
 // values-only copy of an older file, and Excel workbooks; before and after rows, columns and worksheets change, with Undo and Redo;
 // then saved, and what the file holds is read back.
 import assert from 'node:assert/strict';
+import {readdirSync, readFileSync} from 'node:fs';
+import {basename, dirname, join} from 'node:path';
 import test from 'node:test';
 import {analysisMetadata, checkColumnData, columnValues, pickedGroupRanges, requireReadSheet} from '../Grid/analysis-source.mjs';
 import {worksheetInput} from '../Grid/operation-data.mjs';
@@ -1456,6 +1458,26 @@ test('a formula typed again reads the worksheet that has the name now, whatever 
     await p.type('B1', '=IFERROR(Study!A1,0)'); assert.deepEqual([p.get('B1'), p.get('C1')], ['7', '14'], way);
     const q = await reopenedOnce(p); assert.deepEqual([q.get('B1'), q.get('C1')], ['7', '14'], way);
   }
+});
+
+test('a save that is refused for its worksheet names leaves the workbook as it was, and nothing beside it', async () => {
+  const other = page(); await other.type('A1', '5'); const {path} = await other.save(), folder = dirname(path);
+  const p = page(await excelWithResults([{name: 'Home', cells: {B1: ['ſ!A1*2', 14]}}, {name: 'S', cells: {A1: 44}}, {name: 'ſ', cells: {A1: 7}}]));
+  const books = () => readdirSync(folder).filter(name => !name.endsWith('.scol')).sort(), source = books().sort((a, b) => parseInt(b) - parseInt(a))[0];
+  await p.settled(); await p.type('A2', '=1+1');
+  const before = books(), bytes = before.map(name => readFileSync(join(folder, name)));
+  // Over the workbook itself, over another one, and under a name of its own.
+  for (const name of [source, basename(path), 'New.xlsx']) await assert.rejects(p.save(name), /worksheet names S and ſ/, name);
+  assert.deepEqual(books(), before); before.forEach((name, i) => assert.ok(bytes[i].equals(readFileSync(join(folder, name))), name));
+  // It is all there to be saved once one of them has another name.
+  await p.run('renameSheet', 0, 0, 1, 1, {name: 'Long'}, 2);
+  const q = page((await p.save(source)).opened); await q.settled(); assert.deepEqual([q.get('B1'), q.formula('B1'), q.get('A2')], ['14', 'Long!A1*2', '2']);
+});
+
+test('a workbook with two worksheets that are one name in capital letters is not opened, and the message names them', async () => {
+  for (const [first, second] of [['µ', 'μ'], ['Σ1', 'ς1']])
+    await assert.rejects(excelWithResults([{name: first, cells: {A1: 1}}, {name: second, cells: {A1: 2}}]),
+      new RegExp(`^Error: This workbook has the worksheets ${first} and ${second}, which are the same name in capital letters\\. Rename one of them`));
 });
 
 test('an @ stays in the file where the formula would mean something else without it, and what follows from it stays the same', async () => {

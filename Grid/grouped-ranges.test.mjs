@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
 import {analysisMetadata, pickedGroupRanges, columnValues} from './analysis-source.mjs';
 import {groupedRangeInput, groupRangeRoles} from './grouped-ranges.mjs';
-import {worksheetInputFrom, refusedWorksheetAnswer} from './operation-data.mjs';
+import {worksheetInputFrom, worksheetSliceInput, refusedWorksheetAnswer} from './operation-data.mjs';
 
 const prompt={groupIdentifiers:'single'};
 function worksheet() {
@@ -80,6 +80,23 @@ test('paired numeric ranges with a selected peer title exclude a proven blank he
   assert.deepEqual(result.columns.map(c=>[c.values,c.origin.hasTitle]),[[['11','19'],true],[['10','20'],true]]);
   request.slices[1]={...request.slices[1],firstRow:8,lastRow:10};
   assert.deepEqual(columnValues(book,0,request).columns[1].values,['','','10']);
+});
+test('an empty cell above the rows to match is the heading of a column that starts with it',()=>{
+  const book=worksheet(), store=book.sheets[0].store;
+  store.apply([[1,9,'11'],[1,10,'19'],[1,11,'12']]);
+  const prompt={supportsSlices:true,minColumns:1,maxColumns:200,mode:'NumericPreserveRows',length:3,matchedRows:{first:10,last:12}};
+  const taken=(first,last,change={})=>{
+    const slice=range(book,0,1,first,last,'data','sheet');
+    const source={lazy:true,sheet:0,sheetName:'Data',revision:slice.revision};
+    const {values,origin}=columnValues(book,0,worksheetSliceInput(source,[slice],{...prompt,...change}).request).columns[0];
+    return [values,origin.hasTitle];
+  };
+  assert.deepEqual(taken(9,12),[['11','19','12'],true]);
+  assert.deepEqual(taken(10,12),[['11','19','12'],false]);
+  assert.deepEqual(taken(9,14),[['11','19','12','',''],true],'the empty rows below are for the engine to leave out');
+  assert.deepEqual(taken(8,11),[['','','11','19'],false],'only the row just above');
+  assert.deepEqual(taken(9,12,{matchedRows:{first:9,last:11}}),[['','11','19','12'],false],'a missing first value stays one');
+  assert.deepEqual(taken(9,12,{mode:'CategoryReplaceMissing'}),[['','11','19','12'],false]);
 });
 test('the accepted group record omits an unselected label above an identifier range',()=>{
   const book=worksheet(), store=book.sheets[0].store;

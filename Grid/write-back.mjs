@@ -10,6 +10,9 @@ const BLANK = {text: '', kind: 'blank'};
 // headings, hidden rows and the other formulas stay. A formula that matched, or whose cell takes a value from below, goes.
 function planSearched(store, frame, selection, hidden) {
   const {deletes, deletesRows, columns} = frame.searched, edits = [], taking = new Set(), values = new Map();
+  // Each column would lose the cells of rows that were not selected in it.
+  if (deletesRows && columns.some(({firstRow, lastRow}) => firstRow !== columns[0].firstRow || lastRow !== columns[0].lastRow))
+    throw new Error('Rows can only be deleted if the same rows are selected in every column. Select the columns again.');
   for (const c of frame.cells ?? []) if (c.row > 0) values.set(c.col + ',' + (c.row - 1), c);
   const missing = typeof frame.missingIndicator === 'string' ? frame.missingIndicator : '*';
   const merged = (c, r) => store.mergedRegions?.some(m => c >= m.firstColumn && c <= m.lastColumn && r >= m.firstRow && r <= m.lastRow);
@@ -41,8 +44,7 @@ function planSearched(store, frame, selection, hidden) {
   const found = columns.map(({matched}, v) => new Set(matched.map(i => read[v][i])));
   let matches = found.reduce((sum, rows) => sum + rows.size, 0);
   if (deletesRows && matches) {
-    // Each worksheet row with a match goes out of every column, between the first and the last row that was read in any of them:
-    // the columns may have been selected in different rows.
+    // Each worksheet row with a match goes out of every column, down to the last row that was read in any of them.
     const gone = new Set(found.flatMap(rows => [...rows])), rows = [];
     const last = read.reduce((end, own) => Math.max(end, own.at(-1) ?? -1), -1);
     for (let r = read.reduce((first, own) => Math.min(first, own[0] ?? Infinity), Infinity); r <= last; r++) if (!hidden.hidden(r)) rows.push(r);

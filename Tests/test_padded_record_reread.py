@@ -524,6 +524,28 @@ def category_slice_tails(session, engine):
           'a changed categorical tail cannot satisfy the relocation hash', brief(not_found))
 
 
+def groups_that_end_blank(session, engine):
+    """A second group whose last cell is blank: a missing group of the last row, also where the selections go on below the data (Windows 5.4.35)."""
+    count, titles = 6000, ['Clinic', 'Outcome']
+    first = ['ab'[k % 2] for k in range(count)]
+    second = ['xyz'[k * 7 // 2 % 3] for k in range(count - 1)] + ['']
+    for below in (0, 5):
+        selections = {}
+        for column, (name, title, values) in enumerate(zip(['c1', 'c2'], titles, [first, second])):
+            selections[name] = sheet([title], [values + [''] * below])
+            selections[name]['range']['columns'], selections[name]['worksheet']['titles'] = [column], [title]
+        record = json.loads(session.run('Crosstabs', selections, PREFS)['record'])
+        pointers = [entry for entry in record['inputs'] if entry.get('kind') == 'frame']
+        where = f'{below} empty rows below'
+        check('data' not in record and [p['columns'][0]['hash'] for p in pointers] == [record_hash(first), record_hash(second[:-1] + [None])],
+              f'the last row of a second group is recorded as a missing one, {where}', pointers)
+        cells = [values + [''] * below for values in (first, second)]
+        read = engine.script(record, 'Crosstabs', [supplied(p['name'], [(title, values[:p['columns'][0]['rows'][1] - 1])])
+                                                   for p, title, values in zip(pointers, titles, cells)])
+        check(quiet(read) and '"Outcome" = ' + r_strings(second[:-1])[:-1] + ', NA))' in read['text'],
+              f'a second group that ends with a blank cell is read again as it was used, {where}', brief(read))
+
+
 def units_lower_on_the_sheet(session, engine):
     """A funnel plot of a table whose headings are in row 10, each column an area of its own: too many values for the record to hold."""
     count, first = 2400, 10
@@ -572,6 +594,7 @@ if __name__ == '__main__':
                              ('Saved frequency, longer range first', frequency),
                              ('Saved kappa, unequal ranges', kappa), ('Disjoint spans relocate independently', disjoint_relocation),
                              ('Saved categorical slice tails', category_slice_tails),
+                             ('Groups that end with a blank cell', groups_that_end_blank),
                              ('Units of a table lower on the sheet', units_lower_on_the_sheet)]:
             try:
                 group(session, engine)

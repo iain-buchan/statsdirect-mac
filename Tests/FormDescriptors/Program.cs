@@ -109,7 +109,7 @@ void CheckAcquiredFrame(FrameParameter parameter, ParameterBag context, Workshee
         Equal(new { origin.WorkbookPath, origin.WorksheetName, origin.Column, origin.TopRow, origin.Rows, origin.HasTitle, origin.Mode, origin.WasFiltered, origin.FirstDataRow },
             new { WorkbookPath = fixtureBook, WorksheetName = fixtureSheet, column.Column, TopRow = column.FirstRow - 1,
                 Rows = column.Values.Length + blankRowsBelow + (column.HasTitle ? 1 : 0), column.HasTitle, Mode = expectedMode, WasFiltered = false,
-                FirstDataRow = expectedMode == DataAcquisitionMode.NumericReplaceMissing ? column.DataFirstRow - 1 : -1 }, $"column {i + 1} physical worksheet origin");
+                FirstDataRow = expectedMode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.CategoryReplaceMissing ? column.DataFirstRow - 1 : -1 }, $"column {i + 1} physical worksheet origin");
         if (mode == DataAcquisitionMode.Text) {
             Equal(((StringVariable)variable).Data, column.Values, "text values");
         } else if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
@@ -142,11 +142,11 @@ void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag contex
     var mode = frame.SelectionMode;
     int rows = columns[0].Values.Length;
     var answer = RectangleAnswer(RunPastData(columns, beyond));
-    // Windows GridSelectionProcessor.EndAfter: where the rows are fixed, by an earlier selection or by the last value of an input that
-    // takes no missing one, empty cells below them are left out. A typed * or a value below them is not: the selection is refused.
-    bool noMissing = frame.PreserveRowAlignment && frame.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true;
+    // Windows GridSelectionProcessor.EndAfter: where the rows are fixed, by an earlier selection or by the last value of an input that takes
+    // no missing one or ends with its data (Windows 5.4.35), empty cells below them are left out. A typed * or a value below them is not.
+    bool endsWithData = frame.PreserveRowAlignment && (frame.EndsWithData || frame.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true);
     // Predictors that may hold text follow the same rule (Tests/test_trailing_worksheet_rows.py), as on Windows from version 5.4.22.
-    if (KeepsRows(mode) && (resolvedRows != null || noMissing)) {
+    if (KeepsRows(mode) && (resolvedRows != null || endsWithData)) {
         var acquired = Parse(frame, answer, context)[frame.Name].AsDataFrame;
         Equal(new[] { acquired.MinRows, acquired.MaxRows }, new[] { rows, rows }, "rows of a selection whose cells below the data are empty");
         for (int i = 0; i < acquired.VariableCount; i++)
@@ -396,6 +396,71 @@ void PredecessorFixture(string operation, string name, string option, string opt
     Earlier(predecessorOrder[0], 3, 2);
     Match(3, 2);
 }
+// Every column that is matched to one asked for before it, whichever cells are blank and however far the selection reaches below the data: each
+// value stays beside the one of its row, or the selection is refused. The selections are those of Windows (tests/Learning/FirstRowBlank.cs,
+// TestMatchedToGroups), which are matched to a column of groups or labels; here also to a column of numbers.
+(int questions, int selections, int refused) MatchedSelections() {
+    int questions = 0, selections = 0, refusedOnes = 0;
+    var newJob = engine.GetType("OperationJob")!.GetConstructors().Single();
+    var commit = engine.GetType("HostParameters")!.GetMethod("Commit", BindingFlags.NonPublic|BindingFlags.Static)!;
+    // A question whose blank last cells are missing values or empty labels, and not the end of the column.
+    static bool KeepsBlanks(DataAcquisitionMode mode) => mode is DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.Text;
+    static bool Words(DataAcquisitionMode mode) => KeepsBlanks(mode) || mode is DataAcquisitionMode.CategoryCombineAllColumns or DataAcquisitionMode.GroupIdentifiers;
+    static string Cell(IVariable variable, int i) => variable switch {
+        ClassifierVariable c => c.Data[i] == Constant.MISSING ? "." : c.GroupWithId(c.Data[i]).Label,
+        DoubleVariable d => d.Data[i] == Constant.MISSING ? "." : d.Data[i].ToString("R", CultureInfo.InvariantCulture),
+        _ => variable.DataAsObject(i) is { } o && o.ToString() is { Length: > 0 } text ? text : "."
+    };
+    string Read(ParameterBag context, string name) => string.Join(";", context[name].AsDataFrame.Variables.Select(variable =>
+        string.Join(",", Enumerable.Range(0, variable.Length).Select(i => Cell(variable, i)))).Distinct());
+    // The rows from `from` to `to` of a worksheet column whose first cell of data stands in row 2.
+    bool Taken(FrameParameter question, ParameterBag context, object operationHost, int column, string[] cells, int from, int to) {
+        var columns = Enumerable.Range(column, Math.Max(1, question.MinimumColumns(processor, context))).Select(c => new WorksheetColumn("Column " + (c + 1),
+            Enumerable.Range(from, to - from + 1).Select(row => row - 2 < cells.Length ? cells[row - 2] : "").ToArray(), c, from, true)).ToArray();
+        var input = JsonSerializer.SerializeToElement(RectangleAnswer(columns));
+        try {
+            var filled = (ParameterBag)parse.Invoke(null, new object[] { question, input, processor, context, operationHost })!;
+            commit.Invoke(null, new object[] { question, filled, context, operationHost, input });
+            context.AddInput(question.Name, filled[question.Name].AsDataFrame);
+            return true;
+        } catch (TargetInvocationException error) when (error.InnerException is ArgumentException) { return false; }
+    }
+    foreach (var operation in TemplateFactory.Operations.Values.OrderBy(o => o.Name, StringComparer.Ordinal)) {
+        var frames = Frames(operation.Name).Where(f => f.Name != null && f.CanSelect).ToArray();
+        foreach (var then in frames)
+            foreach (string name in then.SameLengthAsParameter?.ToArray() ?? Array.Empty<string>()) {
+                if (frames.FirstOrDefault(f => f.Name == name) is not { } first) continue;
+                questions++;
+                foreach (var (what, last, shift, blank) in new (string, int, int, int[])[] {   // blank: 1 to 6 in the first column, 11 to 16 beside them
+                    ("complete", 7, 0, Array.Empty<int>()), ("complete, whole columns", 12, 0, Array.Empty<int>()),
+                    ("last value blank", 7, 0, new[] { 16 }), ("last value blank, whole columns", 12, 0, new[] { 16 }),
+                    ("first value blank", 7, 0, new[] { 11 }), ("first value blank, whole columns", 12, 0, new[] { 11 }),
+                    ("last of the first column blank", 7, 0, new[] { 6 }), ("last of the first column blank, whole columns", 12, 0, new[] { 6 }),
+                    ("first of the first column blank", 7, 0, new[] { 1 }), ("both last blank, whole columns", 12, 0, new[] { 6, 16 }), ("one row out", 7, 1, Array.Empty<int>())
+                }) {
+                    selections++;
+                    var context = Context(operation);
+                    foreach (var frame in context.Pairs.Where(pair => pair.Value is { IsDataFrame: true }).Select(pair => pair.Key).ToArray()) context.Remove(frame);
+                    object operationHost = Activator.CreateInstance(engine.GetType("OperationHost")!, newJob.Invoke(newJob.GetParameters()
+                        .Select(given => given.Name switch { "id" => "matched", "operation" => operation, "preferences" => default(JsonElement), _ => given.DefaultValue }).ToArray()))!;
+                    string[] beside = Enumerable.Range(1, 6).Select(i => blank.Contains(i) ? "" : (Words(first.SelectionMode) ? "g" : "") + (i + 1) / 2).ToArray(),
+                        values = Enumerable.Range(11, 6 + shift).Select(i => blank.Contains(i) ? "" : i.ToString()).ToArray();
+                    // A selection that stops short of the other, by a blank cell at one of its ends, can be refused. Not so groups and their values that are
+                    // kept row by row, nor further groups or labels (Windows 5.4.35 and 5.4.19).
+                    bool canStop = blank.Length > 0 && !(first.PreserveRowAlignment && Words(first.SelectionMode) && (then.PreserveRowAlignment || KeepsBlanks(then.SelectionMode)))
+                        && !(KeepsBlanks(then.SelectionMode) && blank.All(i => i > 10));
+                    bool taken = Taken(first, context, operationHost, 0, beside, 2, last);
+                    string given = taken ? Read(context, name) : "refused", got = taken && (taken = Taken(then, context, operationHost, 5, values, 2 + shift, last + shift)) ? Read(context, then.Name) : "refused";
+                    int rows = taken ? context[then.Name].AsDataFrame.MaxRows : 0;
+                    bool inPlace = taken && rows == context[name].AsDataFrame.MaxRows && rows >= Enumerable.Range(1, 6).Last(i => beside[i - 1] != "" || values[i - 1] != "")
+                        && got == string.Join(",", Enumerable.Range(0, rows).Select(i => i < 6 && values[i] != "" ? values[i] : "."));
+                    if (!taken && blank.Length > 0) refusedOnes++;
+                    if (what == "one row out" ? taken : !inPlace && !(!taken && canStop)) failures.Add($"{operation.Name}/{name} ({first.SelectionMode})/{then.Name} ({then.SelectionMode}), {what}: {given} | {got}");
+                }
+            }
+    }
+    return (questions, selections, refusedOnes);
+}
 foreach(var operation in TemplateFactory.Operations.Values.OrderBy(o=>o.Name)) {
  foreach(var (p,path) in Parameters(operation.Steps)) {
     var id=operation.Name+"/"+path+"/"+p.GetType().Name+":"+p.Name;
@@ -488,6 +553,7 @@ foreach (var (operation, name, option, value, predecessors, available) in new[] 
     try { PredecessorFixture(operation, name, option, value, predecessors, available); }
     catch (Exception error) { failures.Add(operation + "/" + name + " predecessors: " + (error.InnerException ?? error).Message); }
 }
+var matched = MatchedSelections();
 try { WorksheetBoundaryFixtures(); }
 catch (Exception error) { failures.Add("Worksheet acquisition boundaries: " + (error.InnerException ?? error).Message); }
 
@@ -501,6 +567,7 @@ foreach(var error in failures.Take(25))Console.WriteLine("FAIL "+error);
 Console.WriteLine($"Descriptor audit: {checkedCount} passed, {routed} explicit host routes, {failures.Count} failed; {report}");
 Console.WriteLine($"Worksheet selections: {worksheetContracts.Count} compiled frame contracts and {predecessorCases.Count} matched-predecessor cases.");
 Console.WriteLine($"Worksheet acquisition: {acquisitionCases.Count} accepted payloads, {boundaryCases.Count} boundary cases.");
+Console.WriteLine($"Matched selections: {matched.questions} questions, {matched.selections} selections, {matched.refused} of them with a blank cell refused.");
 Console.WriteLine($"Worksheet selections past the data: {pastDataCases.Count} prompts. " + string.Join("; ", pastDataCases.GroupBy(item => (item.mode, item.outcome))
     .OrderBy(group => group.Key.mode).Select(group => $"{group.Key.mode} {group.Key.outcome} {group.Count()}")) + ".");
 return failures.Count==0?0:1;

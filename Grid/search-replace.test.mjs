@@ -28,7 +28,7 @@ function search(s, areas, matches, replace, {deletes = false, deletesRows = fals
   const cells = [], searched = {deletes, deletesRows, columns: read.map(({c, rows, values}, v) => {
     const matched = values.flatMap((value, i) => matches(value) ? [i] : []);
     values.forEach((value, i) => { const now = matched.includes(i) && replace ? replace(value) : value; if (now) cells.push({col: v, row: i + 1, ...now}); });
-    return {column: c, firstRow: rows[0], rows: rows.length === rows.at(-1) - rows[0] + 1 ? null : rows, count: values.length, matched};
+    return {column: c, firstRow: rows[0], lastRow: rows.at(-1), rows: rows.length === rows.at(-1) - rows[0] + 1 ? null : rows, count: values.length, matched};
   })};
   const {firstRow, lastRow} = areas[0], one = areas.every(a => a.firstRow === firstRow && a.lastRow === lastRow);
   const range = {columns: areas.map(a => a.column), ...(one ? {firstRow, lastRow, ...(searched.columns[0].rows ? {visibleRows: searched.columns[0].rows.map(r => r + 1)} : {})} : {})};
@@ -88,9 +88,11 @@ test('rows that are deleted go out of every column that was searched, whichever 
   write(s, plan);
   assert.deepEqual([0, 1].map(c => column(s, c, 6)), [['Score', '', '4', '5', '', ''], ['Amount', '7', '9', '', '', '']]);
   s.undo(); assert.deepEqual([0, 1].map(c => column(s, c, 6)), [values[0], [...values[1], '']]);
-  // Columns that were selected in different rows: the rows from the first to the last of them are those that move.
-  write(s, search(s, [{column: 0, firstRow: 4, lastRow: 5}, {column: 1, firstRow: 2, lastRow: 6}], is('-9'), null, {deletes: true, deletesRows: true}));
-  assert.deepEqual([0, 1].map(c => column(s, c, 6)), [['Score', '', '4', '5', '', ''], ['Amount', '7', '9', '', '', '']]);
+  // In columns that were selected in different rows, only cells can be deleted.
+  const apart = [{column: 0, firstRow: 4, lastRow: 5}, {column: 1, firstRow: 2, lastRow: 6}];
+  assert.throws(() => search(s, apart, is('-9'), null, {deletes: true, deletesRows: true}), /^Error: Rows can only be deleted if the same rows are selected in every column\. Select the columns again\.$/);
+  write(s, search(s, apart, is('-9'), null, {deletes: true}));
+  assert.deepEqual([0, 1].map(c => column(s, c, 6)), [['Score', '', '', '4', '', '5'], ['Amount', '7', '8', '9', '', '']]);
   s.undo();
   // A hidden row stays where it is.
   s.hiddenSpans = [{columns: false, first: 4, last: 4}];

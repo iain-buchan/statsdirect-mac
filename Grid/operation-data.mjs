@@ -160,8 +160,10 @@ export function worksheetSliceInput(source, slices, prompt) {
       firstRow > 0 && lastRow >= firstRow && lastRow <= MAX_ROWS && heading))
     throw new Error('Enter valid first and last rows for each worksheet range.');
   const request = sliceRequest(source, slices);
-  if (prompt.equalLength && !prompt.length && ['NumericPreserveRows','NumericCodingTextToDummiesPreserveRows'].includes(prompt.mode))
-    request.alignPeerTitles = true;
+  // An empty heading beside the headings of others, or above the rows to match, is a heading too, whatever the lengths of the columns
+  // (Windows 5.4.35, NormalizePeerSelectedHeaders and NormalizeSelectedGroupHeaders).
+  if (['NumericPreserveRows','NumericCodingTextToDummiesPreserveRows'].includes(prompt.mode))
+    Object.assign(request, {alignPeerTitles: true}, prompt.matchedRows ? {matchedFirstRow: prompt.matchedRows.first} : {});
   return {lazy: true, request, workbook: source.workbook, source: source.name};
 }
 

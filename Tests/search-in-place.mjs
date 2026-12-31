@@ -69,9 +69,10 @@ book = uneven(); await search(book, rows([0, 1], 2, 6), 'numeric', 'equal', '-9'
 assert.deepEqual([0, 1].map(c => cells(book, c, 6)), ["'Score' . 4 5 . .", "'Amount' 7 9 . . ."]);
 book = uneven(); await search(book, rows([0, 1], 2, 6), 'numeric', 'equal', '-9', 'delete-cells');
 assert.deepEqual([0, 1].map(c => cells(book, c, 6)), ["'Score' . . 4 5 .", "'Amount' 7 8 9 . ."]);
-book = uneven(); await search(book, [{column: 0, firstRow: 4, lastRow: 6}, {column: 1, firstRow: 2, lastRow: 5}], 'numeric', 'equal', '-9', 'delete-rows');
-assert.deepEqual([0, 1].map(c => cells(book, c, 6)), ["'Score' . 4 5 . .", "'Amount' 7 9 . . ."]);
-passed('a deleted row goes out of every column that was selected, also where one starts with a blank cell or in another row');
+const apart = [{column: 0, firstRow: 4, lastRow: 6}, {column: 1, firstRow: 2, lastRow: 5}];
+book = uneven(); await search(book, apart, 'numeric', 'equal', '-9', 'delete-cells');
+assert.deepEqual([0, 1].map(c => cells(book, c, 6)), ["'Score' . . 4 5 .", "'Amount' 7 8 9 . ."]);
+passed('a deleted row goes out of every column that was selected, also where one starts or ends with a blank cell');
 
 await refused(workbook([['A', -9, {formula: 'C2*2', value: 10}, 7], ['B', 1, 2, 3], ['C', 5]]), rows([0, 1], 2, 4), 'delete-rows',
   'Cells with formulas would have to move up, and this command can not move them. Select columns without formulas below the cells to delete, or replace the values with "" instead of deleting them.');
@@ -79,5 +80,6 @@ await refused(workbook([['A', 1, -9, 7], ['B', 1, 2, 3]], {mergedRegions: [{firs
   'The results would replace part of a merged cell. Choose other cells or unmerge the cells first.');
 book = workbook([['Close', 1.0000000001, {formula: '5.3-4.3', value: '1'}, 1, 0.9]]); await search(book, rows([0], 2, 5), 'numeric', 'equal', '1', 'replace-value', '0');
 assert.equal(cells(book, 0, 5), "'Close' 1.0000000001 0 0 0.9");
-passed('formulas that would have to move and merged cells are refused, and nothing has changed then');
+await refused(uneven(), apart, 'delete-rows', 'Rows can only be deleted if the same rows are selected in every column. Select the columns again.');
+passed('formulas that would have to move, merged cells and rows that are not selected in every column are refused, and nothing has changed then');
 end();

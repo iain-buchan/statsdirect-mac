@@ -258,7 +258,8 @@ function readSlices(workbook, sheetIndex, request) {
     const span = c => c.origin.firstRow+':'+c.origin.lastRow;
     const references = new Map(columns.filter(c=>c.origin.hasTitle).map(c=>[span(c),c]));
     for (const c of columns) {
-      const reference = references.get(span(c));
+      const reference = references.get(span(c)) ?? (c.origin.firstRow === request.matchedFirstRow - 1
+        ? {origin: {...c.origin, firstRow: request.matchedFirstRow, hasTitle: false}, values: c.values.slice(1)} : undefined);
       if (reference) alignBlankTitle(c,reference);
     }
   }

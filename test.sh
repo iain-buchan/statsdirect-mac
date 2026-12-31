@@ -28,5 +28,5 @@ if [[ -z "${GITHUB_ACTIONS:-}" ]]; then FormulaEngine/test.sh; fi
 # R session files (.sdrsession): the engine's writer and reader, and the reader's refusals.
 python3 Tests/test_r_session_file.py Tests/engine-driver
 # Search and Replace, and columns with blank cells, from the page's read of a worksheet through the engine to the page's cells.
-if command -v node >/dev/null 2>&1; then for test in search-in-place first-row-blank; do node "Tests/$test.mjs" Tests/operation-driver FullEngine/publish/StatsDirectEngine.dylib; done; fi
+if command -v node >/dev/null 2>&1; then for test in search-in-place first-row-blank saved-fits; do node "Tests/$test.mjs" Tests/operation-driver FullEngine/publish/StatsDirectEngine.dylib; done; fi
 if command -v node >/dev/null 2>&1; then STATSDIRECT_CONTENT_ROOT="$PWD/Content" STATSDIRECT_LEARN_ARCHIVE="$PWD/Docs/Learn/bank.mjs" node --import ./Learn/test-register.mjs --test Grid/*.test.mjs Learn/Upstream/Learning/*.test.mjs Learn/*.test.mjs Report/*.test.mjs Tests/r-console-ui.test.mjs Tests/r-console-recovery.test.mjs; fi

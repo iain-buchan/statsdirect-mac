@@ -201,6 +201,7 @@ internal static class HostParameters {
                     if (frame.MinRows != needed || frame.MaxRows != needed) throw new ArgumentException(RowCountMessage(needed, frame.MinRows, frame.MaxRows)
                         + (HeadingReadFromData(frame, reference) is int headingRow and >= 0 ? Formatting.HeadingRowHint(headingRow) : string.Empty));
                     if (reference != null) CheckSelectedRows(f, frame, reference, needed);
+                    if (fromWorksheet && reference != null && MatchedRows(reference) != null) EndOriginsAfter(frame, needed, input);
                 } else if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
                     if (!fromWorksheet && !longLayout) throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
                     if (host?.ConfirmWorksheetPadding() != true)
@@ -418,7 +419,7 @@ internal static class HostParameters {
             // The snapshots of the cells stay as they were read. RunRecord writes the columns as they end here, with their rows and hashes.
             if (reference != null && frame.MaxRows < reference.MaxRows && EndingWith(reference, frame.MaxRows, context, host) is { } earlier)
                 Shorten(earlier.SelectMany(e => e.Variables), frame.MaxRows);
-            if (selected.CanSelect && IsWorksheetSelection(input) && !IsLongLayout(input)) host.WorksheetSelections.Add((frame, input));
+            if (selected.CanSelect && IsWorksheetSelection(input) && !IsLongLayout(input)) host.Took(frame, input);
         }
         if (p is FrameParameter f && !string.IsNullOrEmpty(f.AppendToFrame) && filled.ContainsKey(f.Name)) {
             var target = context.ContainsKey(f.AppendToFrame) ? context[f.AppendToFrame].AsDataFrame : new DataFrame();
@@ -465,6 +466,13 @@ internal static class HostParameters {
     static void EndAfter((IVariable Variable, JsonElement Cells)[] columns, int rows) {
         if (rows < 1 || columns.Any(c => c.Variable.Length > rows && (WorksheetDataRows(c.Variable.Origin as WorksheetOrigin, c.Variable.Length) == null || !EmptyAfter(c.Cells, rows)))) return;
         Shorten(columns.Select(c => c.Variable), rows);
+    }
+    // Categories and labels end when they are read. The rows that are recorded for them end there too, where the cells below are empty, as those of
+    // the numbers that they go with (Windows CellArrayProcessor.EndTogether).
+    static void EndOriginsAfter(DataFrame frame, int rows, JsonElement input) {
+        foreach (var (variable, cells) in WithCells(frame, input))
+            if (variable.Origin is WorksheetOrigin origin && variable.Length == rows && cells.GetArrayLength() > rows && EmptyAfter(cells, rows)
+                && WorksheetDataRows(origin, cells.GetArrayLength()) is int[] places) ShortenOrigin(origin, places, rows);
     }
     // At the last value in any column of a table, or at the last one of each column.
     static void EndWithData(DataFrame frame, JsonElement input, bool asTable) {
@@ -947,10 +955,11 @@ internal static class HostParameters {
         return number is >= 0 and < 2958466 ? DateTime.FromOADate(number is >= 1 and < 60 ? number + 1 : number) : DateTime.MinValue;
     }
     internal static object ScalarOutputs(ParameterBag bag) => bag.Where(p => p.Value != null && p.Value.Direction == FilledParameterDirection.Output && (p.Value.AsObject is string || p.Value.AsObject is bool || p.Value.AsObject is int || p.Value.AsObject is double d && double.IsFinite(d))).ToDictionary(p => p.Key, p => p.Value.AsObject);
-    internal static object FrameOutput(DataFrame frame, bool formulae) => FrameOutput(frame, formulae, null, false, null);
+    internal static object FrameOutput(DataFrame frame, bool formulae) => FrameOutput(frame, formulae, null, false, null, false);
     // An output frame for the grid: cells (missing values left out), each variable's length, and how the
     // Windows shell would place it in the worksheet (placement, keepSelection, missingIndicator, formulae).
-    internal static object FrameOutput(DataFrame frame, bool formulae, string placement, bool keepSelection, string missingIndicator) {
+    // `byRows`: the values belong to the rows of a worksheet selection, so that the page can put them beside these (write-back.mjs).
+    internal static object FrameOutput(DataFrame frame, bool formulae, string placement, bool keepSelection, string missingIndicator, bool byRows) {
         var cells = new List<object>();
         for (int c = 0; c < frame.VariableCount; c++) {
             // A variable without a title (a rotated block) gets no title cell, as Windows writes none; a null
@@ -958,7 +967,7 @@ internal static class HostParameters {
             var v = frame.Variables[c]; if (v.Title != null) cells.Add(new { col = c, row = 0, text = v.Title, kind = "text" });
             for (int r = 0; r < v.Length; r++) { object o = v.DataAsObject(r); if (o is double missing && (missing == Constant.MISSING || !double.IsFinite(missing))) continue; if (o == null) { cells.Add(new { col = c, row = r + 1, text = "", kind = "text" }); continue; } cells.Add(new { col = c, row = r + 1, text = RoundTripNumber.ObjectText(o, CultureInfo.InvariantCulture), kind = o is double || o is int ? "number" : "text" }); }
         }
-        return new { name = frame.Name ?? "Analysis data", rows = frame.MaxRows + 1, columns = frame.VariableCount, cells, headerRow = true, hidden = false, lengths = frame.Variables.Select(v => v.Length).ToArray(), placement, keepSelection, missingIndicator, formulae, searched = Searched(frame) };
+        return new { name = frame.Name ?? "Analysis data", rows = frame.MaxRows + 1, columns = frame.VariableCount, cells, headerRow = true, hidden = false, lengths = frame.Variables.Select(v => v.Length).ToArray(), byRows, placement, keepSelection, missingIndicator, formulae, searched = Searched(frame) };
     }
     // The columns that a search of worksheet cells gives (StatsDirectUI/Data/SearchedCells.cs) take the place of the cells that matched and of
     // no others, as on Windows (write-back.mjs planSearched): for each column where the values that were read stand in the worksheet, and which

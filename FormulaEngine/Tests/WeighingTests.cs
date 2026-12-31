@@ -25,6 +25,7 @@ static class WeighingTests
         T.Run("both ends of a group of near ties in a percent rank", PercentRankTies);
         T.Run("changed ties in calculated columns and readers of their ranks", ChangedTies);
         T.Run("dense numeric criteria keep the answers and marks of individual cell comparisons", DenseCriteria);
+        T.Run("repeated MAXIFS and MINIFS preserve ties, edits and analytical eligibility", RepeatedExtremes);
         T.Run("whole columns, long chains and many rows with such numbers", Many);
         T.RunLong("a worksheet with such numbers is the same however it came about", HoweverItCameAbout);
         T.RunLong("what is kept of long columns is a short way to the same answers and marks", ShortWay);
@@ -749,6 +750,86 @@ static class WeighingTests
                 }
             }
         }
+    }
+
+    static void RepeatedExtremes()
+    {
+        // Each direction and each function gets its own book so each has a
+        // chance to build the index. A second value column must not reuse it.
+        static List<string> Read(string function, string op)
+        {
+            var b = new Book();
+            var other = b.W.AddSheet("Prices");
+            for (int i = 0; i < 320; i++)
+            {
+                b.S.SetNumber(i, 0, i % 17 - 8);
+                other.SetNumber(i, 0, i % 37 - 18);
+                other.SetNumber(i, 1, 20 - i % 31);
+            }
+            for (int i = 1; i <= 24; i++)
+            {
+                b.Set($"B{i}", i - 13);
+                string arg = $"A$1:A$320,\"{op}\"&B{i}";
+                b.F($"C{i}", $"={function}(Prices!A$1:A$320,{arg})");
+                b.F($"D{i}", $"=IFERROR(C{i},-777)");
+                b.F($"E{i}", $"={function}(Prices!B$1:B$320,{arg})");
+            }
+            List<string> seen = [];
+            for (int turn = 0; turn < 9; turn++)
+            {
+                if (turn == 1) other.SetNumber(0, 0, function == "MAXIFS" ? 999 : -999);
+                if (turn == 2) b.Set("A1", 8);
+                if (turn == 3) other.Clear(0, 0);
+                if (turn == 4) other.SetText(0, 0, "999");
+                if (turn == 5) other.SetValue(0, 0, Value.Err(ErrorCode.NA));
+                if (turn == 6) other.SetFormula(0, 0, "=3+4");
+                if (turn == 7) { other.SetNumber(0, 0, -18); b.Set("A1", -8); }
+                if (turn == 8) b.Clear("A1");
+                b.Calc();
+                for (int r = 0; r < 24; r++)
+                    for (int c = 2; c <= 4; c++) seen.Add(Shown(b, r, c));
+            }
+            return seen;
+        }
+
+        try
+        {
+            foreach (string name in new[] { "MAXIFS", "MINIFS" })
+                foreach (string op in new[] { "<", "<=", ">", ">=" })
+                {
+                    RangeCache.KeepNothing();
+                    var scan = Read(name, op);
+                    RangeCache.KeepAlways(true);
+                    var indexed = Read(name, op);
+                    for (int i = 0; i < scan.Count; i++)
+                        T.True(indexed[i] == scan[i], $"{name} {op} at {i}: {scan[i]} became {indexed[i]}");
+                }
+
+            // These standard deviations are tied in decimal arithmetic. A
+            // different last figure can change the largest or smallest result.
+            foreach (bool minimum in new[] { false, true })
+            {
+                var b = new Book();
+                double[][] triples = [[6.4, 5.4, 8.4], [7.7, 8.7, 5.7], [5.7, 3.7, 6.7], [5.7, 8.7, 7.7]];
+                for (int i = 0; i < 320; i++)
+                {
+                    double[] xyz = i < 4 ? triples[i] : [0, 20, 40];
+                    for (int j = 0; j < 3; j++) b.S.SetNumber(i, j, xyz[j]);
+                    b.F($"D{i + 1}", $"=STDEV.S(A{i + 1}:C{i + 1})");
+                    b.S.SetNumber(i, 4, minimum ? -xyz[1] : xyz[1]);
+                }
+                string name = minimum ? "MINIFS" : "MAXIFS";
+                b.F("F1", $"={name}(E1:E320,D1:D320,\"<=\"&D1)").F("G1", "=IFERROR(F1,0)");
+                b.F("F2", $"={name}(E1:E320,D1:D320,\"<0\")");
+                foreach (double x in new[] { 8.7, 1, 8.7 })
+                {
+                    b.Set("E2", minimum ? -x : x).Set("E4", minimum ? -x : x).Calc();
+                    T.True(!b.Usable("F1") && !b.Usable("G1"), $"ambiguous {name} or reader available");
+                    T.True(b.Usable("F2") && b.V("F2").Number == 0, $"empty {name}");
+                }
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
     }
 
     static void DenseCriteria()

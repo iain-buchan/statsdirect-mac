@@ -798,6 +798,10 @@ internal static partial class FunctionTable
         if (needed > 0) return false;
 
         ref readonly var values = ref areas[^1];
+        if (extreme && criteria.Length == 1 && uncertain[0] &&
+            RangeStats.TryExtreme(ctx, what, areas[0], values, criteria[0], true, out _, out bool changed))
+            return changed;
+
         double definite = double.NegativeInfinity, possible = double.NegativeInfinity;
         int taken = 0;
         for (int j = 0; j < values.Cols; j++)
@@ -899,6 +903,10 @@ internal static partial class FunctionTable
             for (int t = 0; t < tests; t++) given[tests + t] = Value.Num((criteria[t] = criteria[t].In(ctx)).Near);
         }
         ctx.Selected(JointBoundary(ctx, areas, criteria, what) ? 1 : 0);
+        if (what is 3 or 4 && tests == 1 && shape.Cols == 1 && shape.Rows == values.Rows &&
+            RangeStats.TryExtreme(ctx, what, areas[0], values, criteria[0], false, out double best, out _))
+            return Value.Num(best);
+
         int rows = values.Rows, cols = shape.Cols;
         if (what == 0) foreach (var area in areas) rows = Math.Max(rows, area.Rows);
         else

@@ -454,11 +454,130 @@ internal sealed class RangeStats
         get
         {
             if (sorted != null) return sorted;
-            var copy = (double[])Values.Clone();
+            // While an extrema index is warming up, a dense key column needs
+            // only the sorted copy. Keep the input order in the sheet itself.
+            var copy = extremes != null && values == null && Area.Cols == 1 && Count == Area.Rows
+                ? Area.Sheet.ColOrNull(Area.Col0)!.Numbers.AsSpan(Area.Row0, Area.Rows).ToArray()
+                : (double[])Values.Clone();
             Array.Sort(copy);
             Took(copy.Length);
             return sorted = copy;
         }
+    }
+
+    // For MAXIFS and MINIFS filled down a column, put the values in the order of
+    // the keys once. Best[k] is the greatest of the first k values in that order
+    // (negate for MINIFS, reverse for a lower bound). Keep one such index per
+    // range of keys. An edit to the keys drops the RangeStats. An independent
+    // edit to the values changes their stamp and requires a new index.
+    sealed record Extremes(RangeArea Area, long Stamp, bool Minimum, bool Ascending)
+    {
+        public int Asked;
+        public double[]? Best;
+    }
+    Extremes? extremes;
+    bool avoidExtremes;
+
+    internal static bool TryExtreme(EvalContext ctx, int what, in RangeArea keys, in RangeArea values,
+        in Criterion test, bool checkBoundary, out double answer, out bool uncertain)
+    {
+        answer = 0;
+        uncertain = false;
+        int n = keys.Rows;
+        if (what is not (3 or 4) || n < RangeCache.KeepTestedFrom || n > 100_000 ||
+            keys.Cols != 1 || values.Cols != 1 || values.Rows != n ||
+            ctx.Looking || ctx.Theirs || RangeCache.Nothing || !test.IsNumberTest ||
+            test.Op is not ('<' or 'L' or '>' or 'G') ||
+            keys.Sheet.ColOrNull(keys.Col0) is not { AnyDoubt: false } keyColumn ||
+            values.Sheet.ColOrNull(values.Col0) is not { AnyDoubt: false, FormulaCount: 0, Flags: null } valueColumn ||
+            !RangeCache.SameInEveryLook(values)) return false;
+
+        var score = ctx.Cache.Get(keys);
+        if (score.GoThrough) return false;
+        bool minimum = what == 3, ascending = test.Op is '<' or 'L';
+        var kept = score.extremes;
+        if (kept != null && (kept.Area != values || kept.Minimum != minimum || kept.Ascending != ascending)) return false;
+        var measure = ctx.Cache.Get(values);
+        if (measure.avoidExtremes || score.Owner == null) return false;
+        if (kept == null || kept.Stamp != measure.Stamp)
+        {
+            if (kept?.Best != null) score.Took(-kept.Best.Length);
+            score.extremes = kept = new Extremes(values, measure.Stamp, minimum, ascending);
+        }
+        if (kept.Best == null)
+        {
+            // A few questions do not repay a sort, especially for overlapping
+            // windows with one shared column of values. Count once per answer,
+            // starting again when either range changes. KeepAlways tests both paths.
+            if (GoneThrough != 0 && (checkBoundary || ++kept.Asked < 32)) return false;
+            if (score.Count != n || measure.Count != n) return false;
+            // Both columns have a number in every row. Sort copies, leaving the
+            // workbook and its cached orders alone until the whole index is ready.
+            var order = keyColumn.Numbers.AsSpan(keys.Row0, n).ToArray();
+            var winners = new double[n + 1];
+            var candidates = winners.AsSpan(1);
+            valueColumn.Numbers.AsSpan(values.Row0, n).CopyTo(candidates);
+            order.AsSpan().Sort(candidates);
+            if (!ascending) candidates.Reverse();
+            winners[0] = double.NegativeInfinity;
+            int steps = 0;
+            for (int i = 1; i <= n; i++)
+            {
+                EvalContext.Steps(ref steps);
+                double v = winners[i];
+                if (!double.IsFinite(v) || v == 0 && double.IsNegative(v))
+                {
+                    // Preserve the scan's tie order for signed zeros.
+                    measure.avoidExtremes = true;
+                    return false;
+                }
+                winners[i] = Math.Max(winners[i - 1], minimum ? -v : v);
+            }
+            if (score.sorted == null) { score.sorted = order; score.Took(n); }
+            score.Took(winners.Length);
+            kept.Best = winners;
+        }
+
+        // Use the same fifteen-figure comparison as the scan, including its tolerance.
+        var sorted = score.Sorted;
+        int lo = 0, hi = n;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (test.Matches(ValueKind.Number, sorted[mid], null) == ascending) lo = mid + 1;
+            else hi = mid;
+        }
+        int count = ascending ? lo : n - lo;
+        var best = kept.Best;
+        if (count > 0) answer = minimum ? -best[count] : best[count];
+        if (!checkBoundary) return true;
+
+        // JointBoundary compares the best definite winner with the best possible
+        // winner. Match its subtraction exactly, even when x +/- near rounds.
+        int cut = lo;
+        double x = test.Number, near = test.Near;
+        if (!(near > 0) || !double.IsFinite(x) || !double.IsFinite(near)) return false;
+        lo = 0;
+        hi = n;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            double p = sorted[mid];
+            if (p < x && Math.Abs(p - x) > near) lo = mid + 1;
+            else hi = mid;
+        }
+        int first = lo;
+        hi = n;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            double p = sorted[mid];
+            if (p > x && Math.Abs(p - x) > near) hi = mid;
+            else lo = mid + 1;
+        }
+        if (cut < first || cut > lo) return false;
+        uncertain = ascending ? best[lo] > best[first] : best[n - first] > best[n - lo];
+        return true;
     }
 
     ulong[]? rowsUpTo;

@@ -181,9 +181,12 @@ internal static class HostParameters {
                 if (fromWorksheet && EndsAtData(f.SelectionMode)) LeaveOutBlankColumns(frame, f.MinimumColumns(processor, context), f.MaximumColumns(processor, context));
                 // Windows GridSelectionProcessor.GetCellEqual: when an earlier input fixes the number of rows, every column must have it;
                 // when nothing does, columns that must be equally long and are not can be padded with missing data, if the user agrees.
-                // Where a blank cell is refused, the empty cells below the last value are not part of the data.
-                if (fromWorksheet && requiredRows == null && f.PreserveRowAlignment && f.Validators?.Any(v => v.ValidatorName == "NoMissingData") == true)
-                    EndAfter(frame, ParameterBag.RowsWithData(frame.Variables.ToArray()), input);
+                // Where a blank cell is refused, or the operation says so (end-with-data), the empty cells below the last value are not part of the data:
+                // of a table as a whole, and otherwise of each column.
+                if (fromWorksheet && requiredRows == null && f.PreserveRowAlignment) {
+                    bool refused = f.Validators?.Any(v => v.ValidatorName == "NoMissingData") == true;
+                    if (refused || f.EndsWithData) EndWithData(frame, input, refused || f.ColumnsAreSameLength);
+                }
                 if (fromWorksheet && requiredRows == null && f.ColumnsAreSameLength && frame.MinRows < frame.MaxRows)
                     EndAfter(frame, frame.MinRows, input);
                 if (requiredRows is int needed) {
@@ -449,12 +452,20 @@ internal static class HostParameters {
 
     // Windows GridSelectionProcessor.EndAfter for the modes that keep every selected row: the frame ends after
     // `rows` when the worksheet cells below them are empty. With a value or a typed * below, it stays as it is, and is refused as before.
-    internal static void EndAfter(DataFrame frame, int rows, JsonElement input) {
+    internal static void EndAfter(DataFrame frame, int rows, JsonElement input) => EndAfter(WithCells(frame, input), rows);
+    static void EndAfter((IVariable Variable, JsonElement Cells)[] columns, int rows) {
+        if (rows < 1 || columns.Any(c => c.Variable.Length > rows && (WorksheetDataRows(c.Variable.Origin as WorksheetOrigin, c.Variable.Length) == null || !EmptyAfter(c.Cells, rows)))) return;
+        Shorten(columns.Select(c => c.Variable), rows);
+    }
+    // At the last value in any column of a table, or at the last one of each column.
+    static void EndWithData(DataFrame frame, JsonElement input, bool asTable) {
+        var columns = WithCells(frame, input);
+        foreach (var together in asTable ? new[] { columns } : columns.Select(column => new[] { column })) EndAfter(together, ParameterBag.RowsWithData(together.Select(c => c.Variable).ToArray()));
+    }
+    // The columns with the cells that they were read from: none if the frame has other columns than the answer.
+    static (IVariable Variable, JsonElement Cells)[] WithCells(DataFrame frame, JsonElement input) {
         var cells = input.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("values")).ToArray();
-        if (rows < 1 || cells.Length != frame.VariableCount) return;
-        for (int i = 0; i < cells.Length; i++)
-            if (frame.Variables[i].Length > rows && (WorksheetDataRows(frame.Variables[i].Origin as WorksheetOrigin, frame.Variables[i].Length) == null || !EmptyAfter(cells[i], rows))) return;
-        Shorten(frame.Variables, rows);
+        return cells.Length == frame.VariableCount ? frame.Variables.Zip(cells).ToArray() : Array.Empty<(IVariable, JsonElement)>();
     }
     // Whether every earlier selection can end with a new one, which starts in the same row and ends before them: their cells below its end are empty.
     internal static bool EndWith(DataFrame frame, IEnumerable<(DataFrame frame, JsonElement input)> earlier) => MatchedRows(frame) is int[] own
@@ -505,7 +516,7 @@ internal static class HostParameters {
         var frame = new DataFrame { Name = OriginText(input, "source") ?? "Entered data" };
         if(mode==DataAcquisitionMode.CategoryCombineAllColumns) {
             // Matched categorical rows keep their positions; missing patterns never create a category.
-            var parts=cols.EnumerateArray().Select(c=>c.GetProperty("values").EnumerateArray().Select(v=>v.ValueKind==JsonValueKind.Null?"":v.ToString().Trim()).ToArray()).ToArray();
+            var parts=cols.EnumerateArray().Select(c=>Named(c,c.GetProperty("values").EnumerateArray().Select(v=>v.ValueKind==JsonValueKind.Null?"":v.ToString().Trim()).ToArray())).ToArray();
             var combined=new ClassifierVariable {Title=string.Join(", ",cols.EnumerateArray().Select(c=>c.GetProperty("title").GetString())),Data=Enumerable.Repeat(Constant.MISSING,parts.Max(c=>c.Length)).ToArray()};
             var patterns=new Dictionary<string,Group>();
             for(int r=0;r<combined.Length;r++) {
@@ -569,10 +580,12 @@ internal static class HostParameters {
                     return read != DateTime.MinValue ? read : throw new ArgumentException($"{title}, row {row + 1}: ‘{s}’ is neither a date nor a time. Correct it or use * for a missing value.");
                 }).ToArray(), title)); continue;
             }
+            if (mode == DataAcquisitionMode.Text && host?.MovesCells != true) texts = Named(col, texts);
             if (mode == DataAcquisitionMode.Text || mode == DataAcquisitionMode.TextWithFormulae || mode == DataAcquisitionMode.TextNoTitles) { AddVariable(new StringVariable(texts, title)); continue; }
             if (mode == DataAcquisitionMode.CategoryReplaceMissing || mode == DataAcquisitionMode.CategoryCombineAllColumns || mode == DataAcquisitionMode.GroupIdentifiers || coded && texts.Where((s, row) => CanCode(row) && serials[row] == null).Any(s => !numeric(s))) {
                 // Windows's mixed acquisition mode is internal: transformed categorical inputs are snapshots, never numeric pointers.
                 if (alignedMixed) sourceEquivalent = directOrigins = false;
+                texts = Named(col, texts);
                 if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
                     // A separately selected range can be shorter than the others, and then ends at its own last row.
                     int count = sliceOrigins == null ? categoryLength : Math.Min(categoryLength, length);
@@ -609,6 +622,8 @@ internal static class HostParameters {
                     sourceEquivalent = directOrigins = false;
                     return Constant.MISSING;
                 }
+                // A search for numbers passes over text, as on Windows: no number matches it, and it stays where it is.
+                if (host?.Searching == true) return Constant.MISSING;
                 throw new ArgumentException($"{title}, row {row + 1}: ‘{s}’ is not numeric. Correct it or use * for a missing value.");
             }
             double[] data = texts.Select(number).ToArray();
@@ -856,8 +871,29 @@ internal static class HostParameters {
         if (!input.TryGetProperty(name, out var list) || list.ValueKind != JsonValueKind.Array) return Array.Empty<(string, string[])>();
         return list.EnumerateArray().Select((c, i) => (
             c.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : "Column " + (i + 1),
-            c.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "" : x.ToString().Trim()).ToArray() : Array.Empty<string>())).ToArray();
+            c.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array ? Named(c, v.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "" : x.ToString().Trim()).ToArray()) : Array.Empty<string>())).ToArray();
     }
+    // The cells of a column as the names of groups, categories and labels. A number is named as the worksheet shows it, as on Windows: 1.5 also
+    // where 1.50 was typed, and 3 where a formula gave 2.9999999999999996. The page marks a column that holds such numbers with `textRows`
+    // (Grid/analysis-source.mjs, columnValues): the places of the texts that only look like a number, such as 01. They stay as they are.
+    static string[] Named(JsonElement column, string[] texts) {
+        if (!column.TryGetProperty("textRows", out var list) || list.ValueKind != JsonValueKind.Array) return texts;
+        var words = list.EnumerateArray().Select(row => row.GetInt32()).ToHashSet();
+        return texts.Select((text, row) => words.Contains(row) ? text : NumberName(text)).ToArray();
+    }
+    // A number of up to 15 figures, as numbers are typed, keeps them all. One with more was worked out: without the rounding in its last
+    // figures it is a decimal again or, where 15 figures do not end it, such as a third, it has the figures of a wide cell (Grid/number-format.mjs).
+    static string NumberName(string text) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) && double.IsFinite(x) ? WorkbookIO.JsNumber(ShownNumber(x)) : text;
+    internal static double ShownNumber(double x) {
+        double size = Math.Abs(x), rounded = FirstFigures(size);
+        if (rounded != size && size.ToString("E14", CultureInfo.InvariantCulture) is var held && held[held.IndexOf('E') - 1] != '0')
+            rounded = Read(size.ToString(size >= 1E11 || size < 1E-4 ? "E5" : size >= 1E10 ? "E10" : size >= 1 ? "E9" : "F9", CultureInfo.InvariantCulture));
+        return Math.CopySign(rounded, x);
+    }
+    // A number with its first 15 figures, all that Excel has of one. A whole number keeps them all.
+    internal static double FirstFigures(double x) => Math.Abs(x) >= 1E15 || x == Math.Truncate(x) ? x : Read(x.ToString("E14", CultureInfo.InvariantCulture));
+    static double Read(string text) => double.Parse(text, CultureInfo.InvariantCulture);
     // Group index per row (-1 where the row has no identifier), labels in order of first appearance.
     internal static int[] Classify((string title, string[] values)[] identifiers, int rows, DoubleVariable data, string what, out List<string> labels, string dataName = null) {
         var ids = new int[rows]; var index = new Dictionary<string, int>(); labels = new List<string>();
@@ -911,6 +947,20 @@ internal static class HostParameters {
             var v = frame.Variables[c]; if (v.Title != null) cells.Add(new { col = c, row = 0, text = v.Title, kind = "text" });
             for (int r = 0; r < v.Length; r++) { object o = v.DataAsObject(r); if (o is double missing && (missing == Constant.MISSING || !double.IsFinite(missing))) continue; if (o == null) { cells.Add(new { col = c, row = r + 1, text = "", kind = "text" }); continue; } cells.Add(new { col = c, row = r + 1, text = RoundTripNumber.ObjectText(o, CultureInfo.InvariantCulture), kind = o is double || o is int ? "number" : "text" }); }
         }
-        return new { name = frame.Name ?? "Analysis data", rows = frame.MaxRows + 1, columns = frame.VariableCount, cells, headerRow = true, hidden = false, lengths = frame.Variables.Select(v => v.Length).ToArray(), placement, keepSelection, missingIndicator, formulae };
+        return new { name = frame.Name ?? "Analysis data", rows = frame.MaxRows + 1, columns = frame.VariableCount, cells, headerRow = true, hidden = false, lengths = frame.Variables.Select(v => v.Length).ToArray(), placement, keepSelection, missingIndicator, formulae, searched = Searched(frame) };
+    }
+    // The columns that a search of worksheet cells gives (StatsDirectUI/Data/SearchedCells.cs) take the place of the cells that matched and of
+    // no others, as on Windows (write-back.mjs planSearched): for each column where the values that were read stand in the worksheet, and which
+    // of them matched. Null for other results, and for values that were typed in the form.
+    static object Searched(DataFrame frame) {
+        if (frame is not SearchedCells found || found.Matched.Count != found.VariableCount || found.Variables.Any(v => v.Origin is not WorksheetOrigin { TopRow: >= 0 })) return null;
+        return new {
+            deletes = found.Deletes, deletesRows = found.DeletesRows,
+            columns = found.Variables.Select((v, c) => {
+                var origin = (WorksheetOrigin)v.Origin;
+                return new { column = origin.Column, firstRow = origin.TopRow + (origin.HasTitle ? 1 : 0), rows = origin.DataRowIndices, count = found.Matched[c].Length,
+                    matched = Enumerable.Range(0, found.Matched[c].Length).Where(r => found.Matched[c][r]).ToArray() };
+            }).ToArray()
+        };
     }
 }

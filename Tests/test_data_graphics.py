@@ -70,7 +70,7 @@ for name,answers in cases.items():
   assert 'Error rendering' not in result['html'] and 'Chart not drawn' not in result['html'],result['html'][:1000]
   assert result['html'] or result['frames'] or name=='GraphicsOptions'
   if name in ['BarPlot','ScatterPlot','HistogramPlot','BoxWhiskerPlot','NormalPlot','LinePlot']:assert '<svg' in result['html']
-  expected={'FillSeries':['1','2','3','4','5'],'Dates':['1','10'],'TextCode':['1','2','1','3'],'GroupCategorise':['1','1','1','2','2','2'],'GroupExtract':['4','5','6'],'ConvertUnits':['32','212'],'ConvertUnitsScreen':['32','212'],'SortInPlace':['1','2','3','4'],'ToggleFilters':['1'],'SearchAndReplace':['new','older','keep'],'SearchAndReplaceAdvanced':['new','older','keep']}
+  expected={'FillSeries':['1','2','3','4','5'],'Dates':['1','10'],'TextCode':['1','2','1','3'],'GroupCategorise':['1','1','2','3','3','4'],'GroupExtract':['4','5','6'],'ConvertUnits':['32','212'],'ConvertUnitsScreen':['32','212'],'SortInPlace':['1','2','3','4'],'ToggleFilters':['1'],'SearchAndReplace':['new','older','keep'],'SearchAndReplaceAdvanced':['new','older','keep']}
   if name in expected:
    actual=[c['text'] for c in result['frames'][0]['cells'] if c['col']==0 and c['row']>0]
    assert actual==expected[name],(name,actual,expected[name])

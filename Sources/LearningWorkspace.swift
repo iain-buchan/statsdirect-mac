@@ -267,7 +267,7 @@ import WebKit
                 let current = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.columnValues(\(json),\(doc === viewer.active))"), read = current["columns"] as? [[String:Any]] ?? []
                 try check()
                 guard doc.contentVersion == saved.version, read.count == columns.count else { throw ChatGPTTutor.Failure(message:"The worksheet has changed. Read the data again before calculating.") }
-                for i in columns.indices { columns[i]["values"] = read[i]["values"]; columns[i]["serials"] = read[i]["serials"]; columns[i]["date1904"] = read[i]["date1904"] }
+                for i in columns.indices { columns[i]["values"] = read[i]["values"]; columns[i]["serials"] = read[i]["serials"]; columns[i]["textRows"] = read[i]["textRows"]; columns[i]["date1904"] = read[i]["date1904"] }
                 dataset["columns"] = columns; dataset["visibleRows"] = current["visibleRows"]
             }
             // The workbook's name and path as the Document holds them go with the dataset, so the record of the run points at the

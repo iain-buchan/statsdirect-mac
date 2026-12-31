@@ -1151,7 +1151,9 @@ def equivalent(got, values, op):
     g = list(got); v = list(values)
     while len(g) > len(v) and g[-1] is None: g.pop()
     if len(g) != len(v): return False
-    if all(a == b or (a is not None and b is not None and norm(a) == norm(b)) or a == serial(b) for a, b in zip(g, v)): return True
+    # A number that was worked out, such as a survival proportion, is recorded as it is analysed, without the rounding of that arithmetic.
+    def settled(a, b): return is_number(a) and is_number(b) and a != round(a, 9) and abs(a - b) <= 1e-14 * abs(b)
+    if all(a == b or (a is not None and b is not None and norm(a) == norm(b)) or a == serial(b) or settled(a, b) for a, b in zip(g, v)): return True
     return False   # a calculation's private sorting must not change the acquisition record
 problems = []
 for op in recorded:

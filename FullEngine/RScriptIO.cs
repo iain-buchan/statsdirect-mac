@@ -49,6 +49,8 @@ public static partial class RScriptIO {
                 return JsonSerializer.Serialize(new { recipes = records.EnumerateArray().Select(RecordHasRecipe).ToArray() }, json);
             }
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("propensity", out var design)) return RecordPropensity(design);
+            // {"propensitySheet": "<the JSON text of the worksheet>"} gives {"text": "<that of the worksheet as the page is to have it, or null: as it was given>"}
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("propensitySheet", out var page)) return JsonSerializer.Serialize(new { text = PropensityRecord.Settled(page.GetString()) }, json);
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("record", out var given)) throw new Exception("The request names no record of a run.");
             using var parsed = given.ValueKind == JsonValueKind.String ? JsonDocument.Parse(given.GetString() ?? "") : null;
             var record = parsed != null ? parsed.RootElement : given;
@@ -195,15 +197,32 @@ public static partial class RScriptIO {
             }
             return (values, hash);
         }
+        // The analysis had the columns without the rounding of the worksheet's arithmetic. A record from before the engine of 5.4.35 hashes them with it.
+        object[][] settled = null;
+        (object[] Values, string Hash) AsUsed(IVariable variable, int count, string expectedHash, int place) {
+            var found = ValuesAtSpan(variable, count, expectedHash);
+            if (expectedHash == null || found.Hash == expectedHash) return found;
+            object[] taken = RunRecord.Settled(new[] { found.Values })[0];
+            if (RunRecord.Hash(taken) == expectedHash) return (taken, expectedHash);
+            // or beside the columns that it was selected with, as the analysis had it
+            taken = RunRecord.Settled(read.Variables.Select((beside, j) => j == place ? found.Values : ValuesAtSpan(beside, own[j], null).Values))[place];
+            return RunRecord.Hash(taken) == expectedHash ? (taken, expectedHash) : found;
+        }
         var pending = new List<(int Column, object Request)>();   // this frame's columns to look for, held until the padding rule below has been tried
         for (int i = 0; i < read.VariableCount; i++) {
+            int place = i;
             var variable = read.Variables[i];
             var column = pointer.Columns[i];
             bool moved = false;
             var (values, hash) = ValuesAtSpan(variable, own[i], column.Hash);
-            if (column.Hash != null && hash != column.Hash && variable is not DoubleVariable && Alone(Column(columns[i], variable.Title, true)) is IVariable earlier) {
+            foreach (bool dates in new[] { false, true }) {
+                if (column.Hash == null || hash == column.Hash || variable is DoubleVariable || Alone(Column(columns[i], variable.Title, true, dates)) is not IVariable earlier) break;
                 var labels = ValuesAtSpan(earlier, own[i], column.Hash);
                 if (labels.Hash == column.Hash) (variable, values, hash) = (earlier, labels.Values, labels.Hash);
+            }
+            if (column.Hash != null && hash != column.Hash) {
+                settled ??= RunRecord.Settled(read.Variables.Select((one, j) => ValuesAtSpan(one, own[j], null).Values));
+                if (RunRecord.Hash(settled[i]) == column.Hash) (values, hash) = (settled[i], column.Hash);
             }
             if (column.Hash != null && hash != column.Hash) {
                 if (searched || legacy.Count > 0) {
@@ -211,13 +230,13 @@ public static partial class RScriptIO {
                     int? found = ColumnLocator.Find(column, index => {
                         if (index == column.Column) return (variable.Title, hash);
                         var candidate = ReadAt(span, index);
-                        return candidate.Variable == null ? null : (candidate.Variable.Title, ValuesAtSpan(candidate.Variable, candidate.Rows, column.Hash).Hash);
+                        return candidate.Variable == null ? null : (candidate.Variable.Title, AsUsed(candidate.Variable, candidate.Rows, column.Hash, place).Hash);
                     });
                     if (found != null && found != column.Column) {
                         var candidate = ReadAt(span, found.Value);
                         if (candidate.Variable != null) {
                             variable = candidate.Variable;
-                            (values, hash) = ValuesAtSpan(variable, candidate.Rows, column.Hash);
+                            (values, hash) = AsUsed(variable, candidate.Rows, column.Hash, place);
                             column.Column = found.Value;   // the pointer now names the column's new place, which the script's comment gives
                             moved = true;
                         }
@@ -253,15 +272,20 @@ public static partial class RScriptIO {
     }
     // A column as ReadFrame takes it, from the cells that the host read. `earlier` gives the dates and times the text that they had in
     // labels in StatsDirect for Mac up to 1.3.0, 2020-06-05 00:00:00 for 2020-06-05 and 1.01:30:00 for 25:30:00, which its records hash.
-    static object Column(JsonElement given, string title, bool earlier = false) {
+    // The labels of records from before 1.4.0 are the texts of the cells, also for a number that its cell shows otherwise (`stored`).
+    static object Column(JsonElement given, string title, bool stored = false, bool earlier = false) {
         var values = given.TryGetProperty("values", out var cells) && cells.ValueKind == JsonValueKind.Array ? cells.EnumerateArray().Select(Cell).ToArray() : Array.Empty<string>();
-        if (earlier && given.TryGetProperty("kinds", out var kinds) && kinds.ValueKind == JsonValueKind.Array && kinds.GetArrayLength() == values.Length)
+        bool known = given.TryGetProperty("kinds", out var kinds) && kinds.ValueKind == JsonValueKind.Array && kinds.GetArrayLength() == values.Length;
+        if (earlier && known)
             values = values.Zip(kinds.EnumerateArray(), (text, kind) => kind.GetString() switch {
                 "datetime" when text.Length == 10 => text + " 00:00:00",
                 "timespan" when WorkbookIO.TryDuration(text, out var span) => span.ToString("c", CultureInfo.InvariantCulture),
                 _ => text
             }).ToArray();
-        return given.TryGetProperty("serials", out var serials) && serials.ValueKind == JsonValueKind.Array ? new { title, values, serials } : new { title, values };
+        var column = new Dictionary<string, object> { ["title"] = title, ["values"] = values };
+        if (given.TryGetProperty("serials", out var serials) && serials.ValueKind == JsonValueKind.Array) column["serials"] = serials;
+        if (known && !stored) column["textRows"] = kinds.EnumerateArray().Select((kind, row) => (kind, row)).Where(cell => cell.kind.GetString() == "text").Select(cell => cell.row).ToArray();
+        return column;
     }
     // A cell as the grid's text: a string as it is; a number, a flag or nothing given typed is written as the grid would show it.
     static string Cell(JsonElement value) => value.ValueKind switch {

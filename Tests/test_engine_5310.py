@@ -31,10 +31,9 @@ def replay(writer, run):
 
 
 def exact_replay(session, writer):
-    # These shortest decimals include values that R on Apple Silicon rounded
-    # by one unit in the last place when read from the old generated script.
-    differences = [0.10000000000000053, 0.09999999999999964,
-                   1.1000000000000005, 1.0999999999999996, 0.2, 0.3]
+    # Elevenths, such as means of eleven: R on Apple Silicon reads the shortest
+    # decimals of these four one unit in the last place too high or too low.
+    differences = [1 / 11, 5 / 11, 13 / 11, 20 / 11, 0.2, 0.3]
     run = session.run('TPaired', {'data': sheet(['Differences'], [differences]),
                                   'gamma': 95, 'doAgreement': False}, PREFS)
     record, script = replay(writer, run)
@@ -47,7 +46,7 @@ def exact_replay(session, writer):
         actual = re.findall(r'^REPLAY_BITS:([0-9a-f]+)$', printed, re.M)
         assert actual == [expected], (label, actual, expected)
         assert re.search(r'^\s*before <- c\([^\n]*0x[0-9a-f.]+p[-+]?\d+', code, re.M | re.I), label
-        assert re.search(r'^\s*# before <- c\([^\n]*0\.10000000000000053', code, re.M), label
+        assert re.search(r'^\s*# before <- c\([^\n]*0\.09090909090909091', code, re.M), label
         print('PASS: ' + label + ' preserves every input bit and shows the decimal comment', flush=True)
 
     compare_bits(script + probe, 'Continue in R')

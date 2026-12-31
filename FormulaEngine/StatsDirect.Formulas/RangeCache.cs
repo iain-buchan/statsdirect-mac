@@ -388,7 +388,7 @@ internal sealed partial class RangeStats
             if (!scanned)
             {
                 a = Agg.New();
-                Scanner.Scan(Area, ref a);
+                if (Owner == null || !Owner.ScanPrefix(Area, ref a)) Scanner.Scan(Area, ref a);
                 scanned = true;
             }
             return ref a;
@@ -899,8 +899,58 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
         return extremeWork.AsSpan(0, rows);
     }
 
+    // A growing sum can be visited backwards when a later formula asks
+    // about earlier results. Remember the exact state after each stripe,
+    // so that resuming a scan always reads the numbers in worksheet order.
+    // Only one literal column is kept, and only on a repeated request.
+    // A spill child can have flags without a formula. Exclude those columns too.
+    const int Stripe = 256;
+    Column? prefixColumn;
+    long prefixStamp;
+    int prefixStart, prefixCount;
+    Agg[]? prefix;
+
+    internal bool ScanPrefix(in RangeArea area, ref Agg result)
+    {
+        if (under != null || area.Cols != 1 || area.Rows < Stripe ||
+            area.Sheet.ColOrNull(area.Col0) is not { Formulas: null, Flags: null, AnyDoubt: false } column || area.Row1 >= column.Capacity) return false;
+        if (prefixColumn != column || prefixStamp != column.Stamp || prefixStart != area.Row0)
+        {
+            prefixColumn = column;
+            prefixStamp = column.Stamp;
+            prefixStart = area.Row0;
+            prefixCount = 0;
+            return false;
+        }
+        int blocks = area.Rows / Stripe;
+        if (prefix == null || prefix.Length < blocks)
+        {
+            int old = prefix?.Length ?? 0;
+            int wanted = Math.Max(blocks, Math.Min(2 * old, Sheet.MaxRows / Stripe));
+            // Account for the whole Agg, including its flags and padding.
+            long extra = (wanted - old) * ((Unsafe.SizeOf<Agg>() + 7L) / 8);
+            if (!Fits(extra)) return false;
+            Array.Resize(ref prefix, wanted);
+            Holds(extra);
+        }
+        int done = Math.Min(prefixCount, blocks);
+        if (done > 0) result = prefix[done - 1];
+        int row = area.Row0 + done * Stripe;
+        for (; done < blocks; done++, row += Stripe)
+        {
+            Scanner.Scan(area with { Row0 = row, Row1 = row + Stripe - 1 }, ref result);
+            prefix[done] = result;
+        }
+        prefixCount = Math.Max(blocks, prefixCount);
+        if (row <= area.Row1) Scanner.Scan(area with { Row0 = row }, ref result);
+        return true;
+    }
+
     public void Clear()
     {
+        prefix = null;
+        prefixColumn = null;
+        prefixCount = 0;
         extremeWork = null;
         // An answer that is let go may still be in a function's hands: what it takes from now is not counted here.
         foreach (var s in kept.Values) s.Owner = null;

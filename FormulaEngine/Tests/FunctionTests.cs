@@ -22,6 +22,7 @@ static class FunctionTests
         T.Run("saved filter totals, discrepancies and restored weights", SavedFilterTotals);
         T.Run("filtered comparisons and changes to zero and negative weights", FilteredComparisons);
         T.Run("tied computed criteria can lose every copy of an extreme", TiedCriteria);
+        T.Run("growing columns preserve each scan in worksheet order", GrowingColumn);
         T.Run("statistics on a longer column (kept answers)", LongerColumn);
         T.Run("a column of 100,000 numbers: the total, the mean and the spreads to the last digit", HundredThousand);
         T.Run("numbers that are all the same have no spread at all", NoSpread);
@@ -570,6 +571,98 @@ static class FunctionTests
         // The left side of an operator is read first.
         b.IsError("=\"abc\"-NA()", ErrorCode.Value); b.IsError("=NA()-\"abc\"", ErrorCode.NA); b.IsError("=1/0+NA()", ErrorCode.Div0);
     }
+
+    static void GrowingColumn()
+    {
+        T.Covers("SUM COUNTA MIN MAX AVERAGE");
+        var b = new Book();
+        for (int i = 1; i <= 520; i++) b.Set($"A{i}", (i % 13 - 6) / 10.0);
+        b.Set("A64", 1e16).Set("A65", 1).Set("A66", -1e16);
+        b.Set("A97", false).Set("A98", "99").Clear("A99");
+        b.S.SetValue(110, 0, Value.Err(ErrorCode.Div0));
+        b.S.SetValue(111, 0, Value.Err(ErrorCode.NA));
+        b.Calc();
+        var cache = new RangeCache(b.W);
+        void Check(int start, int end)
+        {
+            var area = new RangeArea(b.S, start, 0, end, 0);
+            var sameOrder = Agg.New();
+            Scanner.Scan(area, ref sameOrder);
+            var fast = cache.Get(area).A;
+            T.True(sameOrder.Equals(fast), $"range A{start+1}:A{end+1}");
+        }
+        for (int row = 62; row < 520; row++) Check(0, row);
+        T.True(cache.HeldNow != 0, "a repeated growing column kept a checkpoint");
+        T.True(cache.Get(new RangeArea(b.S, 0, 0, 519, 0)).A.Error == ErrorCode.Div0, "first error");
+        // A change inside the earlier prefix makes it unsafe to resume,
+        // even if the next full range has never been requested.
+        b.Set("A1", 77);
+        Check(0, 520);
+        b.Set("A111", 0);
+        Check(0, 521);
+        b.Set("A112", 5);
+        for (int i = 0; i <= 2; i++)
+        {
+            cache.Clear();
+            for (int row = 380; row >= 64; row--) Check(i, row);
+            b.Set("A260", 7 + i);
+            for (int row = 65; row <= 400; row++) Check(i, row);
+        }
+        // The last prefix may be present without having been scanned.
+        cache.Clear();
+        cache.Get(new RangeArea(b.S, 0, 0, 410, 0));
+        Check(0, 411);
+        cache.Clear();
+        T.True(cache.HeldNow == 0, "released checkpoint storage");
+        // Visit the ends in both directions, intervening writes and a
+        // different origin, then make the same range a calculated column.
+        for (int j = 520; j < 8192; j++)
+            b.S.SetNumber(j, 0, j % 257 == 0 ? 1e16 : j % 257 == 2 ? -1e16 : j / 17.0);
+        for (int j = 8191; j > 3700; j--) Check(3, j);
+        b.S.SetNumber(1023, 0, -12345);
+        for (int j = 3634; j < 4034; j++) Check(3, j);
+        b.S.SetText(1023, 0, "12");
+        Check(3, 7171);
+        Check(3, 7167);
+        b.F("A256", "=1/0").Calc();
+        Check(3, 7204);
+        Check(3, 7203);
+        // A spill child may have no formula of its own. Do not keep a
+        // checkpoint there, even when that whole spill is currently usable.
+        var spill = new Book();
+        spill.F("A1", "=SEQUENCE(520,2)").F("C1", "=SUM(B1:B520)").Calc();
+        var separate = new RangeCache(spill.W);
+        foreach (int end in new[] { 510, 511, 519 })
+        {
+            var stats = separate.Get(new RangeArea(spill.S, 0, 1, end, 1));
+            T.True(stats.A.Count == end + 1 && separate.HeldNow == 0, "no checkpoint over a spill");
+        }
+        T.True(spill.Usable("C1") && spill.V("C1").Number == 520 * 521, "child sum");
+        spill.F("A1", "=SEQUENCE(260,2)").Calc();
+        T.True(spill.Usable("C1") && spill.V("C1").Number == 260 * 261, "smaller spill");
+        // Full integration beyond the cache's 4096 entry rollover.
+        const int n = 4600;
+        var w = new Workbook();
+        w.BeginLoad();
+        var s = w.AddSheet("Running");
+        for (int i = 0; i < n; i++)
+        {
+            s.SetNumber(i, 0, i + 1);
+            s.SetFormula(i, 1, $"=SUM(A$1:A{i + 1})");
+        }
+        w.EndLoad();
+        foreach (int replacement in new[] { 256, -11, 256 })
+        {
+            s.SetNumber(255, 0, replacement);
+            w.Recalculate();
+            for (int i = 0; i < n; i++)
+            {
+                double wanted = (i + 1) * (i + 2) / 2 + (i >= 255 ? replacement - 256 : 0);
+                T.True(s.GetValue(i, 1).Number == wanted && s.IsUsable(i, 1), $"running total row {i + 1}");
+            }
+        }
+    }
+
 
     static void LongerColumn()
     {

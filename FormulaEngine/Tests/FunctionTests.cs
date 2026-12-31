@@ -15,6 +15,7 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("filtered comparisons and changes to zero and negative weights", FilteredComparisons);
         T.Run("tied computed criteria can lose every copy of an extreme", TiedCriteria);
         T.Run("statistics on a longer column (kept answers)", LongerColumn);
         T.Run("a column of 100,000 numbers: the total, the mean and the spreads to the last digit", HundredThousand);
@@ -68,6 +69,71 @@ static class FunctionTests
                 b.S.SetNumber(row, 3, Reference.K[i]);
             }
         return b;
+    }
+
+    // The two calculated deviations describe a mathematical tie. Whether it
+    // matters depends on the other filter, even for a zero weight.
+    static void FilteredComparisons()
+    {
+        try
+        {
+            for (int mode = 0; mode < 3; mode++)
+            {
+                if (mode == 2) RangeCache.KeepNothing();
+                else RangeCache.KeepAlways(mode == 1);
+                var b = new Book();
+                for (int i = 1; i <= 320; i++)
+                {
+                    b.Set($"A{i}", 0).Set($"B{i}", 0).Set($"C{i}", 0)
+                        .F($"D{i}", $"=STDEV.S(A{i}:C{i})").Set($"F{i}", 0).Set($"G{i}", 1)
+                        .F($"E{i}", $"=SUMPRODUCT((D$1:D$320>=D{i})*(F$1:F$320<5)*G$1:G$320)");
+                }
+                b.Set("A1", 6.4).Set("B1", 5.4).Set("C1", 8.4)
+                    .Set("A2", 7.7).Set("B2", 8.7).Set("C2", 5.7).Set("F2", 7).Set("G2", 0)
+                    .F("H1", "=IFERROR(N(E1),-711)")
+                    .F("H2", "=SUMPRODUCT((D1:D320>=D1)*(F1:F320<5))")
+                    .F("H3", "=SUMIFS(G1:G320,D1:D320,\">=\"&D1,F1:F320,\"<5\")")
+                    .F("H4", "=COUNTIFS(D1:D320,\">=\"&D1,F1:F320,\"<5\")")
+                    .F("H5", "=AVERAGEIFS(G1:G320,D1:D320,\">=\"&D1,F1:F320,\"<5\")")
+                    .F("H6", "=SUMPRODUCT((ROUND(D1:D320,8)>=ROUND(D1,8))*(F1:F320<5)*G1:G320)");
+                void Check(bool usable, double weight)
+                {
+                    b.Calc();
+                    foreach (string cell in new[] { "E1", "H1", "H2", "H3", "H4", "H5" })
+                    {
+                        T.True(b.Usable(cell) == usable, $"mode {mode} {cell} usable={usable} weight={weight}");
+                        if (usable) T.True(b.V(cell).IsNumber && b.V(cell).Number == (cell is "H2" or "H4" ? 1 : weight), cell);
+                    }
+                    T.True(b.Usable("H6") && b.V("H6").Number == weight, "rounded comparison");
+                }
+                Check(true, 1);
+                b.Set("G1", -1.25);
+                Check(true, -1.25);
+                b.Set("F2", 0);
+                Check(false, -1.25);
+                b.Set("C1", 18.4);
+                Check(true, -1.25);
+                b.Set("C1", 8.4);
+                Check(false, -1.25);
+                b.Set("F2", 7);
+                Check(true, -1.25);
+                b.F("G2", "=1/0").Calc();
+                T.True(!b.V("E1").IsNumber, "a filtered row still contributes an error");
+
+                var q = new Book();
+                for (int i = 1; i <= 64; i++)
+                    q.Set($"A{i}", 10 * i).Set($"C{i}", 1).Set($"D{i}", 0).Set($"E{i}", 1);
+                q.F("D1", "=LN(4)").Set("D2", 1.3862943611198);
+                foreach (string weight in new[] { "", "*E1:E64" })
+                {
+                    string sum = $"SUMPRODUCT((D1:D64>=D1)*(C1:C64<5){weight})";
+                    q.F("G1", $"=OFFSET(A1,{sum},0)").F("G2", $"=OFFSET(A1,{sum}+D1-0.3862943611198,0)").Calc();
+                    T.True(q.Usable("G1") && q.V("G1").Number == 20, "stable count as an offset");
+                    T.True(!q.Usable("G2"), "count must not hide a second uncertain choice");
+                }
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
     }
 
     static void TiedCriteria()

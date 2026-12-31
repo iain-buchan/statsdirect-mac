@@ -39,6 +39,7 @@ internal readonly struct Criterion
 
     public RegionText? Region => region;
 
+    internal static Criterion Numeric(char op, double value) => new(Test.Number, op, value, "");
     public bool IsNumberTest => test == Test.Number;
     /// <summary>
     /// A test in order against text with a digit in it ("&gt;1/3/2024", "&lt;1 March"). To Excel that may be a date or a
@@ -813,12 +814,13 @@ internal static partial class FunctionTable
     // allowing all members of the boundary group to move at once.
     // With two calculated tests on a row, both may also have to change for
     // the row to pass. That matters to counts, totals and means as well.
-    static bool JointBoundary(EvalContext ctx, ReadOnlySpan<RangeArea> areas, ReadOnlySpan<Criterion> criteria, int what)
+    static bool JointBoundary(EvalContext ctx, ReadOnlySpan<RangeArea> areas, ReadOnlySpan<Criterion> criteria, int what, FuncNode? call = null)
     {
         bool extreme = what is 3 or 4;
         if (!extreme)
             for (int t = 0; t < criteria.Length; t++)
-                if (SplitGroup(ctx, areas[t], criteria[t])) return true;
+                if (SplitGroup(ctx, areas[t], criteria[t]) &&
+                    !ExcludedTies(ctx, call, areas, criteria, what, t)) return true;
         if (ctx.Turn != EvalContext.Together || !ctx.Comparing || !extreme && criteria.Length < 2) return false;
         // One group with several possible winners, or two separate boundaries
         // each with only one candidate, can defeat the one-at-a-time checks.
@@ -952,7 +954,7 @@ internal static partial class FunctionTable
             Array.Resize(ref given, 2 * tests);
             for (int t = 0; t < tests; t++) given[tests + t] = Value.Num((criteria[t] = criteria[t].In(ctx)).Near);
         }
-        ctx.Selected(JointBoundary(ctx, areas, criteria, what) ? 1 : 0);
+        ctx.Selected(JointBoundary(ctx, areas, criteria, what, call) ? 1 : 0);
         ctx.Members = null;
         return ctx.GroupAnswer(testMayMove, ManyIfsReady(ctx, what, shape, areas, criteria, given));
     }
@@ -1218,6 +1220,7 @@ internal static partial class FunctionTable
     static Value SumProduct(EvalContext ctx, FuncNode call)
     {
         var args = call.Args;
+        if (args.Length == 1 && args[0] is BinaryNode { Op: '*' } productOf && FilteredProduct(ctx, productOf, out var result)) return result;
         if (args.Length == 1 && args[0] is BinaryNode { Op: '*', Left: BinaryNode } pair &&
             (!ctx.Ordinary || ctx.Zone == Zone.Arrays) && ctx.Depth < EvalContext.LookFrom &&
             ProductColumn(ctx, pair.Left, out int rows) && ProductColumn(ctx, pair.Right, out int other) && rows == other)

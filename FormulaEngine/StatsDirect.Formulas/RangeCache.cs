@@ -362,7 +362,7 @@ internal sealed class FirstIndex
 /// range, until something in the range is written: a formula in each of 100,000 rows that asks for the mean of the same
 /// column works that mean out once.
 /// </summary>
-internal sealed class RangeStats
+internal sealed partial class RangeStats
 {
     public RangeArea Area;
     public long Stamp;
@@ -525,7 +525,7 @@ internal sealed class RangeStats
         }
     }
 
-    RowMap KeyRows()
+    internal RowMap KeyRows()
     {
         if (keyRows != null) return keyRows;
         int n = Area.Rows;
@@ -925,6 +925,7 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
 
     internal void Holds(long numbers) => held += numbers;
     internal long HeldNow => held;
+    internal bool Fits(long extra) => extra <= mayHold - held;
 
     /// <summary>Before another answer is kept: all are let go when there are too many of its kind, or when together they hold too much.</summary>
     void Room(int count)
@@ -978,7 +979,8 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
     /// <summary>Whether nothing in the range has been written since the answer was worked out.</summary>
     public bool StillTrue(RangeStats s) => s.Stamp >= trustFrom && Unchanged(s.Area, s.Stamp);
 
-    static bool Unchanged(in RangeArea area, long stamp)
+    internal long ClockForMasks => book.Clock;
+    internal static bool Unchanged(in RangeArea area, long stamp)
     {
         var columns = area.Sheet.Columns;
         int last = Math.Min(area.Col1, columns.Length - 1);

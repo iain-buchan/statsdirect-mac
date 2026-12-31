@@ -132,11 +132,59 @@ internal static partial class FunctionTable
         return true;
     }
 
+    // A formula below the data, or one replaced by a literal, leaves
+    // storage for flags and formulas in the column. Inspect just the range.
     static bool FixedNumbers(in RangeArea area, int n) =>
         area.Cols == 1 && area.Rows == n &&
-        area.Sheet.ColOrNull(area.Col0) is { AnyDoubt: false, FormulaCount: 0, Flags: null } c &&
-        c.Capacity > area.Row1 && RangeCache.SameInEveryLook(area) &&
+        area.Sheet.ColOrNull(area.Col0) is { HasLeast: false } c && c.Capacity > area.Row1 &&
+        (c.Flags == null || !c.Flags.AsSpan(area.Row0, n).ContainsAnyExcept((byte)0)) &&
+        (c.Formulas == null || !c.Formulas.AsSpan(area.Row0, n).ContainsAnyExcept(0)) &&
         !c.Kinds.AsSpan(area.Row0, n).ContainsAnyExcept((byte)ValueKind.Number);
+
+    // A different count is a different selection. For sums of literal weights
+    // the same rows can differ by roundoff only. If M is the largest magnitude,
+    // n additions have error at most gamma(n) * n * M. Allow 1e-14 per step
+    // (more than 40 binary64 epsilons) on the entire range, even for a mean.
+    // A larger gap requires review immediately. Never use this bound to accept
+    // a result, or for a calculation surrounding the aggregate.
+    internal static bool NeedsFilterReview(EvalContext ctx, Node root, double gap)
+    {
+        if (root is not FuncNode f) return false;
+        Node measure;
+        var args = f.Args;
+        switch (f.Def.Name)
+        {
+            case "COUNTIF" or "COUNTIFS":
+                return gap >= 1;
+            case "SUMIFS" or "AVERAGEIFS" when args.Length >= 3:
+                measure = args[0];
+                break;
+            case "SUMIF" or "AVERAGEIF" when args.Length == 3:
+                measure = args[2];
+                break;
+            case "SUMPRODUCT" when args is [BinaryNode { Op: '*' } pair]:
+                if (Test(pair.Left) && Test(pair.Right)) return gap >= 1;
+                if (pair.Left is not BinaryNode { Op: '*', Left: BinaryNode left, Right: BinaryNode right } ||
+                    !Test(left) || !Test(right) || !left.Left.TryArea(ctx, out var keys1) || keys1.Cols != 1 ||
+                    !right.Left.TryArea(ctx, out var keys2) || keys2.Cols != 1 || keys1.Rows != keys2.Rows ||
+                    pair.Right is not AreaRefNode || !pair.Right.TryArea(ctx, out var column) || column.Rows != keys1.Rows)
+                    return false;
+                measure = pair.Right;
+                break;
+            default:
+                return false;
+        }
+        if (measure is not AreaRefNode || !measure.TryArea(ctx, out var area) ||
+            area.Rows < 64 || !FixedNumbers(area, area.Rows)) return false;
+        if (f.Def.Name is "SUMIF" or "AVERAGEIF" &&
+            (args[0] is not AreaRefNode || !args[0].TryArea(ctx, out var keys) || keys.Cols != 1 || keys.Rows != area.Rows))
+            return false;
+        ref readonly var a = ref ctx.Cache.Get(area).A;
+        double max = Math.Max(Math.Abs(a.Min), Math.Abs(a.Max));
+        return gap > 1e-14 * area.Rows * area.Rows * max;
+
+        static bool Test(Node node) => node is BinaryNode { Op: 'G' or 'L' or '<' or '>', Left: AreaRefNode, Right: ConstNode or CellRefNode };
+    }
 
     // As in BinaryNode.NumericTest, including its relative equality band.
     static double ProductCut(RangeStats stats, char op, double x, double near)

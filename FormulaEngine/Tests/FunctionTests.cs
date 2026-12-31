@@ -15,6 +15,7 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("saved filter totals, discrepancies and restored weights", SavedFilterTotals);
         T.Run("filtered comparisons and changes to zero and negative weights", FilteredComparisons);
         T.Run("tied computed criteria can lose every copy of an extreme", TiedCriteria);
         T.Run("statistics on a longer column (kept answers)", LongerColumn);
@@ -134,6 +135,44 @@ static class FunctionTests
             }
         }
         finally { RangeCache.KeepAlways(false); }
+    }
+
+    static void SavedFilterTotals()
+    {
+        const int n = 320;
+        var b = new Book();
+        b.W.BeginLoad();
+        for (int i = 1; i <= n; i++)
+            b.Set($"A{i}", i).Set($"B{i}", i == 1 ? 3 : 1).Set($"C{i}", 0);
+
+        // A formula elsewhere in a column does not turn the weights into
+        // calculated values. The final two controls agree with the file.
+        b.F("B321", "=SUM(B1:B320)").F("C321", "=AVERAGE(C1:C320)");
+        string[] formulas = [
+            "=SUMPRODUCT((A1:A320>=A1)*(C1:C320<5)*B1:B320)",
+            "=SUMPRODUCT((A1:A320>=A1)*(C1:C320<5))",
+            "=SUMIF(A1:A320,\">=\"&A1,B1:B320)",
+            "=SUMIFS(B1:B320,A1:A320,\">=\"&A1,C1:C320,\"<5\")",
+            "=AVERAGEIFS(B1:B320,A1:A320,\">=\"&A1,C1:C320,\"<5\")",
+            "=COUNTIFS(A1:A320,\">=\"&A1,C1:C320,\"<5\")"];
+        double[] expected = [322, 320, 322, 322, 322.0 / n, 320];
+        for (int i = 0; i < formulas.Length; i++)
+            b.Saved($"D{i + 1}", formulas[i], Value.Num(expected[i] - 1));
+        b.Saved("F1", formulas[0], Value.Num(322)).Saved("F2", formulas[4], Value.Num(Math.BitIncrement(expected[4])));
+        b.W.EndLoad();
+        T.Same(b.W.VerifySaved().Count, formulas.Length, "different saved selections");
+        for (int i = 0; i < formulas.Length; i++)
+            T.True(!b.Usable($"D{i + 1}") && b.State($"D{i + 1}").Held, formulas[i]);
+        T.True(b.Usable("F1") && b.Usable("F2"), "matching and neighbouring totals");
+        b.W.ReleaseHolds();
+        for (int i = 0; i < formulas.Length; i++)
+            T.True(b.Usable($"D{i + 1}") && b.V($"D{i + 1}").Number == expected[i], formulas[i]);
+        b.F("B1", "=1/0").Calc();
+        T.True(!b.Usable("D1") && b.V("D1").IsError, "formula replaces weight");
+        b.Set("B1", -2).Calc();
+        T.True(b.Usable("D1") && b.V("D1").Number == 317, "literal replaces formula");
+        b.Set("C1", 5).Calc();
+        T.True(b.Usable("D1") && b.V("D1").Number == 319, "changed filter after release");
     }
 
     static void TiedCriteria()

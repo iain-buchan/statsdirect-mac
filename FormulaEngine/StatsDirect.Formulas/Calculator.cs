@@ -1629,6 +1629,7 @@ internal sealed partial class Calculator
         try
         {
             double gap = Math.Abs(saved.Number - local.Number);
+            if (FunctionTable.NeedsFilterReview(ctx, definition.Root, gap)) return false;
             if (AddedAsSaved(definition, sheet, row, col, element, saved, local.Number, out bool lost)) { book.ConfirmedAsRounding++; return true; }
             if (lost && !SameAnswer(saved.Number, local.Number)) return false;
             double full = Spread(definition, sheet, row, col, element, local.Number, book.StepAllowance);

@@ -50,6 +50,17 @@ export function roomAt(rooms, c, r) {
   const {here} = ofColumn(rooms, c);
   for (let i = firstIndex(here.length, k => here[k].firstRow > r); i-- > 0;) if (here[i].lastRow >= r) return here[i];
 }
+// The columns of the worksheet, and beyond the last of them those that array formulas may still bring: with results that are on their way or
+// have been stopped, and, `known`, in cells that they want and have no room for. Nothing stands there, so of each room the first and the last
+// such column in view do. Every reader of whole rows or of the worksheet asks about these: the formula itself may be out of sight.
+export function everyColumn(store, axes, known = false) {
+  const width = store.columns.length, beyond = new Set();
+  for (const a of arrayRooms(store)) if (a.lastColumn >= width && (a.known || !known)) {
+    const first = axes.columns.next(Math.max(a.firstColumn, width)), last = axes.columns.previous(a.lastColumn);
+    if (first <= last) beyond.add(first).add(last);
+  }
+  return [...store.columns.keys(), ...[...beyond].sort((a, b) => a - b)];
+}
 function joined(ranges) {
   const spans = [];
   for (const {firstRow, lastRow} of ranges.sort((a, b) => a.firstRow - b.firstRow)) {

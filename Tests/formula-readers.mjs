@@ -6,7 +6,7 @@
 // worksheets. A fault names the seed.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {page, excelWithResults} from './formula-page.mjs';
+import {page, excelWithResults, loose} from './formula-page.mjs';
 import {disagreement, onScreen, readings, texts} from './worksheet-readers.mjs';
 import {columnName} from '../Grid/store.mjs';
 import {hiddenAxes} from '../Grid/analysis-visibility.mjs';
@@ -14,6 +14,9 @@ import {analysisMetadata, checkColumnData, columnValues, pickedGroupRanges, read
 import {worksheetInput, worksheetRows} from '../Grid/operation-data.mjs';
 import {selectionFingerprint} from '../Grid/ai-selection.mjs';
 import {worksheetRImport} from '../Grid/worksheet-r.mjs';
+import {worksheetPrintHTML} from '../Grid/printing.mjs';
+import {rDataTables} from '../Grid/r-data.mjs';
+import {propensitySheet} from '../Grid/propensity-sheet.mjs';
 
 const {WALK = 1, WALKS = 240} = process.env, HEIGHT = 12;
 const random = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -185,4 +188,50 @@ test('R checks visible cells above and to the left of the data even when the arr
         ? [[2, 5, 8, 20, 25], [3, 6, 9, 1, 2]] : [[4, 7], [5, 8], [6, 9], [20, 25], [1, 2]]);
     }
   }
+});
+
+// The formula stands in a hidden column or row at the edge, and brings columns or rows that the worksheet does not have until it has been worked out.
+// Before that, once the calculation has stopped, and where it finds no room, every reader of whole rows, of whole columns that it may lengthen and of
+// the worksheet refuses to read. Without that they gave what stood there as if it were all, and only the readers of cells in view knew better.
+test('what a formula out of sight may still bring beyond the edge of the worksheet is refused, not left out', async () => {
+  const values = {A1: 1, B1: 2, C1: 3, A2: 4, B2: 5, C2: 7, A90: 6}, wholes = {all: {all: true}, rows: {rows: [0, 1]}, columns: {columns: [0]}};
+  const others = {print: p => worksheetPrintHTML(p.w.sheets[0].store), 'R data': p => rDataTables(p.w, 0), Propensity: p => propensitySheet(p.w, {sheet: 'Data', book: 'Book'})};
+  const refused = (p, what, selections, readers) => {
+    for (const name of selections) {
+      const found = Object.entries(readings(p, wholes[name])).filter(([, answer]) => typeof answer !== 'string');
+      assert.deepEqual(found, [], `${what}: ${name}`);
+    }
+    for (const name of readers) assert.throws(() => others[name](p), /still being calculated|results are on hold|no room for its results/, `${what}: ${name}`);
+  };
+  for (const [what, width, line, address, formula, wall, selections] of [
+    ['a column, the last', 4, ['hideColumns', 3, 0, 1, 1], 'D1', '={1,2;3,4}*C1', 'D2', ['all', 'rows']],
+    ['a column before empty ones', 8, ['hideColumns', 3, 0, 1, 1], 'D1', '={1,2;3,4}*C1', 'D2', ['all', 'rows']],
+    ['a row, the last', 4, ['hideRows', 0, 99, 1, 1], 'A100', '=B1:B2*2', null, ['all', 'columns']],
+  ]) {
+    const begin = async more => {
+      const p = page(loose('Book', [{name: 'Data', cells: {...values, ...more}, more: {columns: width}}]));
+      p.w.sheets[0].store.headerRow = false; await p.settled(); await p.run(...line); await p.settled();
+      return p;
+    };
+    // Typed now: its results are on their way, and then every reader has them.
+    const p = await begin({}), {store} = p.w.sheets[0], [columns, rows] = [store.columns.length, store.rows], [c, r] = address === 'D1' ? [3, 0] : [0, 99];
+    store.typeFormula(c, r, formula); p.changed();
+    refused(p, what + ', awaited', selections, address === 'D1' ? ['print', 'R data', 'Propensity'] : ['print', 'R data']);
+    await p.settled();
+    assert.ok(width === 8 || store.columns.length > columns || store.rows > rows, what);
+    for (const name of selections) assert.equal(disagreement(readings(p, wholes[name]), wholes[name]), '', `${what}: ${name}`);
+    assert.equal(JSON.stringify(readings(p, wholes[selections[0]]).cells).includes(address === 'D1' ? '"6"' : '"10"'), true, what + ': the results');
+    // No room: the array wants cells that the worksheet does not have.
+    if (!wall) continue;
+    const q = await begin({[wall]: 77});
+    q.w.sheets[0].store.typeFormula(c, r, formula); q.changed(); await q.settled();
+    assert.equal(q.get(address), '#SPILL!', what);
+    refused(q, what + ', no room', selections, ['R data', 'Propensity']);
+  }
+  // From a file, which gives the array one column of its two, and the calculation has stopped.
+  const p = page(await excelWithResults([{name: 'Data', cells: {...values, D1: [sequence('2,2'), 1, 'D1:D2'], D2: 3}}]));
+  p.w.sheets[0].store.headerRow = false; await p.settled();
+  assert.equal(p.w.sheets[0].store.columns.length, 4);
+  await p.run('hideColumns', 3, 0, 1, 1); await p.settled(); await stop(p); await p.settled();
+  refused(p, 'stopped', ['all', 'rows'], ['print', 'R data', 'Propensity']);
 });

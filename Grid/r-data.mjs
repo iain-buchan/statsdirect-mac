@@ -1,5 +1,6 @@
 import { kindIndex, MAX_ROWS } from './store.mjs';
 import { hiddenAxes, physicalRows, unavailableRow } from './analysis-visibility.mjs';
+import { everyColumn } from './array-rooms.mjs';
 import { columnEnd } from './analysis-source.mjs';
 
 // Tables for R data files. For each sheet: a manifest (object name and shape, row names,
@@ -69,7 +70,7 @@ export function rDataTables(workbook, currentSheet) {
     if(!visible.length) throw new Error('Show at least one column before exporting this worksheet as R data.');
     // A formula, or an array, spill or data-table result, that holds no usable value is refused wherever it is: one below
     // the last value is no row of the table, which would otherwise be saved without it and without a word.
-    for(const c of visible) {
+    for(const c of [...visible, ...everyColumn(store,axes,!store.formulasStale).slice(store.columns.length)]) {
       if (store.arraysAwaited([c],start)) throw new Error(store.whyAwaited);
       const r=unavailableRow(store,c,axes.rows,start,MAX_ROWS-1,false,end-1);
       if(r>=0) throw new Error(store.whyUnusable(c,r) || 'Recalculate formula results in Excel before saving this table as R data.');

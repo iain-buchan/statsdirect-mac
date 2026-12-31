@@ -4,7 +4,7 @@ import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {countsAsData,populatedBounds} from './worksheet-r.mjs';
 import {doubtInView,hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
-import {arrayRooms} from './array-rooms.mjs';
+import {arrayRooms,everyColumn} from './array-rooms.mjs';
 import {hiddenRowNames,hiddenSubject} from './hidden-names.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
@@ -21,7 +21,7 @@ function extent(store) {
 // The first visible row of column c, from row `from` to row `to`, that an array formula may still fill whose results are on their way or have
 // been stopped (GridStore.arraysAwaited), or -1. Nothing says how far whole columns, whole rows or the worksheet reach then: with this
 // cell among them, a read of all their data is refused, with the reason, and never ends above it as if the data did.
-function awaitedRow(store,c,from,axes,to=store.rows-1) {
+function awaitedRow(store,c,from,axes,to=MAX_ROWS-1) {
   from=Math.max(from,store.headerRow?1:0);
   return from<=to && store.arraysAwaited([c],from,to) ? doubtInView(store,c,axes.rows,from,to) : -1;
 }
@@ -103,8 +103,8 @@ export function copilotSelection(workbook, index, selection = {}, highlighted = 
     } else if (!cols.length && !rows.length && multiCell(selection.range)) r = selection.range;
   }
   if (!r) return wholeWorksheet(sheet, index, highlighted);
-  return r !== selection.range && awaitedCell(sheet, index, cols.length ? cols : sheet.store.columns.keys(), r.y, cols.length ? undefined : bottom)
-    || rows.length && cellBefore(sheet, index, r) || checkedBlock(sheet, index, r);
+  return r !== selection.range && awaitedCell(sheet, index, cols.length ? cols : everyColumn(sheet.store, hiddenAxes(sheet)), r.y, cols.length ? undefined : bottom)
+    || rows.length && (cellBefore(sheet, index, r) || cellBeyond(sheet, index, r)) || checkedBlock(sheet, index, r);
 }
 // Whole rows: the first empty cell of theirs to the left of the block that an array formula may still fill, or null. The data may begin there,
 // so this cell is the block, and reading it says why nothing can be sent.
@@ -112,6 +112,15 @@ function cellBefore(sheet, index, {x, y, height}) {
   const axes = hiddenAxes(sheet);
   for (let c = 0; c < x; c++) {
     const r = axes.columns.hidden(c) ? -1 : doubtInView(sheet.store, c, axes.rows, y, y+height-1);
+    if (r >= 0) return {columns:[c], firstRow:r+1, lastRow:r+1, sheetIndex:index};
+  }
+  return null;
+}
+// The same beyond the last column of the worksheet, where nothing stands but what an array formula has no room for.
+function cellBeyond(sheet, index, {x, y, width, height}) {
+  const axes = hiddenAxes(sheet), {store} = sheet;
+  for (const c of x + width > store.columns.length ? everyColumn(store, axes, true).slice(store.columns.length) : []) {
+    const r = doubtInView(store, c, axes.rows, y, y+height-1);
     if (r >= 0) return {columns:[c], firstRow:r+1, lastRow:r+1, sheetIndex:index};
   }
   return null;
@@ -143,7 +152,7 @@ function multiCell(range) { return !!range && (range.width > 1 || range.height >
 // The first and last columns that hold anything in rows top to bottom, or null.
 function heldColumns(store, top, bottom) {
   let left = -1, right = -1;
-  for (let c = 0; c < store.columns.length; c++) {
+  for (const c of everyColumn(store, hiddenAxes(store), true)) {
     const bounds = populatedBounds(store, [c], top);
     if (!bounds || bounds.first > bottom) continue;
     if (left < 0) left = c;
@@ -174,12 +183,11 @@ function localBlock(sheet, index, selection) {
     if (top < 0 || bottom >= store.rows) return {blocked:'rectangle'};
     if (rows.length > 4000) return {blocked:'cells'};
     // Keep the rectangle between the outermost populated columns in these rows, including any blank columns inside.
-    let left = 0, right = store.columns.length-1;
-    while (left <= right && !countsAsData(store,left,top,bottom)) left++;
-    while (right > left && !countsAsData(store,right,top,bottom)) right--;
+    const holding = everyColumn(store, hiddenAxes(store), true).filter(c => countsAsData(store,c,top,bottom));
+    const left = holding[0] ?? 0, right = holding.at(-1) ?? -1;
     r = {x:left,y:top,width:right-left+1,height:rows.length};
   } else if (cols.length || rows.length) return null;
-  return rows.length && cellBefore(sheet, index, r) || checkedBlock(sheet, index, r);
+  return rows.length && (cellBefore(sheet, index, r) || cellBeyond(sheet, index, r)) || checkedBlock(sheet, index, r);
 }
 // Only a real percentage format gives a fraction percentage units, and of one with several sections the one that shows
 // this number, also after a calculation has changed it. The reader's own mark counts where the format is not known.
@@ -197,7 +205,7 @@ export function localSummaryData(workbook, index, selection = {}) {
   const store = sheet.store, headings = store.headerRow && area.firstRow === 1;
   const firstRow = headings ? 2 : area.firstRow, lastRow = area.lastRow, rowCount = lastRow-firstRow+1;
   // Whole columns may reach further once the results that are awaited are in, and whole rows into more columns.
-  let hasErrors = false, hasStaleFormulas = store.arraysAwaited(selection.rows?.length ? [...store.columns.keys()] : area.columns,
+  let hasErrors = false, hasStaleFormulas = store.arraysAwaited(selection.rows?.length ? everyColumn(store, hiddenAxes(store)) : area.columns,
     firstRow-1, selection.columns?.length ? undefined : lastRow-1);
   const columns = area.columns.map(c => {
     let unit, text = false;
@@ -219,10 +227,10 @@ export function localSummaryData(workbook, index, selection = {}) {
 
 // The worksheet in view, whole. `whole` marks the read; `notice` is 'large' or 'hidden' when no cells can go.
 function wholeWorksheet(sheet, index, highlighted) {
-  const store = sheet.store, columns = [], awaited = awaitedCell(sheet, index, store.columns.keys(), 0);
+  const store = sheet.store, columns = [], axes = hiddenAxes(sheet), awaited = awaitedCell(sheet, index, everyColumn(store, axes), 0);
   let first = Infinity, last = -1;
   if (awaited) return awaited;
-  for (let c = 0; c < store.columns.length; c++) {
+  for (const c of everyColumn(store, axes, true)) {
     const bounds = populatedBounds(store, [c]);
     if (!bounds) continue;
     columns.push(c); first = Math.min(first, bounds.first); last = Math.max(last, bounds.last);
@@ -336,8 +344,10 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     throw Error(separateAreas(selected.areaNames));
   if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error(separateAreas(selected.areaNames));
   const asked=options.columns??(selected.selection?.length?selected.selection:bounds.columns),chooseColumns='Choose 1–32 distinct column indexes from the worksheet metadata.';
-  if(!Array.isArray(asked)||!asked.length||new Set(asked).size!==asked.length||asked.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error(chooseColumns);
-  const axes=hiddenAxes(sheet),columns=asked.filter(c=>!axes.columns.hidden(c)),hiddenColumns=indexRuns(asked.filter(c=>axes.columns.hidden(c)).sort((a,b)=>a-b));
+  // A column beyond the last is one only where an array formula may bring it (everyColumn): the read then says what stands against it.
+  const axes=hiddenAxes(sheet),there=new Set(everyColumn(store,axes,!store.formulasStale));
+  if(!Array.isArray(asked)||!asked.length||new Set(asked).size!==asked.length||asked.some(c=>!there.has(c)))throw Error(chooseColumns);
+  const columns=asked.filter(c=>!axes.columns.hidden(c)),hiddenColumns=indexRuns(asked.filter(c=>axes.columns.hidden(c)).sort((a,b)=>a-b));
   const notRead=(names,what)=>Error(`${names} hidden, and hidden ${what} are not read. Ask the user to show the data if they are needed.`);
   if(!columns.length)throw notRead(hiddenSubject([],hiddenColumns),'columns');
   if(columns.length>32)throw Error(chooseColumns);
@@ -376,16 +386,19 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
       if(r>=0){unavailable=[c,r];break;}
     }
     // Whole rows and the worksheet are read without the columns that hold nothing. One before the last is no such column where an array
-    // formula may still fill it.
-    if(asked===bounds.columns)for(let c=0;c<asked.at(-1)&&!unavailable;c++){
-      const r=asked.includes(c)||axes.columns.hidden(c)?-1:doubtInView(store,c,axes.rows,firstRow-1,Math.min(end,dataEnd));
+    // formula may still fill it, and while results are on their way none is.
+    if(asked===bounds.columns)for(const c of there){
+      if(unavailable)break;
+      if(asked.includes(c)||axes.columns.hidden(c))continue;
+      const awaited=store.arraysAwaited([c],firstRow-1,bottom);
+      const r=awaited||c<asked.at(-1)?doubtInView(store,c,axes.rows,firstRow-1,awaited?bottom:Math.min(end,dataEnd)):-1;
       if(r>=0)unavailable=[c,r];
     }
     // Below the last value in view there may be a cell that an array of the file has given up and another may fill: no row of these columns.
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow,given===undefined?dataEnd+1:MAX_ROWS));
     while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!(store.readOnly(c,lastRow-1)&&store.formulaUnavailable(c,lastRow-1)))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));
   }
-  if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
+  if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||(lastRow>store.rows&&!unavailable))throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
   const hiddenRows=axes.rows.gaps(firstRow-1,lastRow-1),rowCount=axes.rows.count(firstRow-1,lastRow-1);
   if(!rowCount)throw notRead(hiddenSubject(hiddenRows,[]),'rows');
   if(rowCount*columns.length>4000)throw Error('This range is too large for the tutor. Select or request at most 4,000 cells. It has not been sampled or truncated.');

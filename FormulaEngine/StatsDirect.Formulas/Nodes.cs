@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace StatsDirect.Formulas;
 
@@ -261,27 +262,60 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
 
     public override Value Eval(EvalContext ctx)
     {
-        // A sum of thousands of cells is thousands of these, each inside the next: see EvalContext.Depth.
+        // A sum of thousands of cells is thousands of these, each inside the next: see EvalContext.Depth. This method keeps to what it needs
+        // while its two sides are worked out, for it is what fills the stack; what is made of them has one of its own.
         if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this);
+        Sides known = default;
+        Begun(ctx, ref known);
+        Value l = ctx.OneOf(left);
+        Between(ctx, ref known);
+        Value r = ctx.OneOf(right);
+        return Joined(ctx, l, r, ref known);
+    }
+
+    /// <summary>What was known in the formula before the two sides of an operator were worked out, and between them.</summary>
+    struct Sides
+    {
+        public bool Slight, LeftSlight;
+        public int Loose, Raw;
+        public long Held;
+        public (int Made, int Raw, bool Only) Start;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void Begun(EvalContext ctx, ref Sides known)
+    {
+        known.Slight = ctx.Slight;
         // A comparison is a choice by what stands on its two sides, and by nothing before them (Weighing.cs).
-        bool compares = op is '=' or 'N' or '<' or '>' or 'L' or 'G', before = ctx.Slight;
-        if (compares) ctx.Slight = false;
-        long held = ctx.Holding.Bytes;
-        int loose = ctx.Loose;
-        var start = ctx.Before;
+        if (Compares) ctx.Slight = false;
+        known.Held = ctx.Holding.Bytes;
+        known.Loose = ctx.Loose;
+        known.Start = ctx.Before;
         ctx.Depth++;
-        Value l = ctx.OneOf(left), r;
-        int raw = ctx.Raw;
+    }
+
+    void Between(EvalContext ctx, ref Sides known)
+    {
+        known.Raw = ctx.Raw;
+        if (op != '/') return;
         // Whether a quotient is an error turns on the divisor alone.
-        bool divisor = false;
-        if (op != '/') r = ctx.OneOf(right);
-        else
+        known.LeftSlight = ctx.Slight;
+        ctx.Slight = false;
+    }
+
+    bool Compares => op is '=' or 'N' or '<' or '>' or 'L' or 'G';
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    Value Joined(EvalContext ctx, in Value l, Value r, ref Sides known)
+    {
+        bool compares = Compares, before = known.Slight, divisor = false;
+        long held = known.Held;
+        int loose = known.Loose, raw = known.Raw;
+        var start = known.Start;
+        if (op == '/')
         {
-            bool slight = ctx.Slight;
-            ctx.Slight = false;
-            r = ctx.OneOf(right);
             divisor = ctx.Slight;
-            ctx.Again(slight);
+            ctx.Again(known.LeftSlight);
         }
         ctx.Depth--;
         ctx.FoldIn(op);

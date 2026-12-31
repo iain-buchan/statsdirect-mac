@@ -1,7 +1,7 @@
 import {parseNewEntry,editableDynamic,editableFormula} from './formula-entry.mjs';
 import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin,formatOrigin} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
-import {arrayRooms, meeting, roomAt, roomSpans} from './array-rooms.mjs';
+import {arrayRooms, everyColumn, meeting, roomAt, roomSpans} from './array-rooms.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
 import {numberFormat, percentage, shownAsTime, timeKind, timeText} from './number-format.mjs';
 import {dateSerial, durationDays, shownDuration} from './serial.mjs';
@@ -720,7 +720,7 @@ export class GridStore {
   // columns holding one: such a cell reads as empty text, so the used range alone can stop above it (reliability audit A3).
   unavailableExtent(start = 0) {
     let rows = 0; const columns = [];
-    for (let c = 0; c < this.columns.length; c++) {
+    for (const c of everyColumn(this, hiddenAxes(this), true)) {
       const r = this.lastUnavailableIn(c, start);
       if (r >= 0) { rows = Math.max(rows, r + 1); columns.push(c); }
     }

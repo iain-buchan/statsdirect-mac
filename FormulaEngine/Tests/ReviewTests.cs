@@ -1649,7 +1649,8 @@ static class ReviewTests
         b.Set("A1", 1);
         // Long: one part after the other, as a sum of many cells is. Excel takes 8,192 characters; a file may hold more.
         b.IsNumber(Repeated("+A1", 2699, "=A1"), 2700);
-        b.IsNumber(Repeated("+A1", 19999, "=A1"), 20000);
+        // One link of the chain may take no more than some 400 bytes of the larger stack, also in code that is compiled for the first time.
+        b.IsNumber(Repeated("+A1", 39999, "=A1"), 40000);
         b.IsNumber(Repeated("*1", 5000, "=A1"), 1);
         b.IsNumber("=LEN(" + Repeated("&\"a\"", 2999, "\"a\"") + ")", 3000);
         b.IsNumber("=--(" + Repeated("=TRUE", 3000, "TRUE") + ")", 1);

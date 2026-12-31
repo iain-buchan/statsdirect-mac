@@ -43,8 +43,10 @@ Every reader looks at each cell that it is asked for before it leaves out blanks
 the import into R, AI Assist, Learning, the summaries and graphs. Of selected cells it looks at all, also below their last
 value. Whole columns are looked at from row 1 to their last value, and whole rows from column A to theirs, where a cell that
 an array without room wants counts as a value; while results are awaited, or once the calculation has stopped, nothing says
-where they end, and they are refused if any of their empty cells is in doubt. Hidden rows and columns are not read, and are
-no reason to refuse. Results taken from hold count as a change: whatever was looked up before is refused, or looked up again.
+where they end, and they are refused if any of their empty cells is in doubt, also in columns and rows that the worksheet
+does not have yet. Hidden rows and columns are not read, and are no reason to refuse; an array formula in one of them is,
+where it may still fill cells in view. Results taken from hold count as a change: whatever was looked up before is refused,
+or looked up again.
 
 ## Where the last figure of a calculated number decides
 

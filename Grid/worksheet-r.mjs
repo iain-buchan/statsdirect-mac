@@ -1,5 +1,6 @@
 import {MAX_ROWS, columnName, firstIndex, kindIndex} from './store.mjs';
 
+import {everyColumn} from './array-rooms.mjs';
 import {awaitedInView, doubtInView, hiddenAxes} from './analysis-visibility.mjs';
 import {hiddenSubject} from './hidden-names.mjs';
 
@@ -266,7 +267,7 @@ export function populatedBounds(store, columns = null, start = 0, axes, wants = 
     left = Math.min(left, c); right = Math.max(right, c);
   };
   if (columns) columns.forEach(visit);
-  else for (let c = 0; c < store.columns.length; c++) visit(c);
+  else for (const c of wants ? everyColumn(store, axes ?? hiddenAxes(), true) : store.columns.keys()) visit(c);
   return Number.isFinite(first) ? {first, last, left, right} : null;
 }
 // Every row from first to last of a column that holds a value, then every formula row in that span (which can repeat a
@@ -467,7 +468,7 @@ function wantedRows(store, c, rows, known = true) {
 function rowsPlan(store, selected, axes) {
   const marked = new Uint8Array(store.rows);
   // The rows of the selection that `takes` accepts, from the first to the last that hold data, with those data's columns; or null.
-  const holding = (takes, column) => {
+  const holding = (takes, column, seen) => {
     marked.fill(0);
     let low = Infinity, high = -1;
     for (const r of selected) if (takes(r)) { marked[r] = 1; low = Math.min(low, r); high = Math.max(high, r); }
@@ -481,7 +482,7 @@ function rowsPlan(store, selected, axes) {
     if ((store.calculationRegions ?? store.formulaRegions).length || store.calculationRooms) {
       const chosen = [];   // the selected rows, in order
       for (let r = low; r <= high; r++) if (marked[r]) chosen.push(r);
-      for (let c = 0; c < store.columns.length; c++) {
+      for (const c of everyColumn(store, seen, true)) {
         if (!column(c)) continue;
         for (const ends of [coveredRows(store, c, chosen), wantedRows(store, c, chosen)]) if (ends) { visit(c, ends[0]); visit(c, ends[1]); }
       }
@@ -492,9 +493,9 @@ function rowsPlan(store, selected, axes) {
     for (let r = first; r <= last; r++) if (marked[r]) rows.push(r);
     return {columns: span(left, right), rows};
   };
-  const every = () => true, all = holding(every, every);
+  const every = () => true, all = holding(every, every, hiddenAxes());
   if (!all) return 'empty';
-  const shown = axes.rows.any || axes.columns.any ? holding(r => !axes.rows.hidden(r), c => !axes.columns.hidden(c)) : all;
+  const shown = axes.rows.any || axes.columns.any ? holding(r => !axes.rows.hidden(r), c => !axes.columns.hidden(c), axes) : all;
   return shown ? {columns: shown.columns.filter(c => !axes.columns.hidden(c)), rows: shown.rows, chosen: all} : 'hidden';
 }
 
@@ -608,7 +609,7 @@ function listRows(store, plan, c, selected) {
 }
 
 function awaited(store, selection, axes) {
-  const {range, columns = [...store.columns.keys()], rows = []} = clipped(store, selection);
+  const {range, columns = everyColumn(store, axes), rows = []} = clipped(store, selection);
   const seen = (range ? span(range.x, range.x + range.width - 1) : columns).filter(c => !axes.columns.hidden(c));
   const [first, last] = range ? [range.y, range.y + range.height - 1] : rows.length ? [rows.reduce((a, b) => Math.min(a, b)), rows.reduce((a, b) => Math.max(a, b))] : [0, MAX_ROWS - 1];
   return awaitedInView(store, seen, axes.rows, first, last);

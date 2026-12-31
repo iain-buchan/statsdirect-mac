@@ -5,6 +5,7 @@
 // text, or null for a blank cell. The record of a run and its script in R depend on the same values on both platforms.
 import {columnName} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
+import {everyColumn} from './array-rooms.mjs';
 import {dateSerial, durationDays} from './serial.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
@@ -71,7 +72,8 @@ export function propensitySheet(workbook, {sheet: name, book, known}) {
       throw new Error('Choose a worksheet with less text. No values were truncated.');
     return value;
   };
-  for (let c = 0; c < store.columns.length; c++) {
+  // A heading that an array formula may yet bring is refused, also beyond the last column.
+  for (const c of everyColumn(store, hiddenAxes(sheet), !store.formulasStale)) {
     if (hidden(c)) continue;
     const title = counted(heading(sheet, c));
     if (!title) continue;

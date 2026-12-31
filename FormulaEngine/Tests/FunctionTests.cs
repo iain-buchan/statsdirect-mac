@@ -974,11 +974,10 @@ static class FunctionTests
         b.IsLogical("=AND(BINOM.DIST(BINOM.INV(60,0.3,0.4),60,0.3,TRUE)>=0.4,BINOM.DIST(BINOM.INV(60,0.3,0.4)-1,60,0.3,TRUE)<0.4)", true);
         b.IsError("=BINOM.INV(-1,0.3,0.4)", num); b.IsError("=BINOM.INV(60,1.3,0.4)", num); b.IsError("=CRITBINOM(60,0.3,-0.1)", num); b.IsError("=BINOM.INV(60,0.3,1.1)", num);
         b.IsError("=BINOM.INV(60,0.3,0)", num); b.IsError("=BINOM.INV(60,0.3,1)", num); b.IsError("=BINOM.INV(60,0,0.4)", num); b.IsError("=CRITBINOM(60,1,0.4)", num);
-        // The chance equals alpha exactly: that count, but at 0 Excel mostly says 1.
-        b.IsNumber("=BINOM.INV(2,0.5,0.75)", 1); b.IsNumber("=BINOM.INV(4,0.5,0.6875)", 2); b.IsNumber("=BINOM.INV(60,0.3,BINOM.DIST(17,60,0.3,TRUE))", 17); b.IsError("=BINOM.INV(2,0.5,0.25)", ask);
-        b.IsNumber("=BINOM.INV(2,0.5,0.7500000000000001)", 1);                                  // the same number to fifteen figures
-        b.IsError("=BINOM.INV(2,0.5,0.750000000000001)", ask);                                  // it falls short by six steps of rounding
-        b.IsNumber("=BINOM.INV(2,0.5,0.750000000000005)", 2); b.IsNumber("=BINOM.INV(33,0.2,BINOM.DIST(28,33,0.2,TRUE))", 28);      // the count before falls short by thirty, and by ten
+        // The chance equals alpha: Excel answers with that count or with the next one (excel-binomial-steps.txt), so that none of these is calculated.
+        foreach (string step in new[] { "2,0.5,0.75", "4,0.5,0.6875", "5,0.5,0.5", "2,0.9,0.19", "2,0.5,0.25", "60,0.3,BINOM.DIST(17,60,0.3,TRUE)", "2,0.5,0.7500000000000001", "2,0.5,0.750000000000001" })
+            b.IsError($"=BINOM.INV({step})", ask);
+        b.IsNumber("=BINOM.INV(2,0.5,0.7499999)", 1); b.IsNumber("=BINOM.INV(2,0.5,0.7500001)", 2); b.IsNumber("=BINOM.INV(5,0.5,0.4999999)", 2); b.IsNumber("=BINOM.INV(5,0.5,0.5000001)", 3);
         b.IsNumber("=BINOM.INV(2,0.5,0.76)", 2); b.IsNumber("=BINOM.INV(2,0.5,0.74)", 1);
         b.IsNear("=BINOM.DIST.RANGE(60,0.3,18)", R("binom_one"), tight); b.IsNear("=BINOM.DIST.RANGE(60,0.3,15,22)", R("binom_few"), tight);
         b.IsNear("=BINOM.DIST.RANGE(2000000,0.37,730000,745000)", R("binom_across"), tight);

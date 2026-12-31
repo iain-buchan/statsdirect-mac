@@ -22,7 +22,8 @@ static class NumberTests
 
     static readonly Dictionary<EdgeTests.Judged, int> MostEveryday = new()
     {
-        [EdgeTests.Judged.OtherError] = 0, [EdgeTests.Judged.NotCalculated] = 103, [EdgeTests.Judged.Viewing] = 0,
+        // 975 of those not calculated are BINOM.INV with a limit on a step, here from BINOM.DIST: see excel-binomial-steps.txt.
+        [EdgeTests.Judged.OtherError] = 0, [EdgeTests.Judged.NotCalculated] = 1078, [EdgeTests.Judged.Viewing] = 0,
         // The 134,217,728th power of a complex number near 1: neither Excel nor this engine has it right beyond the seventh figure.
         [EdgeTests.Judged.Other] = 1,
     };
@@ -130,10 +131,6 @@ static class NumberTests
         [
             "(-1.0000001)^(1E6)", "(-1.0000001)^(1E9)", "(-1.0000001)^(-1E9)", "(-1.0000001)^(2147483649)", "(-0.999999999)^4294967294",
             "IMPOWER(\"-1\",42722829)", "IMPOWER(\"1+i\",1000)", "IMPOWER(\"1+i\",2000)",
-        ]),
-        ("a chance 6E-17 below 1, which Excel takes for 1",
-        [
-            "BINOM.INV(22,0.01,BINOM.DIST(10,22,0.01,TRUE))",
         ]),
         ("the density at an end is without limit: Excel shows 0",
         [

@@ -276,18 +276,18 @@ internal static partial class FunctionTable
             if (p == 0 || p == 1 || alpha == 0 || alpha == 1) return NUM;       // though CRITBINOM's description allows them
             double n = Followed(Math.Floor(trials));
             if (n > MostCounted) return NotCalculatedHere;
-            // A chance that equals alpha to the last figures has reached it: in each of 967 such cases Excel answers with that
-            // count, as R does. Only where that count is 0 does Excel mostly say 1. A chance that falls short of alpha by a
-            // few more steps of rounding may have reached it in truth: not calculated.
-            double step = 2.220446049250313e-16 * alpha, near = 2 * step;
+            // Where a chance equals alpha, the last figure of Excel's own sum decides whether it has reached it. For an alpha that
+            // BINOM.DIST has worked out Excel answers with that count, as R does (only where it is 0, with 1). But for a typed
+            // alpha it was the next count in 279 of 1,540 cases, even where a double holds every chance: BINOM.INV(5,0.5,0.5) is
+            // 3 (Tests/excel-binomial-steps.txt). One does not see here where alpha came from: not calculated.
+            double open = 1e-12 * alpha;
             long low = -1, high = (long)n;      // the chance of a count up to low is below alpha; up to high it has reached alpha
             while (high - low > 1)
             {
                 long middle = low + (high - low) / 2;
-                if (BinomialUpTo(n, p, middle) >= alpha - near) high = middle; else low = middle;
+                if (BinomialUpTo(n, p, middle) >= alpha - open) high = middle; else low = middle;
             }
-            if (high == 0 && n > 0 && BinomialUpTo(n, p, 0) <= alpha + near) return NotCalculatedHere;
-            return low >= 0 && BinomialUpTo(n, p, low) >= alpha - 8 * step ? NotCalculatedHere : Value.Num(high);
+            return n > 0 && BinomialUpTo(n, p, high) <= alpha + open ? NotCalculatedHere : Value.Num(high);
         }));
         Reg("BINOM.DIST.RANGE", 3, 4, EachOf((v, call) =>
         {

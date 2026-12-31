@@ -509,7 +509,7 @@ internal sealed class RangeStats
             // A few questions do not repay a sort, especially for overlapping
             // windows with one shared column of values. Count once per answer,
             // starting again when either range changes. KeepAlways tests both paths.
-            if (GoneThrough != 0 && (checkBoundary || ++kept.Asked < 32)) return false;
+            if (GoneThrough != 0 && (checkBoundary || ++kept.Asked < 65)) return false;
             if (score.Count != n || measure.Count != n) return false;
             // Both columns have a number in every row. Sort copies, leaving the
             // workbook and its cached orders alone until the whole index is ready.

@@ -756,7 +756,7 @@ static class WeighingTests
     {
         // Each direction and each function gets its own book so each has a
         // chance to build the index. A second value column must not reuse it.
-        static List<string> Read(string function, string op)
+        static List<string> Read(string function, string op, bool normal = false)
         {
             var b = new Book();
             var other = b.W.AddSheet("Prices");
@@ -766,15 +766,26 @@ static class WeighingTests
                 other.SetNumber(i, 0, i % 37 - 18);
                 other.SetNumber(i, 1, 20 - i % 31);
             }
-            for (int i = 1; i <= 24; i++)
+            // The normal cache should still scan at 64 questions, then build
+            // the index during the next group. Use the same cutoffs on both sides.
+            void Questions(int first, int last)
             {
-                b.Set($"B{i}", i - 13);
-                string arg = $"A$1:A$320,\"{op}\"&B{i}";
-                b.F($"C{i}", $"={function}(Prices!A$1:A$320,{arg})");
-                b.F($"D{i}", $"=IFERROR(C{i},-777)");
-                b.F($"E{i}", $"={function}(Prices!B$1:B$320,{arg})");
+                for (int i = first; i <= last; i++)
+                {
+                    b.Set($"B{i}", (i - 1) % 24 - 12);
+                    string arg = $"A$1:A$320,\"{op}\"&B{i}";
+                    b.F($"C{i}", $"={function}(Prices!A$1:A$320,{arg})");
+                    b.F($"D{i}", $"=IFERROR(C{i},-777)");
+                    b.F($"E{i}", $"={function}(Prices!B$1:B$320,{arg})");
+                }
             }
-            List<string> seen = [];
+            Questions(1, 64);
+            b.Calc();
+            var seen = new List<string>();
+            for (int r = 0; r < 64; r++)
+                for (int c = 2; c <= 4; c++) seen.Add(Shown(b, r, c));
+            long before = b.W.Calc.Cache.HeldNow;
+            Questions(65, 96);
             for (int turn = 0; turn < 9; turn++)
             {
                 if (turn == 1) other.SetNumber(0, 0, function == "MAXIFS" ? 999 : -999);
@@ -786,7 +797,9 @@ static class WeighingTests
                 if (turn == 7) { other.SetNumber(0, 0, -18); b.Set("A1", -8); }
                 if (turn == 8) b.Clear("A1");
                 b.Calc();
-                for (int r = 0; r < 24; r++)
+                if (normal && turn == 0)
+                    T.True(b.W.Calc.Cache.HeldNow >= before + 321, $"{function} {op}: no index added between 64 and 96");
+                for (int r = 0; r < 96; r++)
                     for (int c = 2; c <= 4; c++) seen.Add(Shown(b, r, c));
             }
             return seen;
@@ -799,6 +812,10 @@ static class WeighingTests
                 {
                     RangeCache.KeepNothing();
                     var scan = Read(name, op);
+                    RangeCache.KeepAlways(false);
+                    var normal = Read(name, op, true);
+                    for (int i = 0; i < scan.Count; i++)
+                        T.True(normal[i] == scan[i], $"normal {name} {op} at {i}: {scan[i]} became {normal[i]}");
                     RangeCache.KeepAlways(true);
                     var indexed = Read(name, op);
                     for (int i = 0; i < scan.Count; i++)

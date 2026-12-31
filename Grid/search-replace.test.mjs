@@ -74,6 +74,45 @@ test('cells that are deleted: those below them in what was searched move up, and
   assert.deepEqual(column(s, 0), ['Score', '5', '7', 'n/a', '', '12.3456789', '', '', '3', '-9', '8', '']);
   assert.deepEqual([4, 5].map(r => s.kind(0, r)), ['blank', 'number']);
 });
+test('two deletions in one column cannot move its cells over one another', () => {
+  const s = sheet([['Header', '-9', '2', '-9', '4', '5', '6']]), before = column(s, 0);
+  const overlapping = [...area(0, 3, 7), ...area(0, 2, 5)];
+  for (const ranges of [overlapping, [...overlapping].reverse()]) {
+    assert.throws(() => search(s, ranges, is('-9'), null, {deletes: true}), /overlap/);
+    assert.deepEqual(column(s, 0), before);
+    assert.equal(s.canUndo, false);
+    assert.deepEqual(search(s, ranges, is('absent'), null, {deletes: true}).edits, []);
+  }
+  write(s, search(s, [...area(0, 4, 7), ...area(0, 2, 3)], is('-9'), null, {deletes: true}));
+  assert.deepEqual(column(s, 0, 7), ['Header', '2', '', '4', '5', '6', '']);
+  s.undo(); assert.deepEqual(column(s, 0), before);
+  s.redo(); assert.deepEqual(column(s, 0, 7), ['Header', '2', '', '4', '5', '6', '']);
+});
+test('a search cannot clear or flatten an array, even if only its anchor was selected', () => {
+  const s = sheet([['Score', '-9', {text: '1', kind: 'number', formula: 'SEQUENCE(3)'}, '2', '3', '4']]);
+  const anchor = {firstColumn: 0, lastColumn: 0, firstRow: 2, lastRow: 2, arrayKind: 'dynamic'};
+  s.formulaRegions = [anchor];
+  s.calculationAreas = [{...anchor, lastRow: 4}];
+  s.calculationSlots = [[0, 3], [0, 4]];
+  const before = column(s, 0);
+  for (const match of [is('1'), is('2')]) {
+    assert.throws(() => search(s, area(0, 2, 6), match, number('77')), /array formula/);
+    for (const deletesRows of [true, false])
+      assert.throws(() => search(s, area(0, 2, 6), match, null, {deletes: true, deletesRows}), /array formula/);
+  }
+  assert.throws(() => search(s, area(0, 2, 3), below(2), number('77')), /array formula/);
+  assert.deepEqual(column(s, 0), before);
+  assert.equal(s.canUndo, false);
+  // A search that leaves the spill in place can still change another cell.
+  write(s, search(s, area(0, 2, 6), is('4'), number('12')));
+  assert.deepEqual(column(s, 0, 6), ['Score', '-9', '=SEQUENCE(3)', '2', '3', '12']);
+  s.undo(); assert.deepEqual(column(s, 0), before);
+  const one = sheet([['Score', {text: '1', kind: 'number', formula: 'SEQUENCE(1)'}]]);
+  one.formulaRegions = [{...anchor, firstRow: 1, lastRow: 1}];
+  write(one, search(one, area(0, 2, 2), is('1'), number('12')));
+  assert.equal(column(one, 0)[1], '12');
+  one.undo(); assert.equal(column(one, 0)[1], '=SEQUENCE(1)');
+});
 test('rows that are deleted go out of every column that was searched, whichever of them matches', () => {
   let s = sheet([['Score', '1', '-9', '3'], ['Amount', '', '10', '20'], ['Site', 'a', 'b', 'c']]);
   const both = (last, ...firsts) => firsts.map((firstRow, column) => ({column, firstRow, lastRow: last}));

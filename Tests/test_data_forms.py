@@ -105,5 +105,27 @@ try:
     same(table(run), [['Category', '0.5', '0.5', '-2', '*', '*', '-2']], 'own codes')
     same(said, ['"high" is not a number. Enter a number as the code for "TB".'], 'a code that is no number')
     print('PASS: Text to Numbers takes any number as a code, and text without a code becomes a missing value')
+    # Filtering uses the short display of a calculated number, but a pasted identifier of the same spelling stays text.
+    # A column with no numbers needing a shorter form has no textRows, even if it has long numeric-looking texts.
+    calculated, identifier = '2.9999999999999996', '0000000000000001.1'
+    def filtered(match, marked, blank=False):
+        cells = [calculated, calculated if marked else 'ABC', identifier, '3']
+        scores = ['10', '20', '30', '40']
+        selected = named(Score=scores, Code=cells)
+        if marked: selected['columns'][1]['textRows'] = [0, 2]
+        if blank: selected['columns'].insert(0, {'title': 'Empty', 'values': [''] * 4})
+        selected.update(preserveRows=True, range={'firstRow': 2, 'lastRow': 5, 'columns': list(range(len(selected['columns'])))},
+                        worksheet={'workbook': 'Filter.xlsx', 'sheet': 0, 'sheetName': 'Data', 'hasTitle': True})
+        run, said = ask('ToggleFilters', data=selected, form={'column': 2, 'match': match})
+        assert not said, said
+        return table(run)
+    for blank in (False, True):
+        for marked in (False, True):
+            same(filtered('0000', marked, blank), [['Score', '30'], ['Code', identifier]], 'leading zeros in a text identifier')
+            same(filtered('9999', marked, blank), [['Score', '10'], ['Code', calculated]], 'hidden digits only count in the text')
+            rows = [['Score', '20', '40'], ['Code', calculated, '3']] if marked else [['Score', '40'], ['Code', '3']]
+            same(filtered('3', marked, blank), rows, 'a calculated number and a literal text in the same column')
+        same(filtered(calculated, True, blank), [['Score', '10', '20'], ['Code', calculated, calculated]], 'full precision query')
+    print('PASS: Filter worksheet rows selects calculated numbers and text identifiers without mixing them')
 finally:
     s.finish()

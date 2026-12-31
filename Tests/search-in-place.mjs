@@ -82,4 +82,19 @@ book = workbook([['Close', 1.0000000001, {formula: '5.3-4.3', value: '1'}, 1, 0.
 assert.equal(cells(book, 0, 5), "'Close' 1.0000000001 0 0 0.9");
 await refused(uneven(), apart, 'delete-rows', 'Rows can only be deleted if the same rows are selected in every column. Select the columns again.');
 passed('formulas that would have to move, merged cells and rows that are not selected in every column are refused, and nothing has changed then');
+const overlapping = [{column: 0, firstRow: 3, lastRow: 7}, {column: 0, firstRow: 2, lastRow: 5}];
+book = workbook([['Header', -9, 2, -9, 4, 5, 6]]);
+for (const ranges of [overlapping, [...overlapping].reverse()])
+  await refused(book, ranges, 'delete-cells', 'The ranges to delete cells from overlap. Select each cell only once.');
+await search(book, [{column: 0, firstRow: 4, lastRow: 7}, {column: 0, firstRow: 2, lastRow: 3}], 'numeric', 'equal', '-9', 'delete-cells');
+assert.equal(cells(book, 0, 7), "'Header' 2 . 4 5 6 .");
+book.sheets[0].store.undo();
+assert.equal(cells(book, 0, 7), "'Header' -9 2 -9 4 5 6");
+book = workbook([['Header', -9, {formula: 'SEQUENCE(1,2,-9)', value: -9}], ['Other', 7, -8]]);
+const anchor = {firstColumn: 0, lastColumn: 0, firstRow: 2, lastRow: 2, arrayKind: 'dynamic'};
+Object.assign(book.sheets[0].store, {formulaRegions: [anchor], calculationAreas: [{...anchor, lastColumn: 1}], calculationSlots: [[1, 2]]});
+for (const action of ['replace-value', 'delete-cells', 'delete-rows'])
+  await refused(book, rows([0], 2, 3), action, 'Cells of an array formula cannot be changed one by one. Choose other cells.');
+assert.equal(book.sheets[0].store.canUndo, false);
+passed('independent deletions in one column must not overlap, and a search leaves a spill intact or refuses the entire change');
 end();

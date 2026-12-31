@@ -421,3 +421,33 @@ test('planned result columns cannot cut a live spill whose recorded anchor was o
   assert.equal(s.get(0,1),'1');
   assert.equal(s.shifts.length,0);
 });
+
+test('a shorter label selection with missing output at the end still lines up with the observations', () => {
+  const s = sheet(), result = frame('score', ['4', '7', null, null], {byRows: true});
+  const range = {firstRow: 3, lastRow: 4, columns: [0]};
+  apply(s, planWriteBack(s, [result], 'LastColumn', range));
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(r => text(s, 3, r)), ['score', '', '4', '7', '*', '*']);
+  const own = sheet();
+  apply(own, planWriteBack(own, [{...result, byRows: false}], 'LastColumn', range));
+  assert.deepEqual([1, 2, 3, 4].map(r => text(own, 3, r)), ['4', '7', '*', '*']);
+  assert.doesNotThrow(() => planWriteBack(sheet(), [frame('score', [null, null], {byRows: true})], 'LastColumn', null));
+});
+
+test('a longer category key stays with its counts, independently of the row of the first code', () => {
+  const codes = frame('code', ['2', '3']);
+  const result = {...codes, categoryKey: true, columns: 3, lengths: [2, 3, 3], cells: [
+    ...codes.cells, ...frame('key', ['low', 'medium', 'high']).cells.map(c => ({...c, col: 1})),
+    ...frame('count', ['0', '1', '1']).cells.map(c => ({...c, col: 2}))]};
+  const range = {firstRow: 8, lastRow: 9, columns: [0]};
+  const s = sheet(false), plan = planWriteBack(s, [result], 'LastColumn', range);
+  assert.deepEqual(plan.written, [{x: 3, y: 0, width: 3, height: 9}]);
+  apply(s, plan);
+  assert.deepEqual([0, 1, 7, 8].map(r => text(s, 3, r)), ['', '', '2', '3']);
+  assert.deepEqual([0, 1, 2].map(r => text(s, 4, r)), ['low', 'medium', 'high']);
+  assert.deepEqual([0, 1, 2].map(r => text(s, 5, r)), ['0', '1', '1']);
+  for (const [frame, options] of [[{...result, categoryKey: false}, {}], [result, {startAtTop: true}]]) {
+    const own = sheet();
+    apply(own, planWriteBack(own, [frame], 'LastColumn', range, options));
+    assert.deepEqual([1, 2, 7, 8].map(r => text(own, 3, r)), ['2', '3', '', '']);
+  }
+});

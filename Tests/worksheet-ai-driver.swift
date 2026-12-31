@@ -1955,7 +1955,18 @@ extension WorksheetAIHarness {
                   && overview.contains("\"Trial\"") && !overview.contains("SECRET"), "the workbook's summary names the hidden rows and columns, and no hidden worksheet or heading")
         let read = try await context.call("statsdirect_read_data", ["documentId": book.id, "sheetIndex": 0, "columns": [0, 1, 2], "firstRow": 2, "lastRow": 12])
         let sent = try text(read), columns = (read["columns"] as? [[String:Any]] ?? []).map { ($0["values"] as? [Any] ?? []).compactMap { $0 as? String }.joined(separator: " ") }
-        try check(columns == ["10 12 9 14 11 13 8 15 12", "12 13 12 15 14 15 9 18 15"] && !["SECRET", "777", "888", "hiddenRowNames"].contains(where: sent.contains),
+        // The random dataset identifier occurs in both the result and the R code. It can itself contain 777 or 888.
+        // Exclude just that complete UUID, and check the whole remaining payload, including the R code.
+        guard let id = read["datasetId"] as? String, UUID(uuidString: id) != nil else { return try check(false, "the worksheet read has a dataset identifier") }
+        func excludesHidden(_ payload: String, _ identifier: String) -> Bool {
+            let body = payload.replacingOccurrences(of: identifier, with: "<dataset>")
+            return !["SECRET", "777", "888", "hiddenRowNames"].contains(where: body.contains)
+        }
+        let probe = "77788800-0000-4000-8000-000000000000"
+        let replay = sent.replacingOccurrences(of: id, with: probe)
+        try check(excludesHidden(replay, probe) && !excludesHidden(replay + "777", probe) && !excludesHidden(replay + "888", probe),
+                  "hidden-cell checks distinguish the dataset identifier from hidden values")
+        try check(columns == ["10 12 9 14 11 13 8 15 12", "12 13 12 15 14 15 9 18 15"] && excludesHidden(sent, id),
                   "hidden rows and a hidden column are not read, not even when they are asked for: \(columns)")
         let left = "Rows 5 and 12 and column C are hidden in the worksheet and left out, as in StatsDirect's analyses."
         try check(read["hiddenLeftOut"] as? String == left && read["worksheetRows"] as? String == "2-4, 6-11" && read["firstRow"] as? Int == 2 && read["lastRow"] as? Int == 11

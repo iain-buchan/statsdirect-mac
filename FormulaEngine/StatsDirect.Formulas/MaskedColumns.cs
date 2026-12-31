@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace StatsDirect.Formulas;
 
@@ -98,23 +99,46 @@ internal static partial class FunctionTable
             Running total = default;
             double largest = 0;
             int passed = 0;
-            for (int i = 0; i < n; i++)
+            if (index && ctx.Turn == 0 &&
+                stats.TrySelection(rank, below, gate, end, less, false, rows, out int count, out _))
             {
-                if ((i & 1023) == 0) EvalContext.Look();
-                if (first == null)
+                passed = count;
+                if (sum)
                 {
-                    double k = numbers[keys.Row0 + i], g = gates[gate.Row0 + i];
-                    if (index ? ((k < cut) != below) | ((g < end) != less) :
-                        Lower(k, key.Op, x, near) != below || Lower(g, fixedTest.Op, filter.Number, 0) != less) continue;
-                    rows[i >> 5] |= 1 << (i & 31);
+                    for (int w = 0; w < words; w++)
+                    {
+                        if ((w & 31) == 0) EvalContext.Look();
+                        for (uint bits = (uint)rows[w]; bits != 0; bits &= bits - 1)
+                        {
+                            int i = 32 * w + BitOperations.TrailingZeroCount(bits);
+                            double weight = values[weights.Row0 + i];
+                            if (weight == 0) continue;
+                            total.Add(weight);
+                            largest = Math.Max(largest, Math.Abs(weight));
+                        }
+                    }
                 }
-                else if ((first[i >> 5] & (1 << (i & 31))) == 0) continue;
-                passed++;
-                if (!sum) continue;
-                double weight = values[weights.Row0 + i];
-                if (weight == 0) continue;
-                total.Add(weight);
-                largest = Math.Max(largest, Math.Abs(weight));
+            }
+            else
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    if ((i & 1023) == 0) EvalContext.Look();
+                    if (first == null)
+                    {
+                        double k = numbers[keys.Row0 + i], g = gates[gate.Row0 + i];
+                        if (index ? ((k < cut) != below) | ((g < end) != less) :
+                            Lower(k, key.Op, x, near) != below || Lower(g, fixedTest.Op, filter.Number, 0) != less) continue;
+                        rows[i >> 5] |= 1 << (i & 31);
+                    }
+                    else if ((first[i >> 5] & (1 << (i & 31))) == 0) continue;
+                    passed++;
+                    if (!sum) continue;
+                    double weight = values[weights.Row0 + i];
+                    if (weight == 0) continue;
+                    total.Add(weight);
+                    largest = Math.Max(largest, Math.Abs(weight));
+                }
             }
             group = new(rows, passed, total, largest);
             if (index) stats.RememberMask(cut, group);

@@ -920,9 +920,12 @@ internal static partial class FunctionTable
         int tests = (args.Length - first) / 2;
         if (tests == 1 && what is 3 or 4) return OneExtreme(ctx, call, what);
         // The ranges of the tests, and last that of the values, or once more the first where rows are counted.
-        var areas = new RangeArea[tests + 1];
-        var criteria = new Criterion[tests];
-        var given = new Value[tests];
+        bool nearby = ctx.Nearby(1) > 0;
+        var spare = tests == 2 && ctx.Turn != 0 ? ctx.Cache.TakePair() : default;
+        var areas = spare.Areas ?? new RangeArea[tests + 1];
+        var criteria = spare.Tests ?? new Criterion[tests];
+        int size = nearby ? 2 * tests : tests;
+        var given = spare.Values?.Length == size ? spare.Values : new Value[size];
         RangeArea shape = default;
         for (int t = 0; t < tests; t++)
         {
@@ -957,10 +960,9 @@ internal static partial class FunctionTable
             if (!ctx.Enter(ref values)) return Value.Empty;
         }
         areas[tests] = values;
-        if (ctx.Nearby(1) > 0)
+        if (nearby)
         {
             // How near counts too for what is kept of these tests.
-            Array.Resize(ref given, 2 * tests);
             for (int t = 0; t < tests; t++) given[tests + t] = Value.Num((criteria[t] = criteria[t].In(ctx)).Near);
         }
         ctx.Selected(JointBoundary(ctx, areas, criteria, what, call) ? 1 : 0);
@@ -1014,7 +1016,11 @@ internal static partial class FunctionTable
         bool clean = looks >= RangeCache.KeepFrom;
         foreach (var area in areas) clean = clean && NoneForViewing(area);
         ulong that = clean && cols == 1 ? RowsThat(ctx, 32 + what, shape, areas, criteria, given) : 0;
-        if (that != 0 && ctx.Turn != 0 && ctx.Cache.TryGroup(that, areas, out var kept, out long passed) && Totalled(ctx, what, ref kept, passed, out Value same)) return same;
+        if (that != 0 && ctx.Turn != 0 && ctx.Cache.TryGroup(that, areas, out var kept, out long passed) && Totalled(ctx, what, ref kept, passed, out Value same))
+        {
+            if (tests == 2) ctx.Cache.ReturnPair(areas, criteria, given);
+            return same;
+        }
         // Of the tests for one value whose rows the index of their column knows, the one with the fewest: the others are
         // looked at in those rows alone.
         ReadOnlySpan<int> only = default;

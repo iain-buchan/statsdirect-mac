@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace StatsDirect.Formulas;
 
@@ -23,6 +24,9 @@ internal static partial class FunctionTable
 
         double unit = amounts is ConstNode { Value.IsNumber: true } c ? c.Value.Number : 0;
         bool constant = unit is >= 1 and <= 100_000_000 && unit == Math.Truncate(unit);
+        // Under a tight array budget use the original evaluation. It can
+        // take less space for a scalar branch than for a range of amounts.
+        if (constant && ctx.Holding.Most - ctx.Holding.Bytes - ctx.Holding.Names < 36L * keys.Rows) return false;
         RangeArea values = default;
         if (!constant && (amounts is not AreaRefNode || !amounts.TryArea(ctx, out values) ||
             !FixedNumbers(values, keys.Rows))) return false;
@@ -74,19 +78,54 @@ internal static partial class FunctionTable
         {
             int[] rows = first ?? new int[words];
             Agg total = Agg.New();
-            for (int i = 0; i < n; i++)
+            if (indexed && ctx.Turn == 0 &&
+                stats.TrySelection(rank, below, default, 0, false, false, rows, out int count, out _))
             {
-                if ((i & 1023) == 0) EvalContext.Look();
-                bool selected;
-                if (first == null)
+                bool trailingZero = (rows[^1] & (1 << ((n - 1) & 31))) == 0;
+                if (constant)
                 {
-                    double key = column.Numbers[keys.Row0 + i];
-                    selected = (indexed ? key < cut : Lower(key, test.Op, x, near)) == below;
-                    if (selected) rows[i >> 5] |= 1 << (i & 31);
+                    // The positive integer bound above keeps every partial
+                    // sum exact. Record the zeros and the final addition too.
+                    total.Sum = unit * count;
+                    total.Before = trailingZero ? total.Sum : total.Sum - unit;
+                    total.Min = count == n ? unit : 0;
+                    total.Max = count == 0 ? 0 : unit;
                 }
-                else selected = (rows[i >> 5] & (1 << (i & 31))) != 0;
-                // Even a trailing zero can affect Excel's last addition.
-                total.Add(selected ? (constant ? unit : numbers![values.Row0 + i]) : 0);
+                else
+                {
+                    // One zero per gap suffices for the extrema. Include
+                    // a trailing zero for Excel's final addition, then
+                    // restore the full count used by the accuracy checks.
+                    for (int w = 0; w < words; w++)
+                    {
+                        if ((w & 31) == 0) EvalContext.Look();
+                        for (uint bits = (uint)rows[w]; bits != 0; bits &= bits - 1)
+                        {
+                            int i = 32 * w + BitOperations.TrailingZeroCount(bits);
+                            if (total.Count < i) { total.Add(0); total.Count = i; }
+                            total.Add(numbers![values.Row0 + i]);
+                        }
+                    }
+                    if (trailingZero) total.Add(0);
+                }
+                total.Count = total.Filled = n;
+            }
+            else
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    if ((i & 1023) == 0) EvalContext.Look();
+                    bool selected;
+                    if (first == null)
+                    {
+                        double key = column.Numbers[keys.Row0 + i];
+                        selected = (indexed ? key < cut : Lower(key, test.Op, x, near)) == below;
+                        if (selected) rows[i >> 5] |= 1 << (i & 31);
+                    }
+                    else selected = (rows[i >> 5] & (1 << (i & 31))) != 0;
+                    // Even a trailing zero can affect Excel's last addition.
+                    total.Add(selected ? (constant ? unit : numbers![values.Row0 + i]) : 0);
+                }
             }
             group = (rows, total);
             if (keep) stats.KeepConditional(cut, group);

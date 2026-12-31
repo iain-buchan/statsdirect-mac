@@ -9,9 +9,10 @@ internal static partial class FunctionTable
     // sorted order. Find the actual break with the ordinary criterion, including
     // fifteen-figure equality and this particular recalculation's allowance.
     // No rounded copies of the cells or totals survive a change to the range.
-    static bool Cut(EvalContext ctx, in RangeArea area, in Criterion test, out double boundary, out bool below)
+    static bool Cut(EvalContext ctx, in RangeArea area, in Criterion test, out double boundary, out bool below, out int rank)
     {
         boundary = 0;
+        rank = 0;
         below = test.Op is '<' or 'L';
         if (!test.IsNumberTest || !below && test.Op is not ('>' or 'G')) return false;
         var stats = ctx.Cache.Get(area);
@@ -24,6 +25,7 @@ internal static partial class FunctionTable
             if (test.Matches(ValueKind.Number, ordered[mid], null) == below) low = mid + 1;
             else high = mid;
         }
+        rank = low;
         boundary = low == ordered.Length ? double.PositiveInfinity : ordered[low];
         return true;
     }
@@ -39,7 +41,7 @@ internal static partial class FunctionTable
         if (rows < RangeCache.KeepTestedFrom || keys.Cols != 1 || values.Cols != 1 || values.Rows != rows ||
             ctx.Looking || ctx.Theirs || RangeCache.Nothing || criteria is { Length: > 2 } ||
             !NoneForViewing(keys) || !NoneForViewing(values) ||
-            !Cut(ctx, keys, first, out double limit, out bool below) ||
+            !Cut(ctx, keys, first, out double limit, out bool below, out int rank) ||
             what != 0 && keys != values && ctx.Cache.Get(values).Count != rows) return false;
 
         var x = keys.Sheet.ColOrNull(keys.Col0)!.Numbers.AsSpan(keys.Row0, rows);
@@ -49,8 +51,10 @@ internal static partial class FunctionTable
         {
             ref readonly var other = ref areas![1];
             if (other.Cols != 1 || other.Rows != rows || !NoneForViewing(other) ||
-                !Cut(ctx, other, criteria[1], out double right, out bool less)) return false;
+                !Cut(ctx, other, criteria[1], out double right, out bool less, out _)) return false;
             var z = other.Sheet.ColOrNull(other.Col0)!.Numbers.AsSpan(other.Row0, rows);
+            if (FilteredTotal(ctx, what, keys, rank, below, other, right, less, y, ref total))
+                return true;
             for (int i = 0; i < rows; i++)
             {
                 EvalContext.Steps(ref taken, 2);
@@ -59,6 +63,7 @@ internal static partial class FunctionTable
         }
         else
         {
+            if (FilteredTotal(ctx, what, keys, rank, below, default, 0, false, y, ref total)) return true;
             for (int i = 0; i < rows; i++)
             {
                 EvalContext.Steps(ref taken);

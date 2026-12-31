@@ -25,6 +25,8 @@ static class WeighingTests
         T.Run("both ends of a group of near ties in a percent rank", PercentRankTies);
         T.Run("changed ties in calculated columns and readers of their ranks", ChangedTies);
         T.Run("dense numeric criteria keep the answers and marks of individual cell comparisons", DenseCriteria);
+        T.Run("repeated numeric cuts retain the same rows, totals, checks and readers", RepeatedCuts);
+        T.Run("scalar conditional sums respect the array memory limit", ScalarSumBudget);
         T.Run("repeated MAXIFS and MINIFS preserve ties, edits and analytical eligibility", RepeatedExtremes);
         T.Run("one extrema range keeps its own sort and reuses it for close ties", OneExtremeRange);
         T.Run("short standard deviation rows preserve precision and holds", ShortRowKeys);
@@ -1363,6 +1365,95 @@ static class WeighingTests
         }
         finally { RangeCache.KeepAlways(false); }
     }
+
+    static void ScalarSumBudget()
+    {
+        const int n = 256;
+        foreach (int bytes in new[] { 18 * n - 1, 18 * n, 27 * n - 1, 27 * n, 36 * n })
+        {
+            var b = new Book();
+            b.W.FormulaMemoryLimit = bytes;
+            for (int i = 0; i < n; i++)
+            {
+                b.S.SetNumber(i, 0, i);
+                b.S.SetNumber(i, 1, 1);
+                b.S.SetFormula(i, 2, $"=LN(A{i + 1}+1)");
+            }
+            b.S.SetFormula(0, 3, "=SUM(IF(A1:A256>A1,1,0))", FormulaKind.Dynamic);
+            b.S.SetFormula(1, 3, "=SUM(IF(A1:A256>A1,B1:B256,0))", FormulaKind.Dynamic);
+            b.S.SetFormula(2, 3, "=SUM(IF(C1:C256>C1,1,0))", FormulaKind.Dynamic);
+            b.F("E1", "=IFERROR(D1,0)").F("E3", "=IFERROR(D3,0)").Calc();
+            T.True(bytes < 27 * n ? !b.Usable("D2") : b.Usable("D2") && b.V("D2").Number == 255, $"range limit {bytes}");
+            T.True(bytes < 27 * n ? !b.Usable("D3") : b.V("D3").IsNumber && b.V("D3").Number == 255, $"log limit {bytes}");
+            foreach (string at in new[] { "D1", "E1" })
+                T.True(bytes < 18 * n ? !b.Usable(at) : b.Usable(at) && b.V(at).Number == 255, $"{at} limit {bytes}");
+        }
+    }
+
+    static void RepeatedCuts()
+    {
+        const int n = 545, queries = 137;
+        static List<string> Read()
+        {
+            var b = new Book();
+            for (int i = 0; i < n; i++)
+            {
+                int k = i * 137 % n;
+                b.S.SetNumber(i + 6, 0, k is >= 253 and < 260 ? 255 : k);
+                b.S.SetNumber(i + 1, 1, (i * 7 % 23 - 11) / 10.0);
+                b.S.SetNumber(i + 3, 2, i % 5);
+            }
+            b.Set("B2", 1E16).Set("B3", 1).Set("B4", -1E16);
+            string[] expressions =
+            [
+                "COUNTIFS(A7:A551,Q,C4:C548,\"<4\")",
+                "SUMIFS(B2:B546,A7:A551,Q,C4:C548,\"<4\")",
+                "AVERAGEIFS(B2:B546,A7:A551,Q,C4:C548,\"<4\")",
+                "SUMPRODUCT((A7:A551@X)*(C4:C548<4)*B2:B546)",
+                "SUMPRODUCT((A7:A551@X)*(C4:C548<4))",
+                "SUM(IF(A7:A551@X,B2:B546,0))",
+                "SUM(IF(A7:A551@X,6300000,0))",
+                "SUMIF(A7:A551,Q,B2:B546)",
+                "IFERROR(N(E#),-711)"
+            ];
+            string[] ops = ["<", ">=", ">", "<="];
+            for (int j = 0; j < expressions.Length; j++)
+                for (int i = 0; i < queries; i++)
+                {
+                    string op = ops[i % 4], cell = "A" + (7 + i * 4);
+                    string f = expressions[j].Replace("Q", $"\"{op}\"&{cell}").Replace("@X", op + cell).Replace("#", (i + 1).ToString());
+                    b.S.SetFormula(i, 3 + j, "=" + f, FormulaKind.Dynamic);
+                }
+            var results = new List<string>();
+            for (int pass = 0; pass < 6; pass++)
+            {
+                if (pass == 1) b.Set("C4", 4).Set("C8", 0); // same count, different members
+                if (pass == 2) b.Set("B300", -17.75);
+                if (pass == 3) b.Set("A8", 255);
+                if (pass == 4) b.Set("C8", "text");
+                if (pass == 5) b.Set("C4", 0).Set("C8", 4).Set("A8", 137).Set("B300", (298 * 7 % 23 - 11) / 10.0);
+                b.Calc();
+                for (int j = 0; j < expressions.Length; j++)
+                    for (int i = 0; i < queries; i++) results.Add(Shown(b, i, 3 + j));
+            }
+            return results;
+        }
+
+        try
+        {
+            RangeCache.KeepNothing();
+            var plain = Read();
+            foreach (bool always in new[] { false, true })
+            {
+                RangeCache.KeepAlways(always);
+                var indexed = Read();
+                for (int i = 0; i < plain.Count; i++)
+                    T.True(plain[i] == indexed[i], $"always {always}, reading {i}: {plain[i]} became {indexed[i]}");
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
+    }
+
 
     static void DenseCriteria()
     {

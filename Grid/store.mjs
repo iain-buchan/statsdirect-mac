@@ -3,7 +3,7 @@ import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin,formatOrigin}
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 import {arrayRooms, everyColumn, meeting, roomAt, roomSpans} from './array-rooms.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
-import {numberFormat, percentage, shownAsTime, timeKind, timeText} from './number-format.mjs';
+import {displayText, firstFigures, manyFigures, numberFormat, percentage, shownAsTime, timeKind, timeText} from './number-format.mjs';
 import {dateSerial, durationDays, shownDuration} from './serial.mjs';
 // Typed columnar worksheet store.
 //
@@ -1095,6 +1095,12 @@ export class GridStore {
     const text = this.get(c, r), kind = this.kind(c, r);
     return kind === 'timespan' ? shownDuration(text) :
       kind === 'datetime' && numberFormat(this.formats.get(c + ',' + r)?.numberFormat).day ? text.replace(MIDNIGHT, '') : text;
+  }
+  // The texts by which a search for `query` finds a cell: what it holds, and what the worksheet shows where the column is wide enough. The
+  // figures of a number after its first 15, which Excel does not have and the worksheet does not show, count only in a search for so many.
+  searchTexts(c, r, query) {
+    const text = this.get(c, r), kind = this.kind(c, r);
+    return kind === 'text' ? [text] : [kind === 'number' && !manyFigures(query) ? firstFigures(text) : text, displayText(text, kind, this.numberFormatAt(c, r))];
   }
   // The number format of a cell as far as it says what a number in it is. The look of a cell comes without one past the reader's limit for
   // formatted cells and in Excel's own East Asian formats: the reader then gives a code for the cells of dates, times and percentages, by

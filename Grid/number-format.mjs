@@ -1,6 +1,6 @@
 // Excel's number formats, as far as the worksheet needs them: the class of a format, by which a typed entry is read and keeps
 // or replaces it (typed-entry.mjs), and the text of a number in it. A code that is not understood in full, such as one with a
-// condition, shows the number as it is stored.
+// condition, shows the number as the General format does.
 import {durationText, shownDuration} from './serial.mjs';
 
 const GENERAL = Object.freeze({kind: 'general'});
@@ -172,15 +172,56 @@ export function timeText(value, kind, date1904 = false) {
   if (kind !== 'timespan' || !Number.isSafeInteger(ms) || Math.abs(value) > (date1904 ? 2957003 : 2958465)) return null;
   return (value < 0 && ms ? '-' : '') + durationText(ms);
 }
+// A number in the General format, as a cell of Excel shows it: with at most 11 characters, a minus sign not counted, or in the `room` that a
+// narrower cell has. It is in E notation where its whole figures do not fit, or where that shows more figures of a small number. Undefined
+// where nothing fits. Compared with the texts of both Excels at column widths from 1 to 20 (number-format.test.mjs).
+const WIDEST = 12;
+export function generalText(number, room = WIDEST) {
+  if (!number) return room < 1 ? undefined : '0';
+  const sign = number < 0 ? '-' : '', fits = Math.min(WIDEST - 1, room - sign.length), [size, exponent] = Math.abs(number).toExponential(14).split('e');
+  // Excel rounds the 15 figures that it holds, a half upwards. A nine that is rounded up can bring one figure more.
+  const held = BigInt(size.replace('.', '')), power = Number(exponent), rounded = figures => {
+    if (figures < 0) return '';
+    if (figures >= 15) return String(held).padEnd(figures, '0');
+    const cut = 10n ** BigInt(15 - figures), text = String((held + cut / 2n) / cut);
+    return text === '0' ? '' : text;
+  };
+  const tidy = (whole, decimals) => { const kept = decimals.replace(/0+$/, ''); return whole + (kept && '.' + kept); };
+  function plain() {
+    for (let places = Math.max(0, fits - 1 - Math.max(1, power + 1)); places >= 0; places--) {
+      const all = rounded(power + 1 + places).padStart(places + 1, '0'), text = tidy(all.slice(0, all.length - places), all.slice(all.length - places));
+      if (text.length <= fits) return text;
+    }
+  }
+  function scientific() {
+    for (let places = Math.max(0, fits - 6); places >= 0; places--) {
+      const all = rounded(places + 1), e = power + all.length - places - 1;
+      const text = tidy(all[0], all.slice(1, places + 1)) + 'E' + (e < 0 ? '-' : '+') + String(Math.abs(e)).padStart(2, '0');
+      if (text.length <= fits) return text;
+    }
+  }
+  const figures = text => text.replace(/E.*/, '').replace('.', '').replace(/^0+/, '').length;
+  const decimal = plain(), short = decimal === undefined || Math.abs(number) < 1 ? scientific() : undefined;
+  const text = decimal === undefined || short !== undefined && figures(short) > figures(decimal) ? short : decimal;
+  return text === undefined || text === '0' ? text : sign + text;
+}
+// Whether a cell of this format shows a number as the General format does: a format for text does, and so does a code that is not understood here.
+export function shownAsGeneral(format) { return !numberFormat(format).parts; }
+// The text of a number with its first 15 figures, all that Excel has of one: 1.9999999999999998 is 2 there. A whole number keeps them all.
+export function firstFigures(text) {
+  return text.length>16 && /[.e]/i.test(text) && Number.isFinite(Number(text)) ? String(Number(Number(text).toPrecision(15))) : text;
+}
+export const manyFigures = query => query.replace(/\D/g,'').length > 15;
 // Formatting is a presentation choice. Never round the data, formula bar, R or AI reads. Dates keep the ISO form, whatever their
 // format, so that the day cannot be taken for the month.
 export function displayText(text, kind, format) {
   if (kind === 'timespan') return shownDuration(text);
-  if (!format || text === '') return text;
-  if (kind === 'datetime') return numberFormat(format).day ? text.slice(0,10) : text;
-  if (kind !== 'number') return text;
-  const n = Number(text);
-  return numberText(n,format) ?? text;
+  if (text === '') return text;
+  if (kind === 'number') {
+    const n = Number(text);
+    return !Number.isFinite(n) ? text : shownAsGeneral(format) ? generalText(n) : numberText(n,format) ?? text;
+  }
+  return kind === 'datetime' && format && numberFormat(format).day ? text.slice(0,10) : text;
 }
 // A result for viewing only, which is kept beside its cell, as the cell would show it: =TODAY() in a cell of dates is a date.
 export function resultText(value, format, date1904 = false) {

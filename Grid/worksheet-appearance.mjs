@@ -3,7 +3,7 @@ import {columnName} from './store.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {visibleCells, worksheetView} from './worksheet-view.mjs';
-import {displayText} from './number-format.mjs';
+import {displayText, generalText, shownAsGeneral} from './number-format.mjs';
 import {requireOneWorksheetArea, worksheetAreas} from './worksheet-selection-policy.mjs';
 
 export const systemFont = '-apple-system, BlinkMacSystemFont, sans-serif';
@@ -40,9 +40,48 @@ export function visibleColumnIndexes(selection,view) {
   return [...index].sort((a,b) => a-b);
 }
 
-// Excel stores widths as character units. Glide resizes in CSS pixels.
-export const columnPixels = width => width ? Math.max(24,Math.round(width * 7 + 5)) : 178;
-export const widthInCharacters = px => Math.min(255,Math.max(1,Math.round((px-5) / 7 * 256) / 256));
+// Excel stores the width of a column in characters: how many digits of the workbook's font fit in it. A digit of the worksheet's own font
+// is 8 pixels wide here (7 in Excel's), so that a number has room where it has room in Excel. Glide resizes in CSS pixels.
+const DIGIT = 8;
+export const columnPixels = width => width ? Math.max(24,Math.round(width * DIGIT + 5)) : 178;
+export const widthInCharacters = px => Math.min(255,Math.max(1,Math.round((px-5) / DIGIT * 256) / 256));
+// The room at each side of the cells of a column: that of the headings in a wide one, less in a narrow one, which needs it for figures.
+export const cellSide = pixels => Math.min(8,Math.max(4,Math.round((pixels-130) / 6)));
+// The text of a number as its cell shows it. A number that is cut off looks like another number: as in Excel, one without a format of its
+// own is rounded to what the column has room for, and # fills the cell where the number cannot be shown. `measure` gives the width of a text
+// in the font of the cell, of `size` pixels, and is told the room there is; `mark` stands before a result for viewing only.
+export function shownNumber(number,text,format,pixels,size,measure,mark='') {
+  const room = pixels - cellSide(pixels) - 2, fits = shown => measure(shown,room) <= room;
+  text = mark + text;
+  if (text.length * size <= room || fits(text)) return text;                    // no figure is as wide as its font is high
+  if (shownAsGeneral(format)) for (let characters = text.length - mark.length - 1; characters > 0; characters--) {
+    const shorter = generalText(number,characters);
+    if (shorter === undefined) break;
+    if (fits(mark + shorter)) return mark + shorter;
+  }
+  return '#'.repeat(Math.max(1,Math.floor(room / measure('#'))));
+}
+// The width of a text of figures in a font, from the widths of its characters, which are measured once. Points and commas stand closer
+// in a whole text, so one that is hardly too wide for its room is measured as it is.
+const rulers = new Map();
+let canvas;
+export function textWidth(text,font,room=0) {
+  let widths = rulers.get(font), width = 0;
+  if (!widths) { if (rulers.size > 100) rulers.clear(); rulers.set(font, widths = new Map()); }
+  for (const character of text) {
+    let one = widths.get(character);
+    if (one === undefined) {
+      canvas ??= document.createElement('canvas').getContext?.('2d');
+      if (!canvas) return 0;                                                     // nothing is drawn either
+      canvas.font = font;
+      widths.set(character, one = canvas.measureText(character).width);
+    }
+    width += one;
+  }
+  if (width <= room || width > room * 1.06) return width;
+  canvas.font = font;
+  return canvas.measureText(text).width;
+}
 
 export function fittedWidths(store,selection,view,ctx) {
   const columns = visibleColumnIndexes(selection,view);
@@ -59,7 +98,7 @@ export function fittedWidths(store,selection,view,ctx) {
       if (!all && !selection.rows.hasIndex(row) && !slices.some(s => row >= s.y && row < s.y + s.height)) return;
       const format = store.formats.get(col+','+row);
       ctx.font = fontStyle(format,store.settings) + ' ' + fontFamily(format?.fontName || store.settings.fontName);
-      const label = displayText(text,store.kind(col,row),format?.numberFormat);
+      const label = displayText(text,store.kind(col,row),store.numberFormatOf(format,col,row));
       for (const line of label.split(/\r?\n/)) widest = Math.max(widest,ctx.measureText(line).width);
     });
     return {col,width:widthInCharacters(Math.max(48,Math.ceil(widest)+22))};
@@ -174,9 +213,9 @@ function filterRows(store,selection,options) {
   let matches=0;
   for (const [a,b] of axes.rows.visible(first,last)) for (let row=a;row<=b;row++) {
     if (store.formulaUnavailable(column,row)) throw new Error(store.whyUnusable(column,row) || 'Recalculate and save the workbook in Excel before filtering formula results.');
-    const value=store.get(column,row);
+    const value=store.get(column,row), texts=()=>[...store.searchTexts(column,row,query),...(mode==='equals'?[store.plainText(column,row)]:[])];
     const keep=mode==='blank'?value==='':mode==='nonblank'?value!=='':
-      mode==='equals'?value.toLowerCase()===search || store.plainText(column,row).toLowerCase()===search:value.toLowerCase().includes(search);
+      texts().some(mode==='equals' ? text=>text.toLowerCase()===search : text=>text.toLowerCase().includes(search));
     if (keep) matches++;
     else if (hidden.at(-1)?.last===row-1) hidden.at(-1).last=row;
     else hidden.push({columns:false,first:row,last:row});

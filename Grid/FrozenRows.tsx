@@ -78,6 +78,7 @@ export function FrozenRows({rows,cols,columns,width,markerWidth,headerHeight,row
         onContextMenu={e=>menu(marker?-1:c,r,e)}
         style={{top:y*rowHeight,left,width,height:rowHeight,zIndex:x<cols?1:0,
           textAlign:marker?'center':cell?.contentAlign || 'left',
+          ...(cell?.themeOverride?.cellHorizontalPadding===undefined ? {} : {padding:'0 '+cell.themeOverride.cellHorizontalPadding+'px'}),
           ...(marker ? {} : {
             color:format?.color, backgroundColor:selected?'#dbeae5':format?.background,
             fontFamily:fontFamily(format?.fontName || settings.fontName),fontSize:format?.fontSize || settings.fontSize,

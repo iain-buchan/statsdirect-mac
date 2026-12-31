@@ -4,6 +4,7 @@ import {hasMultipleWorksheetAreas, indexRuns, worksheetAreas} from './worksheet-
 import {visibleActiveCell} from './worksheet-appearance.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
 import {findCell} from './find.mjs';
+import {firstFigures, manyFigures} from './number-format.mjs';
 import {hasData} from './worksheet-r.mjs';
 
 // Limit temporary storage while planning an undoable edit. A large, sparse
@@ -232,6 +233,7 @@ export function replaceAction(store,selection,{query,replacement='',all=false}) 
   const axes=hiddenAxes(store), plan=editsFor(store);
   let total=0, formulas=0;
   function visit(c,r,text) {
+    if (store.kind(c,r)==='number' && !manyFigures(query)) text=firstFigures(text);                                                 // as Find sees it
     let length=text.length;
     const next=text.replace(pattern,match=>{
       length+=replacement.length-match.length;

@@ -14,13 +14,11 @@ using System.Xml;
 using System.Xml.Linq;
 using StatsDirect.Formulas;
 
-// The formula engine of the worksheet page (FormulaEngine/StatsDirect.Formulas). Every .xlsx the reader opens gets a
-// session of the engine, made from the very cells the reader found and handed over in memory; the reply to "open" says
-// so in "formulaSession". The page sends that session each edit it makes (Grid/formula-session.mjs) and shows its
-// results (Grid/engine-calculation.mjs). The page calculates nothing itself: where a workbook gets no session, its
-// formulas are not calculated, and the file's results stand until something changes.
-// With the environment variable STATSDIRECT_FORMULA_ENGINE set to "off" no session is made, and the reader replies as
-// it did before there was an engine. The tests compare the two.
+// The worksheet page uses the formula engine in FormulaEngine/StatsDirect.Formulas. The reader passes the cells it
+// found to a session in memory. Its reply to "open" describes that session in "formulaSession" or says why it declined.
+// Grid/formula-session.mjs sends the edits and Grid/engine-calculation.mjs shows the results.
+// With STATSDIRECT_FORMULA_ENGINE set to "off" the reader omits the session. Whenever there is no session, the page
+// holds formula results from opening, including after Undo. Independently entered values remain available.
 public static partial class WorkbookIO {
     static readonly bool formulaEngine = Environment.GetEnvironmentVariable("STATSDIRECT_FORMULA_ENGINE") != "off";
     static readonly ConcurrentDictionary<string, FormulaSession> formulaSessions = new();

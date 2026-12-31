@@ -310,7 +310,10 @@ the same worksheets.
   several cells; a LAMBDA that ends in IF, CHOOSE, IFERROR or IFNA and gives several cells inside another calculation; what a LAMBDA leaves
   empty in MAP or MAKEARRAY inside another function; INDIRECT with an empty second argument. An optional name in a LAMBDA of another
   program's file that lacks the marks stays without them, and is not read.
-- Workbooks on the 1904 date system, which are declined as a whole.
+- The Mac reader declines calculation for workbooks using the 1904 date system, iterative calculation,
+  R1C1 references or precision as displayed. It also declines calculation for query tables, more than 4,096
+  workbook and worksheet names, and names or table definitions it cannot read reliably. In those workbooks
+  formula results are on hold from opening and excluded from analyses. Entered values remain available.
 
 ## Stricter than Excel, on purpose
 

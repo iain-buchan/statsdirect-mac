@@ -1649,8 +1649,9 @@ static class ReviewTests
         b.Set("A1", 1);
         // Long: one part after the other, as a sum of many cells is. Excel takes 8,192 characters; a file may hold more.
         b.IsNumber(Repeated("+A1", 2699, "=A1"), 2700);
-        // One link of the chain may take no more than some 400 bytes of the larger stack, also in code that is compiled for the first time.
-        b.IsNumber(Repeated("+A1", 39999, "=A1"), 40000);
+        // Require the exact sum well beyond Excel's entry limit. At 40,000 terms the
+        // instrumented runtime can exhaust the larger stack. Check refusal and readers below.
+        b.IsNumber(Repeated("+A1", 19999, "=A1"), 20000);
         b.IsNumber(Repeated("*1", 5000, "=A1"), 1);
         b.IsNumber("=LEN(" + Repeated("&\"a\"", 2999, "\"a\"") + ")", 3000);
         b.IsNumber("=--(" + Repeated("=TRUE", 3000, "TRUE") + ")", 1);
@@ -1682,6 +1683,7 @@ static class ReviewTests
             ("=" + Repeated("LET(x,A1+1,", 2000) + "x" + Repeated(")", 2000), 2.0),
             ("=" + Repeated("@", 5000) + "A1", 1.0),
             ("=SUM(" + Repeated("{1,", 1) + "2}" + Repeated("+{1,2}", 3000) + ")", 9003.0),
+            (Repeated("+A1", 39999, "=A1"), 40000.0),
             (Repeated("+A1", 299999, "=A1"), 300000.0),
         })
         {

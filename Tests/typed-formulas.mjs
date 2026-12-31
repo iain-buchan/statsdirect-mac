@@ -209,9 +209,11 @@ test('beside an array on hold: empty cells among the data are not taken for miss
   assert.equal(p.values(1, 3, 7).refusal, `Cell B3 is empty, but the array formula in B1 may fill it. Cell B1 ${held}`);
   assert.equal(p.values(8, 1, 6).refusal, `Cell I5 is empty, but the array formula in H5 may fill it. Cell H5 ${held}`);
   assert.deepEqual(analysisMetadata(p.w, 0, {columns: []}).columnEnds.slice(0, 9), [1, 7, 0, 4, 0, 2, 0, 5, 2]);
-  assert.deepEqual(store.columnRecords([8]).map(x => [...x.nums]), [[1, 2]]);
+  assert.throws(() => store.columnRecords([8]), /An array on hold may fill more cells/);
+  assert.deepEqual(p.values(8, 1, 2).columns[0].values, ['1', '2'], 'the two cells alone can still be read');
   assert.deepEqual([p.values(3, 1, 4).uncached, p.values(5, 1, 6).uncached], [0, 0]);
   p.calc.accept(p.calc.state.generation); await p.settled();
+  assert.deepEqual(store.columnRecords([8]).map(x => [...x.nums]), [[1, 2, 2]]);
   assert.deepEqual([p.values(1, 1, 7).columns[0].values, p.values(8, 1, 6).columns[0].values], [['1', '2', '3', '4', '', '', '7'], ['1', '2', '', '', '2', '']]);
 });
 
@@ -230,7 +232,11 @@ test('no reader leaves out selected cells that an array on hold may fill, and wh
       const refused = (reason, state) => {
         const found = readings(p, PAIRS);
         assert.ok(Object.keys(found).length > 11, JSON.stringify(Object.keys(found)));
-        for (const [name, answer] of Object.entries(found)) assert.match(String(answer), name === 'summary' ? /^stale$/ : reason, `${what}, ${state}, ${name}`);
+        for (const [name, answer] of Object.entries(found)) {
+          const pair = name === 'two samples' || name === 'plot';
+          const warning = pair && reason === MAY ? /^An array on hold may fill more cells\. Choose Review results before reading the data\.$/ : reason;
+          assert.match(String(answer), name === 'summary' ? /^stale$/ : warning, `${what}, ${state}, ${name}`);
+        }
         for (const choice of [{columns: [1]}, {columns: [1, 2]}, {columns: [2, 3]}, {rows: [0, 1, 2]}, {rows: [3, 4, 5]}, {rows: [0, 1, 2, 3, 4, 5]}, {all: true}]) assert.equal(disagreement(readings(p, choice), choice), '', `${what}, ${state}, ${JSON.stringify(choice)}`);
       };
       refused(MAY, 'on hold');
@@ -238,13 +244,14 @@ test('no reader leaves out selected cells that an array on hold may fill, and wh
       refused(AWAITED, 'while a change awaits its results');
       await p.settled();
       refused(MAY, 'after a change to another cell');
-      // Whole columns end with the last value that is known, and say so by their rows.
+      // The form uses the last known value, but a whole column cannot be read until its end is certain.
       const source = analysisMetadata(w, 0, {columns: [1]});
       assert.deepEqual(source.columnEnds.slice(0, 5), [6, 3, what.includes('longer') ? 6 : 3, 7, 1]);
       const form = worksheetInput(source, [1], 1, 3).request, rows = worksheetInput(source, [1], 1, 2).request;
       const groups = {groupRanges: pickedGroupRanges(w, 0, {range: {x: 1, y: 0, width: 1, height: 3}, columns: [], revision: columnValues(w, 0, rows).revision})};
       const read = columnValues(w, 0, form), offer = selectionFingerprint(w, 0, onScreen(PAIRS)), other = propensitySheet(w, {sheet: 'Other', book: 'Book.xlsx'});
-      for (const request of [form, rows, groups]) assert.doesNotThrow(() => checkColumnData(columnValues(w, 0, request)), what);
+      assert.throws(() => checkColumnData(read), /An array on hold may fill more cells/, what);
+      for (const request of [rows, groups]) assert.doesNotThrow(() => checkColumnData(columnValues(w, 0, request)), what);
       assert.doesNotThrow(() => requireReadSheet(w, w.sheets[0], read.revision));
       assert.equal(propensitySheet(w, {sheet: 'Other', book: 'Book.xlsx', known: other.stamp}).text, undefined);
       const stopped = page((await p.save()).opened);
@@ -1232,7 +1239,11 @@ test('an array on hold leaves no blank to rely on where the file had results of 
     await p.run('insertRow', 0, 0, 1, 1); await p.settled();
     const refuses = (q, when) => {
       for (let row = 3; row <= 6; row++) assert.equal(q.values(3, row, row).uncached, 1, `${what}, ${when}: D${row}`);
-      assert.throws(() => worksheetRImport(q.w, 0, {range: {x: 3, y: 3, width: 1, height: 6}}, 'selected'), /Cell D4 /, `${what}, ${when}`);
+      // The whole range first flags the possible extension beyond the stored result. D4 alone remains unavailable too.
+      const read = height => worksheetRImport(q.w, 0, {range: {x: 3, y: 3, width: 1, height}}, 'selected');
+      const next = 3 + (when === 'opened' ? had : size ?? 1);
+      assert.throws(() => read(6), new RegExp(`Cell D${next} is empty, but the array formula in D3 may fill it`), `${what}, ${when}`);
+      assert.throws(() => read(1), /Cell D4 /, `${what}, ${when}`);
       assert.equal(q.values(3, 9, 9).uncached, 0); assert.equal(q.values(0, 3, 6).uncached, 0, 'the first column is as it was');
     };
     refuses(p, 'opened');

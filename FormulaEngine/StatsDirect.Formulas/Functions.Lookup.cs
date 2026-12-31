@@ -781,6 +781,81 @@ internal static partial class FunctionTable
             : ctx.Dynamic || ctx.OverCells || HandsOn(arg) != Hands.First ? ctx.Decline("SORT, SORTBY or UNIQUE with a list of settings") : FirstCell(ctx, v);
     }
 
+    // Compare row positions in the same array that the text-key path reads.
+    // Its round-trip numbers distinguish both signs of zero. Hash the two
+    // halves separately so cancelling bit patterns do not all share a bucket.
+    sealed class NumericRows(ArrayValue data) : IEqualityComparer<int>
+    {
+        long Bits(int index) => BitConverter.DoubleToInt64Bits(data.Numbers[index]);
+
+        public int GetHashCode(int row)
+        {
+            if (data.Cols == 1)
+            {
+                long bits = Bits(row);
+                return HashCode.Combine((int)bits, (int)(bits >> 32));
+            }
+            var hash = new HashCode();
+            hash.AddBytes(System.Runtime.InteropServices.MemoryMarshal.AsBytes(
+                data.Numbers.AsSpan(row * data.Cols, data.Cols)));
+            return hash.ToHashCode();
+        }
+
+        public bool Equals(int a, int b)
+        {
+            int cols = data.Cols;
+            for (int j = 0; j < cols; j++)
+                if (Bits(a * cols + j) != Bits(b * cols + j)) return false;
+            return true;
+        }
+    }
+
+    static int[] FirstNumericRows(ArrayValue alike, bool once)
+    {
+        var seen = new HashSet<int>(Math.Min(1024, alike.Rows), new NumericRows(alike));
+        var first = new List<int>();
+        var repeated = once ? new bool[alike.Rows] : null;
+        int taken = 0;
+        for (int i = 0; i < alike.Rows; i++)
+        {
+            EvalContext.Steps(ref taken, alike.Cols);
+            if (seen.Add(i)) first.Add(i);
+            else if (repeated != null && seen.TryGetValue(i, out int earlier)) repeated[earlier] = true;
+        }
+        if (repeated != null) first.RemoveAll(i => repeated[i]);
+        return [.. first];
+    }
+
+    static int[] FirstRows(ArrayValue work, ArrayValue alike, bool once)
+    {
+        int cols = work.Cols;
+        var seen = new Dictionary<string, (int First, int Count)>(StringComparer.Ordinal);
+        var keys = new string[work.Rows];
+        var key = new System.Text.StringBuilder();
+        int taken = 0;
+        for (int i = 0; i < work.Rows; i++)
+        {
+            EvalContext.Steps(ref taken, cols);
+            key.Clear();
+            for (int j = 0; j < cols; j++)
+            {
+                Value v = work.Get(i * cols + j);
+                key.Append((char)('0' + (int)v.Kind)).Append(v.IsText ? KeyOfText(v.Text) : v.IsEmpty ? "" : Value.RoundTrip(alike.Numbers[i * cols + j])).Append('\u0001');
+            }
+            string k = keys[i] = key.ToString();
+            if (!seen.TryGetValue(k, out var had)) { seen[k] = (i, 1); continue; }
+            seen[k] = (had.First, had.Count + 1);
+            for (int j = 0; j < cols; j++) SameKeyInDoubt(work.Get(i * cols + j), work.Get(had.First * cols + j));
+        }
+        var keep = new List<int>();
+        for (int i = 0; i < work.Rows; i++)
+        {
+            var (first, count) = seen[keys[i]];
+            if (first == i && (!once || count == 1)) keep.Add(i);
+        }
+        return [.. keep];
+    }
+
     static ArrayValue Rows(ArrayValue source, int[] order)
     {
         int cols = source.Cols;
@@ -914,34 +989,15 @@ internal static partial class FunctionTable
             if (call.Args.Length > 1 && call.Args[1] is not MissingNode && !Truth(FirstWhereAlone(ctx, call.Args[1]), out byCol)) return VALUE;
             if (call.Args.Length > 2 && call.Args[2] is not MissingNode && !Truth(FirstWhereAlone(ctx, call.Args[2]), out once)) return VALUE;
             var work = byCol ? Transposed(source) : source;
-            int cols = work.Cols;
             var alike = ctx.Merged(work);
-            var seen = new Dictionary<string, (int First, int Count)>(StringComparer.Ordinal);
-            var keys = new string[work.Rows];
-            var key = new System.Text.StringBuilder();
-            int taken = 0;
-            for (int i = 0; i < work.Rows; i++)
-            {
-                EvalContext.Steps(ref taken, cols);
-                key.Clear();
-                for (int j = 0; j < cols; j++)
-                {
-                    Value v = work.Get(i * cols + j);
-                    key.Append((char)('0' + (int)v.Kind)).Append(v.IsText ? KeyOfText(v.Text) : v.IsEmpty ? "" : Value.RoundTrip(alike.Numbers[i * cols + j])).Append('\u0001');
-                }
-                string k = keys[i] = key.ToString();
-                if (!seen.TryGetValue(k, out var had)) { seen[k] = (i, 1); continue; }
-                seen[k] = (had.First, had.Count + 1);
-                for (int j = 0; j < cols; j++) SameKeyInDoubt(work.Get(i * cols + j), work.Get(had.First * cols + j));
-            }
-            var keep = new List<int>();
-            for (int i = 0; i < work.Rows; i++)
-            {
-                var (first, count) = seen[keys[i]];
-                if (first == i && (!once || count == 1)) keep.Add(i);
-            }
-            if (keep.Count == 0) return Value.Err(ErrorCode.Calc);
-            int[] selected = [.. keep];
+            int[] selected;
+            if (!RangeCache.Nothing && work.Rows >= 64 &&
+                !work.Kinds.AsSpan().ContainsAnyExcept((byte)ValueKind.Number) &&
+                !Array.Exists(alike.Numbers, static x => !double.IsFinite(x)))
+                selected = FirstNumericRows(alike, once);
+            else
+                selected = FirstRows(work, alike, once);
+            if (selected.Length == 0) return Value.Err(ErrorCode.Calc);
             ctx.Selected(selected, byCol);
             var unique = Rows(work, selected);
             return Value.Arr(byCol ? Transposed(unique) : unique);

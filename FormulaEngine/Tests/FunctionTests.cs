@@ -15,6 +15,7 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("numeric UNIQUE preserves selected rows and their eligibility", NumericUnique);
         T.Run("discarded projection preserves the comparison tolerance", OverflowLook);
         T.Run("exact members and uncertain neighbours keep their rows", ExactMembers);
         T.Run("saved rank and match positions need review when they move", SavedPositions);
@@ -206,6 +207,65 @@ static class FunctionTests
         for (int i = 1; i <= cases.Length; i++)
             T.True(b.Usable($"B{i}") && b.Usable($"D{i}") && b.V($"D{i}").Number == (i <= 5 ? 51 : 0.5),
                 cases[i-1]);
+    }
+
+    static void NumericUnique()
+    {
+        T.Covers("UNIQUE");
+        foreach (int n in new[] { 63, 64, 65, 321 })
+        {
+            var expected = new List<(ValueKind, long, string, CellState)>();
+            try
+            {
+                foreach (bool scan in new[] { true, false })
+                {
+                    if (scan) RangeCache.KeepNothing();
+                    else RangeCache.KeepAlways(false);
+                    int seen = 0;
+                    var b = new Book();
+                    for (int r = 1; r <= n; r++)
+                        b.Set($"A{r}", r % 3).Set($"B{r}", r % 7).Set($"C{r}", r % 2);
+                    b.Set("A1", 8).Set("A2", Math.BitIncrement(8.0)).Set("A3", -0.0)
+                        .Set("A4", Math.ScaleB(1, -958)).Set("A5", 1E300)
+                        .F("D1", $"=UNIQUE(A1:A{n})")
+                        .F("E1", $"=UNIQUE(A1:C{n})")
+                        .F("H1", $"=UNIQUE(A1:A{n},FALSE,TRUE)")
+                        .F("I1", $"=UNIQUE(A1:C{n},FALSE,TRUE)")
+                        .F("L1", $"=TRANSPOSE(UNIQUE(TRANSPOSE(A1:C{n}),TRUE))")
+                        .F("O1", $"=ROWS(UNIQUE(A1:C{n}))")
+                        .F("P1", $"=IFERROR(ROWS(UNIQUE(C1:C{n},FALSE,TRUE)),-711)")
+                        .F("Q1", "=IFERROR(N(H1),-712)");
+                    void Compare()
+                    {
+                        b.Calc();
+                        for (int c = 3; c <= 16; c++)
+                            for (int r = 0; r < (c >= 14 ? 1 : n); r++)
+                            {
+                                var v = b.S.GetValue(r, c);
+                                var item = (v.Kind, BitConverter.DoubleToInt64Bits(v.Number),
+                                    v.IsText ? v.Text : v.IsError ? v.ToString() : "", b.S.GetState(r, c));
+                                if (scan) expected.Add(item);
+                                else T.True(item == expected[seen++], $"UNIQUE row {r+1}, column {c+1}");
+                            }
+                    }
+                    Compare();
+                    b.Number("D1", 8);
+                    b.Number("D2", Math.BitIncrement(8.0));
+                    b.Number("P1", -711);
+                    b.Set("A2", 8);
+                    Compare();
+                    b.Number("Q1", b.V("H1").Number);
+                    b.Set("B2", "key").Set("A6", true);
+                    Compare();
+                    b.Set("B2", 2).Set("A6", 0).F("A2", "=8^(1/3)");
+                    Compare();
+                    b.Set("A2", Math.BitIncrement(8.0));
+                    Compare();
+                    if (!scan) T.True(seen == expected.Count, "checked every value, spill and eligibility flag");
+                }
+            }
+            finally { RangeCache.KeepAlways(false); }
+        }
     }
 
     static void OverflowLook()

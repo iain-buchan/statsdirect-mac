@@ -215,6 +215,7 @@ function alignBlankTitle(column, reference) {
       (column.values[0]===''||column.values[0]==null||column.values[0]==='*')) {
     column.values=column.values.slice(1);
     if (column.serials) column.serials=column.serials.slice(1);
+    if (column.textRows) column.textRows=column.textRows.filter(row=>row).map(row=>row-1);
     if (r.visibleRows) r.visibleRows=r.visibleRows.slice(1);
     r.hasTitle=true;
   }
@@ -250,8 +251,8 @@ function readSlices(workbook, sheetIndex, request) {
     uncached += data.uncached;
     refusal ||= data.refusal ?? '';
     const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column, axes);
-    const {values, serials, date1904} = data.columns[0];
-    return {title, values, ...(serials ? {serials} : {}), ...(date1904 ? {date1904} : {}), origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
+    const {values, serials, textRows, date1904} = data.columns[0];
+    return {title, values, ...(serials ? {serials} : {}), ...(textRows ? {textRows} : {}), ...(date1904 ? {date1904} : {}), origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
   });
   if (request.alignPeerTitles && !request.headingsOnly) {
     const span = c => c.origin.firstRow+':'+c.origin.lastRow;
@@ -277,6 +278,8 @@ export function checkColumnData(data) {
 // Excel error cells and of formula cells whose saved result is missing or out of date.
 // A column with dates or times also has `serials`: the number each of them holds, as Excel stores it, and null for the other
 // cells. An analysis of numbers reads that number, as on Windows, and an analysis of groups the text (store.mjs label).
+// A column with a number that may be shown otherwise than its text, 1.50 or 1.2000000000000002, has `textRows`: the places of the texts in it
+// that read as a number, such as 01. An analysis of groups takes every other number as its cell shows it (HostParameters.cs, Named).
 // `date1904` is there where the workbook counts its days from 1904: Date and Time Intervals needs it for the numbers.
 // A request made from metadata names its sheet; the values come from that sheet, whichever
 // sheet the grid is showing now, and a sheet that is gone or renamed is refused.
@@ -305,7 +308,7 @@ export function columnValues(workbook, sheetIndex, request, axes) {
   let errors = 0, uncached = 0, refusal = '';
   const out = columns.map(c => {
     const values = new Array(count), kinds = new Array(count);
-    let serials;
+    let serials, named = false, words = [];
     if (c >= width || axes.columns.hidden(c)) { values.fill(''); kinds.fill('blank'); return {title: '', values, kinds}; }
     for (let i = 0; i < count; i++) {
       const r = visibleRows ? visibleRows[i]-1 : first-1+i;
@@ -315,13 +318,14 @@ export function columnValues(workbook, sheetIndex, request, axes) {
         const serial = kind === 'datetime' ? dateSerial(text, store.date1904) : durationDays(text);
         if (serial !== null) (serials ??= new Array(count).fill(null))[i] = serial;
         values[i] = store.label(c, r);
-      }
+      } else if (kind === 'number') named ||= text.length > 16 || Number.isNaN(store.cols[c].numAt(r));
+      else if (kind === 'text' && numericText.test(text.trim())) words.push(i);
       const unavailable = store.formulaUnavailable(c, r);
       if (kind === 'error') errors++;
       if (unavailable) uncached++;
       if ((unavailable || kind === 'error') && !refusal) refusal = store.whyUnusable(c, r);
     }
-    return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {}), ...(store.date1904 ? {date1904: true} : {})};
+    return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {}), ...(named ? {textRows: words} : {}), ...(store.date1904 ? {date1904: true} : {})};
   });
   for (const [c, end] of request.ends ?? []) {
     const awaited = store.arraysAwaited([c], end);

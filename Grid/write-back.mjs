@@ -5,10 +5,65 @@ import {hiddenAxes, matchesVisibleRows, physicalRows} from './analysis-visibilit
 export const PLACEMENTS = ['FirstColumn', 'BeforeSelection', 'ReplaceSelection', 'AfterSelection', 'LastColumn'];
 const LABELS = {FirstColumn: 'as the first columns', BeforeSelection: 'before the selected columns', ReplaceSelection: 'in place of the selected columns', AfterSelection: 'after the selected columns', LastColumn: 'after the last used column'};
 const BLANK = {text: '', kind: 'blank'};
+// The result of a search of worksheet cells goes back where it was read, as on Windows (frmSpreadsheetGear.cs ReplaceSearchedCells). Only the
+// cells that matched change or, where those are deleted, the ones below them in what was searched, which move up. The rest of the columns,
+// headings, hidden rows and the other formulas stay. A formula that matched, or whose cell takes a value from below, goes.
+function planSearched(store, frame, selection, hidden) {
+  const {deletes, deletesRows, columns} = frame.searched, edits = [], taking = new Set(), values = new Map();
+  for (const c of frame.cells ?? []) if (c.row > 0) values.set(c.col + ',' + (c.row - 1), c);
+  const missing = typeof frame.missingIndicator === 'string' ? frame.missingIndicator : '*';
+  const merged = (c, r) => store.mergedRegions?.some(m => c >= m.firstColumn && c <= m.lastColumn && r >= m.firstRow && r <= m.lastRow);
+  const change = (c, r, text, kind, number) => {
+    if (hidden.hidden(r)) throw new Error('The visible worksheet rows have changed. Run the analysis again.');
+    if (merged(c, r)) throw new Error('The results would replace part of a merged cell. Choose other cells or unmerge the cells first.');
+    if (store.formula(c, r)) taking.add(c + ',' + r);
+    edits.push(text === '' ? [c, r, '', 'blank'] : [c, r, text, kind, number]);
+  };
+  const read = columns.map(({column: c, firstRow, rows, count}) => {
+    if (!selection.includes(c)) throw new Error('The searched columns are not the selected ones. Run the analysis again.');
+    return Array.from({length: count}, (_, i) => rows ? rows[i] : firstRow + i);
+  });
+  // Without the rows that `leaves` names, the cells of a column move up over the places of `rows`.
+  const close = (c, rows, leaves) => {
+    let next = 0;
+    rows.forEach((r, i) => {
+      if (leaves(r)) return;
+      if (next !== i) {
+        // A formula that moves can refer to cells that move with it or to others that stay: its number alone would replace it.
+        if (store.formula(c, r)) throw new Error('Cells with formulas would have to move up, and this command can not move them. ' +
+          'Select columns without formulas below the cells to delete, or replace the values with "" instead of deleting them.');
+        change(c, rows[next], store.get(c, r), store.kind(c, r), store.serialAt(c, r));
+      }
+      next++;
+    });
+    for (; next < rows.length; next++) change(c, rows[next], '', 'blank');
+  };
+  const found = columns.map(({matched}, v) => new Set(matched.map(i => read[v][i])));
+  let matches = found.reduce((sum, rows) => sum + rows.size, 0);
+  if (deletesRows && matches) {
+    // Each worksheet row with a match goes out of every column, between the first and the last row that was read in any of them:
+    // the columns may have been selected in different rows.
+    const gone = new Set(found.flatMap(rows => [...rows])), rows = [];
+    const last = read.reduce((end, own) => Math.max(end, own.at(-1) ?? -1), -1);
+    for (let r = read.reduce((first, own) => Math.min(first, own[0] ?? Infinity), Infinity); r <= last; r++) if (!hidden.hidden(r)) rows.push(r);
+    for (const c of new Set(columns.map(({column}) => column))) close(c, rows, r => gone.has(r));
+    matches = gone.size;
+  } else columns.forEach(({column: c, matched}, v) => {
+    if (deletes) return close(c, read[v], r => found[v].has(r));
+    for (const i of matched) {
+      const value = values.get(v + ',' + i), text = value ? String(value.text ?? '') : missing;
+      change(c, read[v][i], ...store.valueFor(c, read[v][i], text, value ? value.kind : 'text'));
+    }
+  });
+  const cells = matches.toLocaleString('en') + (deletesRows ? ' row' : ' cell') + (matches === 1 ? '' : 's');
+  return {edits, taking, rows: store.rows, cols: store.columns.length, written: [], shown: [], input: selection, inserts: [],
+    message: !matches ? 'No cells matched' : deletes ? 'Deleted ' + cells + ' and moved up the ones below in the selection' : 'Changed ' + cells};
+}
 // Plans the edits for `frames` (engine output frames: {columns, cells:[{col,row,text,kind}], lengths, missingIndicator, placement})
 // in `store` at `placement`, relative to the analysis input `range` ({firstRow, lastRow, columns}).
 // Returns {edits:[[col,row,text,kind]], rows, cols, written:[{x,y,width,height}], shown, message}; the caller applies the edits as
 // one undo step and selects `shown`, the blocks of the first frame written. `input` is where the columns of `range` are afterwards.
+// `taking` names the cells whose formulas may go, "column,row" each: those of a search, in place of what was searched.
 export function planWriteBack(store, frames, placement, range, options = {}) {
   if (!Array.isArray(frames) || !frames.length) throw new Error('There is no data to write.');
   if (!PLACEMENTS.includes(placement)) throw new Error('Unknown write position.');
@@ -26,6 +81,7 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
   const inputRows=hasRange ? hidden.count(range.firstRow-1,range.lastRow-1) : 0;
   if (hasRange ? !matchesVisibleRows(hidden,range.firstRow,range.lastRow,range.visibleRows) : range?.visibleRows!==undefined)
     throw new Error('The visible worksheet rows have changed. Run the analysis again.');
+  if (placement === 'ReplaceSelection' && selection.length && frames.length === 1 && frames[0].searched) return planSearched(store, frames[0], selection, hidden);
   let position = placement, fellBack = false, shown = 0, input = selection;
   if (!selection.length && (position === 'BeforeSelection' || position === 'AfterSelection' || position === 'ReplaceSelection')) { position = 'LastColumn'; fellBack = true; }
   const virtual = store.cols.map((source,c) => ({source, hidden:axes.columns.hidden(c), edits: new Map()}));

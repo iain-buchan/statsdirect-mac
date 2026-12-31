@@ -556,6 +556,7 @@ def acquired(result, name):
 
 
 def ends_at_data(result, name, last, values):
+    """`last`: the last of the rows that the record gives."""
     pointer, held = acquired(result, name)
     assert [c['rows'] for c in pointer['columns']] == [[1, last]] * len(values), pointer   # the rows selected, as on Windows
     assert [c['hash'] for c in pointer['columns']] == [value_hash(v) for v in values], (pointer, values)
@@ -641,7 +642,7 @@ def selection_end_checks(session, reference):
         bars = [[3, 5, 2], [4, 1, 6]]
         result, lengths = completed(session, 'BarPlot', {'values': to_row(LAST_USED, ['North', 'South'], bars), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])})
         assert lengths == {'values': None, 'labels': 3}, lengths
-        ends_at_data(result, 'values', LAST_USED, bars)
+        ends_at_data(result, 'values', 4, bars)   # a table that keeps its rows beside the labels: its record ends with the data
         ends_at_data(result, 'labels', LAST_USED, [['a', 'b', 'c']])
         run_script('pdf(NULL)\n' + writer.write(json.loads(result['record']))['text'], '\nstopifnot(identical(dim(bar_values), c(2L, 3L)), !anyNA(bar_values))\n')
         print('PASS: a bar plot of Edit > Select All has 3 bars a series and 3 labels, in the record and in R', flush=True)
@@ -712,13 +713,21 @@ def selection_end_rules(session, reference):
     refused(session, 'ChiSquareGoodnessOfFit', goodness(expected=to_row(LAST_USED, ['Expected'], [[.44, .45, .11]])), 'expected', row_count(4, 3))
     refused(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(5, ['Group'], [['O', 'A', 'B', '']])), 'names', row_count(4, 3))
     refused(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(LAST_USED, ['Group'], [['O', 'A', 'B', 'AB', 'Rare']])), 'names', row_count(4, 5))
-    # Columns of one selection that must be equally long can be padded, once their blank rows are gone and if the user agrees. The
+    # A table that keeps its rows beside other selections has a blank cell where a column ends before the others (Windows 5.4.35).
+    result, lengths = completed(session, 'BarPlot', {'values': to_row(LAST_USED, ['North', 'South'], [[3, 5, 2], [4, 1]]), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])})
+    ends_at_data(result, 'values', 4, [[3, 5, 2], [4, 1, None]])
+    assert lengths == {'values': None, 'labels': 3}, lengths
+    # Other columns that must be equally long, selected as separate areas of unlike length, can be padded if the user agrees. The
     # record then holds the padded values themselves, as Windows's does, since no cells of the worksheet have them.
-    uneven = {'values': to_row(LAST_USED, ['North', 'South'], [[3, 5, 2], [4, 1]]), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])}
-    result, lengths = completed(session, 'BarPlot', {**uneven, 'pad': True})
-    padded = next(item for item in json.loads(result['record'])['inputs'] if item['name'] == 'values')
-    assert lengths['labels'] == 3 and padded['kind'] == 'entered' and [c['values'] for c in padded['columns']] == [[3, 5, 2], [4, 1, None]], (lengths, padded)
-    refused(session, 'BarPlot', {**uneven, 'pad': False}, 'values',
+    raters = [['yes', 'no', 'yes', 'no', 'yes'], ['yes', 'no', 'no', 'no']]
+    uneven = {'responses': {
+        'source': 'Shared-engine-update.xlsx / Data', 'preserveRows': True, 'worksheet': to_row(6, ['First', 'Second'], raters)['worksheet'],
+        'slices': [{'column': i, 'firstRow': 1, 'lastRow': len(r) + 1, 'hasTitle': True} for i, r in enumerate(raters)],
+        'columns': [{'title': title, 'values': r} for title, r in zip(('First', 'Second'), raters)]}}
+    result, _ = completed(session, 'Kappa', {**uneven, 'pad': True})
+    padded = next(item for item in json.loads(result['record'])['inputs'] if item['name'] == 'responses')
+    assert padded['kind'] == 'entered' and [len(c['values']) for c in padded['columns']] == [5, 5] and padded['columns'][1]['values'][-1] in (None, '*'), padded
+    refused(session, 'Kappa', {**uneven, 'pad': False}, 'responses',
             'The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.')
     print("PASS: a matched selection is refused in Windows's words by its rows of data, and unequal columns of one selection are padded to the longest only on agreement", flush=True)
 

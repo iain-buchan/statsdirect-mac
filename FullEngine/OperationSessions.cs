@@ -284,6 +284,9 @@ internal sealed partial class OperationHost : ITemplateHost {
     public ParameterBag SessionParametersAcrossOperations => savedAcrossOperations;
     readonly List<Parameter> settingsParameters = new();
     bool IsSettings => job.Operation.Name is "AnalysisOptions" or "MetaCalculationOptions" or "MetaPlotOptions";
+    internal bool Searching => job.Operation.Name is "SearchAndReplace" or "SearchAndReplaceAdvanced";
+    // An operation that puts the cells it reads somewhere else: it keeps every digit of a number, where others take a cell as a name.
+    internal bool MovesCells => job.Operation.Name is "SortInPlace" or "ToggleFilters" or "ExportWorksheet" or "ClearMissing" or "ExpandFrequencies";
     public bool CanCombine(Parameter p) => IsSettings ? p is BooleanParameter or OptionParameter :
         job.InteractiveForms && job.Operation.Name != "TPaired" && p switch {
             FrameParameter f => !f.CanSelect && f.Data == null,

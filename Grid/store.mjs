@@ -396,6 +396,16 @@ export class GridStore {
     const kind = timeKind(number, format), text = kind ? timeText(number, kind, this.date1904) : null;
     return text === null ? {kind: NUMBER, text: ''} : {kind: KIND_INDEX.get(kind), text};
   }
+  // What an analysis writes in the place of this cell's value, as [text, kind, number]: a number where the cell held a date or a time is one,
+  // if the cell's format shows it so, as in Excel.
+  valueFor(c, r, text, kind) {
+    const was = this.cols[c]?.kindAt(r);
+    if (kind === 'number' && isTime(was)) {
+      const number = Number(text), read = this.readNumber(number, this.numberFormatAt(c, r) ?? valueFormat(was, this.get(c, r)));
+      if (read.text) return [read.text, KINDS[read.kind], number];
+    }
+    return [text, kind];
+  }
   // The formula of a cell as it reads now. One typed here is kept as it reads, and one of the file's as the file has it: how that reads
   // after rows, columns or worksheets changed comes from the formula session (calcRewrites). Null where it is not known: the session has
   // not said it yet, or cannot, or the file has no text for it ('=', in a new row of a table).

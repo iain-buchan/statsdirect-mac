@@ -928,7 +928,7 @@ function App() {
         const pending = prepared; prepared = null;
         if (!pending || pending.revision !== workbook.contentRevision || request.token !== pending.token || pending.versions.length !== workbook.sheets.length || pending.versions.some(([s,v]:any,i:number) => workbook.sheets[i].store !== s || s.version !== v)) throw new Error('The worksheet changed while checking the insertion. Run the analysis again.');
         const {sheet,plan} = pending, target = sheet.store;
-        const applied = plan.edits.length > 0 && target.apply(plan.edits, Math.max(target.rows, plan.rows), Math.max(target.columns.length, plan.cols), plan.inserts);
+        const applied = plan.edits.length > 0 && target.apply(plan.edits, Math.max(target.rows, plan.rows), Math.max(target.columns.length, plan.cols), plan.inserts, null, false, plan.taking);
         if (applied) changed();
         const shown = target === store;
         const block = plan.shown.at(-1);

@@ -1243,7 +1243,8 @@ internal sealed partial class EvalContext
             Around = Around.With(new(most, far));
             return x;
         }
-        double moved = Project(Turn, x, key, outward, inward);
+        double moved = Project(Turn, x, key, outward, inward, out bool finite);
+        if (!finite) return x;
         Around = Around.With(new(most, Math.Abs(moved - x)));
         return moved;
     }
@@ -1259,7 +1260,7 @@ internal sealed partial class EvalContext
     internal (double Number, double Outward, double Inward) LastShift;
 
     // Use exactly the same perturbations when replaying a terminal calculation.
-    internal static double Project(int turn, double x, ulong key, double outward, double inward)
+    internal static double Project(int turn, double x, ulong key, double outward, double inward, out bool finite)
     {
         double far = Math.Max(outward, inward), size = Math.Abs(x);
         double moved, up = x < 0 ? inward : outward, down = x < 0 ? outward : inward;
@@ -1277,8 +1278,8 @@ internal sealed partial class EvalContext
             case Beside: moved = (Math.Floor(x / (2 * far)) + 0.5) * (2 * far); break;
             default: moved = ((Patterns(key) >> ((turn - Parted) >> 1)) & 1) == 0 == ((turn & 1) == 0) ? x + up : x - down; break;
         }
-        if (!double.IsFinite(moved)) return x;
-        return moved;
+        finite = double.IsFinite(moved);
+        return finite ? moved : x;
     }
 
     /// <summary>The number of the fewest figures within that distance of another; NaN where it takes more than twelve figures, and beyond 1E15 and 1E-10.</summary>
@@ -2202,7 +2203,7 @@ internal sealed partial class Calculator
                     var shift = view.Shifts[r];
                     cells.Kinds[r] = (byte)ValueKind.Number;
                     cells.Numbers[r] = EvalContext.Project(ctx.Turn, view.Looks[EvalContext.Totals]!.Numbers[r],
-                        view.Hairs[r], shift.Outward, shift.Inward);
+                        view.Hairs[r], shift.Outward, shift.Inward, out _);
                 }
                 else
                 {

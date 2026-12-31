@@ -15,6 +15,7 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("discarded projection preserves the comparison tolerance", OverflowLook);
         T.Run("exact members and uncertain neighbours keep their rows", ExactMembers);
         T.Run("saved rank and match positions need review when they move", SavedPositions);
         T.Run("distinct cutoffs need the same rows on every check", DistinctSelections);
@@ -205,6 +206,20 @@ static class FunctionTests
         for (int i = 1; i <= cases.Length; i++)
             T.True(b.Usable($"B{i}") && b.Usable($"D{i}") && b.V($"D{i}").Number == (i <= 5 ? 51 : 0.5),
                 cases[i-1]);
+    }
+
+    static void OverflowLook()
+    {
+        // The answer is finite. Only the upward uncertainty probe overflows.
+        // Falling back to the answer must not inflate the comparison tolerance.
+        var b = new Book();
+        var context = new EvalContext(b.W, b.W.Calc) { Turn = EvalContext.FarUp };
+        double exponent = Math.BitDecrement(1024.0), x = Math.Pow(2, exponent);
+        var y = context.Raised(Value.Num(2), Value.Num(exponent), Value.Num(x));
+        T.True(y.IsNumber && y.Number == x && context.Around == default, "no allowance from a discarded probe");
+        context = new EvalContext(b.W, b.W.Calc) { Turn = EvalContext.FarDown };
+        y = context.Raised(Value.Num(2), Value.Num(exponent), Value.Num(x));
+        T.True(y.IsNumber && y.Number < x && context.Around.Moved == x - y.Number, "finite probe still counted");
     }
 
     static void ExactMembers()

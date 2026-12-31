@@ -20,7 +20,7 @@ import {answered, propensityColumns, propensitySheet, selectedColumns} from './p
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
 import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
-import { displayText, numberFormat, resultText } from './number-format.mjs';
+import { displayText, numberFormat, resultText, shownAsTime } from './number-format.mjs';
 import { percentTyped, readingNote } from './typed-entry.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
@@ -41,8 +41,8 @@ import { worksheetRenderers } from './worksheet-markers';
 import { WorksheetClipboard, clipboardCells, knownCells, pasteBlock, pastedMessage } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
 import { hiddenBeside, sortBlock, sortBlocked } from './worksheet-edits.mjs';
-import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, fittedWidths, fontFamily,
-  visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
+import { applyPageSetup, readPageSetup, cellAppearance, cellSide, columnLabel, columnPixels, fittedWidths, fontFamily, fontStyle,
+  shownNumber, textWidth, visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
 import { worksheetAction, prepareShift } from './worksheet-actions.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
 import { WorksheetJournal } from './worksheet-recovery.mjs';
@@ -451,20 +451,22 @@ function App() {
     const format = store.formats.get(c + ',' + r);
     const fresh = store.localCalculation && (!store.formulasStale || showLast);
     const preview=fresh ? store.calcPreview?.get(c+','+r) : undefined;
-    const diagnostic=preview!==undefined && store.calcWarnings?.has(c+','+r);
-    // Keep the exponent visible on narrow cells. The tooltip retains the
-    // complete binary64 number, and a specific Excel format takes precedence.
-    const compact=diagnostic && typeof preview==='number' && preview!==0 &&
-      (!format?.numberFormat || format.numberFormat==='General') &&
-      (Math.abs(preview)>=1e11 || Math.abs(preview)<1e-6);
-    const displayData = compact
-      ? '≈ '+preview.toExponential(columnPixels(store.widths.get(c))>=148?8:3)
-      : preview!==undefined
-      ? '≈ '+resultText(preview,store.numberFormatAt(c,r),workbook.sheets[sheetIndex].date1904)
-      : store.localCalculation && store.formulasStale && !showLast && store.readOnly(c,r)
-      ? ((workbook as any).calculator?.state.status==='pending' ? '…' : 'Unavailable')
-      : displayText(raw,kind,format?.numberFormat);
-    const appearance = cellAppearance(format,store.settings);
+    const awaited = preview===undefined && store.localCalculation && store.formulasStale && !showLast && store.readOnly(c,r);
+    const code = preview!==undefined ? store.numberFormatAt(c,r) : format?.numberFormat;
+    let displayData = preview!==undefined
+      ? '≈ '+resultText(preview,code,workbook.sheets[sheetIndex].date1904)
+      : awaited ? ((workbook as any).calculator?.state.status==='pending' ? '…' : 'Unavailable')
+      : displayText(raw,kind,code);
+    const whole = displayData, appearance:any = cellAppearance(format,store.settings);
+    // The number as the cell has room for it. The editor, the tooltip, copies and analyses keep every digit.
+    const number = preview!==undefined ? (typeof preview==='number' && !shownAsTime(preview,code) ? preview : undefined) :
+      !awaited && kind==='number' && raw!=='' ? Number(raw) : undefined;
+    const pixels = columnPixels(store.widths.get(c)), side = cellSide(pixels);
+    if (side<8) appearance.themeOverride = {...appearance.themeOverride,cellHorizontalPadding:side};
+    if (number!==undefined) {
+      const mark = preview!==undefined ? '≈ ' : '', font = fontStyle(format,store.settings)+' '+fontFamily(format?.fontName || store.settings.fontName);
+      displayData = shownNumber(number,displayData.slice(mark.length),code,pixels,format?.fontSize || store.settings.fontSize,(text,room) => textWidth(text,font,room),mark);
+    }
     // Calculated values stay read-only to paste, fill and sort. A supported
     // formula has a separate text editor and never edits the displayed answer.
     const locked = store.locked || (store.readOnly(c,r) && store.editableExpression(c,r)===null);
@@ -476,7 +478,7 @@ function App() {
       // Keep the preview prefix here. Copy and analysis still use the store.
       data: locked && (preview!==undefined ||
         (store.localCalculation && store.formulasStale && store.readOnly(c,r)))
-        ? displayData : store.editorText(c,r),
+        ? whole : store.editorText(c,r),
       numberFormat: store.entryFormat(c, r),   // the cell's editor shows the % of a percentage (navigation.tsx)
       displayData, ...appearance,
       allowOverlay: !locked && referenceSheet===undefined,
@@ -1593,9 +1595,9 @@ function App() {
       const {ctx,rect,cell} = args, key = view.columns.at(args.col) + ',' + view.rows.at(args.row);
       const style = store.formats.get(key);
       if (style?.underline && 'displayData' in cell && typeof cell.displayData === 'string') {
-        const length = Math.min(ctx.measureText(cell.displayData).width,rect.width-16);
-        const start = cell.contentAlign==='right' ? rect.width-length-8 :
-          cell.contentAlign==='center' ? (rect.width-length)/2 : 8;
+        const side = args.theme.cellHorizontalPadding, length = Math.min(ctx.measureText(cell.displayData).width,rect.width-2*side);
+        const start = cell.contentAlign==='right' ? rect.width-length-side :
+          cell.contentAlign==='center' ? (rect.width-length)/2 : side;
         ctx.save();
         ctx.fillStyle = args.theme.textDark;
         ctx.fillRect(rect.x+start,rect.y+Math.min(rect.height-2,(rect.height+(style.fontSize||settings.fontSize))/2+1),length,1);

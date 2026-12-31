@@ -267,10 +267,9 @@ def paired_columns():
     session.finish()
 
 
-# By the templates of Windows 5.4.25: 148 selections of 69 analyses must have the length of an earlier selection (144 of 67 until
-# 5.4.16, whose funnel plot after a logistic regression matches its unit column to the regression's response; three more in the
-# funnel plot of the Graphics menu, whose events, totals and outcomes are matched to its unit column).
-MATCHED_SELECTIONS, MATCHED_ANALYSES = 149, 70
+# By the templates of Windows 5.4.35: 151 selections of 72 analyses must have the length of an earlier selection. Since that version the
+# data of Split Combined Groups are matched to its groups, and the second classifier of Tabulate to the first.
+MATCHED_SELECTIONS, MATCHED_ANALYSES = 151, 72
 CODED_PREDICTORS = ['ConditionalLogisticRegression predictors', 'CoxRegression predictors', 'LogisticRegression predictors',
                     'MultipleLinearRegression predictors', 'PoissonRegression predictors']
 

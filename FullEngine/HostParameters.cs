@@ -173,7 +173,9 @@ internal static class HostParameters {
                 // A selection made in the worksheet can run past the data. Values typed into a table end together, as its last filled row does.
                 bool fromWorksheet = !longLayout && f.CanSelect && IsWorksheetSelection(input);
                 var frame = longLayout ? PivotLongFrame(input, f, processor, context, host) : ReadFrame(input, f.SelectionMode, host,
-                    f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context), sliceOrigins: sliceOrigins, endAtData: fromWorksheet);
+                    f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context), sliceOrigins: sliceOrigins, endAtData: fromWorksheet,
+                    keptRows: !fromWorksheet || requiredRows is not int fixedRows ? 0 : f.SelectionMode == DataAcquisitionMode.Text ? fixedRows
+                        : reference != null ? Math.Min(fixedRows, RowsWithDataBefore(reference, context)) : 0);
                 var count = longLayout ? frame.VariableCount : input.GetProperty("columns").GetArrayLength();
                 if (count < f.MinimumColumns(processor, context) || count > f.MaximumColumns(processor, context)) throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
                 // Windows ProcessCellArrayNumericSkipMissing: where missing values are left out, a column without a number is refused.
@@ -330,6 +332,13 @@ internal static class HostParameters {
         return ending;
     }
     static bool Holds(DataFrame frame, IVariable variable) => frame.Variables.Any(v => ReferenceEquals(v, variable));
+    // The rows in which the columns selected so far have data beside a further column of categories: a blank cell at its end is a missing category
+    // down to there, as one above it is (Windows 5.4.35, CellArrayProcessor.PreprocessCellArrayCategoryReplaceMissing). None if one of them was typed.
+    static int RowsWithDataBefore(DataFrame matched, ParameterBag context) {
+        var selected = context.Pairs.Select(p => p.Value).Where(v => v is { IsDataFrame: true }).SelectMany(v => v.AsDataFrame.Variables)
+            .Where(v => v.Length == matched.MaxRows).Distinct().ToArray();
+        return selected.Length > 0 && selected.All(v => v.Origin is WorksheetOrigin) ? ParameterBag.RowsWithData(selected) : 0;
+    }
     static void CheckSelectedRows(FrameParameter f, DataFrame frame, DataFrame matched, int required) {
         if (f.SameLengthAsParameter is not { Count: > 0 } || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
         if (required < 1 || MatchedRows(matched) is not int[] requiredRows) return;
@@ -371,7 +380,7 @@ internal static class HostParameters {
     // padded values, or hidden rows that were not mapped when the values were read (Windows CellArrayProcessor.WorksheetDataRows,
     // 69d0f55c and ca83bf01). Windows finds the visible rows of matched sets read with hidden rows again on the predictor's
     // sheet; the Mac records the physical data rows at acquisition. As on Windows, a column read
-    // without keeping its rows aligned (NumericReplaceMissing, Variant) is placed by the first data row recorded with its
+    // without keeping its rows aligned (NumericReplaceMissing, Variant, categories) is placed by the first data row recorded with its
     // origin (WorksheetOrigins), the row-aligned numeric readers and the category and text readers by their range, and the
     // rows of any other reader (one that drops missing values, among others) are not known.
     internal static int[] WorksheetDataRows(WorksheetOrigin origin, int length) {
@@ -501,7 +510,8 @@ internal static class HostParameters {
     // asked (a pointer frame was recorded 1:1 only when the coding was declined, so the declined result is the recorded one).
     // endAtData: the columns are those of a worksheet selection, so each ends where Windows ends it (EndsAtData). Without it, a frame
     // that says it preserves its rows keeps every row it was given, as entered data and the hosts that place rows themselves need.
-    internal static DataFrame ReadFrame(JsonElement input, DataAcquisitionMode mode, OperationHost host = null, bool sequenceDates = false, bool reread = false, bool[] codingRows = null, WorksheetOrigin[] sliceOrigins = null, bool endAtData = false) {
+    // keptRows: the rows of labels or categories that are not left out for a blank cell at the end, because they belong to other columns.
+    internal static DataFrame ReadFrame(JsonElement input, DataAcquisitionMode mode, OperationHost host = null, bool sequenceDates = false, bool reread = false, bool[] codingRows = null, WorksheetOrigin[] sliceOrigins = null, bool endAtData = false, int keptRows = 0) {
         if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("columns", out var cols) || cols.ValueKind != JsonValueKind.Array || cols.GetArrayLength() == 0) throw new ArgumentException("Choose worksheet columns or enter data in the table.");
         var originMode = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows ? DataAcquisitionMode.NumericPreserveRows : mode;
         bool alignedMixed = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
@@ -538,7 +548,8 @@ internal static class HostParameters {
         int CommonEnd(bool markIsMissing) => cols.EnumerateArray().Max(c => c.GetProperty("values").EnumerateArray()
             .Select((v, r) => new { text = v.ToString().Trim(), row = r + 1 })
             .Where(cell => cell.text != "" && !(markIsMissing && cell.text == "*")).Select(cell => cell.row).DefaultIfEmpty(0).Max());
-        int categoryLength = mode == DataAcquisitionMode.CategoryReplaceMissing ? CommonEnd(true) : 0;
+        int categoryLength = mode == DataAcquisitionMode.CategoryReplaceMissing
+            ? Math.Max(CommonEnd(true), Math.Min(keptRows, cols.EnumerateArray().Max(c => c.GetProperty("values").GetArrayLength()))) : 0;
         int commonTextEnd = endAtData && mode is DataAcquisitionMode.TextWithFormulae or DataAcquisitionMode.TextNoTitles ? CommonEnd(false) : 0;
         int sourceIndex = 0;
         foreach (var col in cols.EnumerateArray()) {
@@ -555,7 +566,7 @@ internal static class HostParameters {
             bool preserveRows = preserveAlignment || sliceOrigins != null || input.TryGetProperty("preserveRows", out var preserve) && preserve.ValueKind == JsonValueKind.True;
             if (commonTextEnd > 0) length = Math.Min(length, commonTextEnd);
             else if (endAtData && mode != DataAcquisitionMode.CategoryReplaceMissing || !preserveRows)
-                while (length > 0 && (texts[length - 1] == "" || endAtData && mode == DataAcquisitionMode.DateReplaceMissing && texts[length - 1] == "*")) length--;
+                while (length > (mode == DataAcquisitionMode.Text ? keptRows : 0) && (texts[length - 1] == "" || endAtData && mode == DataAcquisitionMode.DateReplaceMissing && texts[length - 1] == "*")) length--;
             texts = texts.Take(length).ToArray();
             // The number that each date or time of a worksheet holds, as Excel stores it (Grid/analysis-source.mjs columnValues). Where
             // numbers are read it is that number, as on Windows: a day of 1900 or 1904 onwards, or a part of a day.
@@ -694,7 +705,7 @@ internal static class HostParameters {
             int top = firstRow - 1;
             origins[i] = new WorksheetOrigin(workbook, sheetName, column, top, rows, mode, hasTitle, mapped != null, 0) {
                 DataRowIndices = mapped,
-                FirstDataRow = mode == DataAcquisitionMode.NumericReplaceMissing ? top + (hasTitle ? 1 : 0) : -1
+                FirstDataRow = mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.CategoryReplaceMissing ? top + (hasTitle ? 1 : 0) : -1
             };
         }
         return origins;
@@ -711,9 +722,9 @@ internal static class HostParameters {
         foreach (var index in indices.EnumerateArray()) { if (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int c) || c < 0 || c > 16383) return null; columnIndices[i++] = c; }
         bool hasTitle = worksheet.TryGetProperty("hasTitle", out var titled) && titled.ValueKind == JsonValueKind.True && firstRow == 2;
         int topRow = hasTitle ? 0 : firstRow - 1, rows = hasTitle ? lastRow : lastRow - firstRow + 1;
-        // Windows 5.3.36 (CellColumnSelection.GetWorksheetOrigin): these two readers take their values from consecutive rows
-        // from the first data row, which places every value. On the Mac that row is the first row of the answer's range.
-        int firstDataRow = mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Variant ? firstRow - 1 : -1;
+        // Windows 5.3.36 (CellColumnSelection.GetWorksheetOrigin), and 5.4.35 for categories: these readers take their values from consecutive
+        // rows from the first data row, which places every value. On the Mac that row is the first row of the answer's range.
+        int firstDataRow = mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Variant or DataAcquisitionMode.CategoryReplaceMissing ? firstRow - 1 : -1;
         var mapped = VisibleWorksheetRows.Read(range,firstRow,lastRow);
         if (mapped != null && columns.EnumerateArray().Any(c => c.GetProperty("values").GetArrayLength() != mapped.Length))
             throw new ArgumentException("The visible worksheet rows do not match the selected data.");
@@ -958,7 +969,7 @@ internal static class HostParameters {
             deletes = found.Deletes, deletesRows = found.DeletesRows,
             columns = found.Variables.Select((v, c) => {
                 var origin = (WorksheetOrigin)v.Origin;
-                return new { column = origin.Column, firstRow = origin.TopRow + (origin.HasTitle ? 1 : 0), rows = origin.DataRowIndices, count = found.Matched[c].Length,
+                return new { column = origin.Column, firstRow = origin.TopRow + (origin.HasTitle ? 1 : 0), lastRow = origin.TopRow + origin.Rows - 1, rows = origin.DataRowIndices, count = found.Matched[c].Length,
                     matched = Enumerable.Range(0, found.Matched[c].Length).Where(r => found.Matched[c][r]).ToArray() };
             }).ToArray()
         };

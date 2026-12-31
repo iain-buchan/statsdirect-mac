@@ -3,7 +3,7 @@
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {columnValues, readRevision} from '../Grid/analysis-source.mjs';
-import {worksheetInputFrom} from '../Grid/operation-data.mjs';
+import {worksheetInputFrom, worksheetSliceInput} from '../Grid/operation-data.mjs';
 import {GridStore} from '../Grid/store.mjs';
 import {planWriteBack} from '../Grid/write-back.mjs';
 
@@ -46,9 +46,12 @@ export function column(book, c, last = 12) {
 }
 export const cells = (book, c, last) => column(book, c, last).join(' ');
 // The answer to a question for data. `areas`: one rectangle {columns, first, last} (rows from 1), or a list of separate ranges [{column, firstRow, lastRow}].
-export function selected(book, areas, mode) {
+// `reads`: how the question reads its columns, for ranges that the form lines up (operation-data.mjs worksheetSliceInput), and `matchedRows`
+// the rows {first, last} of the selection that they go with.
+export function selected(book, areas, mode, reads, matchedRows) {
   const sheet = book.sheets[0], {store} = sheet, separate = Array.isArray(areas);
-  const wanted = {sheet: 0, sheetName: 'Sheet1', ...(mode ? {mode} : {}), ...(separate ? {slices: areas.map(a => ({...a, heading: 'sheet'})), revision: readRevision(book, sheet)} : areas)};
+  const slices = separate && areas.map(a => ({...a, heading: 'sheet'})), revision = readRevision(book, sheet), prompt = {supportsSlices: true, minColumns: 1, maxColumns: 200, mode: reads, matchedRows};
+  const wanted = {sheet: 0, sheetName: 'Sheet1', ...(mode ? {mode} : {}), ...(separate ? worksheetSliceInput({lazy: true, sheet: 0, sheetName: 'Sheet1', revision}, slices, prompt).request : areas)};
   const pending = {request: wanted, source: 'Book / Sheet1', workbook: 'Book', hasTitle: store.headerRow && areas.first === 2, ...(store.hiddenSpans.length ? {hiddenSpans: store.hiddenSpans} : {})};
   const {worksheetWriteTarget: target, ...data} = worksheetInputFrom(pending, columnValues(book, 0, wanted));
   return {data, target};

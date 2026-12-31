@@ -71,8 +71,9 @@ public static partial class RScriptIO {
             var asked = new List<string>();
             var relocate = new List<object>();
             var taken = new Dictionary<string, int>();
+            var lengths = new HashSet<int>();
             RScript script;
-            lock (EngineExecution.Gate) script = RScriptWriter.Write(record, title, pointer => Read(pointer, frames, asked, relocate, taken));
+            lock (EngineExecution.Gate) script = RScriptWriter.Write(record, title, pointer => Read(pointer, frames, asked, relocate, taken, lengths));
             return JsonSerializer.Serialize(new { text = script.Text, hasRecipe = script.HasRecipe, detail = script.Detail, dataUnavailable = script.DataUnavailable, asked, relocate }, json);
         } catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }, json); }
     }
@@ -117,7 +118,8 @@ public static partial class RScriptIO {
     readonly record struct CandidateSpan(string Sheet, int FirstRow, int LastRow, bool HasTitle);
 
     // The values of a pointer frame from what the host supplied, with the Windows FrameReader's wording when they cannot be read.
-    static FrameValues Read(FramePointer pointer, Dictionary<string, Queue<JsonElement>> frames, List<string> asked, List<object> relocate, Dictionary<string, int> taken) {
+    // `lengths`: the numbers of rows of the columns that were read before, in the record's order.
+    static FrameValues Read(FramePointer pointer, Dictionary<string, Queue<JsonElement>> frames, List<string> asked, List<object> relocate, Dictionary<string, int> taken, HashSet<int> lengths) {
         asked.Add(pointer.Name ?? "");
         if (pointer.Columns.Count == 0) return new FrameValues { Unavailable = "the record names no columns" };
         string file = string.IsNullOrEmpty(pointer.Path) ? pointer.File : pointer.Path;
@@ -179,22 +181,25 @@ public static partial class RScriptIO {
         }
         var result = new FrameValues();
         int[] own = columns.EnumerateArray().Select(c => c.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array ? v.GetArrayLength() : 0).ToArray();
+        lengths.UnionWith(read.Variables.Select(variable => variable.Length));
         (object[] Values, string Hash) ValuesAtSpan(IVariable variable, int count, string expectedHash) {
             object[] values = RunRecord.Values(variable);
             // Legacy acquisitions can extend to the frame's last data row. A narrower pointer ends at its supplied cells.
             if (mode == DataAcquisitionMode.CategoryReplaceMissing && values.Length > count) values = values.Take(count).ToArray();
             string hash = RunRecord.Hash(values);
             // The columns end where their data do, as they are acquired (HostParameters.EndsAtData). StatsDirect for Mac up to 1.2.11 kept
-            // every row selected below the data, except of a rectangle of categories, and its records hash those missing rows too. Only a
-            // matching hash proves that the full span was acquired, and then those are the values the analysis used.
+            // every row selected below the data, except of a rectangle of categories, and its records hash those missing rows too. Since the
+            // engine of 5.4.35 a further column of groups has a missing one in each row that the columns before it have. Only a matching
+            // hash proves how many rows were acquired, and then those are the values the analysis used.
             // The record hashes an empty vector and a single missing cell identically. Its one-cell span resolves that case.
             if (HostParameters.EndsAtData(mode) && values.Length < count && expectedHash != null &&
-                (hash != expectedHash || count == 1)) {
-                // Those analyses had a blank row of a text column as empty text, and of any other column as a missing value. Both hash alike.
-                var full = values.Concat(Enumerable.Repeat<object>(variable is StringVariable ? "" : null, count - values.Length)).ToArray();
-                string fullHash = RunRecord.Hash(full);
-                if (fullHash == expectedHash) return (full, fullHash);
-            }
+                (hash != expectedHash || count == 1))
+                foreach (int rows in lengths.Append(count).Where(rows => rows > values.Length && rows <= count).Distinct()) {
+                    // Those analyses had a blank row of a text column as empty text, and of any other column as a missing value. Both hash alike.
+                    var full = values.Concat(Enumerable.Repeat<object>(variable is StringVariable ? "" : null, rows - values.Length)).ToArray();
+                    string fullHash = RunRecord.Hash(full);
+                    if (fullHash == expectedHash) return (full, fullHash);
+                }
             return (values, hash);
         }
         // The analysis had the columns without the rounding of the worksheet's arithmetic. A record from before the engine of 5.4.35 hashes them with it.
@@ -266,6 +271,7 @@ public static partial class RScriptIO {
             pending.RemoveAll(p => shorter.Contains(p.Column));
         }
         relocate.AddRange(pending.Select(p => p.Request));
+        lengths.UnionWith(result.Columns.Select(column => column.Values.Length));
         if (result.Columns.All(column => column.Values.Length == 0))
             return new FrameValues { Unavailable = "Enter at least one observation." };
         return result;

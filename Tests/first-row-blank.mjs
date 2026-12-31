@@ -39,8 +39,37 @@ assert.equal(told((await run('GroupSplit', {gids: of([0], 2, 6), data: of([1, 2]
 assert.equal(told((await run('Sort', {data: of([2], 2, 6), sort: 'desc', link: true, linkdata: of([1], 2, 6)})).frames), 'Sort: y (by x) 4,3,2');
 passed('columns split by a group and sorted by another column keep their rows together');
 
+// A blank cell at the end of a column of groups is a missing group, as one within it is, also where the selection goes on below the data.
+const ends = [null, 'a', 'a', 'b', 'b', 'c', 'c'], halves = [null, 'x', 'y', 'x', 'y', 'x', 'y'], numbers = [null, 1, 2, 3, 4, 5, 6], notes = Array.from({length: 12}, (_, r) => 'n' + r);
+const last = (column, name) => [name, ...column.slice(1, 6), null], whole = (column, name) => [name, ...column.slice(1)];
+for (const end of [7, 12]) {
+  const split = workbook([last(ends, 'G'), whole(numbers, 'V'), notes]), cells = (book, c) => selected(book, rows([c], 2, end)).data;
+  assert.equal(told((await run('GroupSplit', {gids: cells(split, 0), data: cells(split, 1)})).frames), 'V~G=a 1,2 | V~G=b 3,4 | V~G=c 5 | V~G=* (missing) 6');
+  for (const table of [[last(ends, 'G'), whole(halves, 'H')], [whole(ends, 'G'), last(halves, 'H')]]) {
+    const book = workbook([...table, notes]);
+    assert.equal(told((await run('Tabulate', {rows: cells(book, 0), columns: cells(book, 1)})).frames), "undefined '(n = 5)','G:a','G:b','G:c' | undefined 'H:x','1','1','1' | undefined 'H:y','1','1','0'");
+  }
+  // The same rows, with the one that has no second group last and in the middle.
+  const order = [0, 1, 2, 6, 3, 4, 5], second = last(halves, 'H'), crossed = async places => {
+    const book = workbook([places.map(r => whole(ends, 'G')[r]), places.map(r => second[r]), notes]);
+    return (await run('Crosstabs', {c1: cells(book, 0), c2: cells(book, 1)})).html.replace(/Book[^<]*/g, '');
+  };
+  assert.equal(await crossed([0, 1, 2, 3, 4, 5, 6]), await crossed(order));
+}
+passed('a blank cell at the end of a column of groups is a missing group');
+
 const table = workbook([['a', 2, 1, null], ['b', null, 3, 1]]);
 assert.equal(told((await run('Detabulate', {data: selected(table, rows([0, 1], 2, 4)).data})).frames), 'Row Category 1,1,2,2,2,2,3 | Column Category 1,1,1,2,2,2,2');
+// An empty heading beside another one is a heading too, in separate ranges as in one rectangle.
+const uneven = heading => workbook([['Count', 1, 2, null], [heading, 4, 5, 6]]), apart = [{column: 0, firstRow: 1, lastRow: 4}, {column: 1, firstRow: 1, lastRow: 4}];
+const counted = async (book, areas) => told((await run('Detabulate', {data: selected(book, areas, undefined, 'NumericPreserveRows').data})).frames);
+for (const areas of [rows([0, 1], 2, 4), apart]) for (const heading of ['Other', null])
+  assert.equal(await counted(uneven(heading), areas), 'Row Category 1,1,1,1,1,2,2,2,2,2,2,2,3,3,3,3,3,3 | Column Category 1,2,2,2,2,1,1,2,2,2,2,2,2,2,2,2,2,2');
+// The same above the rows of the column that it goes with: separate ranges of whole columns.
+const pair = workbook([['Y', 3, 5, 4, 8, 9], [null, 1, 2, 3, 4, 5]]), y = selected(pair, [{column: 0, firstRow: 1, lastRow: 6}], undefined, 'NumericPreserveRows').data;
+const line = x => run('SimpleLinearRegression', {y, x}).then(({html}) => html.replace(/<[^>]+>/g, ' ').match(/=\s*-?[\d.]+/g).slice(0, 6).join(' '));
+const typed = selected(pair, [{column: 1, firstRow: 2, lastRow: 6}], undefined, 'NumericPreserveRows').data;
+assert.equal(await line(selected(pair, [{column: 1, firstRow: 1, lastRow: 6}], undefined, 'NumericPreserveRows', {first: 2, last: 6}).data), await line(typed));
 const holes = workbook([['a', 12, 5, 3, 6], ['b', null, 9, 4, 2], ['c', 7, 8, 11, null]]);
 await assert.rejects(run('ExactChiRbyC', {data: selected(holes, rows([0, 1, 2], 2, 5)).data}), /missing values|Invalid data/);
 const full = [['a', 12, 5, 3, 6], ['b', 1, 9, 4, 2], ['c', 7, 8, 11, 5]], report = async (book, last) => (await run('ExactChiRbyC', {data: selected(book, rows([0, 1, 2], 2, last)).data})).html.replace(/Book[^<]*/g, '');
@@ -65,5 +94,15 @@ async function growth(columns, last) {
 const grown = await growth(children, 6), alone = await growth(children.slice(0, 3).map(column => [0, 2, 3, 5].map(r => column[r])), 4);
 assert.deepEqual([grown[1], grown[2], grown[4]], alone.slice(0, 3)); assert.deepEqual([grown[0], grown[3], ...grown.slice(5)], ["'*'", "'*'", '.', '.']);
 assert.ok(alone.slice(0, 3).every(z => Math.abs(Number(z)) < 4), alone.join(' '));
+// The last child has no code for the sex: no score, where versions before 5.4.35 took a girl.
+const unknown = children.map((column, c) => c === 2 ? [...column.slice(0, 5), null, null, null] : column);
+for (const end of [6, 8]) assert.deepEqual((await growth(unknown, end)).slice(0, 5), [...grown.slice(0, 4), "'*'"].map((z, r) => r === 4 ? z : grown[r]));
+// Weeks of pregnancy correct an age: they are asked for where the standard goes by age, and not where it goes by height.
+for (const [standardisation, standard, weeks] of [['weight|age|cdc2000,uk1990,who2007,whoPreTerm,whoTerm', 'uk1990', true], ['weight|height|cdc2000,who2007', 'who2007', false]]) {
+  const asked = [], book = workbook([['Weight', 14, 15], ['X', 95, 97], ['Sex', '1', '0']]), given = {standardisation, standard, 'age-unit': 'month', 'sex-coding': 'f0m1',
+    ...Object.fromEntries(['measure', 'x', 'sex'].map((name, c) => [name, selected(book, rows([c], 2, 3)).data]))};
+  await run('ChildGrowth', new Proxy(given, {has: (answers, name) => (asked.push(name), name in answers)}));
+  assert.equal(asked.includes('gestational-age'), weeks, asked.join(' '));
+}
 passed('child growth: each score beside its own child');
 end();

@@ -540,8 +540,17 @@ internal static partial class FunctionTable
         }
         ctx.Selected(SplitGroup(ctx, tests, criterion) ? 1 : 0);
         ctx.Members = null;
+        if (RejectedGroup(ctx, call)) return Value.Empty;
         return ctx.GroupAnswer(testMayMove, GroupIf(ctx, call, what, full, tests, values, criterion, criterionValue));
     }
+
+    // LookAt rejects a changed selection even when the two totals agree.
+    // Only during that check, after reading all operands of a whole-cell
+    // formula, omit the scan whose answer would be discarded. A caller
+    // such as IF, a name or another calculation must never see this empty.
+    static bool RejectedGroup(EvalContext ctx, FuncNode call) =>
+        ctx.Weighing && ctx.Turn != 0 && ctx.Apart && ctx.SelectionInDoubt &&
+        !ctx.Blocked && call.Alone && ctx.Depth == 1;
 
     static Value GroupIf(EvalContext ctx, FuncNode call, int what, in RangeArea full, in RangeArea tests, in RangeArea values, in Criterion criterion, in Value criterionValue)
     {
@@ -956,6 +965,7 @@ internal static partial class FunctionTable
         }
         ctx.Selected(JointBoundary(ctx, areas, criteria, what, call) ? 1 : 0);
         ctx.Members = null;
+        if (RejectedGroup(ctx, call)) return Value.Empty;
         return ctx.GroupAnswer(testMayMove, ManyIfsReady(ctx, what, shape, areas, criteria, given));
     }
 

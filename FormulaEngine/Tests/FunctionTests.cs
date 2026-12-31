@@ -15,6 +15,8 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("conditional sums reuse the same rows only while their inputs agree", ConditionalColumns);
+        T.Run("a disputed filter blocks the result and its readers until corrected", DisputedFilter);
         T.Run("saved filter totals, discrepancies and restored weights", SavedFilterTotals);
         T.Run("filtered comparisons and changes to zero and negative weights", FilteredComparisons);
         T.Run("tied computed criteria can lose every copy of an extreme", TiedCriteria);
@@ -173,6 +175,101 @@ static class FunctionTests
         T.True(b.Usable("D1") && b.V("D1").Number == 317, "literal replaces formula");
         b.Set("C1", 5).Calc();
         T.True(b.Usable("D1") && b.V("D1").Number == 319, "changed filter after release");
+    }
+
+    static void ConditionalColumns()
+    {
+        try
+        {
+            foreach (bool ordinary in new[] { false, true })
+            {
+                if (ordinary) RangeCache.KeepNothing();
+                var b = new Book();
+                const int n = 320;
+                double[] amounts = new double[n];
+                int[] keys = new int[n];
+                for (int i = 0; i < n; i++)
+                    b.Set($"A{i + 1}", keys[i] = (i * 7) % 13).Set($"B{i + 1}", amounts[i] = (i % 9 - 4) / 4.0)
+                        .F($"D{i + 1}", $"=LN(A{i + 1}+1)");
+                b.F("B321", "=SUM(B1:B320)");
+                string[] ops = [">", ">=", "<", "<="];
+                for (int i = 1; i <= 52; i++)
+                    for (int k = 0; k < ops.Length; k++)
+                        b.F($"{(char)('E' + k)}{i}", $"=SUM(IF(D$1:D$320{ops[k]}D{i},B$1:B$320,0))");
+                void Check()
+                {
+                    b.Calc();
+                    for (int i = 0; i < 52; i++)
+                        for (int k = 0; k < ops.Length; k++)
+                        {
+                            double sum = 0;
+                            for (int j = 0; j < n; j++)
+                                if (k switch { 0 => keys[j] > keys[i], 1 => keys[j] >= keys[i],
+                                    2 => keys[j] < keys[i], _ => keys[j] <= keys[i] }) sum += amounts[j];
+                            string cell = $"{(char)('E' + k)}{i + 1}";
+                            T.True(b.Usable(cell) && b.V(cell).IsNumber && b.V(cell).Number == sum, cell);
+                        }
+                }
+                Check();
+                b.Set("B320", amounts[319] = -3.5);
+                Check();
+                b.Set("A320", keys[319] = 17);
+                Check();
+                b.F("B320", "=1/0").Calc();
+                T.True(!b.V("E1").IsNumber && !b.Usable("E1"), "error in selected row");
+                b.Set("B320", amounts[319] = 0);
+                Check();
+
+                // Distinct keys do not justify saving one bitmap per row.
+                // Addition must still take place in the original sheet order,
+                // including zeros, with the usual full sum under cancellation.
+                var distinct = new Book();
+                for (int i = 1; i <= n; i++) distinct.Set($"A{i}", i).Set($"B{i}", 0);
+                distinct.Set("B2", 1E16).Set("B3", 1).Set("B4", -1E16);
+                for (int i = 1; i <= 16; i++)
+                    distinct.F($"C{i}", $"=SUM(IF(A1:A320>A{i},B1:B320,0))");
+                distinct.Calc();
+                T.True(distinct.V("C1").IsNumber && distinct.V("C1").Number == 1, "cancelled terms");
+                distinct.Set("B3", -0.25).Calc();
+                T.True(distinct.V("C1").IsNumber && distinct.V("C1").Number == -0.25, "new middle term");
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
+    }
+
+    static void DisputedFilter()
+    {
+        var b = new Book();
+        for (int i = 1; i <= 321; i++)
+            b.Set($"A{i}", -1).Set($"B{i}", i == 1 || i == 320 ? 1 : 0).Set($"C{i}", 1);
+        // Two observations can exchange places while the total stays at 1.
+        // The count's second criterion excludes one of them so the count changes.
+        b.Set("C320", 2);
+        b.F("A1", "=SUM(1E16,1,-1E16)").F("A320", "=1-A1").Set("A321", 0.5);
+        string[] formulas = [
+            "SUM(IF(A1:A321>A321,B1:B321,0))", "SUMIF(A1:A321,\">\"&A321,B1:B321)",
+            "SUMIFS(B1:B321,A1:A321,\">\"&A321,C1:C321,\">0\")",
+            "COUNTIFS(A1:A321,\">\"&A321,C1:C321,\"<2\")",
+            "AVERAGEIFS(B1:B321,A1:A321,\">\"&A321,C1:C321,\">0\")"];
+        for (int i = 0; i < formulas.Length; i++)
+            b.F($"D{i+1}", "=" + formulas[i]).F($"E{i+1}", $"=IFERROR(N(D{i+1}),-7)")
+                .F($"F{i+1}", $"=IFERROR(N({formulas[i]}),-7)");
+        void Check(bool usable)
+        {
+            b.Calc();
+            for (int i = 1; i <= formulas.Length; i++)
+                foreach (char c in "DEF")
+                {
+                    string cell = $"{c}{i}";
+                    T.True(b.Usable(cell) == usable && b.V(cell).IsNumber && b.V(cell).Number == 1,
+                        $"{cell} expected 1 usable={usable}, got {b.V(cell)} usable={b.Usable(cell)}");
+                }
+        }
+        Check(false);
+        b.Set("A1", 1);
+        Check(true);
+        b.F("A1", "=SUM(1E16,1,-1E16)");
+        Check(false);
     }
 
     static void TiedCriteria()

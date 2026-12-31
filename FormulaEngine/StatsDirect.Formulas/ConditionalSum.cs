@@ -1,0 +1,141 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace StatsDirect.Formulas;
+
+internal static partial class FunctionTable
+{
+    // SUM(IF(keys > threshold, amounts, 0)). The threshold is one of the keys.
+    // No other use of IF, implicit intersection or calculated amount comes here.
+    static bool SumFilteredColumn(EvalContext ctx, FuncNode choice, out Value result)
+    {
+        result = default;
+        if (!ctx.Dynamic || ctx.Depth != 1 || ctx.Looking || ctx.Theirs || RangeCache.Nothing ||
+            choice.Args is not [BinaryNode { Op: '<' or '>' or 'L' or 'G', Left: AreaRefNode, Right: CellRefNode } test,
+                AreaRefNode amounts, ConstNode { Value.IsNumber: true, Value.Number: 0 } otherwise] ||
+            !test.Left.TryArea(ctx, out var keys) || keys.Cols != 1 || keys.Rows < 256 ||
+            !test.Right.TryArea(ctx, out var cell) || cell.Sheet != keys.Sheet || cell.Col0 != keys.Col0 ||
+            cell.Row0 < keys.Row0 || cell.Row0 > keys.Row1 ||
+            !amounts.TryArea(ctx, out var values) || !FixedNumbers(values, keys.Rows) ||
+            keys.Sheet.ColOrNull(keys.Col0) is not { AnyDoubt: false } column || column.Capacity <= keys.Row1 ||
+            (column.View is { Shown: not 0 } view ? view.Kinds : column.Kinds)
+                .AsSpan(keys.Row0, keys.Rows).ContainsAnyExcept((byte)ValueKind.Number)) return false;
+
+        // Estimate reuse on the original keys, including when checking a
+        // perturbed view. This affects only the choice of evaluator. A column
+        // of unique cutoffs is better served by the usual array calculation.
+        var original = column.View is { Shown: not 0 } shown ? shown.Numbers : column.Numbers;
+        if (!ctx.Cache.Get(keys).RepeatedKeys(original.AsSpan(keys.Row0, keys.Rows))) return false;
+
+        // Read the whole expression on a cache hit too. In particular a pending
+        // amount, a disputed spill or a new value of the pivot must still count.
+        Value source = ctx.OneOf(test.Left), threshold = ctx.OneOf(test.Right);
+        ctx.FoldIn(test.Op);
+        bool moving = ctx.Slight;
+        Chosen(ctx, amounts, Use.Whole, nought: true);
+        Chosen(ctx, otherwise, Use.Whole, nought: true);
+        if (ctx.Blocked) return true;
+        if (!threshold.IsNumber || source.Kind != ValueKind.Range || column.AnyDoubt ||
+            column.Kinds.AsSpan(keys.Row0, keys.Rows).ContainsAnyExcept((byte)ValueKind.Number))
+        {
+            ctx.TaintedByFunction = true;
+            result = NotCalculatedHere;
+            return true;
+        }
+        int n = keys.Rows;
+        ctx.Holding.Take((moving ? 36L : 27L) * n);
+        ctx.Tick();
+        double x = threshold.Number, near = moving ? ctx.Nearby(1) : 0;
+        if (moving && ctx.Turn == EvalContext.Together && ctx.Comparing) ctx.CheckBoundary(keys, x);
+        var stats = ctx.Cache.Get(keys);
+        var numbers = values.Sheet.ColOrNull(values.Col0)!.Numbers;
+        int words = (n + 31) / 32;
+        var first = ctx.OriginalFilter(words);
+        bool below = test.Op is '<' or 'L';
+        bool indexed = first == null && stats.Owner != null && !stats.GoThrough;
+        double cut = indexed ? ProductCut(stats, test.Op, x, near) : 0;
+        if (!indexed || !stats.TryConditional(values, below, cut, out var group))
+        {
+            int[] rows = first ?? new int[words];
+            Agg total = Agg.New();
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 1023) == 0) EvalContext.Look();
+                bool selected;
+                if (first == null)
+                {
+                    double key = column.Numbers[keys.Row0 + i];
+                    selected = (indexed ? key < cut : Lower(key, test.Op, x, near)) == below;
+                    if (selected) rows[i >> 5] |= 1 << (i & 31);
+                }
+                else selected = (rows[i >> 5] & (1 << (i & 31))) != 0;
+                // Even a trailing zero can affect Excel's last addition.
+                total.Add(selected ? numbers[values.Row0 + i] : 0);
+            }
+            group = (rows, total);
+            if (indexed) stats.KeepConditional(cut, group);
+        }
+        ctx.Selected(group.Rows, columns: false, Way.Groups);
+        Agg a = group.Total;
+        ctx.NoteRead(a);
+        if (!Quick(ctx, a, false, out result))
+        {
+            var rows = group.Rows;
+            result = Give(ctx, Added.Of(tally =>
+            {
+                for (int i = 0; i < n; i++)
+                    tally.Number((rows[i >> 5] & (1 << (i & 31))) != 0 ? numbers[values.Row0 + i] : 0);
+            }, a.ByExcel), a.ByExcel, a.Sum, 1, a.Size);
+        }
+        return true;
+    }
+}
+
+internal sealed partial class RangeStats
+{
+    sealed record Conditional(RangeArea Values, bool Below, long Stamp)
+    {
+        internal readonly Dictionary<double, (int[] Rows, Agg Total)> Totals = [];
+        internal long Held;
+    }
+    Conditional? conditional;
+    bool? repeatingKeys;
+
+    internal bool RepeatedKeys(ReadOnlySpan<double> numbers)
+    {
+        if (repeatingKeys is bool known) return known;
+        Span<double> sample = stackalloc double[Math.Min(numbers.Length, 512)];
+        numbers[..sample.Length].CopyTo(sample);
+        sample.Sort();
+        int repeats = 0;
+        for (int i = 1; i < sample.Length; i++)
+            if (sample[i] == sample[i - 1]) repeats++;
+        bool keep = repeats >= sample.Length / 4;
+        repeatingKeys = keep;
+        return keep;
+    }
+
+    internal bool TryConditional(in RangeArea values, bool below, double cut, out (int[] Rows, Agg Total) group)
+    {
+        if (conditional == null || conditional.Values != values || conditional.Below != below ||
+            !RangeCache.Unchanged(values, conditional.Stamp))
+        {
+            if (conditional != null) Took(-conditional.Held);
+            conditional = new(values, below, Owner!.ClockForMasks);
+        }
+        return conditional.Totals.TryGetValue(cut, out group);
+    }
+
+    internal void KeepConditional(double cut, (int[] Rows, Agg Total) group)
+    {
+        long cost = 32 + (group.Rows.Length + 1) / 2;
+        if (conditional == null || Owner == null || conditional.Totals.Count >= 4096 ||
+            conditional.Held + cost > 1_000_000 || !Owner.Fits(cost)) return;
+        if (conditional.Totals.TryAdd(cut, group))
+        {
+            Took(cost);
+            conditional.Held += cost;
+        }
+    }
+}

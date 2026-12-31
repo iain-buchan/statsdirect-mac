@@ -992,6 +992,8 @@ internal static partial class FunctionTable
     {
         Reg("SUM", 1, Any, (ctx, call) =>
         {
+            if (call.Args is [FuncNode { Def.Name: "IF" } choice] && call.Alone &&
+                SumFilteredColumn(ctx, choice, out Value selected)) return selected;
             var agg = Agg.New();
             var start = ctx.Here();
             if (!Total(ctx, call, ref agg)) return Value.Empty;

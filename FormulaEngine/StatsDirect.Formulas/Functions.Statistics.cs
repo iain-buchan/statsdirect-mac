@@ -86,6 +86,30 @@ internal readonly struct Criterion
     public double Number => number;
     public string Text => text;
 
+    // An ordinary decimal from a text join. The significand and the power
+    // of ten are both exact integers in binary64. A single division therefore
+    // rounds exactly as parsing the string. Leave longer numbers, exponents
+    // and regional spellings to the general reader.
+    static bool DecimalLimit(ReadOnlySpan<char> text, out double limit)
+    {
+        limit = 0;
+        bool negative = text[0] == '-';
+        if (negative) text = text[1..];
+        if (text.Length is < 3 or > 16) return false;
+        int point = -1;
+        long digits = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            int digit = text[i] - '0';
+            if ((uint)digit <= 9) digits = digits * 10 + digit;
+            else if (text[i] == '.' && point < 0 && i != 0) point = i;
+            else return false;
+        }
+        if (point < 0 || point == text.Length - 1 || digits == 0) return false;
+        limit = Value.Of15(negative ? -digits : digits, point + 1 - text.Length);
+        return true;
+    }
+
     public static Criterion Parse(in Value v)
     {
         switch (v.Kind)
@@ -105,6 +129,14 @@ internal readonly struct Criterion
         else if (s.StartsWith('>')) { op = '>'; skip = 1; }
         else if (s.StartsWith('<')) { op = '<'; skip = 1; }
         else if (s.StartsWith('=')) { op = '='; skip = 1; }
+        // A numeric inequality never compares the spelling of its operand.
+        // Avoid a second string for every threshold in a filled column.
+        if (op is 'G' or 'L' or '<' or '>' && s.Length > skip)
+        {
+            if (s.Length == skip + 1 && char.IsAsciiDigit(s[skip])) return Numeric(op, s[skip] - '0');
+            if (DecimalLimit(s.AsSpan(skip), out double limit) || Value.TryParseNumber(s.AsSpan(skip), out limit))
+                return Numeric(op, limit);
+        }
         string rest = s[skip..];
         // "", "=" and "<>" with nothing after them are tests for empty cells. ">", "<", ">=" and "<=" with nothing after
         // them (">"&A1 where A1 is empty) let nothing through.
@@ -778,11 +810,15 @@ internal static partial class FunctionTable
             // A text may be the number of the test. And a range that few formulas ask about is not put in order for them.
             if ((test.Op == '=' && s.A.Texts != 0) || s.GoThrough) return 0;
             var upTo = s.RowsUpTo;
-            var (below, belowOrEqual) = s.PositionAsTested(test.Number, test.Near);
-            key = EvalContext.Mixed(EvalContext.Mixed(key + upTo[^1]) + test.Op switch
+            ulong selected;
+            if (test.Op is '<' or 'G' or 'L' or '>')
+                selected = upTo[s.OneBoundary(test.Number, test.Near, test.Op is 'L' or '>')];
+            else
             {
-                '<' or 'G' => upTo[below], 'L' or '>' => upTo[belowOrEqual], _ => upTo[belowOrEqual] - upTo[below],
-            });
+                var (below, belowOrEqual) = s.PositionAsTested(test.Number, test.Near);
+                selected = upTo[belowOrEqual] - upTo[below];
+            }
+            key = EvalContext.Mixed(EvalContext.Mixed(key + upTo[^1]) + selected);
         }
         return key | 1;
 
@@ -921,7 +957,7 @@ internal static partial class FunctionTable
         if (tests == 1 && what is 3 or 4) return OneExtreme(ctx, call, what);
         // The ranges of the tests, and last that of the values, or once more the first where rows are counted.
         bool nearby = ctx.Nearby(1) > 0;
-        var spare = tests == 2 && ctx.Turn != 0 ? ctx.Cache.TakePair() : default;
+        var spare = tests == 2 && ctx.Turn != 0 ? ctx.Cache.TakePair(nearby) : default;
         var areas = spare.Areas ?? new RangeArea[tests + 1];
         var criteria = spare.Tests ?? new Criterion[tests];
         int size = nearby ? 2 * tests : tests;

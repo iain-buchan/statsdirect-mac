@@ -6,18 +6,93 @@ namespace StatsDirect.Formulas;
 
 internal sealed partial class RangeStats
 {
+    // RowsThat needs only one end of PositionAsTested for an inequality.
+    // The sorted values belong to this revision of this range. Keep one
+    // answer for a fixed second criterion such as "<5".
+    (double Number, double Near, bool Upper, int Index, bool Known) boundary;
+
+    internal int OneBoundary(double x, double near, bool upper)
+    {
+        if (boundary.Known && boundary.Number == x && boundary.Near == near && boundary.Upper == upper)
+            return boundary.Index;
+        var sorted = Sorted;
+        int lo = 0, hi = sorted.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (Value.Order15(sorted[mid], x) < (upper ? 1 : 0)) lo = mid + 1;
+            else hi = mid;
+        }
+        if (near > 0)
+        {
+            if (upper) lo = Math.Max(lo, Position(x + near).BelowOrEqual);
+            else lo = Math.Min(lo, Position(Math.BitDecrement(x - near)).BelowOrEqual);
+        }
+        boundary = (x, near, upper, lo, true);
+        return lo;
+    }
+
     // Repeated cuts of a dense numeric column with an optional fixed filter.
     // The caller has already determined the split using its normal comparison.
     // A key edit discards this RangeStats. Filter edits invalidate only the
-    // selected rows. No measure or sum is kept here.
+    // selected rows. A measure edit invalidates any saved totals.
     sealed record FilteredRows(RangeArea Gate, double Limit, bool Less, long Stamp)
     {
         internal int Uses;
         internal int[]? Counts, Masks;
         internal long Held;
+        internal RangeArea Measure;
+        internal bool Below;
+        internal long Measured;
+        internal int Asked;
+        internal Subtotal[]? Saved;
+    }
+
+    // Only the first pass is shared. The rounding decision and any
+    // exact second pass still take place independently for each formula.
+    internal struct Subtotal
+    {
+        internal Running Added;
+        internal ulong Members;
+        internal double Min, Max;
     }
 
     FilteredRows? filter;
+
+    // With the same ordered keys and the same fixed second filter, cuts in
+    // one direction form nested sets. Equal counts therefore identify the
+    // very same rows, including any zero weights. Never share by count
+    // across different filters, revisions, directions or measures.
+    internal Subtotal[]? RepeatedCut(int rank, bool below, in RangeArea values, int count)
+    {
+        var f = filter!;
+        var prefix = f.Counts!;
+        if (Owner == null || count == 0 || prefix[^1] == Area.Rows ||
+            (rank == 0 || prefix[rank] != prefix[rank - 1]) &&
+            (rank == Area.Rows || prefix[rank] != prefix[rank + 1]) ||
+            !RangeCache.SameInEveryLook(values)) return null;
+        if (f.Saved == null)
+        {
+            // Limit extra storage on overlapping ranges and short runs.
+            if (++f.Asked < Math.Max(128, prefix[^1] / 8)) return null;
+            int entries = Math.Min(prefix[^1] + 1, 16384);
+            long charge = entries * 9L;
+            if (!Owner.Fits(charge)) return null;
+            f.Saved = new Subtotal[entries];
+            f.Held += charge;
+            Took(charge);
+            f.Below = below;
+            f.Measure = values;
+            f.Measured = Owner.ClockForMasks;
+        }
+        if (f.Measure != values || f.Below != below) return null;
+        if (!RangeCache.Unchanged(values, f.Measured))
+        {
+            Array.Clear(f.Saved);
+            f.Measured = Owner.ClockForMasks;
+        }
+        return f.Saved;
+    }
 
     // A caller that records a choice supplies its own array. Conditional
     // aggregates without such a record can consume the scratch span immediately.
@@ -107,24 +182,52 @@ internal sealed partial class RangeStats
 internal static partial class FunctionTable
 {
     static bool FilteredTotal(EvalContext ctx, int what, in RangeArea keys, int rank, bool below,
-        in RangeArea gate, double limit, bool less, ReadOnlySpan<double> y, ref GroupTotal total)
+        in RangeArea gate, double limit, bool less, in RangeArea values, ReadOnlySpan<double> y, ref GroupTotal total)
     {
-        if (what > 2 || ctx.Turn != 0 ||
-            !ctx.Cache.Get(keys).TrySelection(rank, below, gate, limit, less, what == 0, null, out int count, out var rows))
+        if (what > 2 || ctx.Turn != 0) return false;
+        var stats = ctx.Cache.Get(keys);
+        if (!stats.TrySelection(rank, below, gate, limit, less, what == 0, null, out int count, out var rows))
             return false;
         if (what == 0) total.Added.Count = count;
         else
         {
-            // Add every selected measure, including zero, in worksheet order.
+            var saved = gate.Sheet != null ? stats.RepeatedCut(rank, below, values, count) : null;
+            // For a large range two counts may share a slot. Check the
+            // actual count before using it. Empty groups are never saved.
+            int slot = count & 16383;
+            if (saved != null && saved[slot].Added.Count == count)
+            {
+                ref var entry = ref saved[slot];
+                total.Added = entry.Added;
+                total.Members = entry.Members;
+                total.Min = entry.Min;
+                total.Max = entry.Max;
+                return true;
+            }
+            // Keep the accumulator local while walking the bitmap. This
+            // includes zero measures and preserves worksheet order.
+            Running added = default;
+            double min = 0, max = 0;
+            ulong members = 0;
             for (int w = 0; w < rows.Length; w++)
             {
                 if ((w & 31) == 0) EvalContext.Look();
                 for (uint bits = (uint)rows[w]; bits != 0; bits &= bits - 1)
                 {
                     int row = 32 * w + BitOperations.TrailingZeroCount(bits);
-                    total.Add(y[row], (uint)row);
+                    double x = y[row];
+                    if (added.Count == 0) min = max = x;
+                    else if (x < min) min = x;
+                    else if (x > max) max = x;
+                    members += EvalContext.Mixed((uint)row + 1);
+                    added.Add(x);
                 }
             }
+            total.Added = added;
+            total.Members = members;
+            total.Min = min;
+            total.Max = max;
+            if (saved != null) saved[slot] = new() { Added = added, Members = members, Min = min, Max = max };
         }
         return true;
     }
@@ -133,15 +236,16 @@ internal static partial class FunctionTable
 internal sealed partial class RangeCache
 {
     // A repeated precision check can make hundreds of thousands of small
-    // temporary arrays. Reuse one set only on a group hit: a miss can
+    // temporary arrays. Keep one set per size only on a hit: a miss can
     // retain the actual arrays as part of a Tested key. Nested calls may
     // never borrow buffers still in use by an outer call.
-    (RangeArea[]? Areas, Criterion[]? Tests, Value[]? Values) sparePair;
+    (RangeArea[]? Areas, Criterion[]? Tests, Value[]? Values) sparePair, spareNearby;
 
-    internal (RangeArea[]? Areas, Criterion[]? Tests, Value[]? Values) TakePair()
+    internal (RangeArea[]? Areas, Criterion[]? Tests, Value[]? Values) TakePair(bool nearby)
     {
-        var result = sparePair;
-        sparePair = default;
+        ref var slot = ref (nearby ? ref spareNearby : ref sparePair);
+        var result = slot;
+        slot = default;
         return result;
     }
 
@@ -150,6 +254,7 @@ internal sealed partial class RangeCache
         Array.Clear(areas);
         Array.Clear(tests);
         Array.Clear(values);
-        sparePair = (areas, tests, values);
+        if (values.Length == 4) spareNearby = (areas, tests, values);
+        else sparePair = (areas, tests, values);
     }
 }

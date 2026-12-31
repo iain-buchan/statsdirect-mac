@@ -53,7 +53,7 @@ internal static partial class FunctionTable
             if (other.Cols != 1 || other.Rows != rows || !NoneForViewing(other) ||
                 !Cut(ctx, other, criteria[1], out double right, out bool less, out _)) return false;
             var z = other.Sheet.ColOrNull(other.Col0)!.Numbers.AsSpan(other.Row0, rows);
-            if (FilteredTotal(ctx, what, keys, rank, below, other, right, less, y, ref total))
+            if (FilteredTotal(ctx, what, keys, rank, below, other, right, less, values, y, ref total))
                 return true;
             for (int i = 0; i < rows; i++)
             {
@@ -63,7 +63,7 @@ internal static partial class FunctionTable
         }
         else
         {
-            if (FilteredTotal(ctx, what, keys, rank, below, default, 0, false, y, ref total)) return true;
+            if (FilteredTotal(ctx, what, keys, rank, below, default, 0, false, values, y, ref total)) return true;
             for (int i = 0; i < rows; i++)
             {
                 EvalContext.Steps(ref taken);

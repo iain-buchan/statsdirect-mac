@@ -25,6 +25,7 @@ static class WeighingTests
         T.Run("both ends of a group of near ties in a percent rank", PercentRankTies);
         T.Run("changed ties in calculated columns and readers of their ranks", ChangedTies);
         T.Run("dense numeric criteria keep the answers and marks of individual cell comparisons", DenseCriteria);
+        T.Run("distinct thresholds with the same filtered observations and changing weights", FilteredCuts);
         T.Run("repeated numeric cuts retain the same rows, totals, checks and readers", RepeatedCuts);
         T.Run("scalar conditional sums respect the array memory limit", ScalarSumBudget);
         T.Run("repeated MAXIFS and MINIFS preserve ties, edits and analytical eligibility", RepeatedExtremes);
@@ -1388,6 +1389,81 @@ static class WeighingTests
             foreach (string at in new[] { "D1", "E1" })
                 T.True(bytes < 18 * n ? !b.Usable(at) : b.Usable(at) && b.V(at).Number == 255, $"{at} limit {bytes}");
         }
+    }
+
+    static void FilteredCuts()
+    {
+        // Four different thresholds often admit the same observations.
+        // A different column, the opposite direction or an edit to the
+        // weights must not inherit a previous answer for the same count.
+        static List<string> Read()
+        {
+            var b = new Book();
+            for (int i = 1; i <= 1024; i++)
+            {
+                b.S.SetNumber(i - 1, 0, i);
+                b.S.SetNumber(i - 1, 1, (i % 17 - 8) / 10.0);
+                b.S.SetNumber(i - 1, 2, i % 4 == 0 ? 0 : 1);
+                b.S.SetNumber(i - 1, 3, i / 8.0);
+            }
+            b.Set("B4", 1E16).Set("B8", 1).Set("B12", -1E16);
+            for (int i = 1; i <= 512; i++)
+            {
+                string test = $"A1:A1024,\"<\"&A{i},C1:C1024,\"<1\"";
+                b.F($"E{i}", $"=SUMIFS(B1:B1024,{test})")
+                    .F($"F{i}", $"=AVERAGEIFS(B1:B1024,{test})")
+                    .F($"G{i}", $"=COUNTIFS({test})")
+                    .F($"H{i}", $"=SUMIFS(D1:D1024,{test})")
+                    .F($"I{i}", $"=SUMIFS(B1:B1024,A1:A1024,\">=\"&A{i},C1:C1024,\"<1\")")
+                    .F($"J{i}", $"=IFERROR(N(E{i}),-711)");
+            }
+            var results = new List<string>();
+            for (int pass = 0; pass < 6; pass++)
+            {
+                if (pass == 1) b.Set("B16", 62.125); // measure only
+                if (pass == 2) b.Set("C16", 1).Set("C17", 0); // membership swap
+                if (pass == 3) b.Set("A17", 620); // key only
+                if (pass == 4) b.F("B17", "=1/0");
+                if (pass == 5) b.Set("A17", 17).Set("C17", 1).Set("C16", 0).Set("B16", 0.8).Set("B17", -0.8);
+                b.Calc();
+                for (int i = 0; i < 512; i++)
+                    for (int j = 4; j <= 9; j++) results.Add(Shown(b, i, j));
+            }
+            return results;
+        }
+
+        try
+        {
+            RangeCache.KeepNothing();
+            var expected = Read();
+            RangeCache.KeepAlways(false);
+            var actual = Read();
+            for (int i = 0; i < expected.Count; i++)
+                T.True(actual[i] == expected[i], $"filtered cut {i}: {expected[i]} became {actual[i]}");
+        }
+        finally { RangeCache.KeepAlways(false); }
+
+        var book = new Book();
+        double x = 1.125;
+        for (int i = 0; i < 401; i++) book.S.SetNumber(i, 0, x + Math.ScaleB(i - 200, -52));
+        var stats = book.W.Calc.Cache.Get(new RangeArea(book.S, 0, 0, 400, 0));
+        _ = stats.Sorted;
+        foreach (double near in new[] { 0, 4.1 * Math.ScaleB(x, -49), Math.ScaleB(x, -48) })
+            for (int j = -210; j <= 210; j++)
+            {
+                double cut = x + Math.ScaleB(j, -52);
+                var (lower, upper) = stats.PositionAsTested(cut, near);
+                T.True(stats.OneBoundary(cut, near, false) == lower && stats.OneBoundary(cut, near, true) == upper,
+                    $"one-sided cut {j}, radius {near}");
+            }
+        foreach (string text in new[] { "0.0", "-0.00000000000001", "1.125", "1.005000000000005",
+            "12345678901234.5", "000.012", "0.7%", "1.25e-7", "-99999999999999.9" })
+            foreach (string op in new[] { "<", "<=", ">", ">=" })
+            {
+                var test = Criterion.Parse(Value.Str(op + text));
+                T.True(test.IsNumberTest && Value.TryReadNumber(text, out double n, asTest: true) &&
+                    test.Number == n, $"numeric criterion {op}{text}");
+            }
     }
 
     static void RepeatedCuts()

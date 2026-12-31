@@ -275,7 +275,7 @@ internal static class HostParameters {
         int last = RowsWithNumbers(numbers);
         int[] rows = MatchedRows(numbers);
         return last > 0 && labels.Variables.All(v => v.Length >= last && v.Length < required
-            && !(rows != null && v.Origin is WorksheetOrigin origin && WorksheetDataRows(origin, v.Length) is int[] own && own[0] != rows[0]));
+            && !(rows != null && v.Origin is WorksheetOrigin origin && MatchingRows(origin, v.Length) is int[] own && !own.AsSpan().SequenceEqual(rows.AsSpan(0, v.Length))));
     }
     static int RowsWithNumbers(DataFrame frame) => frame.Variables.All(v => v is DoubleVariable)
         ? frame.Variables.Cast<DoubleVariable>().Select(v => Array.FindLastIndex(v.Data, n => n != Constant.MISSING) + 1).DefaultIfEmpty(0).Max() : 0;
@@ -287,8 +287,18 @@ internal static class HostParameters {
             if (variable is StringVariable text) Array.Fill(text.Data, string.Empty, length, required - length);
         }
     }
+    // A label, category or numeric column can be read only to its last entry. Its origin still describes the entire selection,
+    // including any trailing blanks and hidden rows. Compare the visible rows actually read, also when this was the first selection.
+    // Never infer positions for a reader that drops observations within the column, or for values added by padding.
+    static int[] MatchingRows(WorksheetOrigin origin, int length) {
+        var rows = WorksheetDataRows(origin, length);
+        if (rows != null || length < 1 || origin == null || origin.WasPadded ||
+            origin.Mode is not (DataAcquisitionMode.Text or DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.NumericReplaceMissing)) return rows;
+        int selected = origin.DataRowIndices?.Length ?? origin.Rows - (origin.HasTitle ? 1 : 0);
+        return selected > length ? WorksheetDataRows(origin, selected)?[..length] : null;
+    }
     static int[] MatchedRows(DataFrame matched) =>
-        WorksheetDataRows(matched.Variables.FirstOrDefault(v => v.Length == matched.MaxRows && v.Origin is WorksheetOrigin)?.Origin as WorksheetOrigin, matched.MaxRows);
+        MatchingRows(matched.Variables.FirstOrDefault(v => v.Length == matched.MaxRows && v.Origin is WorksheetOrigin)?.Origin as WorksheetOrigin, matched.MaxRows);
     // The zero-based row read as the heading of a column whose data rows are known, or -1 (Windows WorksheetHeadingRow, the nearest
     // visible selected row above the data). On the Mac a heading that is counted in is always the first row of the range; the rows
     // between it and the data are hidden.
@@ -344,7 +354,7 @@ internal static class HostParameters {
         if (f.SameLengthAsParameter is not { Count: > 0 } || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
         if (required < 1 || MatchedRows(matched) is not int[] requiredRows) return;
         foreach (var variable in frame.Variables)
-            if (variable.Origin is WorksheetOrigin origin && variable.Length == required && WorksheetDataRows(origin, variable.Length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows.AsSpan(0, required)))
+            if (variable.Origin is WorksheetOrigin origin && variable.Length == required && MatchingRows(origin, variable.Length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows.AsSpan(0, required)))
                 throw new ArgumentException(Formatting.SelectedRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[required-1]));
     }
     static JsonElement CheckPredictorRows(JsonElement input, DataFrame matched, int required, ref WorksheetOrigin[] sliceOrigins) {
@@ -959,7 +969,7 @@ internal static class HostParameters {
     // An output frame for the grid: cells (missing values left out), each variable's length, and how the
     // Windows shell would place it in the worksheet (placement, keepSelection, missingIndicator, formulae).
     // `byRows`: the values belong to the rows of a worksheet selection, so that the page can put them beside these (write-back.mjs).
-    internal static object FrameOutput(DataFrame frame, bool formulae, string placement, bool keepSelection, string missingIndicator, bool byRows) {
+    internal static object FrameOutput(DataFrame frame, bool formulae, string placement, bool keepSelection, string missingIndicator, bool byRows, bool categoryKey = false) {
         var cells = new List<object>();
         for (int c = 0; c < frame.VariableCount; c++) {
             // A variable without a title (a rotated block) gets no title cell, as Windows writes none; a null
@@ -967,7 +977,7 @@ internal static class HostParameters {
             var v = frame.Variables[c]; if (v.Title != null) cells.Add(new { col = c, row = 0, text = v.Title, kind = "text" });
             for (int r = 0; r < v.Length; r++) { object o = v.DataAsObject(r); if (o is double missing && (missing == Constant.MISSING || !double.IsFinite(missing))) continue; if (o == null) { cells.Add(new { col = c, row = r + 1, text = "", kind = "text" }); continue; } cells.Add(new { col = c, row = r + 1, text = RoundTripNumber.ObjectText(o, CultureInfo.InvariantCulture), kind = o is double || o is int ? "number" : "text" }); }
         }
-        return new { name = frame.Name ?? "Analysis data", rows = frame.MaxRows + 1, columns = frame.VariableCount, cells, headerRow = true, hidden = false, lengths = frame.Variables.Select(v => v.Length).ToArray(), byRows, placement, keepSelection, missingIndicator, formulae, searched = Searched(frame) };
+        return new { name = frame.Name ?? "Analysis data", rows = frame.MaxRows + 1, columns = frame.VariableCount, cells, headerRow = true, hidden = false, lengths = frame.Variables.Select(v => v.Length).ToArray(), byRows, categoryKey, placement, keepSelection, missingIndicator, formulae, searched = Searched(frame) };
     }
     // The columns that a search of worksheet cells gives (StatsDirectUI/Data/SearchedCells.cs) take the place of the cells that matched and of
     // no others, as on Windows (write-back.mjs planSearched): for each column where the values that were read stand in the worksheet, and which

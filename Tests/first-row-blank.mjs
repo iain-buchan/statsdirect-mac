@@ -105,4 +105,47 @@ for (const [standardisation, standard, weeks] of [['weight|age|cdc2000,uk1990,wh
   assert.equal(asked.includes('gestational-age'), weeks, asked.join(' '));
 }
 passed('child growth: each score beside its own child');
+
+// Selecting blank rows below a label or classifier does not allow it to start a row late. Check either selection extended,
+// with a hidden row inside the data as well as without. The extra column keeps the blank ends within the worksheet.
+for (const hiddenSpans of [[], [{columns: false, first: 3, last: 3}]]) {
+  const book = workbook([['Height', 110, 120, 130, 125, 135, 141, 139], ['Age', 5, 6, 7, 8, 9, 10, 11], ['Sex', 1, 0, 1, 0, 1, 0, 1],
+    ['Group', 'a', 'a', 'a', 'b', 'b', 'b', 'b'], ['Site', 'x', 'y', 'x', 'y', 'x', 'y', 'x'], notes], {hiddenSpans});
+  const read = (c, first, last) => selected(book, rows([c], first, last)).data;
+  const scores = sex => run('ChildGrowth', {standardisation: 'standing-height|age|cdc2000,uk1990', standard: 'uk1990', 'age-unit': 'year',
+    'sex-coding': 'f0m1', 'z-correction': 'all', 'include-centiles': false, measure: read(0, 2, 8), x: read(1, 2, 8), sex}).then(s => told(s.frames));
+  assert.equal(await scores(read(2, 2, 10)), await scores(read(2, 2, 8)));
+  for (const last of [9, 10]) await assert.rejects(scores(read(2, 3, last)), /column C provides data from rows 3 to 9/);
+  const cross = (c1, c2) => run('Crosstabs', {c1, c2}).then(s => s.html.replace(/Book[^<]*/g, ''));
+  const right = await cross(read(3, 2, 8), read(4, 2, 8));
+  for (const last of [8, 10]) {
+    assert.equal(await cross(read(3, 2, last), read(4, 2, 10)), right);
+    for (const tail of [9, 10]) await assert.rejects(cross(read(3, 2, last), read(4, 3, tail)), /column E provides data from rows 3 to 9/);
+  }
+}
+passed('trailing blanks in labels and classifiers preserve the matching worksheet rows');
+
+// The last selection can be shorter when labels are padded beside missing measurements. The worksheet uses this last
+// selection as the destination. Choosing only the five labels must place each score beside the same child as choosing all seven rows.
+for (const hiddenSpans of [[], [{columns: false, first: 6, last: 6}]]) {
+  const scores = async last => {
+    const fromFive = (heading, ...values) => [heading, null, null, null, ...values];
+    const book = workbook([fromFive('Height', 110, 120, 130, 125, 135), fromFive('Age', 5, 6, 7, 8, 9, 10, 11), fromFive('Sex', 1, 0, 1, 0, 1)], {hiddenSpans});
+    const sex = selected(book, rows([2], 5, last));
+    const {frames} = await run('ChildGrowth', {standardisation: 'standing-height|age|cdc2000,uk1990', standard: 'uk1990', 'age-unit': 'year',
+      'sex-coding': 'f0m1', 'z-correction': 'all', 'include-centiles': false,
+      measure: selected(book, rows([0], 5, 11)).data, x: selected(book, rows([1], 5, 11)).data, sex: sex.data});
+    put(book, frames, sex, 'LastColumn');
+    return column(book, 3, 11);
+  };
+  const whole = await scores(11);
+  assert.deepEqual(whole.slice(1, 4), ['.', '.', '.']);
+  for (let r = 4; r <= 8; r++) {
+    if (r === 6 && hiddenSpans.length) assert.equal(whole[r], '.');
+    else assert.ok(Number.isFinite(Number(whole[r])));
+  }
+  assert.deepEqual(whole.slice(9), ["'*'", "'*'"]);
+  assert.deepEqual(await scores(9), whole);
+}
+passed('short labels preserve the worksheet rows of the scores');
 end();

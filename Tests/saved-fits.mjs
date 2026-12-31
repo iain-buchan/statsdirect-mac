@@ -2,7 +2,8 @@
 // stands in the row of its record, in whatever order the records are, whichever of them are left out for a missing value or hidden, and wherever the
 // selection starts and ends (Windows 5.4.35, tests/DecimalReadings/SavedFits.cs).
 //   node Tests/saved-fits.mjs Tests/operation-driver FullEngine/publish/StatsDirectEngine.dylib
-import {connect, put, rows, selected, workbook} from './page-engine.mjs';
+import assert from 'node:assert/strict';
+import {column, connect, put, rows, selected, workbook} from './page-engine.mjs';
 
 const engine = connect(...process.argv.slice(2, 4)), wrong = [];
 // y, x, z, responders, total, 0 or 1, events and time of twelve records, in the order of x
@@ -69,5 +70,31 @@ for (const analysis of analyses) {
   console.log(faults.length ? `WRONG ${analysis[0]}: ${faults.join(' | ')}` : `PASS: ${analysis[0]}: ${right.length} columns, each value in the row of its record`);
   if (faults.length) wrong.push(analysis[0]);
 }
+// Categorise can return a longer key and counts alongside the per-record codes. Neither table may displace the other.
+for (const hidden of [false, true]) for (const last of [8, 10, 14]) for (const key of [false, true]) {
+  const book = workbook([['Age', 71, 70, 69, 68, 21, 52, 84]], {hiddenSpans: hidden ? [{columns: false, first: 6, last: 6}] : []});
+  const source = column(book, 0), input = selected(book, rows([0], 6, last));
+  const {frames} = await engine.run('GroupCategorise', {data: input.data, groups: 'ages-6', key});
+  put(book, frames, input);
+  const {store} = book.sheets[0];
+  const check = () => {
+    assert.deepEqual(column(book, 0), source);
+    assert.deepEqual(column(book, 1, 9).slice(1), ['.', '.', '.', '.', '4', hidden ? '.' : '5', '7', '.']);
+    if (key) {
+      const labels = ["'< 1'", "'>= 1; < 5'", "'>= 5; < 15'", "'>= 15; < 35'", "'>= 35; < 65'", "'>= 65; < 75'", "'>= 75'"];
+      const counts = ['0', '0', '0', '1', hidden ? '0' : '1', '0', '1'];
+      if (hidden) { labels.splice(5, 0, '.'); counts.splice(5, 0, '.'); }
+      assert.deepEqual(column(book, 2, labels.length + 2), ["'category'", ...labels, '.']);
+      assert.deepEqual(column(book, 3, counts.length + 2), ["'count'", ...counts, '.']);
+    }
+  };
+  check();
+  store.undo();
+  assert.deepEqual(column(book, 0), source);
+  assert.deepEqual(column(book, 1), Array(12).fill('.'));
+  store.redo();
+  check();
+}
+console.log('PASS: Categorise with and without the longer key and counts, hidden rows and undo/redo');
 engine.end();
 if (wrong.length) process.exitCode = 1;

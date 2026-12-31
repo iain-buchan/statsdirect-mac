@@ -419,8 +419,11 @@ internal sealed partial class OperationHost : ITemplateHost {
         return null;
     }
     public void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition) {
-        job.Check(); Frames.Add(HostParameters.FrameOutput(frame, isFormulae, defaultPosition.ToString(), keepSelection, missingIndicator ?? Formatting.ASTERISK,
-            job.RowsTaken.Contains(frame.MaxRows)));
+        job.Check();
+        // Categorise returns one code per input row followed by a separate key and counts, which can be longer than the input.
+        bool categoryKey = job.Operation.Name == "GroupCategorise" && frame.VariableCount == 3 && job.RowsTaken.Contains(frame.Variables[0].Length);
+        Frames.Add(HostParameters.FrameOutput(frame, isFormulae, defaultPosition.ToString(), keepSelection, missingIndicator ?? Formatting.ASTERISK,
+            job.RowsTaken.Contains(frame.MaxRows), categoryKey));
     }
     public IScriptEngine GetScriptEngine(string language) => ScriptEngine.CanHandle(language) ? new ScriptEngine() : null;
     public string pval(double p) => Formatting.pval(p, Preferences.PDecimalPlaces, Preferences.UseScientificNotationForSmallPValues);

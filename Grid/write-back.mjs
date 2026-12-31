@@ -13,12 +13,23 @@ function planSearched(store, frame, selection, hidden) {
   // Each column would lose the cells of rows that were not selected in it.
   if (deletesRows && columns.some(({firstRow, lastRow}) => firstRow !== columns[0].firstRow || lastRow !== columns[0].lastRow))
     throw new Error('Rows can only be deleted if the same rows are selected in every column. Select the columns again.');
+  // Moving the survivors up twice over the same cells can lose or duplicate them, depending on selection order.
+  if (deletes && !deletesRows) {
+    const moving = columns.filter(c => c.matched.length).sort((a, b) => a.column - b.column || a.firstRow - b.firstRow);
+    if (moving.some((c, i) => i && c.column === moving[i-1].column && c.firstRow <= moving[i-1].lastRow))
+      throw new Error('The ranges to delete cells from overlap. Select each cell only once.');
+  }
   for (const c of frame.cells ?? []) if (c.row > 0) values.set(c.col + ',' + (c.row - 1), c);
   const missing = typeof frame.missingIndicator === 'string' ? frame.missingIndicator : '*';
   const merged = (c, r) => store.mergedRegions?.some(m => c >= m.firstColumn && c <= m.lastColumn && r >= m.firstRow && r <= m.lastRow);
+  // Replacing a dynamic anchor also clears its spill, even outside the selection. Only an array of one can be replaced here.
+  const spills = new Set((store.calculationRegions ?? store.formulaRegions).filter(a => a.lastRow > a.firstRow || a.lastColumn > a.firstColumn)
+    .map(a => a.firstColumn + ',' + a.firstRow));
   const change = (c, r, text, kind, number) => {
     if (hidden.hidden(r)) throw new Error('The visible worksheet rows have changed. Run the analysis again.');
     if (merged(c, r)) throw new Error('The results would replace part of a merged cell. Choose other cells or unmerge the cells first.');
+    if (store.formulaResult(c, r) && (!store.dynamicAnchor(c, r) || spills.has(c + ',' + r)))
+      throw new Error('Cells of an array formula cannot be changed one by one. Choose other cells.');
     if (store.formula(c, r)) taking.add(c + ',' + r);
     edits.push(text === '' ? [c, r, '', 'blank'] : [c, r, text, kind, number]);
   };
@@ -178,18 +189,25 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
     // the first data row. A frame without titles (a rotated block) starts in the title row, as on Windows.
     // `byRows`: one value for each row that the engine took, which are fewer when the selection goes on below the data.
     const length = Math.max(0, ...lengths);
-    const top = !titled ? 0 : !options.startAtTop && (inputRows === length || frame.byRows === true && length < inputRows) && length > 0 && range.firstRow >= (header ? 2 : 1)
-      ? range.firstRow - 1 : header ? 1 : 0;
-    const bottom=hidden.end(top,length);
+    // A last selection of labels can be shorter than the input. Padding after its last row is all missing.
+    const beside = titled && !options.startAtTop && inputRows > 0 && range.firstRow >= (header ? 2 : 1);
+    const fits = length === inputRows || frame.byRows === true && (length < inputRows || !(frame.cells ?? []).some(c => c.row > inputRows));
+    const top = !titled ? 0 : beside && fits && length > 0 ? range.firstRow - 1 : header ? 1 : 0;
+    // A longer category key and its counts stay together at the top. Only the codes belong beside the selected observations.
+    const codeTop = beside && frame.categoryKey === true && lengths[0] <= inputRows ? range.firstRow - 1 : top;
+    const endRow = hidden.end(top, length), codeEnd = codeTop === top ? endRow : hidden.end(codeTop, lengths[0]);
+    const bottom = Math.max(endRow, codeEnd);
     if (bottom>=MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
-    const targets=physicalRows(hidden,top+1,bottom+1);
+    const targets = physicalRows(hidden, top + 1, endRow + 1);
+    const codeTargets = codeTop === top ? targets : physicalRows(hidden, codeTop + 1, codeEnd + 1);
     const showTitle=header && titled && !hidden.hidden(0);
     for (let v = 0; v < count; v++) {
       const c = columns[v], title = cell.get(`${v},0`);
+      const positions = v === 0 ? codeTargets : targets, start = v === 0 ? codeTop : top;
       if (showTitle && title) { movedCol(c).set(0, {text: title.text, kind: 'text'}); }
       for (let r = 0; r < (lengths[v] ?? 0); r++) {
         const got = cell.get(`${v},${r + 1}`), text = got ? got.text : missing, kind = got ? got.kind : 'text';   // the missing indicator is text
-        movedCol(c).set(targets ? targets[r]-1 : top + r, {text, kind});
+        movedCol(c).set(positions ? positions[r]-1 : start + r, {text, kind});
       }
     }
     const y = showTitle ? 0 : hidden.next(top);

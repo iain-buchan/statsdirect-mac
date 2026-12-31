@@ -148,14 +148,30 @@ internal static class HostDataForms {
         var a=HostAmendments.Form(job,"Filter worksheet rows",new[]{HostAmendments.Field("column","Filter column number",1,"integer",1,data.VariableCount),HostAmendments.Field("match","Keep rows containing this text (blank keeps all)","","text")},v=>{
             double c=HostParameters.Number(v.GetProperty("column"));if(c<1||c>data.VariableCount||c!=Math.Truncate(c))throw new ArgumentException("Choose a valid column.");
         },"StatsDirect for Mac opens the matching rows in a new worksheet; the original stays as it is, and no rows are hidden.");
-        var key=data.Variables[(int)HostParameters.Number(a.GetProperty("column"))-1];string match=a.GetProperty("match").GetString();
-        // As Find in the worksheet (GridStore.searchTexts): the figures of a number after its first 15 count only in a search for so many.
-        bool many=match.Count(char.IsDigit)>15;
-        bool Has(object cell)=>RoundTripNumber.ObjectText(cell,CultureInfo.CurrentCulture).Contains(match,StringComparison.CurrentCultureIgnoreCase);
-        // A column that also holds words comes as texts. No text that was typed as one looks like a number with so many figures.
-        bool Matches(object cell)=>many||!(cell is double x||cell is string {Length:>16} text&&text.AsSpan().IndexOfAny('.','e','E')>=0&&
-            double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out x))||x==Constant.MISSING?Has(cell):Has(HostParameters.FirstFigures(x))||Has(HostParameters.ShownNumber(x));
-        var rows=Enumerable.Range(0,data.MaxRows).Where(r=>Matches(r<key.Length?key.DataAsObject(r):"")).ToArray();
+        int column = (int)HostParameters.Number(a.GetProperty("column")) - 1;
+        var key = data.Variables[column];
+        string match = a.GetProperty("match").GetString();
+        // The form receives texts, including calculated numbers. Only numbers lose their last figures for a short search.
+        // The worksheet marks a column that needs this with textRows, listing its numeric-looking literal texts.
+        HashSet<int> words = null;
+        var input = host.WorksheetSelections.FirstOrDefault(s => ReferenceEquals(s.frame, data)).input;
+        if (input.ValueKind == JsonValueKind.Object && input.TryGetProperty("columns", out var columns)) {
+            // LeaveOutBlankColumns may have removed empty columns before the filter column was chosen.
+            var selected = columns.GetArrayLength() == data.VariableCount ? columns[column] :
+                columns.EnumerateArray().Where(c => c.GetProperty("values").EnumerateArray().Any(v => !string.IsNullOrWhiteSpace(v.ToString()))).ElementAt(column);
+            if (selected.TryGetProperty("textRows", out var textRows) && textRows.ValueKind == JsonValueKind.Array)
+                words = textRows.EnumerateArray().Select(row => row.GetInt32()).ToHashSet();
+        }
+        bool many = match.Count(char.IsDigit) > 15;
+        bool Has(object cell) => RoundTripNumber.ObjectText(cell, CultureInfo.CurrentCulture).Contains(match, StringComparison.CurrentCultureIgnoreCase);
+        bool Matches(int row) {
+            object cell = row < key.Length ? key.DataAsObject(row) : "";
+            if (many) return Has(cell);
+            if (cell is not double x && (words == null || words.Contains(row) || cell is not string { Length: > 16 } text ||
+                text.AsSpan().IndexOfAny('.', 'e', 'E') < 0 || !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out x))) return Has(cell);
+            return x == Constant.MISSING ? Has(cell) : Has(HostParameters.FirstFigures(x)) || Has(HostParameters.ShownNumber(x));
+        }
+        var rows = Enumerable.Range(0, data.MaxRows).Where(Matches).ToArray();
         host.Frames.Add(HostParameters.FrameOutput(TakeRows(data,rows,"Filtered data"),false));return context;
     }
     static DataFrame TakeRows(DataFrame data,int[] rows,string name) {

@@ -167,17 +167,19 @@ public static partial class RScriptIO {
                 return alone != null && alone.VariableCount > 0 ? alone.Variables[0] : null;
             } catch (Exception) { return null; }
         }
-        var readAt = new Dictionary<(CandidateSpan Span, int Column), (IVariable Variable, int Rows)>();
-        (IVariable Variable, int Rows) ReadAt(CandidateSpan span, int index) {
+        var readAt = new Dictionary<(CandidateSpan Span, int Column), (IVariable Variable, int Rows, JsonElement Cells)>();
+        (IVariable Variable, int Rows, JsonElement Cells) ReadAt(CandidateSpan span, int index) {
             if (readAt.TryGetValue((span, index), out var known)) return known;
             IVariable variable = null;
             int rows = 0;
+            JsonElement cells = default;
             var candidates = searched ? scoped.GetValueOrDefault(span) : legacy;
             if (candidates != null && candidates.TryGetValue(index, out var candidate)) {
+                cells = candidate;
                 rows = candidate.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array ? values.GetArrayLength() : 0;
                 variable = Alone(Column(candidate, RScriptWriter.Text(candidate, "title") ?? ""));
             }
-            return readAt[(span, index)] = (variable, rows);
+            return readAt[(span, index)] = (variable, rows, cells);
         }
         var result = new FrameValues();
         int[] own = columns.EnumerateArray().Select(c => c.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array ? v.GetArrayLength() : 0).ToArray();
@@ -202,10 +204,22 @@ public static partial class RScriptIO {
                 }
             return (values, hash);
         }
+        // Check the same label spellings at the recorded address and at every candidate address.
+        // Only the original record's hash can select an older representation.
+        (object[] Values, string Hash) RecordedValues(IVariable variable, int count, string expectedHash, JsonElement cells) {
+            var found = ValuesAtSpan(variable, count, expectedHash);
+            if (expectedHash == null || found.Hash == expectedHash || variable is DoubleVariable) return found;
+            foreach (bool dates in new[] { false, true }) {
+                if (Alone(Column(cells, variable.Title, true, dates)) is not IVariable earlier) continue;
+                var labels = ValuesAtSpan(earlier, count, expectedHash);
+                if (labels.Hash == expectedHash) return labels;
+            }
+            return found;
+        }
         // The analysis had the columns without the rounding of the worksheet's arithmetic. A record from before the engine of 5.4.35 hashes them with it.
         object[][] settled = null;
-        (object[] Values, string Hash) AsUsed(IVariable variable, int count, string expectedHash, int place) {
-            var found = ValuesAtSpan(variable, count, expectedHash);
+        (object[] Values, string Hash) AsUsed(IVariable variable, int count, string expectedHash, int place, JsonElement cells) {
+            var found = RecordedValues(variable, count, expectedHash, cells);
             if (expectedHash == null || found.Hash == expectedHash) return found;
             object[] taken = RunRecord.Settled(new[] { found.Values })[0];
             if (RunRecord.Hash(taken) == expectedHash) return (taken, expectedHash);
@@ -219,12 +233,7 @@ public static partial class RScriptIO {
             var variable = read.Variables[i];
             var column = pointer.Columns[i];
             bool moved = false;
-            var (values, hash) = ValuesAtSpan(variable, own[i], column.Hash);
-            foreach (bool dates in new[] { false, true }) {
-                if (column.Hash == null || hash == column.Hash || variable is DoubleVariable || Alone(Column(columns[i], variable.Title, true, dates)) is not IVariable earlier) break;
-                var labels = ValuesAtSpan(earlier, own[i], column.Hash);
-                if (labels.Hash == column.Hash) (variable, values, hash) = (earlier, labels.Values, labels.Hash);
-            }
+            var (values, hash) = RecordedValues(variable, own[i], column.Hash, columns[i]);
             if (column.Hash != null && hash != column.Hash) {
                 settled ??= RunRecord.Settled(read.Variables.Select((one, j) => ValuesAtSpan(one, own[j], null).Values));
                 if (RunRecord.Hash(settled[i]) == column.Hash) (values, hash) = (settled[i], column.Hash);
@@ -235,13 +244,13 @@ public static partial class RScriptIO {
                     int? found = ColumnLocator.Find(column, index => {
                         if (index == column.Column) return (variable.Title, hash);
                         var candidate = ReadAt(span, index);
-                        return candidate.Variable == null ? null : (candidate.Variable.Title, AsUsed(candidate.Variable, candidate.Rows, column.Hash, place).Hash);
+                        return candidate.Variable == null ? null : (candidate.Variable.Title, AsUsed(candidate.Variable, candidate.Rows, column.Hash, place, candidate.Cells).Hash);
                     });
                     if (found != null && found != column.Column) {
                         var candidate = ReadAt(span, found.Value);
                         if (candidate.Variable != null) {
                             variable = candidate.Variable;
-                            (values, hash) = AsUsed(variable, candidate.Rows, column.Hash, place);
+                            (values, hash) = AsUsed(variable, candidate.Rows, column.Hash, place, candidate.Cells);
                             column.Column = found.Value;   // the pointer now names the column's new place, which the script's comment gives
                             moved = true;
                         }

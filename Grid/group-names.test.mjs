@@ -32,3 +32,14 @@ test('they go to the engine with a selection, with separate ranges and with grou
   const slices = columnValues(w, 0, {revision: readRevision(w, w.sheets[0]), slices: [{column: 0, firstRow: 4, lastRow: 7, heading: ''}, {column: 0, firstRow: 2, lastRow: 3, heading: ''}]}).columns;
   assert.deepEqual(slices.map(c => c.textRows), [undefined, []], 'each range by itself');
 });
+test('a filter can distinguish long text identifiers from numbers in the visible rows', () => {
+  const code = '2.9999999999999996', id = '0000000000000001.1';
+  const w = make([[code, 'text'], [id, 'text'], [code, 'number'], [id, 'text']], {hiddenSpans: [{columns: false, first: 2, last: 2}]});
+  const source = analysisMetadata(w, 0, {columns: [0, 1], range: null, revision: readRevision(w, w.sheets[0])});
+  const pending = worksheetInput(source, [1, 0], 2, 5);
+  const {columns} = worksheetInputFrom(pending, columnValues(w, 0, pending.request));
+  assert.deepEqual(columns[0].values, ['1', '3', '4']);
+  assert.deepEqual(columns[1].values, [code, code, id]);
+  assert.deepEqual(columns[1].textRows, [0, 2]);
+  assert.equal('textRows' in columnValues(w, 0, {columns: [0], first: 2, last: 2}).columns[0], false);
+});

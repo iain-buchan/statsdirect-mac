@@ -90,10 +90,38 @@ def again(session, engine):
         passed(f'the groups of {what} are found again', CHANGE_NOTE not in script['text'] and not script['relocate'] and found in script['text'] and (other is None or other not in script['text']), script['text'][:900])
 
 
+def moved_groups(session, engine):
+    """Inserting a column cannot change which readings Continue in R takes for a saved grouping."""
+    values = ['2.9999999999999996', '3', '1.50', '1.5', '1'] * 1050
+    old_place = dict(title='Other', values=['42'] * len(values), kinds=kinds(values))
+    moved = dict(title='Code', column=2, values=values, kinds=kinds(values))
+    for marked in [False, True]:
+        result = session.run('Frequency', {'data': answer(column('Code', values, marked))}, PREFS)
+        record = json.loads(result['record']) if isinstance(result['record'], str) else result['record']
+        same = engine.script(record, 'Code', [dict(name='data', columns=[moved])])
+        def code(script):
+            return [line for line in script['text'].splitlines() if not line.startswith('#')]
+        expected = [line.replace('   # Code, column 1, rows', '   # Code, column 2, rows') for line in code(same)]
+        assert any('   # Code, column 2, rows' in line for line in expected)
+        for scoped in [True, False]:
+            def reread(candidate):
+                search = dict(sheet='Data', firstRow=1, lastRow=len(values)+1, hasTitle=True, columns=[candidate])
+                frame = dict(name='data', columns=[old_place])
+                frame['candidateSets' if scoped else 'candidates'] = [search] if scoped else [candidate]
+                return engine.script(record, 'Code', [frame])
+            found = reread(moved)
+            passed(f'inserted column preserves the original group vector (current={marked}, scoped={scoped})',
+                   not found['dataUnavailable'] and 'has moved' in found['text'] and CHANGE_NOTE not in found['text']
+                   and code(found) == expected, found['text'][:450])
+            for other in [dict(moved, title='Wrong'), dict(moved, values=['4'] + values[1:])]:
+                refused = reread(other)
+                assert CHANGE_NOTE in refused['text'] and 'has moved' not in refused['text']
+
+
 if __name__ == '__main__':
     session, engine = Session(), Engine()
     try:
-        names(session); grouped(session); digits(session); again(session, engine)
+        names(session); grouped(session); digits(session); again(session, engine); moved_groups(session, engine)
     finally:
         engine.close()
         session.finish()

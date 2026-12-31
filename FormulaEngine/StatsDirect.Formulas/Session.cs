@@ -133,12 +133,7 @@ public sealed class FormulaSession
             var session = new FormulaSession(book) { Cells = cells, FormulaCells = formulas.Count, SavedResults = saved };
             formulas.Clear();
             formulas.TrimExcess();
-            book.Recalculate();
-            session.LoadMilliseconds = Since(started);
-            long check = Stopwatch.GetTimestamp();
-            session.Keep(book.VerifySaved());
-            session.CheckMilliseconds = Since(check);
-            return session;
+            return session.FinishOpening(started);
         }
     }
 
@@ -169,12 +164,42 @@ public sealed class FormulaSession
         reason = null;
         var book = report.Workbook;
         var session = new FormulaSession(book) { Cells = report.Cells, FormulaCells = report.Formulas, SavedResults = report.SavedResults };
-        book.Recalculate();
-        session.LoadMilliseconds = Since(started);
+        return session.FinishOpening(started);
+    }
+
+    FormulaSession FinishOpening(long started)
+    {
+        // Check saved results before a missing or volatile precedent can replace them.
+        // VerifySaved also works out the missing results, in dependency order.
+        bool compareFirst = SavedResults != 0;
+        if (SavedResults < FormulaCells)
+        {
+            // A file may give a result for one or more children without giving the anchor's.
+            // Verify the range together. An entirely uncached range still calculates normally.
+            foreach (var sheet in Workbook.Sheets)
+                foreach (var area in sheet.Spills)
+                {
+                    var anchor = sheet.Columns[area.Col]!;
+                    if (!area.FromFile || anchor.State(area.Row) != CellFlags.None) continue;
+                    for (int col = area.Col; col <= area.LastCol; col++)
+                    {
+                        var kinds = sheet.Columns[col]!.Kinds.AsSpan(area.Row, area.Rows);
+                        if (!kinds.ContainsAnyExcept((byte)ValueKind.Empty)) continue;
+                        anchor.SetState(area.Row, CellFlags.Saved | CellFlags.Unchecked);
+                        compareFirst = true;
+                        break;
+                    }
+                }
+        }
+        if (!compareFirst) Workbook.Recalculate();
+        LoadMilliseconds = Since(started);
         long check = Stopwatch.GetTimestamp();
-        session.Keep(book.VerifySaved());
-        session.CheckMilliseconds = Since(check);
-        return session;
+        Keep(Workbook.Calc.CheckOpening());
+        // Refresh volatile formulas only after comparison. A disagreement now stays on hold.
+        // Where the file agrees, the page shows our result and its own reason for any restriction.
+        if (compareFirst && Workbook.Formulas.Volatiles.Count != 0) Workbook.Recalculate();
+        CheckMilliseconds = Since(check);
+        return this;
     }
 
     /// <summary>The most differences of opening that are kept to be shown, each with the file's value and the value worked out here.</summary>
@@ -206,6 +231,7 @@ public sealed class FormulaSession
         writer.WriteNumber("differences"u8, Differences);
         // "differ": the first of them, each as [sheet, column, row, the file's value, the value worked out here], where
         // the formula stood at opening. A value is a number, a text, true or false, {"e":"#N/A"} or null for none.
+        // If a different member of the array disagrees, append the column and row of that member.
         if (FirstDifferences.Count > 0)
         {
             writer.WriteStartArray("differ"u8);
@@ -217,6 +243,11 @@ public sealed class FormulaSession
                 writer.WriteNumberValue(d.Row);
                 WriteValue(writer, d.Saved);
                 WriteValue(writer, d.Local);
+                if (d.AtCol != d.Col || d.AtRow != d.Row)
+                {
+                    writer.WriteNumberValue(d.AtCol);
+                    writer.WriteNumberValue(d.AtRow);
+                }
                 writer.WriteEndArray();
             }
             writer.WriteEndArray();

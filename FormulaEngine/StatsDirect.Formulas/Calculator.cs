@@ -891,6 +891,17 @@ internal sealed partial class Calculator
         if (runs.Capacity > 4 * n + 64) runs.TrimExcess();
     }
 
+    // The session opens at today's date and with a fresh stream of random numbers. Those
+    // results and the cells that use them are for viewing only. A change in such a value
+    // is expected. OFFSET and INDIRECT also recalculate, but their answers must be compared.
+    internal IReadOnlyList<Difference> CheckOpening()
+    {
+        if (book.Formulas.Volatiles.Count == 0) return VerifySaved();
+        ctx.Refreshing = true;
+        try { return VerifySaved(); }
+        finally { ctx.Refreshing = false; ctx.Refreshed = null; }
+    }
+
     public IReadOnlyList<Difference> VerifySaved()
     {
         if (calculating) throw new InvalidOperationException("A calculation is already running.");
@@ -1348,6 +1359,18 @@ internal sealed partial class Calculator
         var placement = definition.FindPlacement(sheet, col);
         if (placement != null) placement.AllDirty = false;
         var before = column.State(row);
+        // Never waive an explicit hold or a change in an array's footprint. Ignore only an
+        // expected change that would still be ineligible on a fresh calculation.
+        if (verifying && ctx.Refreshing && ctx.ChangesOnOpen && (ctx.TaintedByFunction || ctx.TaintedByInput) &&
+            (before & CellFlags.Held) == 0 && !(result.IsError && result.Error == ErrorCode.Unsupported))
+        {
+            var was = sheet.Spills.Count == 0 ? null : sheet.SpillAnchoredAt(row, col);
+            if ((was?.Rows ?? 1) == (spill?.Rows ?? 1) && (was?.Cols ?? 1) == (spill?.Cols ?? 1))
+            {
+                before &= ~CellFlags.Saved;
+                ctx.RememberRefresh(sheet, row, col, was?.Rows ?? 1, was?.Cols ?? 1);
+            }
+        }
         // "Not calculated" as a saved result is this engine's own mark: the file holds no result of Excel's for the
         // formula. When it is worked out here now, there is nothing to hold the result against, and it is stored as
         // any result is. (A formula that read an empty cell beside an array formula without a result was saved so; in
@@ -1482,7 +1505,11 @@ internal sealed partial class Calculator
         // One value, #SPILL! read from elsewhere: it is no array that wants room.
         else if (spill == null && local is { IsError: true, Error: ErrorCode.Spill } && wantingAt.TryGetValue((sheet, row, col), out var pending) && !pending.Sized)
             TakeWanting(sheet, row, col);
-        bool agrees = unjudged || Agrees(saved, local) || WithinRounding(definition, sheet, row, col, 0, saved, local);
+        // A declared array may be only partly cached. No result was recorded at an absent
+        // position. Empty text has its own value and is still checked, as are shape and ownership.
+        bool incomplete = old != null && saved.IsEmpty;
+        bool agrees = unjudged || incomplete || Agrees(saved, local) ||
+            WithinRounding(definition, sheet, row, col, 0, saved, local);
         int secondLooks = 0;
         bool recognisedHere = false;
         int atRow = row, atCol = col;
@@ -1509,6 +1536,7 @@ internal sealed partial class Calculator
                 Value there = sheet.GetValue(r, c), element = spill.Get(k);
                 if (element.IsEmpty) element = Value.Num(0);
                 if (element.IsError && element.Error == ErrorCode.Unsupported && !sheet.HasFormula(r, c)) { unjudged = true; continue; }
+                if (old != null && there.IsEmpty && !sheet.HasFormula(r, c)) { incomplete = true; continue; }
                 if (!sheet.HasFormula(r, c) && (Agrees(there, element) ||
                     (secondLooks++ < 16 && WithinRounding(definition, sheet, row, col, k, there, element)))) continue;
                 // The difference is reported where it lies; the hold goes on the formula.
@@ -1528,7 +1556,8 @@ internal sealed partial class Calculator
             SettleSavedSpill(sheet, row, col);
             return;
         }
-        bool confirmed = !unjudged && !noRoom && !ctx.TaintedByInput && (!ctx.TaintedByFunction || book.AgreementCountsAsChecked);
+        bool confirmed = !unjudged && !noRoom && !ctx.TaintedByInput &&
+            (!ctx.TaintedByFunction || book.AgreementCountsAsChecked && !incomplete);
         if (old != null)
         {
             old.Sure = confirmed;

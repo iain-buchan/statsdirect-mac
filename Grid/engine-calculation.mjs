@@ -566,10 +566,14 @@ export class EngineCalculation {
   reviewList() {
     const {w, session} = this;
     const differences = [], listed = new Set();
-    for (const [s, c, r, saved, local] of session.info?.differ ?? []) {
+    for (const [s, c, r, saved, local, x = c, y = r] of session.info?.differ ?? []) {
       if (!w.sheets[s]) continue;
       listed.add(s + ':' + c + ',' + r);
-      differences.push({cell: cellName(w.sheets[s], c, r), previous: shownValue(saved), local: shownValue(local), held: false});
+      // The hold belongs to the formula, but the pair of values can be from a child.
+      const cell = cellName(w.sheets[s], x, y) + (c === x && r === y ? '' : ' (array at ' + columnName(c) + (r + 1) + ')');
+      const sameText = typeof saved !== typeof local && shownValue(saved) === shownValue(local);
+      const display = value => sameText && typeof value === 'string' ? JSON.stringify(value) : shownValue(value);
+      differences.push({cell, previous: display(saved), local: display(local), held: false});
     }
     let carried = 0;
     for (const [s, c, r] of this.holds.held) {

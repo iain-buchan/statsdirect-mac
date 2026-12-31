@@ -16,6 +16,7 @@ static class SessionTests
     {
         T.Run("dates and times as the worksheet holds them, beside the page", DateTexts);
         T.Run("a session: opening a workbook", Opening);
+        T.Run("a session: partly saved results are compared before recalculation can replace them", PartialResults);
         T.Run("a session: the page's edits", Edits);
         T.Run("a session: an edit says how its formula is read", EditKinds);
         T.Run("a session: results in a column go to the page as one block", Blocks);
@@ -1203,6 +1204,71 @@ static class SessionTests
             string first = "[[0,0,3,2,2,0,1],[0,0,5,2,2,0,1],", last = $"[0,0,{2 * count - 3},2,2,0,1],[0,5,6,2,2,5,1],[0,6,30,2,2,6,1],{beside}";
             if (count > 2000) T.Same(all, $"[[0,0,3,2,{2 * count - 4},-1,1],[0,5,6,1,2,-1,1],[0,6,6,1,26,-1,1],[0,7,30,1,2,-1,1],{beside}", $"{count:N0} arrays without room, by columns");
             else T.True(all.StartsWith(first, StringComparison.Ordinal) && all.EndsWith(last, StringComparison.Ordinal) && all.Count(c => c == '[') == count + 2, $"{count:N0} arrays without room, one by one: {all[..60]} … {all[^90..]}");
+        }
+    }
+
+    static void PartialResults()
+    {
+        // Agreement can confirm an unchecked function only against a complete saved result.
+        foreach (bool complete in new[] { false, true })
+        {
+            var b = new Book();
+            b.W.AgreementCountsAsChecked = true;
+            b.W.BeginLoad();
+            if (complete) b.Set("A2", 8);
+            b.S.LoadFormula(0, 0, """=SEQUENCE(2,1,LEN(TEXT(1234.5,"0.00")))""", Value.Num(7), true, rows: 2);
+            b.W.EndLoad();
+            T.Same(b.W.VerifySaved().Count, 0, "a missing child did not disagree");
+            T.Same(b.Usable("A1"), complete, "agreement requires a complete saved array");
+            T.Same(b.Usable("A2"), complete, "a missing child cannot confirm itself");
+        }
+        // The sum is 1 with the stored inputs and 0 when the middle term rounds away.
+        // Whether A1 came with its 2 must not change the review of B1 or its readers.
+        foreach (string input in new[] { "1+1", "SHEETS()", "OFFSET(D1,0,0)+2" })
+        foreach (bool saveInput in new[] { false, true })
+        foreach (double? saved in new double?[] { null, 0, 1 })
+        foreach (bool readersFirst in new[] { false, true })
+        {
+            bool conflict = saved == 0;
+            var builder = new FormulaSession.Builder();
+            var data = builder.AddSheet("Data");
+            var other = builder.AddSheet("Other");
+            void Put(Sheet sheet, int col, string formula, double? n) =>
+                builder.AddCell(sheet, 0, col, n == null ? 0 : 1, n ?? 0, null, formula);
+            void Input() => Put(data, 0, input, saveInput ? 2 : null);
+            if (!readersFirst) Input();
+            Put(other, 0, "IFERROR(Data!C1,19)", saved);
+            Put(data, 2, "IFERROR(B1,17)", saved);
+            Put(data, 1, "SUM(1E16,A1/2,-1E16)", saved);
+            if (readersFirst) Input();
+            Check(builder.Finish(), conflict);
+
+            string Cell(int col, string formula, double? value) =>
+                $$$"""{"col":{{{col}}},"row":0,"kind":"{{{(value == null ? "blank" : "number")}}}","text":"{{{value}}}","formula":"{{{formula}}}"}""";
+            string cells = string.Join(",", Cell(0, input, saveInput ? 2 : null),
+                Cell(1, "SUM(1E16,A1/2,-1E16)", saved), Cell(2, "IFERROR(B1,17)", saved));
+            string reply = $$$"""
+                {"sheets":[{"name":"Data","rows":1,"columns":3,"cells":[{{{cells}}}]},
+                {"name":"Other","rows":1,"columns":1,"cells":[{{{Cell(0, "IFERROR(Data!C1,19)", saved)}}}]}]}
+                """;
+            Check(FormulaSession.FromReaderReply(Encoding.UTF8.GetBytes(reply), out _)!, conflict);
+        }
+
+        static void Check(FormulaSession session, bool conflict)
+        {
+            var data = session.Workbook.Sheets[0];
+            var other = session.Workbook.Sheets[1];
+            T.Same(session.Differences, conflict ? 1 : 0, "only a conflicting saved sum asks for review");
+            T.True(data.IsUsable(0, 0) && data.GetNumber(0, 0) == 2, "the input formula works independently");
+            foreach (var (sheet, col) in new[] { (data, 1), (data, 2), (other, 0) })
+            {
+                T.Same(sheet.GetNumber(0, col), conflict ? 0.0 : 1.0, "the saved result stays until review");
+                T.Same(sheet.IsUsable(0, col), !conflict, "the sum and its readers wait together");
+            }
+            if (!conflict) return;
+            Ask(session, """{"action":"release"}""");
+            foreach (var (sheet, col) in new[] { (data, 1), (data, 2), (other, 0) })
+                T.True(sheet.IsUsable(0, col) && sheet.GetNumber(0, col) == 1, "the accepted sum reaches both readers");
         }
     }
 

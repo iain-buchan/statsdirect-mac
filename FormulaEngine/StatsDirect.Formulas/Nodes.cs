@@ -747,6 +747,35 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public bool NotCalculated;
     /// <summary>The formula read a cell whose value is for viewing only.</summary>
     public bool TaintedByInput;
+    // Temporary, only during comparison on opening. Follow actual reads, including a range,
+    // a reference made at run time and the children of a spill. An unchosen branch is irrelevant.
+    internal bool Refreshing, ChangesOnOpen;
+    internal Dictionary<Column, byte[]>? Refreshed;
+
+    internal void RememberRefresh(Sheet sheet, int row, int col, int rows, int cols)
+    {
+        Refreshed ??= [];
+        for (int c = col; c < col + cols; c++)
+        {
+            var column = sheet.Columns[c]!;
+            if (!Refreshed.TryGetValue(column, out var marks))
+                Refreshed[column] = marks = new byte[column.Capacity];
+            else if (marks.Length < row + rows)
+            {
+                Array.Resize(ref marks, column.Capacity);
+                Refreshed[column] = marks;
+            }
+            marks.AsSpan(row, rows).Fill(1);
+        }
+    }
+
+    void NoteRefresh(Column column, int first, int last)
+    {
+        if (!ChangesOnOpen && Refreshed != null && Refreshed.TryGetValue(column, out var marks) &&
+            first < marks.Length && marks.AsSpan(first, Math.Min(last + 1, marks.Length) - first).Contains((byte)1))
+            ChangesOnOpen = true;
+    }
+
     /// <summary>The formula used a function that is not on the checked list.</summary>
     public bool TaintedByFunction;
     /// <summary>The formula met cells that have to be calculated first. Its result is thrown away and it is tried again after them.</summary>
@@ -860,7 +889,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Depth = 0;
         calls = 0;
         deadline = 0;
-        drawing = false;
+        drawing = false; ChangesOnOpen = false;
         BeginWeighing();
         Holding.Begin();
     }
@@ -880,6 +909,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     {
         if (!drawing)
         {
+            ChangesOnOpen = true;
             drawing = true;
             drawn = Mixed(Seed ^ Mixed(((ulong)(uint)Sheet.Id << 34 | (ulong)(uint)Row << 14 | (uint)Col) + 0x9E3779B97F4A7C15));
         }
@@ -1001,7 +1031,11 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     /// <summary>What a formula takes on from a cell whose result it uses without reading its value: the size of the range an array formula fills.</summary>
     public void NoteCell(Column column, int row)
     {
-        if (column.Flags != null && (column.Flags[row] & Column.TaintMask) != 0) TaintedByInput = true;
+        if (column.Flags != null && (column.Flags[row] & Column.TaintMask) != 0)
+        {
+            TaintedByInput = true;
+            NoteRefresh(column, row, row);
+        }
         if (column.Kinds[row] != (byte)ValueKind.Error) return;
         if (column.CircularCount != 0 && column.IsCircular(row)) ReadCircular = true;
         else if (column.NotCalculatedCount != 0 && column.IsNotCalculated(row)) NotCalculated = true;
@@ -1043,7 +1077,11 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
             if (f != 0)
             {
                 if ((f & (byte)CellFlags.Dirty) != 0) { Block(new RangeArea(sheet, row, col, row, col)); return Value.Empty; }
-                if ((f & Column.TaintMask) != 0) TaintedByInput = true;
+                if ((f & Column.TaintMask) != 0)
+                {
+                    TaintedByInput = true;
+                    NoteRefresh(column, row, row);
+                }
                 if ((f & (byte)CellFlags.Slight) != 0) Slight = true;
             }
         }
@@ -1081,6 +1119,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
             if (column.DirtyCount != 0 && column.AnyDirty(area.Row0, area.Row1)) { Block(area); return false; }
             // In a look every column of the range is gone through, so that all the cells it waits for are asked for at once.
             if (Turn != 0 && (column.SlightCount != 0 || column.View != null)) ready &= Calc.Show(this, area.Sheet, c, column, area.Row0, area.Row1);
+            if (Refreshed != null) NoteRefresh(column, area.Row0, area.Row1);
             if (column.SlightCount != 0 && column.AnySlight(area.Row0, area.Row1)) Slight = true;
             if (column.CircularCount != 0 && column.AnyCircular(area.Row0, area.Row1)) ReadCircular = true;
             if (column.NotCalculatedCount != 0 && column.AnyNotCalculated(area.Row0, area.Row1)) NotCalculated = true;

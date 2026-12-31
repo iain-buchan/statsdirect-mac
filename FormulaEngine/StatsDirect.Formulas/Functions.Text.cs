@@ -970,8 +970,8 @@ internal static partial class FunctionTable
             if (seconds < 0 || Math.Abs(h) > 32767 || Math.Abs(m) > 32767 || Math.Abs(s) > 32767) return NUM;
             return Value.Num(seconds % 86400 / 86400);
         }));
-        Reg("TODAY", 0, 0, (ctx, _) => Value.Num(Math.Floor(DateSerial.FromDate(ctx.Moment))));
-        Reg("NOW", 0, 0, (ctx, _) => Value.Num(DateSerial.FromDate(ctx.Moment)));
+        Reg("TODAY", 0, 0, (ctx, _) => { ctx.ChangesOnOpen = true; return Value.Num(Math.Floor(DateSerial.FromDate(ctx.Moment))); });
+        Reg("NOW", 0, 0, (ctx, _) => { ctx.ChangesOnOpen = true; return Value.Num(DateSerial.FromDate(ctx.Moment)); });
         Volatile("TODAY NOW");
     }
 }

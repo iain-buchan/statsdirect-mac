@@ -1898,3 +1898,96 @@ test('of a range of worksheets the first name decides, as in Excel: Q1:Q3!A1 beg
   p.run('renameSheet', 0, 0, 1, 1, {name: 'End'}, 3);
   await reads(p, {D1: 'SUM(Q1:End!A2)', D2: 'SUM(<Start:End>!A1)', D3: 'SUM(<Jan:End>!A1)', E1: 'Start!A1+End!A2', F3: 'SUM(Q1:End!A2)'});
 });
+
+test('a missing result does not displace a saved disagreement downstream, in either order', async () => {
+  for (const [source, saved, local] of [['A1', 0, '1'], ['D1', '', '4']]) {
+    const f = saved === 0 ? 'SUM(1E16,A1/2,-1E16)' : 'D1*2';
+    const p = page(await excelWithResults([
+      {name: 'Data', cells: {[source]: ['1+1'], B1: [f, saved], B2: 12, E1: 8}},
+      {name: 'Other', cells: {A1: ['IFERROR(Data!B1,17)', saved], A2: 12}}
+    ]));
+    const check = async (q, held) => {
+      await q.settled();
+      assert.equal(q.calc.state.status, held ? 'review' : 'ready');
+      for (const [s, x] of [[0, 1], [1, 0]]) {
+        const seen = readings(q, {range: {x, y: 0, width: 1, height: 2}}, s);
+        for (const reader of ['analysis', 'AI Assist', 'Tutor', 'R list', 'R data frame', 'summary'])
+          if (held) assert.match(seen[reader], /hold|Review|stale|saved|calculat|unchecked/i, reader);
+          else assert.deepEqual(seen[reader], [[local, '12']], reader);
+      }
+    };
+    await check(p, true);
+    const [d] = p.calc.reviewList().differences;
+    assert.deepEqual([d.cell, d.previous, d.local], ['Data!B1', String(saved), local]);
+    await p.type('E1', '9'); await check(p, true);
+    await p.undo(); await check(p, true);
+    await p.act(() => p.calc.accept(p.calc.state.generation)); await check(p, false);
+    await p.type('E1', '10');
+    const q = page((await p.save()).opened); await check(q, true);
+    await q.act(() => q.calc.accept(q.calc.state.generation)); await check(q, false);
+  }
+});
+
+test('a partly saved array checks the results that exist, including a saved empty string', async () => {
+  for (const [anchor, child, held] of [[2, undefined, false], [undefined, 3, false], [undefined, 902, true], [2, '', true], [2, '3', true]]) {
+    const p = page(await excelWithResults([{name: 'Data', cells: {
+      A1: ['1+1'], B1: ['_xlfn.SEQUENCE(2,1,A1)', anchor, 'B1:B2'], ...(child === undefined ? {} : {B2: child}),
+      C1: ['IFERROR(B2,17)', 3], D1: 11
+    }}]));
+    await p.settled();
+    assert.equal(p.calc.state.status, held ? 'review' : 'ready');
+    assert.equal(p.values(3, 1, 1).uncached, 0);
+    if (held) {
+      const [d] = p.calc.reviewList().differences;
+      assert.deepEqual([d.cell, d.previous, d.local], ['Data!B2 (array at B1)', child === '3' ? '"3"' : String(child), '3']);
+      assert.equal(p.values(1, 1, 2).uncached, 2);
+      assert.equal(p.values(2, 1, 1).uncached, 1);
+      await p.act(() => p.calc.accept(p.calc.state.generation));
+    }
+    assert.deepEqual(p.values(1, 1, 2).columns[0].values, ['2', '3']);
+    assert.deepEqual(p.values(2, 1, 1).columns[0].values, ['3']);
+  }
+});
+
+test('a saved volatile array checks a conflicting child even when a sibling is missing', async () => {
+  for (const saved of [undefined, 2]) {
+    const p = page(await excelWithResults([{name:'Data', cells:{
+      A1: ['OFFSET(D1,0,0,3,1)', saved, 'A1:A3'], A3: 902,
+      B1: ['IFERROR(N(A3),-99)', 4], D1: 2, D2: 3, D3: 4
+    }}]));
+    await p.settled();
+    assert.equal(p.calc.state.status, 'review');
+    assert.equal(p.values(0, 1, 3).uncached, 3);
+    assert.equal(p.values(1, 1, 1).uncached, 1);
+    await p.act(() => p.calc.accept(p.calc.state.generation));
+    assert.deepEqual(p.values(0, 1, 3).columns[0].values, ['2', '3', '4']);
+    assert.deepEqual(p.values(1, 1, 1).columns[0].values, ['4']);
+  }
+});
+
+test('the clock and random draws refresh without a question, while a saved reference is checked', async () => {
+  for (const changing of ['TODAY()', 'NOW()', 'RAND()', 'RANDBETWEEN(2,5)', '_xlfn.RANDARRAY(1)']) {
+    const p = page(await excelWithResults([
+      {name: 'Data', cells: {
+        A1: [changing, -3], B1: ['A1+1', -2], C1: ['IFERROR(B1,4)', -2],
+        D1: ['INDIRECT("A1")', -3], E1: ['OFFSET(A1,0,0)', -3], F1: ['SUM(A1:A3)', -3],
+        G1: 5, H1: ['OFFSET(G1,0,0)', 901], I1: ['INDIRECT("G1")', 902],
+        J1: ['IF(1,5,RAND())', 903], K1: ['IFERROR(H1,1)', 901],
+        L1: ['OFFSET(G1,0,0)', 5], M1: ['INDIRECT("G1")', 5]
+      }},
+      {name: 'Other', cells: {A1: ['Data!C1', -2], B1: ['SUM(Data!A1:C1)', -7]}}
+    ]));
+    await p.settled();
+    assert.deepEqual(p.calc.reviewList().differences.map(d => d.cell).sort(), ['Data!H1', 'Data!I1', 'Data!J1'], changing);
+    const check = () => {
+      for (let col = 0; col < 6; col++) assert.equal(p.values(col, 1, 1).uncached, 1, changing);
+      for (let col = 0; col < 2; col++) assert.equal(p.values(col, 1, 1, 1).uncached, 1, changing);
+      for (const at of ['G1', 'L1', 'M1']) assert.equal(p.get(at), '5', changing);
+    };
+    check();
+    for (let col = 7; col <= 10; col++) assert.equal(p.values(col, 1, 1).uncached, 1, changing);
+    await p.act(() => p.calc.accept(p.calc.state.generation));
+    check();
+    for (const at of ['H1', 'I1', 'J1', 'K1']) assert.equal(p.get(at), '5', changing);
+  }
+});

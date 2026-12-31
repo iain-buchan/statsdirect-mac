@@ -279,7 +279,7 @@ internal static partial class FunctionTable
             Db.Average => n == 0 ? DIV0 : PlainTotal(ctx, numbers.ToArray(), mean: true),
             Db.Max => Value.Num(n == 0 ? 0 : agg.Max),
             Db.Min => Value.Num(n == 0 ? 0 : agg.Min),
-            Db.Product => n == 0 ? Value.Num(0) : Real(ProductOf(numbers.ToArray())),
+            Db.Product => n == 0 ? Value.Num(0) : Real(ProductOf(numbers.ToArray(), ctx)),
             Db.Sum => PlainTotal(ctx, numbers.ToArray()),
             Db.StDev => Spread(new RangeStats(numbers, agg), sample: true, root: true),
             Db.StDevP => Spread(new RangeStats(numbers, agg), sample: false, root: true),

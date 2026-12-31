@@ -32,6 +32,7 @@ static class WeighingTests
         T.Run("close winners remain protected through readers", CloseWinners);
         T.Run("products in arrays preserve measurements and check selections", ProductArrays);
         T.Run("cancelling worksheet products and their readers", CancellingProducts);
+        T.Run("scaled worksheet totals", ScaledTotals);
         T.Run("amplified product rounding is held through linked cells and arrays", CloseProducts);
         T.Run("separate product arguments protect criterion boundaries", SumProductChoices);
         T.Run("criterion helpers retain sensitivity through text and dependent reads", CriterionHelper);
@@ -956,6 +957,48 @@ static class WeighingTests
             b.Calc();
             Check(false);
         }
+    }
+
+
+    static void ScaledTotals()
+    {
+        var b = new Book();
+        b.Set("A1", 166.03).Set("B1", 37.9).Set("A2", 0.5).Set("B2", 1);
+        b.F("D1", "=SUMPRODUCT(A1:A2,B1:B2)").F("D2", "=A1*B1");
+        for (int i = 1; i <= 2; ++i)
+            b.F($"E{i}", $"=D{i}*2^40").F($"F{i}", $"=IFERROR(N(E{i}),-7)")
+             .F($"G{i}", $"=IF(E{i}=2*INT(E{i}/2),91,103)");
+        b.F("H1", "=D1:D2*2^40").Calc();
+        foreach (var c in "EFGH")
+            for (int i = 1; i <= 2; i++)
+                T.True(!b.Usable($"{c}{i}") && b.Usable($"D{i}"), $"parity {c}{i}");
+        b.F("D2", "=PRODUCT(A1,B1)").F("I2", "=PRODUCT(A1:B1,2^40)")
+         .F("J2", "=SUBTOTAL(6,A1:B1)*2^40")
+         .F("K2", "=IF(PRODUCT(A1,B1)*2^40=2*INT(PRODUCT(A1,B1)*2^39),91,103)").Calc();
+        foreach (var c in "EFGHIJK") T.True(!b.Usable($"{c}2"), $"product {c}2");
+        b.F("L2", "=IF(MMULT(A1,B1)*2^40=2*INT(MMULT(A1,B1)*2^40/2),91,103)")
+         .F("M2", "=IF(A1*B1/2^-40=2*INT(A1*B1/2^-39),91,103)").Calc();
+        T.True(!b.Usable("L2") && !b.Usable("M2"), "inline array and quotient parity");
+        b.F("N2", "=IF(D2*2^40=2*INT(D2*2^40/2),91,103)").F("O2", "=INT(D2*2^40)").Calc();
+        T.True(!b.Usable("N2") && !b.Usable("O2"), "scaled inside a reader");
+        b.F("P1", "=INT(2^52+1)").F("Q1", "=INT(-(2^52+1))").F("R1", "=INT(4.1*100)").Calc();
+        T.True(b.Usable("P1") && b.V("P1").Number == 4503599627370497 &&
+            b.Usable("Q1") && b.V("Q1").Number == -4503599627370497 && b.V("R1").Number == 410,
+            "INT keeps whole numbers and tolerates decimal input noise");
+        b.Set("A1", 0.1).Set("B1", 0.2).Set("A2", -0.02)
+         .F("D2", "=MMULT(TRANSPOSE(A1:A2),B1:B2)")
+         .F("I1", "=D1*1E16").F("J1", "=D1*2^58+0.5").F("K1", "=D1/2^-58")
+         .F("L1", "=SUMPRODUCT(A1:A2,B1:B2)*1.5*2^58")
+         .F("M1", "=D1+5").F("E1", "=D1*2^58").F("E2", "=D2*2^58")
+         .F("H1", "=D1:D2*2^58").Calc();
+        T.True(b.Usable("D1") && b.V("D1").Number == 0 && b.Usable("M1"), "accurate unscaled total");
+        foreach (var c in "EFGHIJKL") T.True(!b.Usable($"{c}1"), $"magnified residual {c}1");
+        b.W.VerifySaved();
+        b.W.ReleaseHolds();
+        foreach (var c in "EFGHIJKL") T.True(!b.Usable($"{c}1"), $"after acceptance {c}1");
+        b.Set("A1", 0.5).Set("B1", 0.5).Set("A2", -0.25).Calc();
+        foreach (var c in "EFGHIJK") T.True(b.Usable($"{c}2"), $"stable product {c}2");
+        foreach (var c in "EFGHIJKL") T.True(b.Usable($"{c}1"), $"exact control {c}1");
     }
 
     static void CloseProducts()

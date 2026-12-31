@@ -471,7 +471,35 @@ internal sealed partial class EvalContext
     /// <summary>Of the choices noted there is one that cuts a number at once or looks for exactly it.</summary>
     bool cuts, cutsAside;
 
-    public bool CheckDifference, ProductDiffers, ProductSubtracted;
+    public bool CheckDifference, ProductDiffers, ProductSubtracted, Scaled, Residual;
+
+    // A formula may scale and consume a product in the same cell.
+    // Compare whole numbers before INT or an equality test can hide
+    // their parity. One choice covers the entire broadcast result.
+    public Value ScaledValue(in Value value, char op)
+    {
+        // A helper only reveals the alternate product when replayed.
+        // Start tracking one decimal place before the 15-digit boundary
+        // so that halving an integer for a parity test is covered too.
+        if (Weighs((ProductDiffers || Slight) && HasInteger(value, ProductDiffers ? 0 : 1E14), op) && !Blocked)
+            Chose(value, Way.Holds);
+        return value;
+    }
+
+    public static bool HasInteger(in Value v, double minimum = 0)
+    {
+        if (v.Kind != ValueKind.Array) return Integer(v, minimum);
+        // A scaled total can appear anywhere in a spill. Only replay
+        // when a whole number is present, as for a scalar result.
+        ArrayValue a = v.AsArray;
+        for (int k = 0; k < a.Count; k++)
+            if (a.Kinds[k] == (byte)ValueKind.Number && Integer(a.Get(k), minimum)) return true;
+        return false;
+
+        static bool Integer(in Value cell, double min) => cell.IsNumber && Math.Abs(cell.Number) >= min &&
+            Math.Abs(cell.Number) < 9007199254740992 &&
+            cell.Number == Math.Truncate(cell.Number);
+    }
 
     // A product made after centring the data cannot be responsible
     // for rounding in the earlier subtraction of their mean.
@@ -493,7 +521,7 @@ internal sealed partial class EvalContext
 
     void BeginWeighing()
     {
-        ProductSubtracted = ProductDiffers = CheckDifference = slight = own = Apart = Crossed = SelectionInDoubt = EachMoved = folding = false;
+        Residual = Scaled = ProductSubtracted = ProductDiffers = CheckDifference = slight = own = Apart = Crossed = SelectionInDoubt = EachMoved = folding = false;
         UnderAt = null;
         Raw = 0;
         Hairs = 0;
@@ -892,6 +920,11 @@ internal sealed partial class EvalContext
         // Where numbers that lie side by side are one, what is left of them is nothing. Of numbers known to the last figure the total is known too.
         if (Turn == Together && Slight && Math.Abs(excel) <= 4.1 * Moved * size) return 0;
         if (ours == excel) return ours;
+        // Remember when a total that cancels to zero here leaves a
+        // rounding residual in Excel. A later scale can magnify that
+        // residual. Keep the unscaled answer available.
+        if (Turn == Totals || Turn == DirectProducts)
+            Residual |= ours == 0;
         OfItsOwn = true;
         return Turn == 0 ? ours : excel;
     }
@@ -1422,9 +1455,9 @@ internal sealed class ColumnView(int rows)
     /// <summary>By row: a bit for each look in which the cell is known; and above them how far the numbers behind it may lie away (EvalContext.Level).</summary>
     public readonly ulong[] Known = new ulong[rows];
     public const int LevelAt = 58;
-    // Two spare bits above the look bits. A difference in an input may
+    // Three spare bits above the look bits. A difference in an input may
     // magnify a change in its last place, even through a helper cell.
-    public const ulong DifferenceBit = 1UL << (LevelAt - 1), ProductBit = 1UL << (LevelAt - 2);
+    public const ulong DifferenceBit = 1UL << (LevelAt - 1), ProductBit = 1UL << (LevelAt - 2), ResidualBit = 1UL << (LevelAt - 3);
     /// <summary>By row: the numbers behind the cell of which nobody knows the last figure in Excel (HairSets).</summary>
     public readonly ulong[] Hairs = new ulong[rows];
     public readonly Cells?[] Looks = new Cells?[EvalContext.LastLook + 1];
@@ -1452,7 +1485,7 @@ internal sealed class ColumnView(int rows)
     internal struct Behind
     {
         public ulong Hairs;
-        public bool Loose, Difference, Product;
+        public bool Loose, Difference, Product, Residual;
         public int Level;
         public Extent Largest;
 
@@ -1462,6 +1495,7 @@ internal sealed class ColumnView(int rows)
             Loose |= other.Loose;
             Difference |= other.Difference;
             Product |= other.Product;
+            Residual |= other.Residual;
             Level = Math.Max(Level, other.Level);
             Largest = Largest.With(other.Largest);
         }
@@ -1613,25 +1647,13 @@ internal sealed partial class Calculator
         // Subtraction of nearly equal products can amplify a last-bit
         // discrepancy into a materially different value, without a choice.
         bool difference = slight && ctx.CheckDifference;
+        // A small residual in an Excel total can be magnified through a
+        // helper even if each individual product rounds the same way.
+        bool scaled = slight && ctx.Scaled;
         // Scaling a difference through a linked cell can give two distinct
         // whole numbers, even when the unscaled answers agree as numbers.
-        bool whole = slight && HasInteger(result);
-
-        static bool HasInteger(in Value v)
-        {
-            if (v.Kind != ValueKind.Array) return Integer(v);
-            // A scaled total can appear anywhere in a spill. Only replay
-            // when a whole number is present, as for a scalar result.
-            ArrayValue a = v.AsArray;
-            for (int k = 0; k < a.Count; k++)
-                if (a.Kinds[k] == (byte)ValueKind.Number && Integer(a.Get(k))) return true;
-            return false;
-
-            static bool Integer(in Value cell) => cell.IsNumber && Math.Abs(cell.Number) < 9007199254740992 &&
-                cell.Number == Math.Truncate(cell.Number);
-        }
-
-        if (!choicesToCheck && !checkText && !difference && !whole) return;
+        bool whole = slight && EvalContext.HasInteger(result);
+        if (!choicesToCheck && !checkText && !difference && !whole && !scaled) return;
         if (viewBytes > ManyViewBytes) ForgetViews();
         var outside = (ctx.ReadBeyond, ctx.RateOfSeveral, ctx.SeveralReferences, ctx.Refused);
         bool apart = false, same = true, cuts = ctx.AnyCut;
@@ -1688,11 +1710,11 @@ internal sealed partial class Calculator
             // In a mixed spill compare the text exactly without treating
             // small changes to ordinary numeric siblings as a new label.
             if (checkText && !ctx.AsBefore(result, other)) apart = true;
-            // Only an actual double rounding warrants this extra check.
-            // Use the workbook's existing comparison for ordinary numeric
-            // results. Do not treat noise in a centred array as a choice.
-            if (look is EvalContext.Totals or EvalContext.DirectProducts && (difference && ctx.ProductSubtracted ||
-                whole && ctx.CheckDifference && ctx.ProductDiffers) &&
+            // Even a positive product can change from odd to even after
+            // scaling. Compare the result using the ordinary workbook
+            // tolerances and its strict test for distinct integers.
+            if (look is EvalContext.Totals or EvalContext.DirectProducts &&
+                (scaled && ctx.Residual || difference && ctx.ProductSubtracted || whole && ctx.ProductDiffers) &&
                 !ctx.AsBefore(result, other, numeric: true)) apart = true;
             // Where nothing came out otherwise there are as many choices as at first. If not, some were held against others than their own.
             if (!apart && !ctx.Apart && ctx.Choices != choices)
@@ -1867,6 +1889,7 @@ internal sealed partial class Calculator
             bits |= (ulong)ctx.Level << ColumnView.LevelAt;
             if (ctx.CheckDifference) bits |= ColumnView.DifferenceBit;
             if (ctx.ProductDiffers) bits |= ColumnView.ProductBit;
+            if (ctx.Residual) bits |= ColumnView.ResidualBit;
         }
         for (int j = 0; j < cols; j++)
         {
@@ -1977,6 +2000,7 @@ internal sealed partial class Calculator
         if (behind.Loose) ctx.Loose++;
         ctx.CheckDifference |= behind.Difference;
         ctx.ProductDiffers |= behind.Product;
+        ctx.Residual |= behind.Residual;
         ctx.Level = Math.Max(ctx.Level, behind.Level);
         ctx.Around = ctx.Around.With(behind.Largest);
         return true;
@@ -2004,6 +2028,7 @@ internal sealed partial class Calculator
                 Loose = view.Hairs[r] != 0,
                 Difference = (known[r] & ColumnView.DifferenceBit) != 0,
                 Product = (known[r] & ColumnView.ProductBit) != 0,
+                Residual = (known[r] & ColumnView.ResidualBit) != 0,
                 Level = (int)(known[r] >> ColumnView.LevelAt),
                 Largest = cells.Kinds[r] != (byte)ValueKind.Number ? default
                     : new(Math.Abs(cells.Numbers[r]), view.Kinds[r] == (byte)ValueKind.Number ? Math.Abs(cells.Numbers[r] - view.Numbers[r]) : 0),

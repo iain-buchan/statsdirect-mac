@@ -393,6 +393,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         // Two numbers that differ in their last figures alone may be one in Excel, and their difference 0.
         bool together = ctx.Turn == EvalContext.Together && op is '+' or '-' && ctx.Loose != loose;
         if (op is '+' or '-' && ctx.Slight) ctx.NoteDifference();
+        if (op is '*' or '/' && ctx.Slight) ctx.Scaled = true;
         if (l.Kind == ValueKind.Number && r.Kind == ValueKind.Number)
         {
             double x = l.Number, y = r.Number;
@@ -400,9 +401,10 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             {
                 case '+': return Value.Result(together ? ctx.AsOne(x, x + y) : Last ? ctx.LastSum(x, x + y) : x + y);
                 case '-': return Value.Result(together ? ctx.AsOne(x, x - y) : Last ? ctx.LastSum(x, x - y) : x - y);
-                case '*': return Value.Result(ctx.WorksheetProduct(x, y));
+                case '*': return ctx.ScaledValue(Value.Result(ctx.WorksheetProduct(x, y)), op);
 
-                case '/': return ctx.Bordered(Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y), '/', divisor && EvalContext.NextToNothing(y));
+                case '/': return ctx.ScaledValue(ctx.Bordered(Math.Abs(y) < Value.SmallestKept ?
+                    Value.Err(ErrorCode.Div0) : Value.Quotient(x, y), '/', divisor && EvalContext.NextToNothing(y)), op);
             }
         }
         // p and m stand for the last + and - of a formula, P and M for the same further from 0 (Value.Further).
@@ -412,6 +414,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             if (together) r = ctx.Map2(l, r, op == '-' ? ctx.AsFirst : ctx.AsOpposite);
             if (divisor && r.Kind == ValueKind.Range && !ctx.Blocked) r = Value.Arr(ctx.ToArray(r));
             Value each = ctx.Broadcast(o, l, r);
+            if (op is '*' or '/') ctx.ScaledValue(each, op);
             if (op == '/') ctx.Bordered(each, '/', divisor && ctx.Turn == 0 && EvalContext.NextToNothing(r));
             if (compares)
             {
@@ -427,6 +430,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         if (op == '^' && ctx.Nudge != 0 && result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, ResultScale.Own));
         if (op == '^') result = ctx.Raised(l, r, result);
         else if (op == '/') ctx.Bordered(result, '/', divisor && EvalContext.NextToNothing(r));
+        if (op is '*' or '/') ctx.ScaledValue(result, op);
         if (!compares) return result;
         bool same = ctx.Raw == raw;
         result = op is '=' or 'N' ? ctx.Equal(op, l, r, result, before) : ctx.Settled(result, Way.Holds, op, before, ctx.Around);
@@ -1335,6 +1339,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         ArrayValue? a = l.Kind >= ValueKind.Range ? ToArray(l) : null, b = r.Kind >= ValueKind.Range ? ToArray(r) : null;
         int rows = Math.Max(a?.Rows ?? 1, b?.Rows ?? 1), cols = Math.Max(a?.Cols ?? 1, b?.Cols ?? 1);
         if (op is '+' or '-' or 'p' or 'm' && Slight) NoteDifference();
+        if (op is '*' or '/' && Slight) Scaled = true;
         var result = new ArrayValue(rows, cols);
         bool sameShape = (a == null || (a.Rows == rows && a.Cols == cols)) && (b == null || (b.Rows == rows && b.Cols == cols));
         Tick();

@@ -722,7 +722,7 @@ internal static partial class FunctionTable
     /// Numbers multiplied one after another. The product so far is carried as a number and a power of two, so that it does not leave the
     /// range of a double before the last one is in: 1E-200, 1E-200 and 1E300 make 1E-100.
     /// </summary>
-    static double ProductOf(ReadOnlySpan<double> numbers)
+    static double ProductOf(ReadOnlySpan<double> numbers, EvalContext? ctx = null)
     {
         const double large = 3.2733906078961419E150, small = 1 / large;     // 2^500
         double product = 1;
@@ -732,7 +732,10 @@ internal static partial class FunctionTable
             if (x == 0) return 0;
             double by = x;
             if (Math.Abs(by) is > large or < small) { int e = Math.ILogB(by); by = Math.ScaleB(by, -e); power += e; }
-            product *= by;
+            // PRODUCT is subject to the same per-factor rounding as *.
+            // Retain the scaled calculation, substituting only in a replay.
+            double next = product * by;
+            product = ctx == null ? next : ctx.ProductView(product, by, next);
             if (Math.Abs(product) is > large or < small) { int e = Math.ILogB(product); product = Math.ScaleB(product, -e); power += e; }
         }
         return Value.Scaled(product, power);
@@ -1005,7 +1008,7 @@ internal static partial class FunctionTable
             }
             var s = Numbers(ctx, call, out var early);
             if (s == null) return early;
-            return s.Count == 0 ? Value.Num(0) : Real(ProductOf(s.Values));
+            return s.Count == 0 ? Value.Num(0) : Real(ProductOf(s.Values, ctx));
         });
         Reg("SUMSQ", 1, Any, (ctx, call) =>
         {
@@ -1025,8 +1028,9 @@ internal static partial class FunctionTable
         Reg("LOG", 1, 2, F2((x, b) => x <= 0 || b <= 0 ? NUM : b == 1 ? DIV0 : b == 10 ? Value.Num(Math.Log10(x)) : Real(Math.Log(x) / Math.Log(b)), 10));
         Reg("POWER", 2, 2, F2(BinaryNode.Power));
         Reg("MOD", 2, 2, F2(Mod));
-        // INT reads the number to fifteen figures, as ROUND and its kin do: INT(4.1*100) is 410.
-        Reg("INT", 1, 1, F1(x => Value.Num(Math.Floor(Value.To15(x)))));
+        // Do not round an integer to fifteen figures: that can change its
+        // parity. For fractional inputs keep Excel's INT(4.1*100) = 410.
+        Reg("INT", 1, 1, F1(x => Value.Num(x == Math.Truncate(x) ? x : Math.Floor(Value.To15(x)))));
         Reg("SIGN", 1, 1, F1(x => Value.Num(Math.Sign(x))));
         Reg("PI", 0, 0, (_, _) => Value.Num(Math.PI));
         // Beyond 32,767 places Excel counts them wrong: ROUND(1234.5,1E+10) is 0 there.

@@ -173,7 +173,7 @@ internal static partial class FunctionTable
             case 6:
             {
                 if (s.Count == 0) return Value.Num(0);
-                return Real(ProductOf(s.Values));
+                return Real(ProductOf(s.Values, ctx));
             }
             case 7: return Spread(s, sample: true, root: true);
             case 8: return Spread(s, sample: false, root: true);

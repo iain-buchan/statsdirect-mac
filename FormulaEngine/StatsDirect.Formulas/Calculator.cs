@@ -706,6 +706,7 @@ internal sealed partial class Calculator
         ctx.Seed = (ulong)Random.Shared.NextInt64(long.MinValue, long.MaxValue);
         timeGiven = 0;
         ctx.TimeLimit = book.FormulaTimeLimit;
+        ctx.Moment = book.Today ?? DateTime.Now;
         givingUp = false;
         try
         {
@@ -789,7 +790,7 @@ internal sealed partial class Calculator
             depth = 0;
             throw;
         }
-        finally { calculating = false; opening = false; reopened.Clear(); ExcelPattern.Now = null; EvalContext.Now = null; }
+        finally { calculating = false; opening = false; reopened.Clear(); ExcelPattern.Now = null; EvalContext.Now = null; ForgetViews(); ctx.ForgetChoices(); }
     }
 
     /// <summary>
@@ -1078,6 +1079,7 @@ internal sealed partial class Calculator
         var column = sheet.Columns[col]!;
         if (!column.HasFormula(row) || !column.IsDirty(row)) return;
         ctx.Begin(sheet, row, col);
+        slight = false;
         Store(sheet, row, col, book.Formulas.Definition(column.Formulas![row] - 1), Value.Err(ErrorCode.Circular));
         ringMarks++;
     }
@@ -1163,6 +1165,7 @@ internal sealed partial class Calculator
             {
                 // It reads a formula that reads itself: there is nothing to work out, whatever else it reads.
                 ctx.Begin(sheet, row, col);
+                slight = false;
                 Store(sheet, row, col, definition, Value.Err(ErrorCode.Circular));
                 done++;
                 depth--;
@@ -1181,6 +1184,7 @@ internal sealed partial class Calculator
             }
             if (waits) continue;
 
+            slight = false;
             Value result = Work(definition, sheet, row, col);
             if (ctx.RateOfSeveral) book.RatesOfSeveral[(sheet, row, col)] = definition;
             else if (book.RatesOfSeveral.Count != 0) book.RatesOfSeveral.Remove((sheet, row, col));
@@ -1196,6 +1200,7 @@ internal sealed partial class Calculator
                 }
                 result = Value.Err(ErrorCode.Calc);
             }
+            else if (ctx.Slight || ctx.AnyChoice) Weigh(definition, sheet, row, col, result);
             Store(sheet, row, col, definition, result);
             done++;
             depth--;
@@ -1231,7 +1236,7 @@ internal sealed partial class Calculator
             // The formula asked for more than the engine gives (Limits.cs). Where it was only waiting for a cell it
             // is tried again, as any formula is; otherwise it is not calculated, and the calculation goes on.
             result = ctx.Blocked || ctx.ReadCircular ? Value.Empty : ctx.Decline(why.Message);
-            if (why.Message == EvalContext.TooLong) ShareTime();
+            if (why.Message == EvalContext.TooLong && !ctx.Weighing) ShareTime();
         }
         catch (OutOfMemoryException)
         {
@@ -1243,10 +1248,10 @@ internal sealed partial class Calculator
         ctx.Holding.Most = long.MaxValue;
         if (patterns.Here || patterns.Before)
         {
-            if (!ctx.Blocked) withoutPattern.Add((sheet, row, col, patterns.Here));
+            if (!ctx.Blocked && !ctx.Weighing) withoutPattern.Add((sheet, row, col, patterns.Here));
             patterns.Here = patterns.Before = false;
         }
-        if (ctx.ReadBeyond) book.Formulas.ReadsBeyond(definition);
+        if (ctx.ReadBeyond && !ctx.Weighing) book.Formulas.ReadsBeyond(definition);
         // An answer that rests on an order of text that Excel may have otherwise is for viewing only (TextOrder).
         if (Value.Unsure != unsure) ctx.TaintedByFunction = true;
         if (ctx.Blocked || ctx.ReadCircular) return result;
@@ -1356,6 +1361,7 @@ internal sealed partial class Calculator
         {
             Verify(sheet, column, row, col, definition, result, spill);
             SettleDoubt(sheet, column, row, col, definition);
+            MarkSlight(sheet, column, row, col);
             return;
         }
 
@@ -1422,6 +1428,7 @@ internal sealed partial class Calculator
         else if (old != null) { ClearSpill(sheet, old); Propagate(); }
         if (wanted != null || wantRows != 0) SettleWanting(sheet, row, col, wanted, wantRows, wantCols, sure, definition.Refused);
         SettleDoubt(sheet, column, row, col, definition);
+        MarkSlight(sheet, column, row, col);
     }
 
     /// <summary>
@@ -1940,6 +1947,7 @@ internal sealed partial class Calculator
                 column.Write(r, Value.Empty);
                 column.ClearDirty(r);
                 column.SetState(r, CellFlags.None);
+                column.SetSlight(r, false);
             }
             column.TouchRows(area.Row + first, area.Row + area.Rows - 1, clock);
             runs.Add(new Run(sheet, area.Col + j, area.Row + first, area.Row + area.Rows - 1));

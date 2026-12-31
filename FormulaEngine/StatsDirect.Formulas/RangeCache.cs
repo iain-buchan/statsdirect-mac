@@ -261,7 +261,36 @@ internal struct GroupTotal
 internal sealed class FirstIndex
 {
     public readonly Dictionary<double, int> Numbers = [];
+    double[]? sorted;
     public int True = -1, False = -1;
+
+    public static double[] InOrder(ICollection<double> numbers)
+    {
+        var all = new double[numbers.Count];
+        numbers.CopyTo(all, 0);
+        Array.Sort(all);
+        return all;
+    }
+
+    /// <summary>Those that lie as near as this to one.</summary>
+    public static ReadOnlySpan<double> Near(double[] sorted, double x, double near)
+    {
+        int lo = 0, hi = sorted.Length;
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (sorted[mid] < x - near) lo = mid + 1; else hi = mid; }
+        int from = lo;
+        while (lo < sorted.Length && sorted[lo] <= x + near) lo++;
+        return sorted.AsSpan(from, lo - from);
+    }
+
+    /// <summary>The first place of a number that lies as near as this to one; -1 when there is none.</summary>
+    public int PlaceNear(double x, double near)
+    {
+        int first = -1;
+        foreach (double key in Near(sorted ??= InOrder(Numbers.Keys), x, near))
+            if (Numbers[key] is var place && (first < 0 || place < first)) first = place;
+        return first;
+    }
+
     /// <summary>The room the index takes, as RangeCache counts what its answers hold: four numbers for each entry.</summary>
     public long Size => 4L * (Numbers.Count + plain.Count + (others?.Count ?? 0));
 
@@ -340,6 +369,8 @@ internal sealed class RangeStats
     public FirstIndex? First;
     public Dictionary<string, int>? TextCounts;
     public RegionTexts? Region;
+    /// <summary>What its numbers add to the key of a calculation that reads them (EvalContext.FoldIn).</summary>
+    public Likeness? Likeness;
 
     public RangeStats() { }
 
@@ -486,6 +517,10 @@ internal sealed class RangeStats
         return (below, lo);
     }
 
+    /// <summary>How many of the numbers are below x, and how many are below or equal, where those as near as this are equal.</summary>
+    public (int Below, int BelowOrEqual) Position(double x, double near) =>
+        (Position(Math.BitDecrement(x - near)).BelowOrEqual, Position(x + near).BelowOrEqual);
+
     /// <summary>How many of the numbers are below x, and how many are below or equal.</summary>
     public (int Below, int BelowOrEqual) Position(double x)
     {
@@ -500,7 +535,8 @@ internal sealed class RangeStats
     }
 }
 
-internal sealed partial class RangeCache(Workbook book)
+/// <param name="under">Of a look at numbers whose last figure may be another in Excel (Weighing.cs): the answers of the calculation, true of every range without such a number.</param>
+internal sealed partial class RangeCache(Workbook book, RangeCache? under = null)
 {
     /// <summary>Ranges with fewer cells than this are read afresh each time; keeping them would cost more than it saves.</summary>
     public static int KeepFrom { get; private set; } = 64;
@@ -538,7 +574,7 @@ internal sealed partial class RangeCache(Workbook book)
     /// or more different ranges of a million cells in one formula, say, on a sheet that holds little else.)
     /// </summary>
     long held;
-    long mayHold = HoldAtLeast;
+    long mayHold = under == null ? HoldAtLeast : HoldAtLeast / 8;
     const long HoldAtLeast = 8_000_000;
 
     internal void Holds(long numbers) => held += numbers;
@@ -550,7 +586,7 @@ internal sealed partial class RangeCache(Workbook book)
         if (count < Most)
         {
             if (held <= mayHold) return;
-            mayHold = Math.Max(HoldAtLeast, 4 * book.CellRoom());
+            mayHold = Math.Max(HoldAtLeast, 4 * book.CellRoom()) >> (under == null ? 0 : 3);
             if (held <= mayHold) return;
         }
         Clear();
@@ -567,8 +603,18 @@ internal sealed partial class RangeCache(Workbook book)
         return new RangeStats { Area = area, Stamp = book.Clock };
     }
 
+    static bool AnySlight(in RangeArea area)
+    {
+        var columns = area.Sheet.Columns;
+        int last = Math.Min(area.Col1, columns.Length - 1);
+        for (int c = area.Col0; c <= last; c++)
+            if (columns[c] is { SlightCount: not 0 } column && column.AnySlight(area.Row0, area.Row1)) return true;
+        return false;
+    }
+
     public RangeStats Get(in RangeArea area)
     {
+        if (under != null && !AnySlight(area)) return under.Get(area);
         var key = new AreaKey(area);
         if (kept.TryGetValue(key, out var s))
         {
@@ -601,6 +647,7 @@ internal sealed partial class RangeCache(Workbook book)
     /// <summary>Both ranges made ready and of the same shape.</summary>
     public PairStats Pair(in RangeArea x, in RangeArea y)
     {
+        if (under != null && !AnySlight(x) && !AnySlight(y)) return under.Pair(x, y);
         var key = (new AreaKey(x), new AreaKey(y));
         bool keep = x.Rows * (long)x.Cols >= KeepFrom;
         if (keep && pairs.TryGetValue(key, out var p) && Unchanged(x, p.Stamp) && Unchanged(y, p.Stamp)) return p;

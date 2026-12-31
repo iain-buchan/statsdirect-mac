@@ -43,8 +43,6 @@ internal sealed class DoubtRoom : CellSpan
     public bool Fixed;
     /// <summary>The formula fills one range and no other, whatever its result: an old array formula, or one that is not read.</summary>
     public bool OneRange;
-    /// <summary>The room goes on through cells that other arrays fill. Those hold something and carry marks of their own: only its empty cells are in doubt.</summary>
-    public bool Through;
     /// <summary>A file gives #SPILL! as the result, and nothing says where the cell stands that is in the way: the room is all to the right of the formula and below it.</summary>
     public bool Pending;
     public bool Stale;
@@ -529,7 +527,7 @@ internal sealed partial class Calculator
         return found;
     }
 
-    /// <summary>Whether a range holds an empty cell of a room that goes on through what other arrays fill (DoubtRoom.Through).</summary>
+    /// <summary>Whether a range holds an empty cell of a room.</summary>
     static bool BlankIn(DoubtRoom room, in RangeArea area)
     {
         int first = Math.Max(area.Row0, room.Row), right = Math.Min(area.Col1, room.ColEnd);
@@ -566,7 +564,8 @@ internal sealed partial class Calculator
         {
             SpansLookedAt++;
             var d = rooms.Current;
-            if (!d.Meets(area) || IsReader(reader, d) || (d.Through && !BlankIn(d, area))) continue;
+            // The cells that the formula fills now carry its doubt themselves. Whether other arrays fill cells of the room already, or are still to be worked out, must not matter here.
+            if (!d.Meets(area) || IsReader(reader, d) || !BlankIn(d, area)) continue;
             found |= d.Kind;
             d.Read = true;
             // A long range over thousands of rooms, once for every row of a running total: the rooms of a group are all
@@ -914,7 +913,6 @@ internal sealed partial class Calculator
         {
             if (old.Kind == kind && old.SameCells(room))
             {
-                old.Through = room.Through;
                 if (old.Stale) { old.Stale = false; staleDoubts--; }
                 old.Own = room.Own;
                 lost |= !room.Own;
@@ -1056,7 +1054,7 @@ internal sealed partial class Calculator
             room.ColEnd = Sheet.MaxColumns - 1;
             room.StepCols = [col];
             room.StepRows = [Sheet.MaxRows - 1];
-            room.Through = room.Pending = true;
+            room.Pending = true;
             return room;
         }
         stepCols.Clear();
@@ -1074,9 +1072,8 @@ internal sealed partial class Calculator
                 if (!ownColumn && row < column.Capacity && (column.Kinds[row] != 0 || column.HasFormula(row)))
                 {
                     if (FilledBy(sheet, column, row, c) == null) { met = true; break; }
-                    room.Through = true;
                 }
-                int first = FirstInTheWay(sheet, column, c, ownColumn ? row + room.OwnRows : row + 1, limit, ref room.Through);
+                int first = FirstInTheWay(sheet, column, c, ownColumn ? row + room.OwnRows : row + 1, limit);
                 if (first >= 0) limit = first - 1;
             }
             if (stepRows.Count == 0 || stepRows[^1] != limit) { stepCols.Add(c); stepRows.Add(limit); }
@@ -1109,13 +1106,12 @@ internal sealed partial class Calculator
 
     static bool FilledByArray(Column column, int row) => column.Flags != null && (column.Flags[row] & (byte)CellFlags.Spilled) != 0 && !column.HasFormula(row);
 
-    /// <summary>The first row from one to another, both counted, in which the column holds what no array gets past; -1 when none does. Through: cells that a dynamic array fills lie before it.</summary>
-    int FirstInTheWay(Sheet sheet, Column column, int col, int from, int to, ref bool through)
+    /// <summary>The first row from one to another, both counted, in which the column holds what no array gets past; -1 when none does. Cells that another dynamic array fills are none of that: they hold something and carry marks of their own.</summary>
+    int FirstInTheWay(Sheet sheet, Column column, int col, int from, int to)
     {
         int r = FirstHeld(column, from, to);
         while (r >= 0 && FilledBy(sheet, column, r, col) is { } area)
         {
-            through = true;
             int last = Math.Min(area.LastRow, to);
             do r++; while (r <= last && FilledByArray(column, r));
             r = FirstHeld(column, r, to);
@@ -1207,7 +1203,7 @@ internal sealed partial class Calculator
             staleDoubts--;
             var now = Measure(d.Sheet, d.Row, d.Col, d.Kind);
             RoomsMeasured++;
-            if (d.SameCells(now)) { d.Through = now.Through; continue; }
+            if (d.SameCells(now)) continue;
             bool read = d.WasRead;
             now.Read = read;
             now.Own = d.Own;

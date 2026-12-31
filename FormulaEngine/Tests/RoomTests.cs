@@ -58,6 +58,8 @@ static class RoomTests
             foreach (int seed in new[] { 520095, 680350 }) Crowded(seed, seed, 20, 0, tell: false);
             TakenBack(2731130, 2731130, 30, tell: false);
             TakenBack(5560031, 5560031, 30, tell: false);
+            // An array that still has its cells is worked out again after another that wants them.
+            TakenBack(7713365, 7713365, 30, tell: false);
         });
     }
 

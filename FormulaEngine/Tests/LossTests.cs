@@ -607,6 +607,8 @@ static class LossTests
         // The zeros of a triangle and of blocks are seen without any arithmetic, however far apart the sizes are.
         var c = new Book();
         for (int i = 0; i < 30; i++) for (int j = 0; j < 30; j++) c.S.SetNumber(i, j, j < i ? 0 : Math.ScaleB(i == j ? 8 : 1 + (i * 7 + j * 3) % 2, i * 37 % 200 - j * 53 % 200));
-        Is(c, "=SUMPRODUCT((MINVERSE(A1:AD30)=0)*1)", 435);
+        // They are for use; what is counted by them is not, because a zero of an inverse is next to nothing in Excel at times.
+        Is(c, "=SUMPRODUCT((MINVERSE(A1:AD30)=0)*1)", 435, usable: false);
+        Is(c, "=INDEX(MINVERSE(A1:AD30),30,1)", 0); Is(c, "=INDEX(MINVERSE(A1:AD30),17,16)", 0);
     }
 }

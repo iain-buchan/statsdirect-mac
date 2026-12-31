@@ -172,11 +172,15 @@ internal sealed class PairStats
     /// <summary>The standard error of y about the line.</summary>
     public double AboutLine => exact?.AboutLine ?? Value.Scaled(Math.Sqrt((left / (N - 2)).Value), Y.Power);
 
+    /// <summary>The size of the numbers of y: what the line's y at an x is worked out from.</summary>
+    public double SizeOfY => Value.Scaled(Math.Abs(Y.Mean.Hi) + Math.Sqrt(Y.Squares.Hi), Y.Power);
+
     /// <summary>
     /// The line's y at an x. Where little is left of the two parts it is made of, down to nothing at all, it is worked out in whole numbers.
     /// </summary>
     public double At(double x)
     {
+        EvalContext.Now?.MadeOf(SizeOfY, 0);
         if (exact != null) return exact.At(x);
         Wide part = slope * X.From(x), value = Y.Mean + part;
         // What the mean of y, the distance from the mean of x and the slope may be off by, all taken together.

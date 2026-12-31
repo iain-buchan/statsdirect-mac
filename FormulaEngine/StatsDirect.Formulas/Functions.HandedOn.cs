@@ -203,7 +203,7 @@ internal static partial class FunctionTable
             if (array && v.IsEmpty && !(own && v.IsLeftOut)) return WithoutArray(ctx, call, i);
             // =TYPE(IF({1},,5)) is 1 in an ordinary formula, and 64 in the others.
             if (ctx.Ordinary && v.Kind == ValueKind.Array && v.AsArray.Count == 1 && call.Def.Name == "TYPE") return ctx.Decline("TYPE of a list of one value that is left empty");
-            if (!again) (read ??= (Node[])call.Args.Clone())[i] = v.IsLeftOut ? MissingNode.Instance : new GivenNode(v);
+            if (!again) (read ??= (Node[])call.Args.Clone())[i] = v.IsLeftOut ? MissingNode.Instance : new GivenNode(v) { Slight = ctx.Slight, Size = ctx.Around };
         }
         ctx.Use = use;
         ctx.Among = false;

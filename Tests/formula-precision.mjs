@@ -72,6 +72,7 @@ test('single and mixed formula replies preserve both signs, including the values
 
 // What a double cannot hold, and what nearly cancels out: the cells, the formula, its right value, and what Mac 1.4.0 gave for use before its fourth review.
 // An answer for use is the right one, and so is all that reads it. What is for viewing only takes all its readers with it: undefined stands for that.
+// Where Excel has 0 for the right answer, or may have a rest where that is 0, a choice by it is for viewing only (IN_DOUBT).
 const whole = {A1: '=1E16+2', A2: '=-1E16'}, tiny = {C1: '=1E-160', C2: '=2E-160', C3: '=3E-160', C4: '=4E-160'}, T = '=2^-550', square = {
   A1: T, B1: '=A1', C1: '=A1', D1: 0, E1: 1, A2: 0, B2: 1, C2: 0, D2: '=A1', E2: 0, A3: 0, B3: 0, C3: 1, D3: '=-(2^-611)', E3: 0, A4: 0, B4: 0, C4: 0, D4: '=A1', E4: 0, A5: 0, B5: 0, C5: 0, D5: 0, E5: 1};
 const large = {A1: '=2^1022', B1: '=A1', A2: '=A1', B2: '=-A1'}, small = {A1: '=2^-512', B1: 0, A2: 0, B2: '=2^-512'};
@@ -89,12 +90,14 @@ const LOST = [
   [{}, 'NPV(0.01,97,-97.97)', 0], [{}, 'NPV(0.01,9.7E307,-9.797E307)', 0, -1.99584030953472e292],
   [{}, 'PMT(0,1,1000000000000.01,-1000000000000)*100', -1], [{}, 'PPMT(0,1,1,1000000000000.01,-1000000000000)*100', -1], [{}, 'FV(0,1,1000000000000.01,-1000000000000)*100', -1],
 ];
+const IN_DOUBT = ['SUM(A1/2,A2/2)*2', 'SUM(1E16,1,-1E16)', 'NPV(0.01,97,-97.97)', 'FV(-0.5,1075,0,-(2^1023))*2^52', 'SERIESSUM(1E-200,2,1,{1E300})*1E100'];
 const readers = {J2: '=IFERROR(J1,654)', J3: '=J1+0', J4: '=IF(J1=0,999,1)', J5: '=SUM(J1,J1)', J7: '=J1*{1,1}'}, read = x => ({J1: x, J2: x, J3: x, J4: x === 0 ? 999 : 1, J5: 2 * x, J7: x, K7: x, there: x});
 const placed = address => [address.charCodeAt(0) - 65, Number(address.slice(1)) - 1];
 function told(book, k, right) {
   const {sheets} = book.w, found = {}, places = Object.keys(read(0)).map(at => [at, ...(at === 'there' ? [sheets.at(-1).store, 0, k] : [sheets[k].store, ...placed(at)])]);
   for (const [at, store, c, r] of places) found[at] = store.whyUnusable(c, r) ? undefined : Number(store.numberAt(c, r) ?? store.get(c, r));
   const wanted = read(right ?? NaN);
+  if (IN_DOUBT.includes(LOST[k][1])) { assert.equal(found.J4, undefined, `${LOST[k][1]}: the choice J4 is for viewing only`); delete wanted.J4; }
   for (const at in wanted) if (right === undefined) assert.equal(found[at], undefined, `${LOST[k][1]}: ${at} is for viewing only`);
     else assert.ok(Math.abs(found[at] - wanted[at]) <= 2e-14 * Math.abs(wanted[at]), `${LOST[k][1]}: ${at} is ${found[at]}, not ${wanted[at]}`);
 }

@@ -285,7 +285,9 @@ internal static partial class FunctionTable
         {
             double b = 0;
             if (Given(v, 1) && !ToolPakNum(v[1], out b, out var e)) return e;
-            return ToolPakNum(v[0], out double a, out e) ? Value.Num(a == b ? 1 : 0) : e;
+            if (!ToolPakNum(v[0], out double a, out e)) return e;
+            EvalContext.Now?.Compared(a, b);
+            return Value.Num(a == b ? 1 : 0);
         })));
         Reg("GESTEP", 1, 2, ToolPak(1, Each(v =>
         {

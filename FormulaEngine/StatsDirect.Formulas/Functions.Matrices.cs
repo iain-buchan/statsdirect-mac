@@ -592,6 +592,7 @@ internal static partial class FunctionTable
         if (data == null) return early;
         var fit = Fit(data, constant, statistics);
         if (fit == null) return log ? NotCalculatedHere : PolynomialView(ctx, data, call, constant, statistics);
+        ctx.MadeOf(Value.Scaled(fit.SizeY, data.UnitY), 0);
         // Neither the coefficient of a variable that does not vary is known nor, beside it, the constant.
         if (fit.Flat) { ctx.TaintedByInput = true; Value.Unsure++; }
         int k = fit.K, width = k + 1;
@@ -700,6 +701,7 @@ internal static partial class FunctionTable
         }
         var fit = Fit(data, constant);
         if (fit == null) return log ? NotCalculatedHere : PolynomialView(ctx, data, call, constant, false, at, rows, cols);
+        ctx.MadeOf(Value.Scaled(fit.SizeY, data.UnitY), 0);
         var result = new ArrayValue(rows, cols);
         for (int i = 0; i < points; i++)
         {
@@ -758,14 +760,14 @@ internal static partial class FunctionTable
             for (int j = 0; j < low.Length; j++)
             {
                 double excel = sums[j];
-                if (ctx.SumsAs == 0 && Added.Quick(excel, low[j], off[j], 0, inner, size, out double total)) sums[j] = total;
+                if (ctx.SumsAs == 0 && Added.Quick(excel, low[j], off[j], 0, inner, size, out double total)) sums[j] = ctx.Met(total, excel, largest * largestToo * inner);
                 else
                 {
                     EvalContext.Steps(ref taken, inner * 16);
                     Added answer = InFull(a, b, i, j, inner, cols, excel, ctx.SumsAs != 0);
                     if (answer.Unsure && answer.Exact != 0 && rows * (long)cols > 1) answer = new(answer.Exact);
                     // One sum beyond the largest number, and the whole answer is #NUM!.
-                    Value element = Give(ctx, answer, excel, excel);
+                    Value element = Give(ctx, answer, excel, excel, 1, largest * largestToo * inner);
                     if (element.IsError) return element;
                     sums[j] = element.Number;
                 }

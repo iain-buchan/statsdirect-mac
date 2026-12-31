@@ -23,9 +23,9 @@ static class StoredAsTests
         T.RunLong("several values that a LAMBDA hands to a lookup, an array function, LINEST or OFFSET", () => Asked("excel-named-lookups.txt", fewestForUse: 4982, mostOtherwise: 3395));
         T.RunLong("numbers a hair beside a whole number", () => Asked("excel-near-whole.txt", fewestForUse: 9884, mostOtherwise: 8));
         // The two counts of the first list are to be set to what they are once such numbers are held back (1,424 answers for use were not Excel's on 30 December 2026).
-        T.RunLong("totals, roots and slopes that are whole but for their last figure, where a function cuts them or looks for them", () => Asked("excel-whole-steps.txt", fewestForUse: 0, mostOtherwise: 4234, asArrays: false));
+        T.RunLong("totals, roots and slopes that are whole but for their last figure, where a function cuts them or looks for them", () => Asked("excel-whole-steps.txt", fewestForUse: 2226, mostOtherwise: 1499, asArrays: false));
         T.RunLong("numbers that are the same whichever way they are worked out, in the same places", () => Asked("excel-whole-numbers.txt", fewestForUse: 1837, mostOtherwise: 4, asArrays: false));
-        T.RunLong("the least count whose chance reaches a limit, with limits on a step and between two", () => Asked("excel-binomial-steps.txt", fewestForUse: 615, mostOtherwise: 900, asArrays: false));
+        T.RunLong("the least count whose chance reaches a limit, with limits on a step and between two", () => Asked("excel-binomial-steps.txt", fewestForUse: 615, mostOtherwise: 210, asArrays: false));
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));
         T.RunLong("INDEX of cells, single values and lists, with the subscripts 0, 1 and none", () => Asked("excel-index.txt", fewestForUse: 4019, mostOtherwise: 432));
         T.RunLong("COUNTIF and others that need cells, given a list", () => Asked("excel-cells-of-lists.txt", fewestForUse: 787, mostOtherwise: 912));
@@ -38,6 +38,8 @@ static class StoredAsTests
         T.Run("nothing for use in any cell of the arrays that Excel for Mac fills otherwise", MacDiffers);
         T.RunLong("the same from a file with either Excel's result, and nothing that reads them", MacDiffersInFiles);
     }
+
+    const string Rest = "nothing is left over: Excel shows the last figure of the total";
 
     /// <summary>Answers for use that are not Excel's, by their reason.</summary>
     internal static readonly Dictionary<string, string> Differ = new()
@@ -65,6 +67,11 @@ static class StoredAsTests
         ["""IMSEC("1.5707963267907963267949")"""] = "next to a quarter turn: Excel keeps eight figures of the cosine",
         ["-COS(PI()/2)"] = "next to a quarter turn: Excel keeps two figures of the cosine",
         ["XIRR({-70000,12000,80000},{448,39508,39751},INDEX(A1:B3,{1,2},1))"] = "a rate found by a search: Excel ends it earlier",
+        // Totals that are whole but for their last figure (excel-whole-steps.txt).
+        ["MOD((AVERAGE(1.1,1.3,0.6)*3),1)"] = Rest, ["MOD((AVERAGE(1.1,1.3,0.6)*3),3)"] = Rest,
+        ["MOD(SUM(1.1,1.3,0.6),1)"] = Rest, ["MOD(SUM(1.1,1.3,0.6),3)"] = Rest,
+        ["MOD(9,SUM(0.7,1.4,0.9))"] = Rest, ["MOD(9,SUM(H1:H3))"] = Rest, ["MOD(9,SUMPRODUCT(H1:H3))"] = Rest,
+        ["""MOD(9,SUMIF(N1:N3,"<>z",H1:H3))"""] = Rest,
         // Where the formula stood.
         ["COLUMN()"] = "the column of another cell",
     };

@@ -28,6 +28,7 @@ internal sealed class KeyRows
     int[]? rows;
     int[] begins = [];
     readonly Dictionary<double, int> numbers = [];
+    double[]? sorted;
     readonly Dictionary<string, int> texts = new(TextOrder.Criteria);
     // The texts that hold a character which is passed over: a test for one of them, or for its like, may be unsure (TextOrder).
     HashSet<string>? passedOver;
@@ -44,6 +45,7 @@ internal sealed class KeyRows
         rows = null;
         begins = [];
         numbers.Clear();
+        sorted = null;
         texts.Clear();
         passedOver = null;
         apartFrom = null;
@@ -135,8 +137,9 @@ internal sealed class KeyRows
             if (tooManyDoubtful) return false;
             foreach (var (other, might) in doubtful)
                 if (might.MightBe(test.Number) && !Within(other, row0, row1).IsEmpty) return false;
-            if (!numbers.TryGetValue(Value.To15(test.Number), out group)) return true;
-            found = Within(group - 1, row0, row1);
+            if (test.Near > 0) found = Around(test.Number, test.Near, row0, row1);
+            else if (!numbers.TryGetValue(Value.To15(test.Number), out group)) return true;
+            else found = Within(group - 1, row0, row1);
             unsureFrom = found.Length;
         }
         else
@@ -152,6 +155,19 @@ internal sealed class KeyRows
             unsureFrom = from == 0 ? found.Length : Math.Clamp(from - Before(rows.AsSpan(first, begins[group] - first), row0), 0, found.Length);
         }
         return true;
+    }
+
+    /// <summary>The rows of all numbers that lie as near as this to one.</summary>
+    ReadOnlySpan<int> Around(double x, double near, int row0, int row1)
+    {
+        sorted ??= FirstIndex.InOrder(numbers.Keys);
+        var keys = FirstIndex.Near(sorted, x, near);
+        if (keys.Length == 0) return default;
+        if (keys.Length == 1) return Within(numbers[keys[0]] - 1, row0, row1);
+        var all = new List<int>();
+        foreach (double key in keys) all.AddRange(Within(numbers[key] - 1, row0, row1));
+        all.Sort();
+        return CollectionsMarshal.AsSpan(all);
     }
 
     ReadOnlySpan<int> Within(int group, int row0, int row1)
@@ -220,7 +236,7 @@ internal sealed partial class RangeCache
     public static int KeepTestedFrom { get; private set; } = 256;
 
     readonly Dictionary<Column, KeyRows> columns = [];
-    readonly Dictionary<Tested, (Value Answer, long Stamp)> tested = [];
+    readonly Dictionary<Tested, (Value Answer, long Stamp, bool Slight, double Size)> tested = [];
 
     /// <summary>
     /// The index of a column (KeyRows), or null where the caller has to look at its cells one by one: the column has
@@ -230,6 +246,8 @@ internal sealed partial class RangeCache
     public KeyRows? RowsOf(Column column, int cells)
     {
         if (column.AnyDoubt) return null;
+        // In a look (Weighing.cs) a column without slight cells is as it always is. In any other the cells are looked at one by one.
+        if (under != null) return column.SlightCount != 0 || column.View != null ? null : under.RowsOf(column, cells);
         if (!columns.TryGetValue(column, out var index)) columns[column] = index = new KeyRows { Stamp = book.Clock };
         else if (column.Stamp > index.Stamp)
         {
@@ -249,19 +267,21 @@ internal sealed partial class RangeCache
     /// The answer to the same question before, if nothing in its ranges has been written since: a column of formulas
     /// that counts a few groups goes through the rows once for each group. An answer in doubt is not kept.
     /// </summary>
-    public bool TryTested(in Tested question, out Value answer)
+    public bool TryTested(EvalContext ctx, in Tested question, out Value answer)
     {
         answer = default;
         if (!tested.TryGetValue(question, out var kept)) return false;
         foreach (var area in question.Areas)
             if (kept.Stamp < trustFrom || !Unchanged(area, kept.Stamp)) return false;
         answer = kept.Answer;
+        ctx.OfItsOwn |= kept.Slight;
+        ctx.Around = Math.Max(ctx.Around, kept.Size);
         return true;
     }
 
-    public void KeepTested(in Tested question, in Value answer)
+    public void KeepTested(EvalContext ctx, in Tested question, in Value answer)
     {
         if (tested.Count >= MostTested) tested.Clear();
-        tested[question] = (answer, book.Clock);
+        tested[question] = (answer, book.Clock, ctx.OfItsOwn, ctx.Around);
     }
 }

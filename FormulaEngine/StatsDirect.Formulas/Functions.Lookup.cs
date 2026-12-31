@@ -190,12 +190,14 @@ internal static partial class FunctionTable
             }
             return -1;
         }
+        // In the look in which numbers that lie side by side are one (Weighing.cs), the first that may be the one looked for.
+        double near = lookup.Kind == ValueKind.Number ? ctx.Nearby(lookup.Number) : 0;
         if (vector.IsSheet && !fromEnd && vector.Length >= RangeCache.KeepFrom && ctx.Known(call, slot, vector.Area) is var known && !known.GoThrough)
         {
             var index = RangeCache.IndexOf(known);
             switch (lookup.Kind)
             {
-                case ValueKind.Number: return index.Numbers.TryGetValue(lookup.Number, out int n) ? n : -1;
+                case ValueKind.Number: return near > 0 ? index.PlaceNear(lookup.Number, near) : index.Numbers.TryGetValue(lookup.Number, out int n) ? n : -1;
                 case ValueKind.Text: return index.PlaceOf(lookup.Text, wildcards);
                 case ValueKind.Boolean: return lookup.Boolean ? index.True : index.False;
                 default: return -1;
@@ -205,7 +207,7 @@ internal static partial class FunctionTable
         {
             int i = fromEnd ? vector.Length - 1 - k : k;
             Value v = vector[i];
-            if (Matches(v, lookup, wildcards)) return i;
+            if (near > 0 ? v.Kind == ValueKind.Number && Math.Abs(v.Number - lookup.Number) <= near : Matches(v, lookup, wildcards)) return i;
         }
         return -1;
     }
@@ -417,19 +419,12 @@ internal static partial class FunctionTable
         var args = call.Args;
         if (args[0] is MissingNode) return VALUE;
         Use use = ctx.Use;
-        if (!Num(ctx, call, 1, 0, out double rowNumber, out var error) || !Num(ctx, call, 2, 0, out double colNumber, out error)) return error;
-        // Any number below 0, -0.3 too; 0.9 is 0.
-        if (!(rowNumber >= 0 && colNumber >= 0)) return VALUE;
-        if (rowNumber >= int.MaxValue || colNumber >= int.MaxValue) return REF;
-        int r = (int)Value.Whole(rowNumber), c = (int)Value.Whole(colNumber);
-        // Which of several areas: a reference is always one area here (one of several is not read). Left empty between
-        // commas it is 0, and there is no area 0.
-        if (args.Length > 3)
-        {
-            if (!Num(ctx, call, 3, 0, out double areaNumber, out error)) return error;
-            areaNumber = Math.Truncate(areaNumber);
-            if (areaNumber != 1) return areaNumber < 1 ? VALUE : REF;
-        }
+        bool slight = ctx.Slight;
+        ctx.Slight = false;
+        Value place = ctx.Placed(Place(), slight);
+        if (ctx.Blocked) return Value.Empty;
+        if (place.IsError) return place;
+        int r = (int)(place.Number / InRow), c = (int)(place.Number % InRow);
         bool oneIndex = args.Length < 3;
         if (ctx.AreaOf(args[0], out var area, out Value given))
         {
@@ -455,7 +450,28 @@ internal static partial class FunctionTable
                 slice.Set(i * cols + j, array[r > 0 ? r - 1 : i, c > 0 ? c - 1 : j]);
         slice.DetectNumbers();
         return Value.Arr(slice);
+
+        // Row and column as one number. Beyond the largest array both are only too large.
+        Value Place()
+        {
+            if (!Num(ctx, call, 1, 0, out double rowNumber, out var error) || !Num(ctx, call, 2, 0, out double colNumber, out error)) return error;
+            // Any number below 0, -0.3 too; 0.9 is 0.
+            if (!(rowNumber >= 0 && colNumber >= 0)) return VALUE;
+            if (rowNumber >= int.MaxValue || colNumber >= int.MaxValue) return REF;
+            // Which of several areas: a reference is always one area here (one of several is not read). Left empty between
+            // commas it is 0, and there is no area 0.
+            if (args.Length > 3)
+            {
+                if (!Num(ctx, call, 3, 0, out double areaNumber, out error)) return error;
+                areaNumber = Math.Truncate(areaNumber);
+                if (areaNumber != 1) return areaNumber < 1 ? VALUE : REF;
+            }
+            return Value.Num(Math.Min(Value.Whole(rowNumber), InRow - 1) * InRow + Math.Min(Value.Whole(colNumber), InRow - 1));
+        }
     }
+
+    /// <summary>More than the values that any array holds: a column of INDEX and a row by it make one number.</summary>
+    const double InRow = 1 << 25;
 
     /// <summary>
     /// XLOOKUP. Whether the results have the size of what is searched is judged before the search. A row or column of

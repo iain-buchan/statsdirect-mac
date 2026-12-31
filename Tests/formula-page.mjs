@@ -127,6 +127,9 @@ export function page(data, region = UK, steps) {
     // The formulas that have cells which another array wants too. A save keeps this.
     winners: () => w.sheets.flatMap(({name, store}) => (store.calculationAreas ?? []).filter(a => a.rival && !a.rival.possible)
       .map(a => `${name}!${columnName(a.firstColumn)}${a.firstRow + 1}`)).sort(),
+    // The same, each with the formula that wants its cells.
+    contests: () => w.sheets.flatMap(({name, store}) => (store.calculationAreas ?? []).filter(a => a.rival && !a.rival.possible)
+      .map(a => [[a.firstColumn, a.firstRow], [a.rival.column, a.rival.row]].map(([c, r]) => `${name}!${columnName(c)}${r + 1}`))).sort(),
     // The formulas, and results of formulas, that an edit may not change, each with what is said of it.
     refusals: () => w.sheets.flatMap(({name, store}) => {
       const cells = [];
@@ -200,6 +203,9 @@ export function page(data, region = UK, steps) {
 // `open` for the two of them, {open: orderly(), anchor: anchor()} each. A ring may come to rest in one of them only, and its array then fills cells
 // there that are empty in the other.
 export const inEither = (a, b) => id => a.open(id) || b.open(id) || a.open(b.anchor(id)) || b.open(a.anchor(id));
+// The winners in `a`, {contests: contests(), state: state()}, but for contests of an array that reads its own results in `b` (#CIRCULAR!): there it has
+// no cells and wants none, and no file can say so. Opened again, the first to be worked out has them. Nothing in such a ring is for use, either way.
+export const winnersBeside = (a, b) => a.contests.filter(pair => !pair.some(id => / #CIRCULAR! /.test(b.state[id] ?? ''))).map(([id]) => id);
 // Where two states of a workbook differ, line by line. What was entered is the same in both, and so is every result and whether it is for use.
 // Only for a cell that may turn on the order of the entries (`open`) one of the two may hold the result back, and those held back in both may differ:
 // a result that is for use in one of them is the result in the other, or a ring or an array without room stands there. An array on hold keeps the range

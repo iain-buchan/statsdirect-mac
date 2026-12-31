@@ -117,7 +117,8 @@ test('what cannot be used in an analysis is refused by its cell, with the reason
     await p.type('C1', text);
     assert.throws(() => checkColumnData(p.values(2, 1, 1)), {message: reason}, text);
   };
-  await refused('=TODAY()', 'Cell C1 is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.');
+  await refused('=TODAY()', 'Cell C1 is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, ' +
+    'needs more figures than a cell holds, or makes a choice by the last digit of a calculated number: use ROUND on that number.');
   assert.match(worksheetPrintHTML(p.w.sheets[0].store), /<td>≈ \d{5}<\/td>/, 'it can be printed, with its mark');
   assert.throws(() => p.w.sheets[0].store.csvFile(), /^Error: Cell C1 is for viewing only/);
   await refused('=A1/A2', 'Cell C1 shows the error #DIV/0!. Correct its formula or the cells that it reads.');
@@ -1546,6 +1547,62 @@ test('a save names the cell of a typed IRR whose range has become several, where
   const q = page((await p.save()).opened), at = q.w.sheets.findIndex(s => s.name === 'Rates of return'); await q.settled(); assert.equal((await q.save()).severalRates, 'Rates of return!E2');
   await q.act(() => q.w.sheets[at].store.type([[2, 1, '1']])); assert.equal((await q.save()).severalRates, null);
   await p.act(() => p.w.sheets[at].store.clear([[4, 1, '']])); assert.equal(await told(), null);
+});
+
+test('a choice by the last digit of a calculated number is for viewing only, however the worksheet came to it, and ROUND settles it', async () => {
+  // The line through B1:B5 against itself: 1 here, and a hair less in Excel, where OFFSET by it stays at A1. LEAST: what a file of Excel holds, or one of ours.
+  const formulas = {C1: 'INDEX(LINEST(B1:B5,B1:B5),1,1)', D1: 'OFFSET(A1,C1,0)', D2: 'IFERROR(N(D1),0)+1', D3: 'OFFSET(A1,ROUND(C1,8),0)', D4: 'IF((0.3-0.2)*10=1,1,2)', D5: 'C1/2'};
+  const theirs = {C1: 0.99999999999999989, D1: 3, D2: 4, D3: 8, D4: 1, D5: 0.5}, ours = {...theirs, C1: 1, D1: 8, D2: 9};
+  const typed = {A1: 3, A2: 8, A3: 1, B1: 10, B2: 20, B3: 30, B4: 40, B5: 50, F9: 1, H40: 1};
+  const free = p => Object.keys(formulas).filter(at => !p.w.sheets[0].store.formulaUnavailable(at.charCodeAt(0) - 65, at[1] - 1)).join(' ');
+  const refused = (p, when, ...cells) => {
+    for (const at of cells) {
+      const row = at.slice(1) - 1;
+      const {cells: _, ...found} = readings(p, {range: {x: at.charCodeAt(0) - 65, y: row, width: 1, height: 1}});
+      assert.ok(Object.keys(found).length > 3);
+      for (const [name, answer] of Object.entries(found)) assert.equal(typeof answer, 'string', `${when}: ${at} for ${name}: ${answer}`);
+    }
+  };
+  for (const [whose, saved] of [['Excel', theirs], ['StatsDirect', ours]]) {
+    const cells = {...typed};
+    for (const [at, formula] of Object.entries(formulas)) cells[at] = [formula, saved[at]];
+    const p = page(await excelWithResults([{name: 'Data', cells}]));
+    await p.settled();
+    refused(p, `${whose}, opened`, 'D1', 'D2');
+    p.calc.accept(p.calc.state.generation); await p.settled();
+    assert.equal(free(p), 'C1 D3 D4 D5', `${whose}, chosen`);
+    refused(p, `${whose}, chosen`, 'D1', 'D2');
+    assert.match(p.w.sheets[0].store.whyUnusable(3, 0), /^Cell D1 is for viewing only \(≈\)\. .* or makes a choice by the last digit of a calculated number: use ROUND on that number\.$/);
+    assert.equal(p.w.sheets[0].store.calcPreview.get('3,0'), 8, 'it is shown');
+    // The line is no longer that of the numbers themselves, and is again.
+    await p.type('B1', '15'); await p.type('B1', '10');
+    assert.equal(free(p), 'C1 D3 D4 D5', `${whose}, there and back`);
+    await p.type('A2', '9');
+    assert.deepEqual(['D1', 'D3'].map(at => p.w.sheets[0].store.calcPreview.get('3,' + (at[1] - 1)) ?? Number(p.get(at))), [9, 9]);
+    for (let i = 0; i < 3; i++) await p.undo();
+    for (let i = 0; i < 3; i++) await p.redo();
+    assert.equal(free(p), 'C1 D3 D4 D5', `${whose}, Undo and Redo`);
+    refused(p, `${whose}, Undo and Redo`, 'D1', 'D2');
+    const steps = p.steps, again = page((await p.save()).opened);
+    await again.settled();
+    refused(again, `${whose}, saved`, 'D1', 'D2');
+    again.calc.accept(again.calc.state.generation); await again.settled();
+    assert.equal(free(again), 'C1 D3 D4 D5', `${whose}, saved and chosen`);
+    const back = page(await excelWithResults([{name: 'Data', cells}]), undefined, steps);
+    await back.settled();
+    refused(back, `${whose}, recovered`, 'D1', 'D2');
+  }
+  // As many cells as such a number says: neither what is filled here nor what Excel would leave empty may be read.
+  const p = page(loose('Untitled', [{name: 'Sheet 1', cells: typed}]));
+  await p.type('C1', '=SLOPE(B1:B5,B1:B5)');
+  await p.type('E1', '=OFFSET(A1,0,0,3*C1)');
+  assert.equal(p.w.sheets[0].store.calcPreview.get('4,2'), 1, 'three cells here');
+  refused(p, 'three cells or two', 'E1', 'E2', 'E3');
+  await p.type('E1', '=OFFSET(A1,0,0,2*C1)');
+  assert.equal(p.w.sheets[0].store.calcPreview.get('4,1'), 8, 'two cells here');
+  refused(p, 'two cells or one', 'E1', 'E2');
+  await p.type('E1', '=OFFSET(A1,0,0,ROUND(3*C1,9))');
+  assert.deepEqual(p.values(4, 1, 3).columns[0].values, ['3', '8', '1']);
 });
 
 test('two worksheets that either Excel takes for one are neither named nor saved, and all others are', async () => {

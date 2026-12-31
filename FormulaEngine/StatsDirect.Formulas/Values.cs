@@ -631,6 +631,8 @@ public sealed class ArrayValue
     /// cells themselves on there: whoever would treat those otherwise does not calculate (FunctionTable.HandedOn).
     /// </summary>
     internal bool OfCells;
+    /// <summary>What the values add to the key of a calculation that reads them (EvalContext.LikenessOf).</summary>
+    internal Likeness? Likeness;
 
     public const string TooLarge = "an array of more values than sixteen whole columns hold";
     public const string TooManyToFill = "an array formula that would fill more cells than a whole column has";

@@ -248,7 +248,7 @@ internal static partial class FunctionTable
             if (ctx.Blocked) return Value.Empty;
             if (values[i].Kind >= ValueKind.Range) arrays = true;
         }
-        if (!arrays) return f(values, call);
+        if (!arrays) return ctx.Shifted(call.Def, f(values, call), values);
         var parts = new ArrayValue?[args.Length];
         int rows = 1, cols = 1;
         for (int i = 0; i < args.Length; i++)
@@ -269,7 +269,7 @@ internal static partial class FunctionTable
                     if (one[i].IsEmpty && parts[i] != null && (full >> BitOf(i) & 1) != 0) one[i] = VALUE;
                 }
                 ctx.Tick();
-                Value item = f(one, call);
+                Value item = ctx.Shifted(call.Def, f(one, call), one);
                 if (firstOfMany && item.Kind == ValueKind.Array) item = item.AsArray.Get(0);
                 if (item.Kind == ValueKind.Text && Made(one, item.Text!)) ctx.Holding.Take(Holding.Of(item.Text!));
                 if (item.Error == ErrorCode.Unsupported) { ctx.TaintedByFunction = true; ctx.NotCalculated = true; }
@@ -969,8 +969,8 @@ internal static partial class FunctionTable
             if (seconds < 0 || Math.Abs(h) > 32767 || Math.Abs(m) > 32767 || Math.Abs(s) > 32767) return NUM;
             return Value.Num(seconds % 86400 / 86400);
         }));
-        Reg("TODAY", 0, 0, (_, _) => Value.Num(Math.Floor(DateSerial.FromDate(DateTime.Now))));
-        Reg("NOW", 0, 0, (_, _) => Value.Num(DateSerial.FromDate(DateTime.Now)));
+        Reg("TODAY", 0, 0, (ctx, _) => Value.Num(Math.Floor(DateSerial.FromDate(ctx.Moment))));
+        Reg("NOW", 0, 0, (ctx, _) => Value.Num(DateSerial.FromDate(ctx.Moment)));
         Volatile("TODAY NOW");
     }
 }

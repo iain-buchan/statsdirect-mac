@@ -133,7 +133,9 @@ internal static partial class FunctionTable
     /// <summary>The function's result; in the second look at a saved result that differs, moved by a hair as the function of that name has it moved (FuncNode.Moved).</summary>
     static Value Statistic(EvalContext ctx, int function, Counted read, double k)
     {
-        if (ctx.Nudge == 0 || !table[Numbered[function]].Inexact) return StatisticOf(ctx, function, read, k);
+        var def = table[Numbered[function]];
+        if (ctx.Nudge == 0 || !def.Inexact)
+            return def.Hair ? ctx.Shifted(def, new RangeStats(read.Numbers, read.A), () => StatisticOf(ctx, function, read, k)) : StatisticOf(ctx, function, read, k);
         double scaleOutside = ctx.Scale;
         long termsOutside = ctx.Terms;
         ctx.Scale = 0;

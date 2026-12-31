@@ -73,6 +73,7 @@ BesideTests.All();
 NumberTests.All();
 MiddleTests.All();
 TotalTests.All();
+WeighingTests.All();
 CompanyTests.All();
 MatrixTests.All();
 MoneyTests.All();
@@ -115,7 +116,8 @@ namespace StatsDirect.Formulas.Tests
         {
             var b = new Book();
             var formulas = new List<string>();
-            bool loading = false;
+            // With FORMULA_TEST_SLIGHT set, a ~ after the formula says that the last figure of its result may be another in Excel.
+            bool loading = false, slights = Environment.GetEnvironmentVariable("FORMULA_TEST_SLIGHT") is { Length: > 0 };
             foreach (string raw in File.ReadLines(path))
             {
                 string line = raw.TrimEnd();
@@ -132,7 +134,7 @@ namespace StatsDirect.Formulas.Tests
                         var (r, c) = Book.At(cell);
                         var size = b.S.GetSpillSize(r, c);
                         Console.WriteLine($"{cell,-6} {Book.Show(b.V(cell)),-44} {(state.Usable ? "usable" : state.Held ? "on hold" : "viewing only")}" +
-                            (size is { } s ? $", fills {s.Rows}x{s.Cols}" : "") + $"   {b.S.GetFormula(r, c)}");
+                            (size is { } s ? $", fills {s.Rows}x{s.Cols}" : "") + $"   {b.S.GetFormula(r, c)}" + (slights && (b.S.Columns[c]!.Flags![r] & (byte)CellFlags.Slight) != 0 ? "   ~" : ""));
                     }
                     Console.WriteLine();
                     continue;

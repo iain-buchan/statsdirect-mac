@@ -151,6 +151,8 @@ function regionIndex(regions) {
 }
 // Said of a cell or a worksheet whose results are on their way.
 const CALCULATING = what => what + ' is still being calculated. Try again in a moment.';
+// Excel may have another one there, and would then choose otherwise (FormulaEngine/StatsDirect.Formulas/Weighing.cs).
+const DIGIT = 'or makes a choice by the last digit of a calculated number: use ROUND on that number.';
 export function numeric(raw) {
   if (raw.trim() === '') return null;
   if (!NUMERIC.test(raw.trim())) throw new Error(`“${raw.slice(0, 30)}” is not a number.`);
@@ -512,8 +514,8 @@ export class GridStore {
       held: 'is on hold, because its result here differs from the one saved in the file. Choose Review results to compare them.',
       saved: 'shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).',
       unchecked: contest ? 'is for viewing only (≈). ' + contest : this.arraysContested ?
-        'is for viewing only (≈). It reads cells that two array formulas may want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.' :
-        'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, or needs more figures than a cell holds.',
+        'is for viewing only (≈). It reads cells that two array formulas may want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, needs more figures than a cell holds, ' + DIGIT :
+        'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, needs more figures than a cell holds, ' + DIGIT,
     }[this.calcWarnings?.get(key)] ?? {
       '#UNSUPPORTED!': 'holds a formula that StatsDirect does not calculate. It may read a date without its year, such as 5/6, which means another day each year, or need more figures than a cell holds. ' +
         'Write the year, leave the cell out, or type its value over the formula.',

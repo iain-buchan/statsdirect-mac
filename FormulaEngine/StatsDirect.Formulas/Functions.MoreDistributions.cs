@@ -279,7 +279,7 @@ internal static partial class FunctionTable
             // Where a chance equals alpha, the last figure of Excel's own sum decides whether it has reached it. For an alpha that
             // BINOM.DIST has worked out Excel answers with that count, as R does (only where it is 0, with 1). But for a typed
             // alpha it was the next count in 279 of 1,540 cases, even where a double holds every chance: BINOM.INV(5,0.5,0.5) is
-            // 3 (Tests/excel-binomial-steps.txt). One does not see here where alpha came from: not calculated.
+            // 3 (Tests/excel-binomial-steps.txt). One does not see here where alpha came from: for viewing only.
             double open = 1e-12 * alpha;
             long low = -1, high = (long)n;      // the chance of a count up to low is below alpha; up to high it has reached alpha
             while (high - low > 1)
@@ -287,7 +287,8 @@ internal static partial class FunctionTable
                 long middle = low + (high - low) / 2;
                 if (BinomialUpTo(n, p, middle) >= alpha - open) high = middle; else low = middle;
             }
-            return n > 0 && BinomialUpTo(n, p, high) <= alpha + open ? NotCalculatedHere : Value.Num(high);
+            if (n > 0 && BinomialUpTo(n, p, high) <= alpha + open) Value.Unsure++;
+            return Value.Num(high);
         }));
         Reg("BINOM.DIST.RANGE", 3, 4, EachOf((v, call) =>
         {

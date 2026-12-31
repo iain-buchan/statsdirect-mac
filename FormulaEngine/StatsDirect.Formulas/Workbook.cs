@@ -31,6 +31,11 @@ internal enum CellFlags : byte
     /// beyond the session: a save still carries the hold (FormulaSession, "holds"). It stays while the formula stays.
     /// </summary>
     Released = 64,
+    /// <summary>
+    /// It holds a number whose last figure may be another in Excel, or a result that rests on one: a root, the slope of a line, a total of
+    /// decimals. A formula that makes a choice by it is looked at more closely (Weighing.cs).
+    /// </summary>
+    Slight = 128,
 
     /// <summary>The bits that say where a value stands, as opposed to the two that the calculation uses while it works.</summary>
     State = Saved | Held | Spilled | Unchecked,
@@ -100,12 +105,16 @@ internal sealed class Column(Workbook book)
     /// </summary>
     public int NotCalculatedCount;
     public int[]? NotCalculatedInBlock;
+    /// <summary>How many cells are Slight (CellFlags), and what the column is where their last figures are others (Weighing.cs).</summary>
+    public int SlightCount;
+    public ColumnView? View;
 
     public int Capacity => Kinds.Length;
 
     public void Ensure(int rows)
     {
         if (rows <= Kinds.Length) return;
+        View = null;
         int n = Math.Max(rows, Math.Max(16, Kinds.Length + (Kinds.Length >> 1)));
         n = Math.Min(Math.Max(n, rows), Sheet.MaxRows);
         Array.Resize(ref Numbers, n);
@@ -123,6 +132,7 @@ internal sealed class Column(Workbook book)
     public void EnsureExactly(int rows)
     {
         if (rows <= Kinds.Length) return;
+        View = null;
         Array.Resize(ref Numbers, rows);
         Array.Resize(ref Kinds, rows);
         if (Formulas != null) Array.Resize(ref Formulas, rows);
@@ -185,7 +195,8 @@ internal sealed class Column(Workbook book)
     {
         Array.Fill(BlockStamps, clock);
         Stamp = clock;
-        int blocks = BlockStamps.Length, dirty = 0, taint = 0;
+        View = null;
+        int blocks = BlockStamps.Length, dirty = 0, taint = 0, slight = 0;
         if (Flags != null)
         {
             DirtyInBlock ??= new int[blocks];
@@ -198,10 +209,12 @@ internal sealed class Column(Workbook book)
                 if ((f & (byte)CellFlags.Waiting) != 0) flags[r] = f = (byte)(f & ~(byte)CellFlags.Waiting);
                 if ((f & (byte)CellFlags.Dirty) != 0) { dirty++; DirtyInBlock[r >> BlockShift]++; }
                 if ((f & TaintMask) != 0) taint++;
+                if ((f & (byte)CellFlags.Slight) != 0) slight++;
             }
         }
         DirtyCount = dirty;
         TaintCount = taint;
+        SlightCount = slight;
         int circular = 0, notCalculated = 0;
         if (CircularInBlock != null) Array.Clear(CircularInBlock);
         if (NotCalculatedInBlock != null) Array.Clear(NotCalculatedInBlock);
@@ -279,6 +292,7 @@ internal sealed class Column(Workbook book)
     {
         rows = Math.Max(rows, 1);
         if (Kinds.Length <= rows + (rows >> 4) + 16) return;
+        View = null;
         Array.Resize(ref Numbers, rows);
         Array.Resize(ref Kinds, rows);
         if (Texts != null && Texts.Length > rows) Array.Resize(ref Texts, rows);
@@ -307,12 +321,14 @@ internal sealed class Column(Workbook book)
     {
         BlockStamps[row >> BlockShift] = clock;
         Stamp = clock;
+        View?.Forget(row, row);
     }
 
     public void TouchRows(int row0, int row1, long clock)
     {
         for (int b = row0 >> BlockShift; b <= row1 >> BlockShift; b++) BlockStamps[b] = clock;
         Stamp = clock;
+        View?.Forget(row0, row1);
     }
 
     /// <summary>Whether anything in these rows has been written since the given moment.</summary>
@@ -455,11 +471,31 @@ internal sealed class Column(Workbook book)
     public void SetState(int row, CellFlags state)
     {
         byte old = Flags![row];
-        byte now = (byte)((old & (WorkMask | (byte)CellFlags.Released)) | (byte)(state & CellFlags.State));
+        byte now = (byte)((old & (WorkMask | (byte)(CellFlags.Released | CellFlags.Slight))) | (byte)(state & CellFlags.State));
         if (old == now) return;
         bool was = (old & TaintMask) != 0, isNow = (now & TaintMask) != 0;
         if (was != isNow) TaintCount += isNow ? 1 : -1;
         Flags[row] = now;
+    }
+
+    /// <summary>Says of a cell whether it is Slight.</summary>
+    public void SetSlight(int row, bool on)
+    {
+        if (Flags == null)
+        {
+            if (!on) return;
+            EnsureFlags();
+        }
+        if ((Flags![row] & (byte)CellFlags.Slight) != 0 == on) return;
+        Flags[row] ^= (byte)CellFlags.Slight;
+        SlightCount += on ? 1 : -1;
+    }
+
+    public bool AnySlight(int row0, int row1)
+    {
+        if (SlightCount == 0) return false;
+        row1 = Math.Min(row1, Kinds.Length - 1);
+        return row0 <= row1 && Flags.AsSpan(row0, row1 - row0 + 1).IndexOfAnyInRange((byte)CellFlags.Slight, byte.MaxValue) >= 0;
     }
 
     /// <summary>Whether any cell in these rows waits for calculation.</summary>
@@ -1038,6 +1074,7 @@ public sealed class Sheet
         else if ((column.Flags[row] & (byte)CellFlags.Spilled) != 0) Workbook.Calc.SpillMemberOverwritten(this, row, col);
         column.ClearDirty(row);
         column.SetState(row, CellFlags.None);
+        column.SetSlight(row, false);
         // A formula entered anew is no longer the one that was in question (unless it is the same: PlaceFormula).
         column.Flags[row] &= unchecked((byte)~(byte)CellFlags.Released);
     }
@@ -1313,6 +1350,8 @@ public sealed partial class Workbook
     /// (EvalContext.Tick).
     /// </summary>
     public int FormulaTimeLimit = 30_000;
+    /// <summary>The time that TODAY and NOW give; null for the clock's. Tests that hold Excel's answers give the day on which Excel was asked.</summary>
+    public DateTime? Today;
     /// <summary>
     /// What the arrays of one formula may hold while it is worked out, their texts among them, in bytes (Holding). A
     /// formula that needs more is not calculated. 0 for no limit.

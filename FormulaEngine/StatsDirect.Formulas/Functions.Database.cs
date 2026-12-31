@@ -194,7 +194,11 @@ internal static partial class FunctionTable
                 Value v = criteria.At(r, c);
                 if (v.IsEmpty) continue;
                 if (named[c] == -2) named[c] = NamedColumn(db, criteria.At(0, c));
-                if (named[c] >= 0) row.Add(DatabaseTest(named[c], v, ref unsure));
+                if (named[c] >= 0)
+                {
+                    var condition = DatabaseTest(named[c], v, ref unsure);
+                    row.Add(condition with { Test = condition.Test.In(ctx) });
+                }
                 else if (!(Truth(v, out bool holds) && holds)) row.Add(new Condition(-1, default, default, false));
             }
             if (row.Count == 0) everything = true;

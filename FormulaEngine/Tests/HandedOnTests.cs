@@ -177,7 +177,8 @@ static class HandedOnTests
     /// <summary>The workbook, and the worksheet of the formulas: the one that is named last.</summary>
     internal static (Workbook, Sheet) Fresh(Section section)
     {
-        var book = new Workbook { Region = Kingdom };
+        // The day on which Excel was asked: TODAY() is among the names (M_19).
+        var book = new Workbook { Region = Kingdom, Today = new DateTime(2026, 12, 30, 12, 0, 0) };
         // The worksheet that the names of the file mean.
         string home = section.Names.Any(name => name.Formula.Contains("S1!", StringComparison.Ordinal)) ? "S1" : "Sheet1";
         (Sheet Sheet, string Own) On(string at)

@@ -12,6 +12,7 @@ results that may be used. Everything else is shown for viewing only (≈), and s
   The number that then counts is the one worked out here, not the file's;
 - a result on hold, because the file's value and the value worked out here differ;
 - a result of a function for viewing only (below);
+- a choice that the last figure of a calculated number decides, where Excel may have another one (below);
 - a formula that is not calculated (`#UNSUPPORTED!`), reads itself (`#CIRCULAR!`) or has no room (`#SPILL!`);
 - a result that rests on an empty cell which an array formula without a result, or without room, could still fill;
 - an array that fills cells which another array formula wants as well, and what reads it: which of the two has them turns on
@@ -45,6 +46,37 @@ an array without room wants counts as a value; while results are awaited, or onc
 where they end, and they are refused if any of their empty cells is in doubt. Hidden rows and columns are not read, and are
 no reason to refuse. Results taken from hold count as a change: whatever was looked up before is refused, or looked up again.
 
+## Where the last figure of a calculated number decides
+
+The slope of a line through whole numbers is 1 here. Excel's steps round to 0.99999999999999989, and `=OFFSET(A1,C1,0)` with this slope in
+C1 is A1 there and A2 here. Nothing tells the reader that another cell was read. So a formula that makes a choice by such a number is for
+viewing only, with all that reads it and with every cell that either choice would fill, whatever the file says and whatever is taken from
+hold. That goes for some 260 functions which cut a number to a whole one, look for it or compare it (OFFSET, CHOOSE, MID, MATCH, RANK, MOD, IF,
+COUNTIF, ROUND at half way), for comparisons, and for differences made large afterwards: `=IF(SUM(A1:A3)-1=0,1,2)` for 0.7, 0.2 and
+0.1. The number itself is right and for use. ROUND before the choice settles it, in Excel too: `=OFFSET(A1,ROUND(C1,8),0)` is for use.
+
+A formula that has met such a number and made a choice is worked out again (`Weighing.cs`): with totals and percentiles as Excel's own
+steps have them, which are known to the last figure, and with the answers of the other functions as far away as Excel's may lie, up, down,
+side by side and apart. Where a choice comes out otherwise, and the result with it, nobody can tell which of them is Excel's. How far
+away they may lie is told for each function by what it is given: a constant of a line by the size and the spread of its numbers, a
+payment by its rate. Of 37,622 answers of both Excels 37,617 lie within that.
+
+- Of 1,424 formulas with totals, roots and slopes that chose otherwise in Excel all are for viewing only but eight, such as
+  `=MOD(SUM(1.1,1.3,0.6),1)`: 0 here, and a rest of 1E-15 in Excel. 1,837 formulas of the same kinds, whose choice is the same in both, are
+  for use. (`Tests/excel-whole-steps.txt`, `Tests/excel-whole-numbers.txt`)
+- 10,597 formulas have Excel's answers to all 17 figures (`Tests/excel-last-figures.txt`). Put where only the last figure decides, in 132,066
+  uses, they choose otherwise in 21,426. Two of these are for use here: a quantile of a distribution, and a number of payments, each taken
+  back by its own inverse.
+- Of 10,000 ranks of averages 4,183 are marked, as many as Excel ranks otherwise.
+- None of the formulas in the table below is out of use for it.
+
+A comparison for exactly the same number is what it mostly meets, and there it says so more often than Excel's answer needs: whether a slope,
+a rate or a deviation is exactly 0, whether two numbers worked out in two ways are equal, the ranks of such numbers, and COUNTIF with one of
+them as the limit for the others. A number that is looked for among those it was taken from (`=MATCH(MAX(E:E),E:E,0)`) is no such case.
+Left out are an answer here where Excel has an error, as its number lies a hair outside the range of ACOS, SQRT, LN or a distribution, and the last
+figures of a number within a text. All of this takes time: a worksheet of 100,000 rows with LN, IF and ROUND 0.7 seconds in place of 0.3,
+and 2,000 SUMPRODUCTs of 2,000 calculated numbers each 1.6 in place of 0.2. Other worksheets hardly notice.
+
 ## How it agrees with Excel
 
 Excel was given made-up formulas in made-up workbooks and its saved answers are kept as tests. "Alike" is the same to
@@ -57,7 +89,7 @@ reason, and the reasons are listed further down.
 | Lists, ranges, logical values, texts, empty cells and empty arguments, in all three | 19,195 | 57,545 | 56,996 | 430 | 7 formulas |
 | Functions inside functions, in all three | 36,543 | 109,584 | 108,861 | 668 | 22 formulas |
 | Odd numbers in every argument | 38,144 | 35,052 | 34,649 | 89 | 284 |
-| Everyday formulas with made-up numbers: loans, securities, dates, rounding, statistics, distributions | 30,449 | 30,449 | 30,311 | 103 | 34 |
+| Everyday formulas with made-up numbers: loans, securities, dates, rounding, statistics, distributions | 30,449 | 30,449 | 30,301 | 13 | 34 |
 | What IF, IFERROR, LET, LAMBDA and their kin hand on, as ordinary and as old array formulas (Windows) | 33,927 | 60,844 | 55,865 | 4,979 | 0 |
 | Typed formulas in the form in which Excel stores them, and the ordinary ones as array formulas too (Windows) | 43,409 | 62,566 | 48,835 | 13,719 | 7 formulas |
 | Names that stand for calculations, INDEX of one value, and lists where a function needs cells (Windows) | 17,765 | 28,649 | 20,043 | 8,606 | 0 |
@@ -246,8 +278,7 @@ the same worksheets.
   than a ten-millionth of it, the share that R takes, in whatever order the columns stand. The constant counts as one of them.
 - A function of the former Analysis ToolPak that is given a range of several cells beside a list: `=QUOTIENT(A1:A2,{2;3;4})`, where Excel
   hands the cells' values on, one place late.
-- BINOM.INV where alpha is exactly the chance of 0; BETA.DIST and WEIBULL.DIST for a density at an end that is not 0,
-  where Excel shows 0.
+- BETA.DIST and WEIBULL.DIST for a density at an end that is not 0, where Excel shows 0.
 - A LAMBDA shown in a cell.
 - Some forms in which several cells or values are handed on, which hardly anybody types: `@` before an IFERROR or IFNA that gives
   several cells; a LAMBDA that ends in IF, CHOOSE, IFERROR or IFNA and gives several cells inside another calculation; what a LAMBDA leaves
@@ -266,6 +297,8 @@ the same worksheets.
 - An array formula whose range in the file overlaps another's, holds another formula, or is not given, is not read.
   Where the file gives no range at all, everything to the right of the formula and below it is for viewing only.
 - LCM is `#NUM!` from 2^53, where whole numbers are no longer exact.
+- BINOM.INV and CRITBINOM with a limit that is itself the chance of so many or fewer: the count is for viewing only. Of 1,540 such formulas
+  Excel for Windows gives the next count in 279.
 - LINEST, LOGEST, TREND and GROWTH where x is the same in every row: the mean of y is known at that x and nothing anywhere else, so TREND
   at another x, the slope and the constant are for viewing only.
 - For viewing only: securities with a date before March 1901, DATEDIF "YD" from before March 1900, the order of text that
@@ -363,7 +396,7 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
 engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 355 that there were on the evening of 30 December (one more has been added since).
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 356 that there were on the evening of 30 December.
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ
@@ -379,7 +412,9 @@ engine was also run on Windows and compared with Excel 16 for Windows (build 206
   1E-13 of it and 181 differences that this document names. Of the other six, three stand in those seven workbooks; in three an `@` before a LET
   that ends in a choice by a list was missing from the file. It stays there now. Of a fourth set of 1,028, with every formula of the tests of
   typing, it repaired none either and closed at one, of the kind that is an array formula now. Of the 54,401 results for use 51,432 were
-  Excel's to the last figure, 2,834 within 1E-9 of it and 135 differences that this document names.
+  Excel's to the last figure, 2,834 within 1E-9 of it and 135 differences that this document names. A fifth set of 1,107 opened without a
+  repair, and Excel stayed open. Of its 59,807 results for use 56,850 were Excel's to the last figure, 2,826 but for the last figures, and 131
+  differences that this document names.
 - **Excel for Mac** (16.118.1) was given the same fourth set. It opened and saved 1,025 as they were, with all of their 75,086 formulas. It
   closed at two, which hold an IRR over a list of ranges that it cannot work out itself, and repaired the one with two worksheets called S
   and ſ. Where it gave another answer than Excel for Windows to a result for use, names and LAMBDAs in which IFERROR or IFNA hands on

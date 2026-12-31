@@ -40,8 +40,13 @@ internal sealed partial class Calculator
     /// </summary>
     internal void GiveBack(Sheet sheet, int row, int col, int rows, int cols)
     {
-        if (Fills(sheet, row, col, rows, cols)) return;
         if (PlacementAt(sheet, row, col) is not { Definition.Kind: FormulaKind.Dynamic } holder || IsFilesOnHold(sheet, row, col)) return;
+        if (Fills(sheet, row, col, rows, cols))
+        {
+            // It has them still. But it may be worked out again itself, and another that wants them may come before it.
+            kept.Add(new Kept(sheet, row, col, rows, cols));
+            return;
+        }
         List<(SpillArea Area, Placement Formula)>? others = null;
         if (sheet.Spills.Count != 0)
             foreach (var area in sheet.Spills.Over(row, row + rows - 1, col, col + cols - 1))

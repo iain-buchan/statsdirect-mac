@@ -461,7 +461,7 @@ internal static partial class FunctionTable
             DoubleList terms = new(), factors = new(), powers = new();
             // The powers are counted from the first where that is not whole: x^first then stands outside.
             bool whole = first == Math.Floor(first), plain = true;
-            double power = first, further = whole ? first : 0, size = 0;
+            double power = first, further = whole ? first : 0, size = 0, gone = 0;
             Far total = default, sizes = default;
             for (int i = 0; i < given.Count; i++)
             {
@@ -486,6 +486,8 @@ internal static partial class FunctionTable
                     {
                         plain &= Middling(given.Numbers[i]) && Middling(raised);
                         Far part = given.Numbers[i] * Far.RaisedTo(x, power);
+                        // Below the smallest number that a double holds in full a power loses its figures, and its term with it.
+                        if (!Middling(raised)) gone += raised == 0 ? part.Size.Value : Math.Abs(given.Numbers[i]) * double.Epsilon;
                         total += part;
                         sizes += part.Size;
                     }
@@ -495,6 +497,8 @@ internal static partial class FunctionTable
                 further += step;
             }
             ctx.NoteRead(agg);
+            // Excel's own steps lose as much (Loss.Data, of which a unit is a share of 2 to the power of -52).
+            if (!plain && ctx.Turn != 0) ctx.MadeOf(Math.Max(sizes.Value, Math.ScaleB(gone, 51)), 0);
             double[] all = factors.ToArray();
             double? InFull() => Written.Sum(Written.Of(x), all, powers.ToArray()) is not var (over, under) ? null
                 : whole ? Written.Ratio(over, under) : (Written.Quotient(over, under) * Far.RaisedTo(x, first)).Value;

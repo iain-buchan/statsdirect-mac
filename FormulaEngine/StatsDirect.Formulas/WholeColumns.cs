@@ -176,6 +176,7 @@ internal sealed class WholeColumns
 
         var outside = (ctx.FirstRow, ctx.LastRow, ctx.RowsDiffer, ctx.NotCalculated, ctx.TaintedByInput, ctx.TaintedByFunction, ctx.ReadCircular, ctx.ReadBeyond, ctx.Refused);
         long bytes = ctx.Holding.Bytes;
+        var start = ctx.Here();
         void Forget() => (ctx.NotCalculated, ctx.TaintedByInput, ctx.TaintedByFunction, ctx.ReadCircular, ctx.ReadBeyond, ctx.Refused) =
             (outside.NotCalculated, outside.TaintedByInput, outside.TaintedByFunction, outside.ReadCircular, outside.ReadBeyond, outside.Refused);
         ctx.RowsDiffer = false;
@@ -185,7 +186,10 @@ internal sealed class WholeColumns
             // LOOKUP's numbers are looked at in the rows in use, all others' in two of those below them: with two of
             // them every function answers for several values, as it does for the whole column.
             (ctx.FirstRow, ctx.LastRow) = test.Def.Name == "LOOKUP" ? (first, below) : (below, below + 1);
+            // Nor is anything chosen in it: the choices are those of the call itself (Weighing.cs).
+            ctx.Comparing = false;
             Value look = test.As(ctx, Use.Whole);
+            ctx.BackTo(start);
             silent = look.IsBoolean && look.Number != 0;
             // What it read says nothing yet: LOOKUP itself reads one cell of the results, not all of them.
             if (!ctx.Blocked) Forget();
@@ -201,6 +205,7 @@ internal sealed class WholeColumns
         if (differ) written.Whole = none;
         if (done) return true;
         Forget();
+        ctx.BackTo(start);
         ctx.Holding.Bytes = bytes;
         return false;
     }

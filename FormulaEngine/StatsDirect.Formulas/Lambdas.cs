@@ -62,6 +62,9 @@ internal sealed class Locals
     public readonly bool[]? Ready;
     /// <summary>How the formula was being read where the LET stands (EvalContext.Kind). Its values are read the same way.</summary>
     public readonly FormulaKind Kind;
+    /// <summary>What was met as the values were worked out (EvalContext.Slight, Around): whoever reads one has met it too.</summary>
+    public bool Slight;
+    public double Size;
 
     public Locals(Scope scope, Locals? around, FormulaKind kind)
     {
@@ -149,7 +152,12 @@ internal sealed class LocalNode(Scope scope, int index) : Node
     public Value Held(EvalContext ctx)
     {
         for (var at = ctx.Locals; at != null; at = at.Around)
-            if (ReferenceEquals(at.Scope, scope)) return at.Ready == null || at.Ready[index] ? at.Values[index] : ctx.Force(at, index);
+            if (ReferenceEquals(at.Scope, scope))
+            {
+                Value v = at.Ready == null || at.Ready[index] ? at.Values[index] : ctx.Force(at, index);
+                if (v.Kind != ValueKind.Range) ctx.Reads(at.Slight, at.Size, v);
+                return v;
+            }
         return ctx.Decline("a name of LET or LAMBDA read outside the formula that gave it");
     }
 
@@ -281,9 +289,18 @@ internal sealed class CallNode(Node callee, Node[] args) : Node
 /// <summary>What a worksheet function called by its name is given: a value, or a reference that is still a reference.</summary>
 internal sealed class GivenNode(Value value) : Node
 {
+    /// <summary>What was met as the value was worked out (Locals.Slight).</summary>
+    public bool Slight;
+    public double Size;
+
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
-    public override Value As(EvalContext ctx, Use use) => value.Kind == ValueKind.Range ? ctx.CellsFor(value.AsRange.Area, use) : value;
+    public override Value As(EvalContext ctx, Use use)
+    {
+        if (value.Kind == ValueKind.Range) return ctx.CellsFor(value.AsRange.Area, use);
+        ctx.Reads(Slight, Size, value);
+        return value;
+    }
 
     public override bool TryArea(EvalContext ctx, out RangeArea area)
     {
@@ -566,7 +583,11 @@ internal sealed partial class EvalContext
         Zone = OuterZone = Ordinary ? Zone.Value : Zone.Arrays;
         long held = Holding.Bytes;
         Depth++;
+        var outside = SetAside();
         Value v = Given(at.Scope.Values![index]);
+        var (slight, size) = TakeUp(outside);
+        at.Slight |= slight;
+        at.Size = Math.Max(at.Size, size);
         Depth--;
         Locals = here;
         Kind = kind;
@@ -610,7 +631,7 @@ internal sealed partial class EvalContext
         Value result;
         if (fn.Lambda != null)
         {
-            var frame = new Locals(fn.Lambda.Scope, fn.Around, fn.Kind);
+            var frame = new Locals(fn.Lambda.Scope, fn.Around, fn.Kind) { Slight = Slight, Size = Around };
             for (int i = 0; i < frame.Values.Length; i++) frame.Values[i] = i < given.Length ? given[i] : LeftOut;
             Locals = frame;
             result = fn.Lambda.Body.As(this, use);
@@ -622,7 +643,7 @@ internal sealed partial class EvalContext
             for (int i = 0; i < args.Length; i++)
             {
                 if (given[i].IsFunction) function = true;
-                args[i] = given[i].IsLeftOut ? MissingNode.Instance : new GivenNode(given[i]);
+                args[i] = given[i].IsLeftOut ? MissingNode.Instance : new GivenNode(given[i]) { Slight = Slight, Size = Around };
             }
             Locals = null;
             result = function ? Decline(FunctionAsValue) : new FuncNode(fn.Def!, args).As(this, use);

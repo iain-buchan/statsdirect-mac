@@ -57,6 +57,7 @@ internal sealed class ConstNode : Node
     public override Value Eval(EvalContext ctx)
     {
         if (lost) Value.Unsure++;
+        ctx.FoldIn(Value);
         return Value;
     }
 }
@@ -262,33 +263,42 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
     {
         // A sum of thousands of cells is thousands of these, each inside the next: see EvalContext.Depth.
         if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this);
+        // A comparison is a choice by what stands on its two sides, and by nothing before them (Weighing.cs).
+        bool compares = op is '=' or 'N' or '<' or '>' or 'L' or 'G', before = ctx.Slight;
+        if (compares) ctx.Slight = false;
         long held = ctx.Holding.Bytes;
+        int loose = ctx.Loose;
         ctx.Depth++;
         Value l = ctx.OneOf(left), r = ctx.OneOf(right);
         ctx.Depth--;
+        ctx.FoldIn(op);
+        // Two numbers that differ in their last figures alone may be one in Excel, and their difference 0.
+        bool together = ctx.Turn == EvalContext.Together && op is '+' or '-' && ctx.Loose != loose;
         if (l.Kind == ValueKind.Number && r.Kind == ValueKind.Number)
         {
             double x = l.Number, y = r.Number;
             switch (op)
             {
-                case '+': return Value.Result(Last ? ctx.LastSum(x, x + y) : x + y);
-                case '-': return Value.Result(Last ? ctx.LastSum(x, x - y) : x - y);
+                case '+': return Value.Result(together ? ctx.AsOne(x, x + y) : Last ? ctx.LastSum(x, x + y) : x + y);
+                case '-': return Value.Result(together ? ctx.AsOne(x, x - y) : Last ? ctx.LastSum(x, x - y) : x - y);
                 case '*': return Value.Product(x, y);
                 case '/': return Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y);
             }
         }
         // p and m stand for the last + and - of a formula, P and M for the same further from 0 (Value.Further).
-        char o = !Last || (ctx.PlainSums && ctx.SumsAs == 1) ? op : ctx.PlainSums ? (op == '+' ? 'P' : 'M') : op == '+' ? 'p' : 'm';
+        char o = together ? op == '+' ? 'p' : 'm' : !Last || (ctx.PlainSums && ctx.SumsAs == 1) ? op : ctx.PlainSums ? (op == '+' ? 'P' : 'M') : op == '+' ? 'p' : 'm';
         if (l.Kind >= ValueKind.Range || r.Kind >= ValueKind.Range)
         {
             Value each = ctx.Broadcast(o, l, r);
+            if (compares) each = op is '=' or 'N' ? ctx.Equal(op, l, r, each, before) : ctx.Settled(each, Way.Holds, op, before, ctx.Around);
             ctx.Holding.Keep(held, each);
             return each;
         }
         Value result = Apply(o, l, r);
         // A power comes from the system's mathematics library, whose last digit differs between machines.
         if (op == '^' && ctx.Nudge != 0 && result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, ResultScale.Own));
-        return result;
+        if (op == '^') result = ctx.Raised(l, r, result);
+        return !compares ? result : op is '=' or 'N' ? ctx.Equal(op, l, r, result, before) : ctx.Settled(result, Way.Holds, op, before, ctx.Around);
     }
 
     /// <summary>One operator on two single values. L, G and N stand for &lt;=, &gt;= and &lt;&gt;; p and m for a formula's last + and -.</summary>
@@ -324,6 +334,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
                 if (l.IsError) return l;
                 if (r.IsError) return r;
                 if (op is '=' or 'N') return Value.Bool(Value.EqualOp(l, r) == (op == '='));
+                if (op == '?') return EvalContext.OrderOf(l, r);
                 int c = Value.CompareOp(l, r);
                 return Value.Bool(op switch { '<' => c < 0, '>' => c > 0, 'L' => c <= 0, _ => c >= 0 });
         }
@@ -390,10 +401,45 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
+    /// <summary>
+    /// The call's answer; and where the function makes a choice by what it is given, that choice, looked at for the numbers whose last
+    /// figure may be another in Excel (Weighing.cs). It is told by the function's own arguments: neither what stood before the call in the
+    /// formula counts, nor what its own answer is.
+    /// </summary>
     public override Value As(EvalContext ctx, Use use)
     {
         if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this, use);
         if (Def.Whole != null && WholeColumns.Of(this) is { } whole && whole.Answer(ctx, use, this, out Value answer)) return answer;
+        bool own = ctx.OfItsOwn, slight = ctx.Slight;
+        double around = ctx.Around;
+        ctx.OfItsOwn = false;
+        Value result;
+        switch (Def.Way)
+        {
+            case Way.Follows:
+                result = Called(ctx, use);
+                break;
+            case Way.Chooses:
+                ctx.Slight = false;
+                result = Called(ctx, use);
+                ctx.Slight |= slight;
+                break;
+            case Way.Counts:
+                result = Called(ctx, use);
+                (ctx.Slight, ctx.Around) = (slight, around);
+                break;
+            default:
+                (ctx.Slight, ctx.Around) = (false, 0);
+                result = ctx.Settled(Called(ctx, use), Def.Way, Def.Likeness, slight, around);
+                break;
+        }
+        ctx.Slight |= ctx.OfItsOwn;
+        ctx.OfItsOwn = own;
+        return result;
+    }
+
+    Value Called(EvalContext ctx, Use use)
+    {
         if (!Def.Checked) ctx.TaintedByFunction = true;
         // What stands inside the brackets is read as this function reads it (see Zone). In an array formula that is
         // always as arrays; the place the function itself stands in differs from that only straight under an @.
@@ -411,7 +457,7 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
         ctx.Depth++;
         ctx.Use = use;
         ctx.Among = false;
-        Value result = ctx.Nudge != 0 && Def.Inexact ? Moved(ctx, Def.Call) : Def.Call(ctx, this);
+        Value result = ctx.Nudge != 0 && Def.Inexact ? Moved(ctx, Def.Call) : Def.Hair && !Def.HairOfEach ? ctx.Shifted(this, Def.Call) : Def.Call(ctx, this);
         ctx.Depth--;
         // COUNTIF and its kin need cells. Of a list, which INDEX, IF or CHOOSE may hand them, Excel for Windows gives an error for
         // each value in an array formula: =SUM(IFERROR(COUNTIF(INDEX({1,2},1,0),1),-1)) is -2. Excel for Mac gave one error where
@@ -607,11 +653,14 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     public long Terms;
 
     /// <summary>Called by whatever gathers a function's numbers.</summary>
-    public void NoteRead(in Agg read) => NoteRead(read.Count, read.Min, read.Max);
+    public void NoteRead(in Agg read)
+    {
+        NoteRead(read.Count, read.Min, read.Max);
+    }
 
     public void NoteRead(long count, double min, double max)
     {
-        if (Nudge == 0 || count == 0) return;
+        if ((Nudge == 0 && Turn == 0) || count == 0) return;
         Terms += count;
         Scale = Math.Max(Scale, Math.Max(Math.Abs(min), Math.Abs(max)));
     }
@@ -622,7 +671,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     /// </summary>
     public void MadeOf(double a, double b)
     {
-        if (Nudge != 0) Scale = Math.Max(Math.Abs(a), Math.Abs(b));
+        if (Nudge != 0 || Turn != 0) Scale = Math.Max(Math.Abs(a), Math.Abs(b));
     }
 
     /// <summary>Whether this is the second look: a kept answer is that of the first.</summary>
@@ -675,6 +724,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         calls = 0;
         deadline = 0;
         drawing = false;
+        BeginWeighing();
         Holding.Begin();
     }
 
@@ -700,7 +750,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         return (Mixed(drawn) >> 11) * (1.0 / (1UL << 53));
     }
 
-    static ulong Mixed(ulong z)
+    internal static ulong Mixed(ulong z)
     {
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
         z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
@@ -715,7 +765,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     {
         NotCalculated = true;
         TaintedByFunction = true;
-        Book.NotCalculated.Add(why);
+        if (!Weighing) Book.NotCalculated.Add(why);
         return Value.Err(ErrorCode.Unsupported);
     }
 
@@ -840,6 +890,13 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
 
     public Value ReadCell(Sheet sheet, int row, int col)
     {
+        Value v = CellAt(sheet, row, col);
+        if (folding) FoldIn(v);
+        return v;
+    }
+
+    Value CellAt(Sheet sheet, int row, int col)
+    {
         var column = sheet.ColOrNull(col);
         if (column == null || row >= column.Capacity) return Book.Calc.Rooms == 0 ? Value.Empty : EmptyAt(sheet, row, col);
         var flags = column.Flags;
@@ -850,8 +907,10 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
             {
                 if ((f & (byte)CellFlags.Dirty) != 0) { Block(new RangeArea(sheet, row, col, row, col)); return Value.Empty; }
                 if ((f & Column.TaintMask) != 0) TaintedByInput = true;
+                if ((f & (byte)CellFlags.Slight) != 0) Slight = true;
             }
         }
+        if (Turn != 0 && (column.SlightCount != 0 || column.View != null) && !Calc.Show(this, sheet, col, column, row, row)) return Value.Empty;
         byte kind = column.Kinds[row];
         if (column.HasLeast && column.IsLeast(row)) TaintedByInput = true;
         if (kind == (byte)ValueKind.Number)
@@ -877,15 +936,20 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         if (!shaped) area = area.Used();
         var columns = area.Sheet.Columns;
         int last = Math.Min(area.Col1, columns.Length - 1);
+        bool ready = true;
         for (int c = area.Col0; c <= last; c++)
         {
             var column = columns[c];
             if (column == null) continue;
             if (column.DirtyCount != 0 && column.AnyDirty(area.Row0, area.Row1)) { Block(area); return false; }
+            // In a look every column of the range is gone through, so that all the cells it waits for are asked for at once.
+            if (Turn != 0 && (column.SlightCount != 0 || column.View != null)) ready &= Calc.Show(this, area.Sheet, c, column, area.Row0, area.Row1);
+            if (column.SlightCount != 0 && column.AnySlight(area.Row0, area.Row1)) Slight = true;
             if (column.CircularCount != 0 && column.AnyCircular(area.Row0, area.Row1)) ReadCircular = true;
             if (column.NotCalculatedCount != 0 && column.AnyNotCalculated(area.Row0, area.Row1)) NotCalculated = true;
         }
-        return true;
+        if (folding && ready) FoldIn(area);
+        return ready;
     }
 
     /// <summary>Whether any cell in these rows is for viewing only. Whoever reads a range asks this once for what it read.</summary>
@@ -930,6 +994,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     {
         RangeStats? s;
         if (Theirs || area.Rows * (long)area.Cols < RangeCache.KeepFrom) s = Cache.Fresh(area);
+        else if (Turn != 0) s = Cache.Get(area);
         else
         {
             var slots = call.LastStats ??= new WeakReference<RangeStats>?[call.Args.Length];
@@ -1102,6 +1167,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
                     case '<': v = Value.Order15(p, q) < 0 ? 1 : 0; break;
                     case '>': v = Value.Order15(p, q) > 0 ? 1 : 0; break;
                     case 'L': v = Value.Order15(p, q) <= 0 ? 1 : 0; break;
+                    case '?': v = Value.Order15(p, q); break;
                     default: v = Value.Order15(p, q) >= 0 ? 1 : 0; break;
                 }
                 if (!double.IsFinite(v)) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Num; clean = false; continue; }
@@ -1117,7 +1183,8 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
             Tick();
             for (int j = 0; j < cols; j++, k++)
             {
-                Value item = Reaches(a, i, j) && Reaches(b, i, j) ? BinaryNode.Apply(op, Element(a, l, i, j), Element(b, r, i, j)) : Value.Err(ErrorCode.NA);
+                Value x = Element(a, l, i, j), y = Element(b, r, i, j), item = Reaches(a, i, j) && Reaches(b, i, j) ? BinaryNode.Apply(op, x, y) : Value.Err(ErrorCode.NA);
+                if (op == '^') item = Raised(x, y, item);
                 if (item.Kind == ValueKind.Text) Holding.Take(Holding.Of(item.Text!));
                 result.Set(k, item);
             }

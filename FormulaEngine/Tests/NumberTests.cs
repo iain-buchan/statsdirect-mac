@@ -22,10 +22,11 @@ static class NumberTests
 
     static readonly Dictionary<EdgeTests.Judged, int> MostEveryday = new()
     {
-        // 975 of those not calculated are BINOM.INV with a limit on a step, here from BINOM.DIST: see excel-binomial-steps.txt.
-        [EdgeTests.Judged.OtherError] = 0, [EdgeTests.Judged.NotCalculated] = 1078, [EdgeTests.Judged.Viewing] = 0,
-        // The 134,217,728th power of a complex number near 1: neither Excel nor this engine has it right beyond the seventh figure.
-        [EdgeTests.Judged.Other] = 1,
+        [EdgeTests.Judged.OtherError] = 0, [EdgeTests.Judged.NotCalculated] = 13,
+        // BINOM.INV with a limit on a step, once an error in Excel and a hundred times the next count: see excel-binomial-steps.txt.
+        [EdgeTests.Judged.Viewing] = 1,
+        // And the 134,217,728th power of a complex number near 1: neither Excel nor this engine has it right beyond the seventh figure.
+        [EdgeTests.Judged.Other] = 101,
     };
 
     /// <summary>One formula for each of the numbers.</summary>

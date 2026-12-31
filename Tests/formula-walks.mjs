@@ -6,7 +6,7 @@
 // each, SHORTEN=1: a walk that fails is reported by the fewest steps that fail.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {page, loose, excelWithResults, block, differences, inEither} from './formula-page.mjs';
+import {page, loose, excelWithResults, block, differences, inEither, winnersBeside} from './formula-page.mjs';
 import {columnName, KINDS as KIND_NAMES} from '../Grid/store.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
@@ -111,9 +111,10 @@ function formatted(p) {
 // Every cell, its result and whether it is for use. Which of two arrays has the cells that both want depends on the order of the edits, as in
 // Excel, and so does a ring that runs through such cells: there, and there alone, the two may differ as `differences` says. A step taken back or
 // made again, a recovery and a save keep the order: with `winners` the same arrays have the cells.
-const now = p => { formatted(p); return {state: exactly(p), open: p.orderly(), anchor: p.anchor(), doubtful: p.doubtful(), winners: p.winners()}; };
+const now = p => { formatted(p); return {state: exactly(p), open: p.orderly(), anchor: p.anchor(), doubtful: p.doubtful(), contests: p.contests()}; };
 function same(what, actual, expected, winners = true) {
-  if (winners && String(actual.winners) !== String(expected.winners)) throw Error(`${what}: other arrays have the cells\n+ ${actual.winners}\n- ${expected.winners}`);
+  const [have, had] = [winnersBeside(actual, expected), winnersBeside(expected, actual)];
+  if (winners && String(have) !== String(had)) throw Error(`${what}: other arrays have the cells\n+ ${have}\n- ${had}`);
   const differ = differences(actual.state, expected.state, spelled, inEither(actual, expected), undefined, [actual.doubtful, expected.doubtful]);
   if (differ.length) throw Error(what + '\n' + differ.slice(0, 40).join('\n'));
 }
@@ -168,9 +169,11 @@ async function walked({kind, steps}, made) {
       if (!w.sheets.some(s => s.store.hiddenSpans?.length)) same('a new workbook with the same contents', now(await anew(p)), here, false);
       const saved = page((await p.save()).opened);
       await saved.settled();
-      same('saved and opened again', now(saved), here);
-      // A step that is refused is taken as it comes: what is refused, and why, has to be the same as well.
-      assert.deepEqual(saved.refusals(), p.refusals(), 'saved and opened again: what cannot be edited');
+      const after = now(saved);
+      same('saved and opened again', after, here);
+      // A step that is refused is taken as it comes: what is refused, and why, has to be the same as well, but in a ring that has come to rest otherwise.
+      const ring = String(after.contests) === String(here.contests) ? () => false : inEither(after, here), refused = q => q.refusals().filter(x => !ring(x.split(': ')[0]));
+      assert.deepEqual(refused(saved), refused(p), 'saved and opened again: what cannot be edited');
     }
     if (p.steps?.length && settled % 3 === 2) {
       const recovered = page(await opened(), undefined, p.steps);
@@ -185,7 +188,9 @@ async function walked({kind, steps}, made) {
 
 test('random edits of worksheets that read one another', async () => {
   const made = new Set(), fails = async (walk, kinds = new Set()) => { try { await walked(walk, kinds); return null; } catch (e) { return e; } }, faults = [];
-  for (let seed = Number(WALK); seed < Number(WALK) + Number(WALKS) && faults.length < 3; seed++) {
+  // 919012 and 930052: a ring that comes to rest in two ways, in one of them without an array that has the cells, or that wants them.
+  for (const seed of [...process.env.WALK ? [] : [919012, 930052], ...Array.from({length: Number(WALKS)}, (_, i) => Number(WALK) + i)]) {
+    if (faults.length === 3) break;
     const plan = planned(seed), alike = e => e.message.split('\n')[0];
     let fault = await fails(plan, made);
     if (!fault) continue;

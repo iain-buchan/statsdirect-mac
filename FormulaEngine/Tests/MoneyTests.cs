@@ -26,7 +26,9 @@ static class MoneyTests
                 $"{formula}: wanted {expected:R}{(usable ? "" : ", for viewing only")}, found {Book.Show(v)}{(b.Usable("Z100") ? "" : ", for viewing only")}");
         }
         // The rate is one of 10 in 100, and -100, 230 and -132 are worth nothing at it.
-        Is("=NPV(0.1,A1:A3)", 0); Is("=NPV(0.1,-100,230,-132)", 0); Is("=XNPV(0.1,A1:A3,B1:B3)", 0); Is("=IF(NPV(0.1,A1:A3)>=0,1,2)", 1);
+        Is("=NPV(0.1,A1:A3)", 0); Is("=NPV(0.1,-100,230,-132)", 0); Is("=XNPV(0.1,A1:A3,B1:B3)", 0);
+        // Excel's adding leaves a rest there, above or below 0: what hangs on it is for viewing only.
+        Is("=IF(NPV(0.1,A1:A3)>=0,1,2)", 1, usable: false); Is("=IF(ROUND(NPV(0.1,A1:A3),9)>=0,1,2)", 1);
         // Between two whole years there is no exact power: then next to nothing is for viewing only.
         b.F("D1", "=XNPV(0.1,A1:A2,E1:E2)").Set("E1", 44197).Set("E2", 44570).F("A9", "=-A1*1.1^(373/365)");
         b.F("D2", "=XNPV(0.1,HSTACK(A1,A9),HSTACK(E1,E2))").Calc();

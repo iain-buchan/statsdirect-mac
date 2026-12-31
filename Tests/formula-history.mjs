@@ -2,7 +2,7 @@
 // take their places. The page's own model (Grid) with the app's formula engine, reader and writer (formula-page.mjs).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {page, excelWithResults, loose, differences, inEither} from './formula-page.mjs';
+import {page, excelWithResults, loose, differences, inEither, winnersBeside} from './formula-page.mjs';
 import {spelling} from '../Grid/formula-session.mjs';
 import {columnName} from '../Grid/store.mjs';
 
@@ -349,7 +349,10 @@ async function walked({kind, steps}) {
       // Results that were released are on hold again when the file is opened, and only what was entered is the same.
       if (released) same('saved and opened again', entered(plain(saved).cells), entered(plain(p).cells)); else alike('saved and opened again', plain(saved), plain(p));
       if (kind === 'held') same('on hold in the file', holds(saved, 'held'), holds(p, 'held', 'released'));
-      else assert.deepEqual(saved.winners(), p.winners(), 'saved and opened again: the arrays that have the cells');
+      else {
+        const [a, b] = [saved, p].map(q => ({contests: q.contests(), state: q.state()}));
+        assert.deepEqual(winnersBeside(a, b), winnersBeside(b, a), 'saved and opened again: the arrays that have the cells');
+      }
     }
     // Recovery starts from the file, so what was on hold in it is on hold again.
     if (p.steps?.length && settled % 6 === 2) {

@@ -74,11 +74,21 @@ internal sealed class FunctionDef(string name, int minArgs, int maxArgs, Fn call
     /// <summary>What it makes of whole columns below the last row in use; null where every row has to be gone through.</summary>
     public WholeRule? Whole;
 
+    /// <summary>What it makes of a number whose last figure may be another in Excel (Weighing.cs).</summary>
+    public Way Way;
+    /// <summary>Its own answer is such a number, and nobody knows Excel's; it is a function of single values, for each of which it has an answer of its own.</summary>
+    public bool Hair, HairOfEach;
+    /// <summary>How far Excel's answer may lie from the one here.</summary>
+    public Leeway Leeway = Leeway.Usual;
+    /// <summary>One number for all the names of one function: what they give of the same is the same.</summary>
+    public ulong Likeness;
+
     /// <summary>The same function under a further rule.</summary>
     public FunctionDef With(Fn ruled) => new(Name, MinArgs, MaxArgs, ruled)
     {
         Checked = Checked, Volatile = Volatile, AtRunTime = AtRunTime, ComplexText = ComplexText, Inexact = Inexact, Scale = Scale, Reads = Reads, PassesFunctions = PassesFunctions,
         GivesOne = GivesOne, OfEach = OfEach, Spreads = Spreads, Lifts = Lifts, AtRow = AtRow, FromTop = FromTop, Ones = Ones, HandsOn = HandsOn,
+        Way = Way, Hair = Hair, HairOfEach = HairOfEach, Leeway = Leeway, Likeness = Likeness,
     };
 }
 
@@ -346,6 +356,7 @@ internal static partial class FunctionTable
         MarkErrorOrder();
         MarkChecked();
         MarkInexact();
+        MarkWays();
         MarkReadings();
         MarkLists();
         MarkErrors();
@@ -369,9 +380,10 @@ internal static partial class FunctionTable
     static FunctionDef Reg(string names, int min, int max, Fn fn)
     {
         FunctionDef? first = null;
+        ulong likeness = EvalContext.Fold(0, names.Split('|')[0]);
         foreach (string name in names.Split('|'))
         {
-            var def = new FunctionDef(name, min, max, fn);
+            var def = new FunctionDef(name, min, max, fn) { Likeness = likeness };
             table[name] = def;
             first ??= def;
         }
@@ -558,14 +570,24 @@ internal static partial class FunctionTable
             {
                 Value result = inner(ctx, call);
                 if (!result.IsError || ctx.Blocked || result.Error is ErrorCode.Unsupported or ErrorCode.Circular || call.Args.Length < 2) return result;
-                foreach (int i in first)
-                    if (i < call.Args.Length && Failed(ctx, call, i, (numbers >> Math.Min(i, 30) & 1) != 0, out Value error)) return error;
-                for (int i = 0; i < call.Args.Length; i++)
-                    if (i != notFound && call.Args[i] is not (CellRefNode or AreaRefNode) && Failed(ctx, call, i, (numbers >> Math.Min(i, 30) & 1) != 0, out Value error)) return error;
+                // The arguments are worked out again. What was chosen in them has been looked at the first time (Weighing.cs).
+                var here = ctx.Here();
+                ctx.Comparing = false;
+                result = FirstError(ctx, call, result);
+                ctx.BackTo(here);
                 return result;
             };
             if (ofSingleValues.Contains(inner)) ofSingleValues.Add(ordered);
             table[name] = def.With(ordered);
+        }
+
+        Value FirstError(EvalContext ctx, FuncNode call, Value result)
+        {
+            foreach (int i in first)
+                if (i < call.Args.Length && Failed(ctx, call, i, (numbers >> Math.Min(i, 30) & 1) != 0, out Value error)) return error;
+            for (int i = 0; i < call.Args.Length; i++)
+                if (i != notFound && call.Args[i] is not (CellRefNode or AreaRefNode) && Failed(ctx, call, i, (numbers >> Math.Min(i, 30) & 1) != 0, out Value error)) return error;
+            return result;
         }
 
         // The argument is read as the function read it (Zone).
@@ -606,8 +628,8 @@ internal static partial class FunctionTable
     static Fn F1(Func<double, Value> f, bool toolPak = false) => OfSingleValues((ctx, call) =>
     {
         Value a = ctx.OneOf(call.Args[0]);
-        if (toolPak) return a.Kind < ValueKind.Range ? OnToolPak(a, f) : ctx.Map(a, v => OnToolPak(v, f));
-        return a.Kind < ValueKind.Range ? On(a, f) : ctx.Map(a, v => On(v, f));
+        if (toolPak) return a.Kind < ValueKind.Range ? ctx.Shifted(call.Def, OnToolPak(a, f), a) : ctx.Map(a, v => ctx.Shifted(call.Def, OnToolPak(v, f), v));
+        return a.Kind < ValueKind.Range ? ctx.Shifted(call.Def, On(a, f), a) : ctx.Map(a, v => ctx.Shifted(call.Def, On(v, f), v));
     });
 
     /// <summary>A function of two numbers; the second may be left off where a default is given. Left empty between commas it is 0.</summary>
@@ -620,16 +642,17 @@ internal static partial class FunctionTable
         Value a = ctx.OneOf(call.Args[0]);
         Value b = call.Args.Length < 2 ? Value.Num(second ?? 0) : call.Args[1] is MissingNode ? Value.Num(0) : ctx.OneOf(call.Args[1]);
         bool stated = call.Args.Length < 2 || call.Args[1] is not (CellRefNode or AreaRefNode);
-        return a.Kind < ValueKind.Range && b.Kind < ValueKind.Range ? On(a, b, f, stated, toolPak) : ctx.Map2(a, b, (x, y) => On(x, y, f, secondStated: false, toolPak));
+        return a.Kind < ValueKind.Range && b.Kind < ValueKind.Range ? ctx.Shifted(call.Def, On(a, b, f, stated, toolPak), a, b)
+            : ctx.Map2(a, b, (x, y) => ctx.Shifted(call.Def, On(x, y, f, secondStated: false, toolPak), x, y));
     });
 
     static Value Real(double x) => Value.Result(x);
 
     /// <summary>
     /// The answer of a function that adds. In the second look at a saved result that differs, what Excel's way of adding makes of the
-    /// numbers instead, or a step that way beyond it (Calculator.WithinRounding).
+    /// numbers instead, or a step that way beyond it (Calculator.WithinRounding). <paramref name="size"/>: that of the numbers.
     /// </summary>
-    static Value Give(EvalContext ctx, in Added answer, double excel, double plain, long by = 1)
+    static Value Give(EvalContext ctx, in Added answer, double excel, double plain, long by = 1, double size = 0)
     {
         if (ctx.SumsAs != 0)
         {
@@ -638,7 +661,7 @@ internal static partial class FunctionTable
             return Real(ctx.SumsAs == 1 ? other : answer.Value + ctx.SumsAs * (other - answer.Value));
         }
         if (answer.Unsure) Value.Unsure++;
-        return Real(answer.Value);
+        return Real(ctx.Met(answer.Value, excel / by, size));
     }
 
     /// <summary>The total or the mean of numbers that Excel adds up as they stand, without its 0 for what is next to nothing.</summary>
@@ -646,9 +669,10 @@ internal static partial class FunctionTable
     {
         Running r = default;
         foreach (double x in numbers) r.Add(x);
-        if (ctx.SumsAs == 0 && (mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Size, out double total) : Added.Quick(r, out total))) return Real(total);
+        if (ctx.SumsAs == 0 && (mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Size, out double total) : Added.Quick(r, out total)))
+            return Real(ctx.Met(total, mean ? r.Sum / r.Count : r.Sum, r.Size));
         long by = mean ? numbers.Length : 1;
-        return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Number(x); }, r.Sum, by, ctx.SumsAs != 0), r.Sum, r.Sum, by);
+        return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Number(x); }, r.Sum, by, ctx.SumsAs != 0), r.Sum, r.Sum, by, r.Size);
     }
 
     /// <summary>The total of the real or the imaginary parts of some complex numbers. Excel adds them as they stand.</summary>
@@ -662,21 +686,22 @@ internal static partial class FunctionTable
         return answer.Value;
     }
 
-    /// <summary>The total or the mean of the numbers of a call that have just been read (Total).</summary>
-    static Value TotalOf(EvalContext ctx, FuncNode call, in Agg agg, bool mean)
+    /// <summary>The total or the mean of the numbers of a call that have just been read (Total), from <paramref name="start"/> on.</summary>
+    static Value TotalOf(EvalContext ctx, FuncNode call, in Agg agg, bool mean, in EvalContext.Mark start)
     {
         if (Quick(ctx, agg, mean, out Value answer)) return answer;
         long terms = ctx.Terms;
+        ctx.BackTo(start);          // and so were the choices in them
         var numbers = Numbers(ctx, call, out _)!;
         ctx.Terms = terms;          // they were noted when they were read first
-        return Give(ctx, numbers.InFull(mean, ctx.SumsAs != 0), agg.ByExcel, agg.Sum, mean ? agg.Count : 1);
+        return Give(ctx, numbers.InFull(mean, ctx.SumsAs != 0), agg.ByExcel, agg.Sum, mean ? agg.Count : 1, agg.Size);
     }
 
     static bool Quick(EvalContext ctx, in Agg agg, bool mean, out Value answer)
     {
         double total = 0;
         bool sure = ctx.SumsAs == 0 && (mean ? Added.QuickMean(agg.Sum, agg.Low, agg.Off, agg.Count, agg.Size, out total) : Added.Quick(agg.Sum, agg.Low, agg.Off, 0, agg.Count, agg.Size, out total));
-        answer = sure ? Real(total) : default;
+        answer = sure ? Real(ctx.Met(total, mean ? agg.ByExcel / agg.Count : agg.ByExcel, agg.Size)) : default;
         return sure;
     }
 
@@ -704,7 +729,7 @@ internal static partial class FunctionTable
     static Value TotalOf(EvalContext ctx, RangeStats s, bool mean)
     {
         ref readonly Agg agg = ref s.A;
-        return Quick(ctx, agg, mean, out Value answer) ? answer : Give(ctx, s.InFull(mean, ctx.SumsAs != 0), agg.ByExcel, agg.Sum, mean ? agg.Count : 1);
+        return Quick(ctx, agg, mean, out Value answer) ? answer : Give(ctx, s.InFull(mean, ctx.SumsAs != 0), agg.ByExcel, agg.Sum, mean ? agg.Count : 1, agg.Size);
     }
 
     /// <summary>
@@ -782,6 +807,7 @@ internal static partial class FunctionTable
         var once = alone ? args[from] as OnceNode : null;
         if (once?.Stats is { } known)
         {
+            once.Noted(ctx);
             ctx.NoteRead(known.A);
             return known;
         }
@@ -914,6 +940,7 @@ internal static partial class FunctionTable
     {
         if (d == 0) return DIV0;
         if (Math.Abs(n / d) >= 1125900000000.0) return NUM;
+        if (EvalContext.Now is { Turn: not 0 } now) now.Around = Math.Max(now.Around, Math.Abs(n));
         double r = n % d;
         if (r != 0 && (r < 0) != (d < 0)) r += d;
         // A hair less than the divisor, which no double is: 0 in Excel.
@@ -939,8 +966,9 @@ internal static partial class FunctionTable
         Reg("SUM", 1, Any, (ctx, call) =>
         {
             var agg = Agg.New();
+            var start = ctx.Here();
             if (!Total(ctx, call, ref agg)) return Value.Empty;
-            return agg.Error != ErrorCode.None ? Value.Err(agg.Error) : TotalOf(ctx, call, agg, mean: false);
+            return agg.Error != ErrorCode.None ? Value.Err(agg.Error) : TotalOf(ctx, call, agg, mean: false, start);
         });
         Reg("PRODUCT", 1, Any, (ctx, call) =>
         {
@@ -961,9 +989,9 @@ internal static partial class FunctionTable
             if (s == null) return early;
             Running r = default;
             foreach (double x in s.Values) r.AddProduct(x, x);
-            if (ctx.SumsAs == 0 && Added.Quick(r, out double total)) return Real(total);
+            if (ctx.SumsAs == 0 && Added.Quick(r, out double total)) return Real(ctx.Met(total, r.Sum, r.Size));
             var numbers = s.Values;
-            return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Product(x, x); }, r.Sum, 1, ctx.SumsAs != 0), r.Sum, r.Sum);
+            return Give(ctx, Added.Of(tally => { foreach (double x in numbers) tally.Product(x, x); }, r.Sum, 1, ctx.SumsAs != 0), r.Sum, r.Sum, 1, r.Size);
         });
         Reg("ABS", 1, 1, F1(x => Value.Num(Math.Abs(x))));
         Reg("SQRT", 1, 1, F1(x => x < 0 ? NUM : Value.Num(Math.Sqrt(x))));
@@ -1140,6 +1168,7 @@ internal static partial class FunctionTable
         bool ofList = test.Kind == ValueKind.Array;
         if (use == Use.One) test = ctx.First(test);
         if (ctx.Blocked) return Value.Empty;
+        test = Decided(ctx, test);
         if (test.Kind < ValueKind.Range)
         {
             if (test.IsError) return test;
@@ -1234,6 +1263,7 @@ internal static partial class FunctionTable
         {
             Value test = Listed(ctx, args[i]);
             if (ctx.Blocked) return Value.Empty;
+            test = Decided(ctx, test);
             if (test.Kind < ValueKind.Range)
             {
                 if (test.IsError) return test;
@@ -1243,7 +1273,7 @@ internal static partial class FunctionTable
             }
             var parts = new Abreast();
             for (int k = i; k + 1 < args.Length; k += 2)
-                if (!parts.Add(ctx, k == i ? test : Listed(ctx, args[k])) || !parts.Add(ctx, Chosen(ctx, args[k + 1], Use.Whole, nought: true))) return Abreast.Not(ctx);
+                if (!parts.Add(ctx, k == i ? test : Decided(ctx, Listed(ctx, args[k]))) || !parts.Add(ctx, Chosen(ctx, args[k + 1], Use.Whole, nought: true))) return Abreast.Not(ctx);
             return parts.Each(ctx, call, (row, col) =>
             {
                 for (int k = 0; k < parts.Count; k += 2)
@@ -1268,7 +1298,6 @@ internal static partial class FunctionTable
         // An empty cell is 0 on either side: it matches 0 and not "". Values of one kind match where = holds (0.1+0.2
         // matches 0.3).
         static Value Key(in Value v) => v.IsEmpty ? Value.Num(0) : v;
-        static bool Same(in Value a, in Value b) => a.Kind == b.Kind && Value.EqualOp(a, b);
 
         var args = call.Args;
         Use use = ctx.Use == Use.Reference ? Use.Reference : Use.Whole;
@@ -1286,7 +1315,7 @@ internal static partial class FunctionTable
                 if (ctx.Blocked) return Value.Empty;
                 if (candidate.Kind >= ValueKind.Range) break;
                 if (candidate.IsError) return candidate;
-                if (Same(v, Key(candidate))) return Chosen(ctx, args[i + 1], use, nought: true);
+                if (Matches(ctx, v, Key(candidate))) return Chosen(ctx, args[i + 1], use, nought: true);
             }
             if (i + 1 >= args.Length) return i < args.Length ? Chosen(ctx, args[i], use, nought: true) : NA;
             i += 2;
@@ -1308,7 +1337,7 @@ internal static partial class FunctionTable
             {
                 Value candidate = parts.At(k, row, col);
                 if (candidate.IsError) return candidate;
-                if (Same(v, Key(candidate))) return parts.At(k + 1, row, col);
+                if (Matches(ctx, v, Key(candidate))) return parts.At(k + 1, row, col);
             }
             return k < parts.Count ? parts.At(k, row, col) : NA;
         });
@@ -1337,6 +1366,7 @@ internal static partial class FunctionTable
         bool ofList = index.Kind == ValueKind.Array;
         if (use == Use.One) index = ctx.First(index);
         if (ctx.Blocked) return Value.Empty;
+        index = PlaceDecided(ctx, index);
         if (index.Kind < ValueKind.Range)
         {
             int place = Place(index, args.Length, out Value error);
@@ -1372,7 +1402,7 @@ internal static partial class FunctionTable
         if (ctx.Blocked) return Value.Empty;
         if (v.Kind < ValueKind.Range)
         {
-            if (!of(v)) return v;
+            if (!Decided(ctx, of(v))) return v;
             // In the place of the first value of a list an argument left empty is 0, as it is among the answers to the whole list.
             if (ofList && call.Args[1] is MissingNode) return Value.Num(0);
             if (hands != Handing.Plain && !one) return HandedOn(ctx, call, hands, use);
@@ -1391,7 +1421,7 @@ internal static partial class FunctionTable
         Value Answer(int row, int col)
         {
             Value x = parts.At(0, row, col);
-            return of(x) ? parts.At(1, row, col) : x;
+            return Decided(ctx, of(x)) ? parts.At(1, row, col) : x;
         }
         ctx.OfCells = call.Args[0] is ConstNode ? instead.Kind == ValueKind.Range || Answer(0, 0).IsEmpty : call.Args[0] is FuncNode && !MayRefer(call.Args[0]) && Answer(0, 0).IsEmpty;
         return Gave(ctx, asItIs: false, parts.Each(ctx, call, Answer));

@@ -8,7 +8,11 @@ namespace StatsDirect.Formulas;
 internal sealed class ElementNode(Value value) : Node
 {
     public Value Value = value;
-    public override Value Eval(EvalContext ctx) => Value;
+    public override Value Eval(EvalContext ctx)
+    {
+        ctx.FoldIn(Value);
+        return Value;
+    }
 }
 
 /// <summary>
@@ -21,15 +25,27 @@ internal sealed class OnceNode(Node inner) : Node
     Value held;
     /// <summary>What is known of its numbers, where it is an array: gathered once, not again for every value of the list (FunctionTable.Numbers).</summary>
     public RangeStats? Stats;
+    /// <summary>What was met as it was worked out (Locals.Slight).</summary>
+    bool slight;
+    double size;
 
     Value Held(EvalContext ctx)
     {
-        if (ready) return held;
-        Value v = ctx.Given(inner);
-        if (ctx.Blocked) return Value.Empty;
-        ready = true;
-        return held = v;
+        if (!ready)
+        {
+            var outside = ctx.SetAside();
+            Value v = ctx.Given(inner);
+            (slight, size) = ctx.TakeUp(outside);
+            if (ctx.Blocked) return Value.Empty;
+            ready = true;
+            held = v;
+        }
+        Noted(ctx);
+        return held;
     }
+
+    /// <summary>It is read, or what is known of its numbers is.</summary>
+    public void Noted(EvalContext ctx) { if (held.Kind != ValueKind.Range) ctx.Reads(slight, size, held); }
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
@@ -145,7 +161,7 @@ internal static partial class FunctionTable
                 foreach (var (place, values) in parts) place.Value = Pick(values, default, r, c);
                 ctx.Use = Use.Whole;
                 ctx.Among = true;
-                Value item = ctx.Nudge != 0 && call.Def.Inexact ? given.Moved(ctx, fn) : fn(ctx, given);
+                Value item = ctx.Nudge != 0 && call.Def.Inexact ? given.Moved(ctx, fn) : call.Def.Hair && !call.Def.HairOfEach ? ctx.Shifted(given, fn) : fn(ctx, given);
                 if (!ctx.Blocked && item.Kind >= ValueKind.Range) item = FirstCell(ctx, item);
                 if (ctx.Blocked)
                 {
@@ -163,6 +179,7 @@ internal static partial class FunctionTable
                 result.Set(k, item);
             }
         ctx.Among = false;
+        ctx.EachMoved = call.Def.Hair && !call.Def.HairOfEach;
         result.DetectNumbers();
         return Value.Arr(result);
     };

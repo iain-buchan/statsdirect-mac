@@ -22,12 +22,19 @@ internal readonly struct Criterion
     readonly RegionText? region;
     // What Doubt found for each other text met, so that a column of a few age bands is read once each.
     readonly Dictionary<string, bool>? met;
+    /// <summary>How far from the number of the test a number may lie and be the same (EvalContext.Nearby); else fifteen figures decide.</summary>
+    public readonly double Near;
 
     Criterion(Test test, char op, double number, string text, bool emptyText = false, RegionText? region = null)
     {
         this.test = test; this.op = op; this.number = number; this.text = text; this.emptyText = emptyText; this.region = region;
         if (region != null && !region.Word) met = [];
     }
+
+    Criterion(in Criterion of, double near) { this = of; Near = near; }
+
+    /// <summary>The same test in a look at numbers whose last figure may be another in Excel (Weighing.cs).</summary>
+    public Criterion In(EvalContext ctx) => ctx.Turn != 0 && test == Test.Number && ctx.Nearby(number) is > 0 and var near ? new Criterion(this, near) : this;
 
     public RegionText? Region => region;
 
@@ -131,7 +138,7 @@ internal readonly struct Criterion
             case Test.Number:
                 // Numbers that agree to fifteen figures are equal, as with the comparison operators. Text that reads as
                 // the number passes "="; "<>" passes all text.
-                if (kind == ValueKind.Number) return Compare(Value.Order15(cellNumber, number));
+                if (kind == ValueKind.Number) return Compare(Near > 0 && Math.Abs(cellNumber - number) <= Near ? 0 : Value.Order15(cellNumber, number));
                 if (kind == ValueKind.Text && op == '=' && Value.TryReadNumber(cellText, out double parsed)) return Value.Order15(parsed, number) == 0;
                 return op == 'N';
             case Test.Logical:
@@ -276,7 +283,14 @@ internal static partial class FunctionTable
             if (Math.Abs(answer) < size / 1024) answer = Written.Left((Written.Of(a) * (Written.One - rest) + Written.Of(b) * rest).Rounded(), off, [a, b, k]);
         }
         EvalContext.Now?.MadeOf(size, 0);
-        if (EvalContext.Now is not { SumsAs: not 0 } looking) return Value.Num(answer);
+        if (EvalContext.Now is not { SumsAs: not 0 } looking)
+        {
+            if (EvalContext.Now is not { } now) return Value.Num(answer);
+            // Excel's own answer, to the last figure: the place counted from one, the number there, and the way to the next, each step a double.
+            double along = k * steps + (1 - first), whole = Math.Clamp(Math.Floor(along), 1, sorted.Length);
+            double x = sorted[(int)whole - 1], y = sorted[Math.Min((int)whole, sorted.Length - 1)];
+            return Value.Num(now.Met(answer, x + (y - x) * (along - whole), size));
+        }
         // In the second look at a saved result, what the place and the numbers give as doubles.
         double place = Math.Clamp(k * steps - first, 0, sorted.Length - 1);
         int at = (int)Math.Floor(place), next = Math.Min(at + 1, sorted.Length - 1);
@@ -437,7 +451,7 @@ internal static partial class FunctionTable
         Value criterionValue = One(ctx, args[1]);
         if (ctx.Blocked) return Value.Empty;
         if (criterionValue.IsLong) return VALUE;
-        var criterion = Criterion.Parse(criterionValue);
+        var criterion = Criterion.Parse(criterionValue).In(ctx);
         if (criterion.IsUnsure) return NotCalculatedHere;
         bool separate = what != 0 && args.Length > 2;
         if (separate && args[2] is MissingNode) return VALUE;
@@ -460,7 +474,7 @@ internal static partial class FunctionTable
             if (what == 0 && criterion.IsNumberTest && criterion.Op is not ('=' or 'N'))
             {
                 var s = ctx.Stats(call, 0, tests);
-                var (below, belowOrEqual) = s.Position15(criterion.Number);
+                var (below, belowOrEqual) = criterion.Near > 0 ? s.Position(criterion.Number, criterion.Near) : s.Position15(criterion.Number);
                 return Value.Num(criterion.Op switch { '<' => below, 'L' => belowOrEqual, '>' => s.Count - belowOrEqual, _ => s.Count - below });
             }
             // Text that a region's rules might read as a number or a date: the column as a whole says whether that matters.
@@ -490,11 +504,11 @@ internal static partial class FunctionTable
         if (!clean || (known ? only.Length : values.Rows * (long)values.Cols) < RangeCache.KeepTestedFrom)
             return CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
         // Kept: a column of formulas that adds up a few groups goes through the rows once for each.
-        var question = new Tested(what, full, [tests, values], [criterionValue]);
-        if (!ctx.Looking && ctx.Cache.TryTested(question, out Value answer)) return answer;
+        var question = new Tested(what, full, [tests, values], criterion.Near > 0 ? [criterionValue, Value.Num(criterion.Near)] : [criterionValue]);
+        if (!ctx.Looking && ctx.Cache.TryTested(ctx, question, out Value answer)) return answer;
         int unsure = Value.Unsure;
         answer = CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
-        if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(question, answer);
+        if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(ctx, question, answer);
         return answer;
     }
 
@@ -506,13 +520,13 @@ internal static partial class FunctionTable
     {
         Running r = group.Added;
         answer = default;
-        if (group.Numbers is { } numbers) answer = Give(ctx, InFull(numbers, r.Sum, mean, ctx.SumsAs != 0), r.Sum, r.Sum, mean ? r.Count : 1);
+        if (group.Numbers is { } numbers) answer = Give(ctx, InFull(numbers, r.Sum, mean, ctx.SumsAs != 0), r.Sum, r.Sum, mean ? r.Count : 1, r.Size);
         else
         {
             ctx.NoteRead(r.Count, group.Min, group.Max);
             double total = 0;
             if (ctx.SumsAs != 0 || !(mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Size, out total) : Added.Quick(r, out total))) return false;
-            answer = Real(total);
+            answer = Real(ctx.Met(total, mean ? r.Sum / r.Count : r.Sum, r.Size));
         }
         return true;
     }
@@ -653,6 +667,12 @@ internal static partial class FunctionTable
             if (!ctx.Enter(ref values)) return Value.Empty;
         }
         areas[tests] = values;
+        if (ctx.Nearby(1) > 0)
+        {
+            // How near counts too for what is kept of these tests.
+            Array.Resize(ref given, 2 * tests);
+            for (int t = 0; t < tests; t++) given[tests + t] = Value.Num((criteria[t] = criteria[t].In(ctx)).Near);
+        }
         int rows = values.Rows, cols = shape.Cols;
         if (what == 0) foreach (var area in areas) rows = Math.Max(rows, area.Rows);
         else
@@ -677,10 +697,10 @@ internal static partial class FunctionTable
         if (by >= 0) looks = only.Length;
         if (!clean || looks < RangeCache.KeepTestedFrom) return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
         var question = new Tested(3 + what, shape, areas, given);
-        if (!ctx.Looking && ctx.Cache.TryTested(question, out Value answer)) return answer;
+        if (!ctx.Looking && ctx.Cache.TryTested(ctx, question, out Value answer)) return answer;
         int unsure = Value.Unsure;
         answer = ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
-        if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(question, answer);
+        if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(ctx, question, answer);
         return answer;
     }
 
@@ -806,7 +826,7 @@ internal static partial class FunctionTable
             for (int i = 0; i < have; i++)
                 if (ca.Kinds[a.Row0 + i] == (byte)ValueKind.Number && cb.Kinds[b.Row0 + i] == (byte)ValueKind.Number)
                     r.AddProduct(ca.Numbers[a.Row0 + i], cb.Numbers[b.Row0 + i]);
-            if (!ctx.Looking && Added.Quick(r, out double sure)) return Real(sure);
+            if (!ctx.Looking && Added.Quick(r, out double sure)) return Real(ctx.Met(sure, r.Sum, r.Size));
             if (have <= 0) return Value.Num(0);
             ArrayValue Column(in RangeArea of) => ctx.RangeToArray(new RangeArea(of.Sheet, of.Row0, of.Col0, of.Row0 + have - 1, of.Col0));
             return ProductsInFull(ctx, [Column(a), Column(b)]);
@@ -879,8 +899,8 @@ internal static partial class FunctionTable
             largest = Math.Max(largest, Math.Abs(plain));
         }
         ctx.NoteRead(r.Count, 0, largest);
-        if (ctx.SumsAs == 0 && Added.Quick(r, out double total)) return Real(total);
-        return Give(ctx, Added.Of(tally => { for (int i = 0; i < count; i++) if (Factors(i)) tally.Product(factors); }, excel, 1, ctx.SumsAs != 0), excel, excel);
+        if (ctx.SumsAs == 0 && Added.Quick(r, out double total)) return Real(ctx.Met(total, excel, r.Size));
+        return Give(ctx, Added.Of(tally => { for (int i = 0; i < count; i++) if (Factors(i)) tally.Product(factors); }, excel, 1, ctx.SumsAs != 0), excel, excel, 1, r.Size);
     }
 
     /// <summary>
@@ -948,7 +968,7 @@ internal static partial class FunctionTable
         }
         if (!any) return DIV0;
         ctx.NoteRead(r.Count, 0, largest * largest);
-        return ctx.SumsAs == 0 && Added.Quick(r, out double total) ? Real(total) : Give(ctx, InFull(a, b, what, excel, ctx.SumsAs != 0), excel, excel);
+        return ctx.SumsAs == 0 && Added.Quick(r, out double total) ? Real(ctx.Met(total, excel, r.Size)) : Give(ctx, InFull(a, b, what, excel, ctx.SumsAs != 0), excel, excel, 1, r.Size);
     }
 
     static Added InFull(ArrayValue a, ArrayValue b, Squares what, double excel, bool compare) => Added.Of(tally =>
@@ -970,9 +990,10 @@ internal static partial class FunctionTable
         Reg("AVERAGE", 1, Any, (ctx, call) =>
         {
             var agg = Agg.New();
+            var start = ctx.Here();
             if (!Total(ctx, call, ref agg)) return Value.Empty;
             if (agg.Error != ErrorCode.None) return Value.Err(agg.Error);
-            return agg.Count == 0 ? DIV0 : TotalOf(ctx, call, agg, mean: true);
+            return agg.Count == 0 ? DIV0 : TotalOf(ctx, call, agg, mean: true, start);
         });
         Reg("COUNT", 1, Any, (ctx, call) =>
         {

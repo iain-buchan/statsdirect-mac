@@ -743,11 +743,16 @@ internal static partial class FunctionTable
         double[] low = new double[plain ? 0 : cols], off = new double[low.Length];
         int taken = 0;
         double size = rows * (long)cols == 1 ? largest * largestToo * inner : 0;
+        // Only the Windows replay needs the alternate row sums. In the
+        // ordinary calculation stop looking as soon as we know a second
+        // product rounding can change a term. Keep the accurate dot product.
+        double[]? extended = !plain && ctx.Turn == EvalContext.Totals ? new double[cols] : null;
         for (int i = 0; i < rows; i++)
         {
             var sums = result.Numbers.AsSpan(i * cols, cols);
             Array.Clear(low);
             Array.Fill(off, vanishing ? double.NaN : 0);
+            if (extended != null) Array.Clear(extended);
             for (int t = 0; t < inner; t++)
             {
                 EvalContext.Steps(ref taken, cols);
@@ -755,12 +760,25 @@ internal static partial class FunctionTable
                 if (x == 0) continue;
                 var by = b.AsSpan(t * cols, cols);
                 if (plain) for (int j = 0; j < sums.Length; j++) sums[j] += x * by[j];
-                else AddProducts(sums, low, off, x, by);
+                else
+                {
+                    if (extended != null)
+                    {
+                        for (int j = 0; j < cols; j++)
+                            extended[j] += ctx.ProductView(x, by[j], x * by[j]);
+                    }
+                    else if (!ctx.ProductDiffers)
+                    {
+                        for (int j = 0; j < cols && !ctx.ProductDiffers; j++)
+                            ctx.ProductView(x, by[j], x * by[j]);
+                    }
+                    AddProducts(sums, low, off, x, by);
+                }
             }
             for (int j = 0; j < low.Length; j++)
             {
-                double excel = sums[j];
-                if (ctx.SumsAs == 0 && Added.Quick(excel, low[j], off[j], 0, inner, size, out double total)) sums[j] = ctx.Met(total, excel, largest * largestToo * inner);
+                double excel = extended == null ? sums[j] : extended[j];
+                if (ctx.SumsAs == 0 && Added.Quick(sums[j], low[j], off[j], 0, inner, size, out double total)) sums[j] = ctx.Met(total, excel, largest * largestToo * inner);
                 else
                 {
                     EvalContext.Steps(ref taken, inner * 16);

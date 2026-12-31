@@ -384,7 +384,10 @@ internal sealed partial class EvalContext
     /// <summary>The looks: see the head of this file. 0 is the calculation itself.</summary>
     public const int Totals = 1, CoarseUp = 2, CoarseDown = 3, FarUp = 4, FarDown = 5, Together = 6, Beside = 7, Parted = 8;
     /// <summary>The most patterns in which numbers are moved apart, and how many there are for a formula with more than eight such numbers behind it.</summary>
-    public const int MostPatterns = 20, PatternsOfMany = 6, LastLook = Parted + 2 * MostPatterns - 1;
+    // Totals uses Excel's extended intermediate products on Windows.
+    // If a product differs, also replay the plain binary64 products of
+    // Excel for Mac, with the same row order and no perturbations.
+    public const int MostPatterns = 20, PatternsOfMany = 6, DirectProducts = Parted + 2 * MostPatterns, LastLook = DirectProducts;
 
     /// <summary>
     /// A number was met whose last figure may be another in Excel. Whoever makes a choice asks for it by what it was given alone: it is cleared before
@@ -877,6 +880,15 @@ internal sealed partial class EvalContext
     public double Met(double ours, double excel, double size)
     {
         if (Turn != 0) Around = Around.With(new(size));
+        // A sum or mean can subtract an uncertain product just as an
+        // explicit minus can. Compare both worksheet evaluations when
+        // cancellation could turn a residual into an apparent zero.
+        if (Slight && size > 0 && Math.Abs(ours) < size)
+        {
+            NoteDifference();
+            if (ProductDiffers && Turn == 0 && ours != excel &&
+                !Calc.Agrees(Value.Num(ours), Value.Num(excel))) TaintedByFunction = true;
+        }
         // Where numbers that lie side by side are one, what is left of them is nothing. Of numbers known to the last figure the total is known too.
         if (Turn == Together && Slight && Math.Abs(excel) <= 4.1 * Moved * size) return 0;
         if (ours == excel) return ours;
@@ -1180,7 +1192,7 @@ internal sealed partial class EvalContext
         // What may be nothing but a rest is measured by the numbers it was left of.
         double most = size > far ? size : Math.Max(far, Math.Max(Scale, read.Largest));
         while (Level < MostLevel && far > most * MovedByLevel[Level]) Level++;
-        if (Turn < CoarseUp)
+        if (Turn < CoarseUp || Turn == DirectProducts)
         {
             Hairs = Calc.Sets.With(Hairs, HairSets.One(key));
             Around = Around.With(new(most, far));
@@ -1601,7 +1613,25 @@ internal sealed partial class Calculator
         // Subtraction of nearly equal products can amplify a last-bit
         // discrepancy into a materially different value, without a choice.
         bool difference = slight && ctx.CheckDifference;
-        if (!choicesToCheck && !checkText && !difference) return;
+        // Scaling a difference through a linked cell can give two distinct
+        // whole numbers, even when the unscaled answers agree as numbers.
+        bool whole = slight && HasInteger(result);
+
+        static bool HasInteger(in Value v)
+        {
+            if (v.Kind != ValueKind.Array) return Integer(v);
+            // A scaled total can appear anywhere in a spill. Only replay
+            // when a whole number is present, as for a scalar result.
+            ArrayValue a = v.AsArray;
+            for (int k = 0; k < a.Count; k++)
+                if (a.Kinds[k] == (byte)ValueKind.Number && Integer(a.Get(k))) return true;
+            return false;
+
+            static bool Integer(in Value cell) => cell.IsNumber && Math.Abs(cell.Number) < 9007199254740992 &&
+                cell.Number == Math.Truncate(cell.Number);
+        }
+
+        if (!choicesToCheck && !checkText && !difference && !whole) return;
         if (viewBytes > ManyViewBytes) ForgetViews();
         var outside = (ctx.ReadBeyond, ctx.RateOfSeveral, ctx.SeveralReferences, ctx.Refused);
         bool apart = false, same = true, cuts = ctx.AnyCut;
@@ -1614,10 +1644,12 @@ internal sealed partial class Calculator
         {
             Look(EvalContext.Totals);
             ulong hairs = ctx.Hairs;
+            bool fromDifference = ctx.CheckDifference;
+            if (ctx.ProductDiffers) Look(EvalContext.DirectProducts);
             // Probe the wider arithmetic uncertainty for a label made
             // from a difference. Ordinary formatting of a statistical
             // result only needs the actual alternate worksheet rendering.
-            if ((choicesToCheck || checkText && (difference || ctx.CheckDifference)) && hairs != 0)
+            if ((choicesToCheck || checkText && (difference || fromDifference)) && hairs != 0)
             {
                 if (cuts) { Look(EvalContext.CoarseUp); Look(EvalContext.CoarseDown); }
                 Look(EvalContext.FarUp);
@@ -1647,7 +1679,7 @@ internal sealed partial class Calculator
         {
             if (apart) return;
             // In the look at the totals and in that in which numbers side by side are one, more may be otherwise than the comparisons.
-            bool quick = byOrders && !(raw && same) && look is not (EvalContext.Totals or EvalContext.Together);
+            bool quick = byOrders && !(raw && same) && look is not (EvalContext.Totals or EvalContext.DirectProducts or EvalContext.Together);
             // In a coarse look they stand as they were made.
             if (quick && look is EvalContext.CoarseUp or EvalContext.CoarseDown) return;
             apart = !LookAt(look, definition, sheet, row, col, result, out Value other, ref quick);
@@ -1659,7 +1691,8 @@ internal sealed partial class Calculator
             // Only an actual double rounding warrants this extra check.
             // Use the workbook's existing comparison for ordinary numeric
             // results. Do not treat noise in a centred array as a choice.
-            if (difference && look == EvalContext.Totals && ctx.ProductSubtracted &&
+            if (look is EvalContext.Totals or EvalContext.DirectProducts && (difference && ctx.ProductSubtracted ||
+                whole && ctx.CheckDifference && ctx.ProductDiffers) &&
                 !ctx.AsBefore(result, other, numeric: true)) apart = true;
             // Where nothing came out otherwise there are as many choices as at first. If not, some were held against others than their own.
             if (!apart && !ctx.Apart && ctx.Choices != choices)

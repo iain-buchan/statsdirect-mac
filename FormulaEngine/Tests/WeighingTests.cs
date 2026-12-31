@@ -31,11 +31,13 @@ static class WeighingTests
         T.Run("nearby conditional measures and their readers", CloseGroups);
         T.Run("close winners remain protected through readers", CloseWinners);
         T.Run("products in arrays preserve measurements and check selections", ProductArrays);
+        T.Run("cancelling worksheet products and their readers", CancellingProducts);
         T.Run("amplified product rounding is held through linked cells and arrays", CloseProducts);
         T.Run("separate product arguments protect criterion boundaries", SumProductChoices);
         T.Run("criterion helpers retain sensitivity through text and dependent reads", CriterionHelper);
         T.Run("threshold midpoints protect readers and preserve coarse rounding", ThresholdMidpoints);
         T.Run("numeric comparisons retain Excel text at the decimal boundaries", NumericCriteriaText);
+        T.Run("MAXIFS and MINIFS replace promoted winners after value edits", WarmExtremes);
         T.Run("overlapping MAXIFS and MINIFS keep bounded row positions across edits", OverlappingExtremes);
         T.Run("whole columns, long chains and many rows with such numbers", Many);
         T.RunLong("a worksheet with such numbers is the same however it came about", HoweverItCameAbout);
@@ -895,6 +897,67 @@ static class WeighingTests
             T.True(a.Usable($"C{i}") && a.Usable($"D{i}") && a.V($"C{i}").Number > 0 && a.V($"D{i}").Number > 0, $"numeric spill {i}");
     }
 
+    static void CancellingProducts()
+    {
+        // Excel for Windows and Excel for Mac disagree on the individual
+        // products by one step. Adding unlike signs exposes that step.
+        string[] terms = [
+            "SUM(C1:C2)", "SUMPRODUCT(A1:A2,B1:B2)", "SUMPRODUCT(A1:A2*B1:B2)",
+            "(C1+C2)", "AVERAGE(C1:C2)", "SUM(C1,C2)", "SUM(C1#)",
+            "SUM(A1:A2*B1:B2)", "AVERAGE(A1:A2*B1:B2)", "(A1*B1+A2*B2)",
+            "MMULT(TRANSPOSE(A1:A2),B1:B2)", "INDEX(MMULT(TRANSPOSE(A1:A2),B1:B2),1,1)",
+            "SUMPRODUCT(+A1:A2,B1:B2)", "SUMPRODUCT((B1:B2<>0)*1,A1:A2,B1:B2)",
+            "SUMPRODUCT(C1:C2)", "SUMPRODUCT(A1:A2,B1:B2,{1;1})"
+        ];
+        foreach (bool large in new[] { false, true })
+        {
+            var b = new Book();
+            var other = b.W.AddSheet("Read");
+            void Inputs()
+            {
+                if (large) b.Set("A1", 166.03).Set("B1", 37.9).Set("A2", -6292.537);
+                else b.Set("A1", 0.7).F("B1", "=1-5/1E15").Set("A2", -0.7);
+                b.Set("B2", 1);
+            }
+            Inputs();
+            b.F("C1", "=A1:A2*B1:B2");
+            string scale = large ? "2^40" : "1E16";
+            for (int i = 1; i <= terms.Length; i++)
+            {
+                b.F($"D{i}", "=" + terms[i-1]).F($"E{i}", $"={terms[i-1]}*{scale}")
+                 .F($"F{i}", $"=D{i}*{scale}").F($"G{i}", $"=IF(E{i}=0,3,8)")
+                 .F($"H{i}", $"=E{i}+SEQUENCE(1,2,0)")
+                 .F($"A{i}", $"=IFERROR(N(Sheet1!F{i}),-7)", other)
+                 .F($"B{i}", $"=SUM(Sheet1!H{i}:I{i})", other);
+            }
+            void Check(bool safe)
+            {
+                T.True(b.Usable("C1") && b.Usable("C2"), "raw products");
+                for (int i = 1; i <= terms.Length; i++)
+                {
+                    foreach (var c in "DEFGHI") T.True(b.Usable($"{c}{i}") == safe, $"{large} {terms[i-1]} {c}{i} safe={safe}");
+                    T.True(b.Usable($"A{i}", other) == safe && b.Usable($"B{i}", other) == safe, "linked readers");
+                    if (safe) T.True(b.V($"D{i}").Number == (terms[i-1].StartsWith("AVERAGE") ? 0.125 : 0.25), "stable total");
+                }
+            }
+            b.Calc();
+            Check(false);
+            b.W.VerifySaved();
+            b.W.ReleaseHolds();
+            Check(false);
+            b.Set("B2", 0.25).F("K1", $"=D1:D2*{scale}").F("L1", $"=VSTACK(0,D1*{scale})")
+             .F("C1", "=IFERROR(N(Sheet1!L2),-7)", other).Calc();
+            T.True(!b.Usable("K1") && !b.Usable("L2") && !b.Usable("C1", other), "scaled whole numbers in spills");
+            T.True(b.Usable("D1") && !b.Usable("E1") && !b.Usable("F1"), "different whole numbers after scaling");
+            b.Set("A1", 0.75).Set("A2", -0.5).Set("B1", 1).Set("B2", 1).Calc();
+            Check(true);
+            T.True(b.Usable("K1") && b.Usable("L2") && b.Usable("C1", other), "stable scaled spill");
+            Inputs();
+            b.Calc();
+            Check(false);
+        }
+    }
+
     static void CloseProducts()
     {
         // Excel on Windows gives 1. Excel on the Mac gives 0. A product
@@ -1050,6 +1113,36 @@ static class WeighingTests
         b.W.VerifySaved(); b.W.ReleaseHolds(); Check(false);
         b.Set("A3", 0); Check(true);
         b.F("A3", key); Check(false);
+    }
+
+    static void WarmExtremes()
+    {
+        // Once a range is indexed, leave just one question. A measurement edit
+        // should rebuild its winners straight away, without reusing stale rows.
+        foreach (bool minimum in new[] { false, true })
+        {
+            var b = new Book();
+            for (int i = 1; i <= 320; i++)
+                b.Set($"A{i}", i).Set($"B{i}", minimum ? -i : i);
+            string function = minimum ? "MINIFS" : "MAXIFS";
+            string formula = $"={function}(B1:B320,A1:A320,\"<=320\")";
+            for (int i = 1; i <= 96; i++) b.F($"C{i}", formula);
+            b.Calc();
+            long indexed = b.W.Calc.Cache.HeldNow;
+            T.True(indexed == 320 + 80 + 80, $"{function}: expected sort space, key order and winners");
+            for (int i = 2; i <= 96; i++) b.Clear($"C{i}");
+            foreach (int first in new[] { 999, 1 })
+            {
+                b.Set("B1", minimum ? -first : first).Calc();
+                int expected = (minimum ? -1 : 1) * Math.Max(320, first);
+                T.True(b.Usable("C1") && b.V("C1").Number == expected, $"{function}: changed winner");
+                T.True(b.W.Calc.Cache.HeldNow == indexed, $"{function}: first query should replace the winner index");
+            }
+            // A key edit changes the order and must start over.
+            b.Set("A320", 321).Calc();
+            T.True(b.Usable("C1") && b.V("C1").Number == (minimum ? -319 : 319), $"{function}: changed key");
+            T.True(b.W.Calc.Cache.HeldNow < indexed, $"{function}: key edit kept an obsolete index");
+        }
     }
 
     static void OverlappingExtremes()

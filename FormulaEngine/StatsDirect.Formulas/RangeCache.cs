@@ -566,19 +566,24 @@ internal sealed class RangeStats
         bool minimum = what == 3, ascending = test.Op is '<' or 'L';
         var kept = score.extremes;
         if (kept != null && (kept.Area != values || kept.Minimum != minimum || kept.Ascending != ascending)) return false;
+        const int promoteAt = 65;
         var measure = ctx.Cache.Get(values);
         if (measure.avoidExtremes || score.Owner == null) return false;
         if (kept == null || kept.Stamp != measure.Stamp)
         {
             if (kept?.Best != null) score.Took(-kept.Best.Size);
-            score.extremes = kept = new Extremes(values, measure.Stamp, minimum, ascending);
+            // A value edit invalidates every winner but the key order is still available.
+            // Avoid another round of scans only if this exact query shape already paid for the index.
+            bool promoted = kept?.Best != null;
+            score.extremes = kept = new Extremes(values, measure.Stamp, minimum, ascending)
+                { Asked = promoted ? promoteAt - 1 : 0 };
         }
         if (kept.Best == null)
         {
             // A few questions do not repay a sort, especially for overlapping
             // windows with one shared column of values. Count once per answer,
-            // starting again when either range changes. KeepAlways tests both paths.
-            if (GoneThrough != 0 && (checkBoundary || ++kept.Asked < 65)) return false;
+            // starting again when keys change or no winner index was built. KeepAlways tests both paths.
+            if (GoneThrough != 0 && (checkBoundary || ++kept.Asked < promoteAt)) return false;
             if (score.Count != n || measure.Count != n) return false;
             var order = score.KeyRows();
             var winners = new RowMap(n);

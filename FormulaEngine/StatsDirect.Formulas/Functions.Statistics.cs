@@ -1247,7 +1247,7 @@ internal static partial class FunctionTable
                     r.AddProduct(x, y);
                     // The ordinary result uses the full accumulator. Record
                     // whether the worksheet replay may round differently.
-                    if (!ctx.Slight) ctx.ProductView(x, y, x * y);
+                    if (!ctx.ProductDiffers) ctx.ProductView(x, y, x * y);
                 }
             if (ctx.Turn != EvalContext.Totals && !ctx.Looking && Added.Quick(r, out double sure)) return Real(ctx.Met(sure, r.Sum, r.Size));
             if (have <= 0) return Value.Num(0);

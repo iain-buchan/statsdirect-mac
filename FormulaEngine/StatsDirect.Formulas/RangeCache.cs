@@ -246,6 +246,8 @@ internal struct GroupTotal
     public double Min, Max;
     /// <summary>The numbers themselves, for the second time they are gone through: where their exact total is not certain after the first.</summary>
     public DoubleList? Numbers;
+    /// <summary>What came of that.</summary>
+    public Added? Full;
 
     public void Add(double x)
     {
@@ -393,7 +395,7 @@ internal sealed class RangeStats
     /// How many questions about a range are answered by going through it, before it is put in order or indexed. The
     /// ranges of a running window (=RANK(A5,A$1:A5), =MATCH(A5,A$1:A5,0)) are asked about once each.
     /// </summary>
-    const int GoneThrough = 4;
+    internal static int GoneThrough = 4;
     int asked;
     public bool GoThrough => sorted == null && First == null && ++asked <= GoneThrough;
 
@@ -457,6 +459,46 @@ internal sealed class RangeStats
             Took(copy.Length);
             return sorted = copy;
         }
+    }
+
+    ulong[]? rowsUpTo;
+
+    /// <summary>
+    /// For a range of one column: the rows that hold its numbers, added up in the order of the numbers, each row as a number drawn for it. What lies between
+    /// two places is the same as between two places of another order only where the same rows lie there (FunctionTable.RowsThat).
+    /// </summary>
+    public ulong[] RowsUpTo
+    {
+        get
+        {
+            if (rowsUpTo != null) return rowsUpTo;
+            var column = Area.Sheet.ColOrNull(Area.Col0);
+            int last = column == null ? -1 : Math.Min(Area.Row1, column.Capacity - 1), n = 0;
+            for (int r = Area.Row0; r <= last; r++) if (column!.Kinds[r] == (byte)ValueKind.Number) n++;
+            var numbers = new double[n];
+            var rows = new ulong[n];
+            n = 0;
+            for (int r = Area.Row0; r <= last; r++)
+                if (column!.Kinds[r] == (byte)ValueKind.Number) (numbers[n], rows[n++]) = (column.Numbers[r], EvalContext.Mixed((ulong)r + 1));
+            Array.Sort(numbers, rows);
+            if (sorted == null) { sorted = numbers; Took(n); }
+            var upTo = new ulong[n + 1];
+            for (int i = 0; i < n; i++) upTo[i + 1] = upTo[i] + rows[i];
+            Took(n + 1);
+            return rowsUpTo = upTo;
+        }
+    }
+
+    /// <summary>
+    /// How many of the numbers lie below the one of a test, and how many below it or equal to it: equal to fifteen figures, or as near as this
+    /// (Criterion.Matches).
+    /// </summary>
+    public (int Below, int BelowOrEqual) PositionAsTested(double x, double near)
+    {
+        var (below, to) = Position15(x);
+        if (near <= 0) return (below, to);
+        var (from, upTo) = Position(x, near);
+        return (Math.Min(below, from), Math.Max(to, upTo));
     }
 
     /// <summary>The mean in full and the squares about it.</summary>
@@ -541,7 +583,10 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
     /// <summary>Ranges with fewer cells than this are read afresh each time; keeping them would cost more than it saves.</summary>
     public static int KeepFrom { get; private set; } = 64;
     /// <summary>For the tests: what is kept for long ranges is kept for every range, from the first look at it on, or again only where it is worth it.</summary>
-    internal static void KeepAlways(bool on) => (KeepFrom, KeepTestedFrom, WorthAnIndex) = on ? (1, 1, 0) : (64, 256, 16);
+    internal static void KeepAlways(bool on) => (KeepFrom, KeepTestedFrom, WorthAnIndex, RangeStats.GoneThrough, Nothing) = on ? (1, 1, 0, 0, false) : (64, 256, 16, 4, false);
+    /// <summary>For the tests: every formula goes through every cell itself, and is worked out in full in every look (Weighing.cs).</summary>
+    internal static void KeepNothing() => (KeepFrom, KeepTestedFrom, WorthAnIndex, RangeStats.GoneThrough, Nothing) = (int.MaxValue, int.MaxValue, int.MaxValue, int.MaxValue, true);
+    public static bool Nothing { get; private set; }
     const int Most = 4096;
 
     readonly record struct AreaKey(int Sheet, int Row0, int Col0, int Row1, int Col1)
@@ -558,7 +603,7 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
     {
         // An answer that is let go may still be in a function's hands: what it takes from now is not counted here.
         foreach (var s in kept.Values) s.Owner = null;
-        kept.Clear(); pairs.Clear(); columns.Clear(); tested.Clear();
+        kept.Clear(); pairs.Clear(); columns.Clear(); tested.Clear(); groups.Clear();
         held = 0;
     }
 

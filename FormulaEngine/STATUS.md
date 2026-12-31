@@ -84,8 +84,22 @@ a rate or a deviation is exactly 0, whether two numbers worked out in two ways a
 them as the limit for the others, and what IFERROR makes of the statistics of a list that is one decimal again and again. A number that is
 looked for among those it was taken from (`=MATCH(MAX(E:E),E:E,0)`) is no such case.
 Left out are the last figures of a number within a text. And a number is shown as it is here where nothing but a rest is left of larger ones,
-which may be 0 here and 1E-15 in Excel, or the other way round. All of this takes time: a worksheet of 100,000 rows with LN, IF and
-ROUND 0.7 seconds in place of 0.3, and 2,000 SUMPRODUCTs of 2,000 calculated numbers each 1.6 in place of 0.2. Other worksheets hardly notice.
+which may be 0 here and 1E-15 in Excel, or the other way round.
+
+All of this takes time. Worksheets whose numbers are typed, or come from totals and operators alone, hardly notice it; one of 100,000 rows with
+LN, IF and ROUND takes 0.7 seconds in place of 0.3. It takes most where every number of a column is one whose last figure may differ, as after LN or
+STDEV.S, and a formula in every row asks about the whole column. In seconds, 5,000 such formulas beside 5,000 such numbers:
+
+| In every row | without this | with it |
+|---|---|---|
+| RANK, PERCENTRANK, COUNTIF, MATCH, XLOOKUP, LARGE | 0.04 | 0.3 to 0.4 |
+| SUMIF, COUNTIFS, AVERAGEIFS, MAXIFS of another column | 0.1 to 0.5 | 0.4 to 1.0 |
+| `=SUM(IF(D$1:D$5000>D1,B$1:B$5000,0))`, SUMPRODUCT with such a test | 0.6 to 0.8 | 2.3 to 2.5 |
+| `=AVERAGEIF(D:D,">"&D1)`, the mean of the column itself | 0.5 to 0.6 | 2.8 to 5.2 |
+
+That is so because a formula is not worked out in full in every look. How a column compares with one number is told by the place of the number in
+the order of the column, and what the rows that pass a test add up to is kept by which rows they are. A test holds these short ways against
+going through every cell in every look: the same answers and the same marks in 40,800 random worksheets with many equal numbers.
 
 ## How it agrees with Excel
 
@@ -406,7 +420,8 @@ Each was held to exact arithmetic or to R before it was listed.
 The answers in the older tests are Excel for Mac's, and those in the tests of 30 December Excel for Windows's. On these two days the
 engine was also run on Windows and compared with Excel 16 for Windows (build 20625, United Kingdom):
 
-- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, and all 356 that there were on the evening of 30 December.
+- The engine's own tests passed there, from the same source: all 254 that there were on 29 December, all 356 that there were on the
+  evening of 30 December, and all 372 of the morning after.
 - 148,780 formulas of the tests were put into workbooks as this app writes them. Excel opened every file. Where Excel for Mac's answer is
   known too, the two Excels agree in 145,648 of 146,103.
 - Of the 99,136 results that are for use, 140 are Excel for Mac's and not Excel for Windows's. In about 110 only the last figures differ

@@ -494,12 +494,20 @@ internal static partial class FunctionTable
         bool large = values.Rows * (long)values.Cols >= RangeCache.KeepFrom, sure = false;
         if (large && tests.Col0 == tests.Col1)
         {
-            // How many numbers are above or below one: by its place among them.
-            if (what == 0 && criterion.IsNumberTest && criterion.Op is not ('=' or 'N'))
+            // How many numbers are above or below one: by its place among them. In a look there is no index of the column's rows, and those that are equal are
+            // counted in the same way, unless a text among them might be that number.
+            if (what == 0 && criterion.IsNumberTest && (criterion.Op is not ('=' or 'N') || ctx.Turn != 0))
             {
                 var s = ctx.Stats(call, 0, tests);
-                var (below, belowOrEqual) = criterion.Near > 0 ? s.Position(criterion.Number, criterion.Near) : s.Position15(criterion.Number);
-                return Value.Num(criterion.Op switch { '<' => below, 'L' => belowOrEqual, '>' => s.Count - belowOrEqual, _ => s.Count - below });
+                if (criterion.Op != '=' || s.A.Texts == 0)
+                {
+                    var (below, belowOrEqual) = s.PositionAsTested(criterion.Number, criterion.Near);
+                    return Value.Num(criterion.Op switch
+                    {
+                        '<' => below, 'L' => belowOrEqual, '>' => s.Count - belowOrEqual, 'G' => s.Count - below,
+                        '=' => belowOrEqual - below, _ => full.Rows * (long)full.Cols - (belowOrEqual - below),
+                    });
+                }
             }
             // Text that a region's rules might read as a number or a date: the column as a whole says whether that matters.
             if (criterion.IsPlainTextEquality && criterion.Region is { } might)
@@ -509,6 +517,8 @@ internal static partial class FunctionTable
             }
         }
         bool clean = large && NoneForViewing(tests) && NoneForViewing(values);
+        ulong that = clean && what != 0 && full.Cols == 1 ? RowsThat(ctx, 16 + what, full, [tests, values], [criterion], [criterionValue]) : 0;
+        if (that != 0 && ctx.Turn != 0 && ctx.Cache.TryGroup(that, [tests, values], out var kept, out long passed) && Totalled(ctx, what, ref kept, passed, out Value same)) return same;
         // The rows that pass, where the column's index knows them. Only for a range written with one column: the tests may
         // have been cut to one because the others were never used, and the values beside those do not stand in the same rows.
         ReadOnlySpan<int> only = default;
@@ -526,13 +536,15 @@ internal static partial class FunctionTable
             return Value.Num(only.Length);
         }
         if (!clean || (known ? only.Length : values.Rows * (long)values.Cols) < RangeCache.KeepTestedFrom)
-            return CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
+            return CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only, that);
         // Kept: a column of formulas that adds up a few groups goes through the rows once for each.
         var question = new Tested(what, full, [tests, values], criterion.Near > 0 ? [criterionValue, Value.Num(criterion.Near)] : [criterionValue]);
         if (!ctx.Looking && ctx.Cache.TryTested(ctx, question, out Value answer)) return answer;
         int unsure = Value.Unsure;
-        answer = CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only);
+        var before = ctx.ByItself();
+        answer = CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only, that);
         if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(ctx, question, answer);
+        ctx.Rejoin(before);
         return answer;
     }
 
@@ -540,14 +552,15 @@ internal static partial class FunctionTable
     /// The total or the mean of the numbers a test selected. False: the exact total is not certain from the first time they were gone
     /// through, and they are to be gone through again and kept (GroupTotal.Numbers).
     /// </summary>
-    static bool TotalOf(EvalContext ctx, in GroupTotal group, bool mean, out Value answer)
+    static bool TotalOf(EvalContext ctx, ref GroupTotal group, bool mean, out Value answer)
     {
         Running r = group.Added;
         answer = default;
-        if (group.Numbers is { } numbers) answer = Give(ctx, InFull(numbers, r.Sum, mean, ctx.SumsAs != 0), r.Sum, r.Sum, mean ? r.Count : 1, r.Size);
+        if (group.Numbers is { } numbers) group.Full = InFull(numbers, r.Sum, mean, ctx.SumsAs != 0);
+        else ctx.NoteRead(r.Count, group.Min, group.Max);
+        if (group.Full is { } full) answer = Give(ctx, full, r.Sum, r.Sum, mean ? r.Count : 1, r.Size);
         else
         {
-            ctx.NoteRead(r.Count, group.Min, group.Max);
             double total = 0;
             if (ctx.SumsAs != 0 || !(mean ? Added.QuickMean(r.Sum, r.Low, r.Off, r.Count, r.Size, out total) : Added.Quick(r, out total))) return false;
             answer = Real(ctx.Met(total, mean ? r.Sum / r.Count : r.Sum, r.Size));
@@ -583,7 +596,7 @@ internal static partial class FunctionTable
     /// Goes through the cells of one test, and through the values beside them: all, or only those rows that are
     /// <paramref name="known"/> to pass. <paramref name="full"/> is the range of the tests as it is written.
     /// </summary>
-    static Value CountOrSumIn(EvalContext ctx, int what, in RangeArea full, in RangeArea tests, in RangeArea values, in Criterion criterion, bool sure, bool known, ReadOnlySpan<int> only, DoubleList? kept = null)
+    static Value CountOrSumIn(EvalContext ctx, int what, in RangeArea full, in RangeArea tests, in RangeArea values, in Criterion criterion, bool sure, bool known, ReadOnlySpan<int> only, ulong that, DoubleList? kept = null)
     {
         bool watch = criterion.CanDoubt && !sure, doubt = false;
         int taken = 0;
@@ -643,8 +656,70 @@ internal static partial class FunctionTable
             }
         }
         if (doubt) return NotCalculatedHere;
-        if (what == 2 && total.Added.Count == 0) return DIV0;
-        return TotalOf(ctx, total, mean: what == 2, out Value answer) ? answer : CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only, new DoubleList());
+        if (!Totalled(ctx, what, ref total, total.Added.Count, out Value answer)) return CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only, that, new DoubleList());
+        if (that != 0) ctx.Cache.KeepGroup(that, total, total.Added.Count);
+        return answer;
+    }
+
+    /// <summary>The answer from what so many rows that passed add up to. False: see TotalOf.</summary>
+    static bool Totalled(EvalContext ctx, int what, ref GroupTotal total, long rows, out Value answer)
+    {
+        answer = what switch
+        {
+            0 => Value.Num(rows),
+            2 when rows == 0 => DIV0,
+            3 => Value.Num(rows == 0 ? 0 : total.Min),
+            4 => Value.Num(rows == 0 ? 0 : total.Max),
+            _ => default,
+        };
+        return what is 0 or 3 or 4 || (what == 2 && rows == 0) || TotalOf(ctx, ref total, mean: what == 2, out answer);
+    }
+
+    /// <summary>
+    /// Which rows pass the tests, for a formula with numbers whose last figure may be another in Excel (Weighing.cs), as one number: where that is the
+    /// same, the same rows pass, and what they add up to is the same. It is told by the place of each test's number in the order of its
+    /// column. 0 where it cannot be told, or where what is added up may itself be another number in a look. <paramref name="shape"/>: the first range as it
+    /// is written. <paramref name="areas"/>: those of the tests, each of one column, and last that of the values, which counts nothing where rows are counted.
+    /// </summary>
+    static ulong RowsThat(EvalContext ctx, int what, in RangeArea shape, ReadOnlySpan<RangeArea> areas, ReadOnlySpan<Criterion> criteria, ReadOnlySpan<Value> given)
+    {
+        if (ctx.Looking || ctx.Theirs || (ctx.Turn == 0 && !ctx.Slight) || RangeCache.Nothing) return 0;
+        ulong key = EvalContext.Mixed((ulong)what);
+        At(shape);
+        if ((what & 15) != 0)
+        {
+            if (!RangeCache.SameInEveryLook(areas[^1])) return 0;
+            At(areas[^1]);
+        }
+        for (int t = 0; t < criteria.Length; t++)
+        {
+            var test = criteria[t];
+            At(areas[t]);
+            key = EvalContext.Mixed(key + test.Op);
+            if (!test.IsNumberTest)
+            {
+                if (!RangeCache.SameInEveryLook(areas[t])) return 0;
+                key = EvalContext.Fold(key, given[t]);
+                continue;
+            }
+            var s = ctx.Cache.Get(areas[t]);
+            // A text may be the number of the test. And a range that few formulas ask about is not put in order for them.
+            if ((test.Op == '=' && s.A.Texts != 0) || s.GoThrough) return 0;
+            var upTo = s.RowsUpTo;
+            var (below, belowOrEqual) = s.PositionAsTested(test.Number, test.Near);
+            key = EvalContext.Mixed(EvalContext.Mixed(key + upTo[^1]) + test.Op switch
+            {
+                '<' or 'G' => upTo[below], 'L' or '>' => upTo[belowOrEqual], _ => upTo[belowOrEqual] - upTo[below],
+            });
+        }
+        return key | 1;
+
+        void At(in RangeArea area)
+        {
+            key = EvalContext.Mixed(key + (ulong)area.Sheet.Id);
+            key = EvalContext.Mixed(key + ((ulong)(uint)area.Col0 << 32 | (uint)area.Row0));
+            key = EvalContext.Mixed(key + ((ulong)(uint)area.Col1 << 32 | (uint)area.Row1));
+        }
     }
 
     /// <summary>COUNTIFS, SUMIFS, AVERAGEIFS, MINIFS, MAXIFS: several tests that must all pass.</summary>
@@ -708,6 +783,8 @@ internal static partial class FunctionTable
         long looks = rows * (long)cols;
         bool clean = looks >= RangeCache.KeepFrom;
         foreach (var area in areas) clean = clean && NoneForViewing(area);
+        ulong that = clean && cols == 1 ? RowsThat(ctx, 32 + what, shape, areas, criteria, given) : 0;
+        if (that != 0 && ctx.Turn != 0 && ctx.Cache.TryGroup(that, areas, out var kept, out long passed) && Totalled(ctx, what, ref kept, passed, out Value same)) return same;
         // Of the tests for one value whose rows the index of their column knows, the one with the fewest: the others are
         // looked at in those rows alone.
         ReadOnlySpan<int> only = default;
@@ -719,12 +796,14 @@ internal static partial class FunctionTable
                     RowsThatPass(ctx, criteria[t], false, column, areas[t].Row0, areas[t].Row0 + rows - 1, out var found, out int unsureFrom) &&
                     (by < 0 || found.Length < only.Length)) { only = found; by = t; unsureRows = unsureFrom < found.Length; }
         if (by >= 0) looks = only.Length;
-        if (!clean || looks < RangeCache.KeepTestedFrom) return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
-        var question = new Tested(3 + what, shape, areas, given);
+        if (!clean || looks < RangeCache.KeepTestedFrom) return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows, that);
+        var question = new Tested(3 + what, shape, areas, Array.Exists(criteria, c => c.Near > 0) ? [.. given, .. Array.ConvertAll(criteria, c => Value.Num(c.Near))] : given);
         if (!ctx.Looking && ctx.Cache.TryTested(ctx, question, out Value answer)) return answer;
         int unsure = Value.Unsure;
-        answer = ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows);
+        var before = ctx.ByItself();
+        answer = ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows, that);
         if (Value.Unsure == unsure && !ctx.Looking) ctx.Cache.KeepTested(ctx, question, answer);
+        ctx.Rejoin(before);
         return answer;
     }
 
@@ -736,7 +815,7 @@ internal static partial class FunctionTable
     /// that every other test lets through, and where the value beside it counts: whichever test is written first, and
     /// by the index as cell by cell.
     /// </summary>
-    static Value ManyIfsIn(EvalContext ctx, int what, in RangeArea shape, RangeArea[] areas, Criterion[] criteria, int rows, int by, ReadOnlySpan<int> only, bool unsureRows, DoubleList? kept = null)
+    static Value ManyIfsIn(EvalContext ctx, int what, in RangeArea shape, RangeArea[] areas, Criterion[] criteria, int rows, int by, ReadOnlySpan<int> only, bool unsureRows, ulong that, DoubleList? kept = null)
     {
         int tests = criteria.Length, cols = shape.Cols;
         var values = areas[tests];
@@ -816,14 +895,9 @@ internal static partial class FunctionTable
         }
         if (what == 0 && allPassEmpty) n += shape.Rows * (long)shape.Cols - rows * (long)cols;
         if (doubt) return NotCalculatedHere;
-        switch (what)
-        {
-            case 0: return Value.Num(n);
-            case 3: return Value.Num(n == 0 ? 0 : total.Min);
-            case 4: return Value.Num(n == 0 ? 0 : total.Max);
-        }
-        if (what == 2 && n == 0) return DIV0;
-        return TotalOf(ctx, total, mean: what == 2, out Value answer) ? answer : ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows, new DoubleList());
+        if (!Totalled(ctx, what, ref total, n, out Value answer)) return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows, that, new DoubleList());
+        if (that != 0) ctx.Cache.KeepGroup(that, total, n);
+        return answer;
     }
 
     static Value SumProduct(EvalContext ctx, FuncNode call)

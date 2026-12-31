@@ -380,9 +380,43 @@ internal sealed partial class EvalContext
     /// A number was met whose last figure may be another in Excel. Whoever makes a choice asks for it by what it was given alone: it is cleared before
     /// the arguments are worked out, and what was met before them is added afterwards (Settled).
     /// </summary>
-    public bool Slight;
+    public bool Slight { get => slight; set { slight = value; if (value) Raw++; } }
+    bool slight;
     /// <summary>The function being worked out has made such a number itself. No choice of its own rests on that one (FuncNode.As).</summary>
-    public bool OfItsOwn;
+    public bool OfItsOwn { get => own; set { own = value; if (value) Raw++; } }
+    bool own;
+    /// <summary>What had been met before counts again beside what is met now. It is nothing new (Raw).</summary>
+    public void Again(bool slightBefore) => slight |= slightBefore;
+    public void AgainOfItsOwn(bool ownBefore) => own = ownBefore;
+    /// <summary>
+    /// One answer is worked out that is kept for others who ask the same (RangeCache.KeepTested): what is noted of it is not to hold what was noted of the
+    /// answers before it, where a function gives a whole list of them.
+    /// </summary>
+    public (bool Own, Extent Around) ByItself()
+    {
+        var before = (own, Around);
+        (own, Around) = (false, default);
+        return before;
+    }
+    public void Rejoin(in (bool Own, Extent Around) before) => (own, Around) = (own || before.Own, before.Around.With(Around));
+    /// <summary>
+    /// How often such a number was met or made while the formula was first worked out, but for those of which nothing is left than how a comparison came out
+    /// (Ordered). While it is 0, all that the formula has made so far is the same in every look in which those comparisons come out the same.
+    /// </summary>
+    public int Raw;
+    /// <summary>Every choice noted is such a comparison, or was made while Raw was 0: the looks need no more than to ask how the comparisons come out (SameOrders).</summary>
+    public bool OnlyOrders;
+
+    /// <summary>One side of a comparison: the cells that are read there, or a value that is the same in every look.</summary>
+    readonly record struct Side(RangeArea Cells, Value Same)
+    {
+        public bool IsRange => Cells.Sheet != null && !Cells.IsSingleCell;
+    }
+    /// <summary>A comparison that was noted, and how it came out: of a column with a number by Key, of two single values as it was noted.</summary>
+    readonly record struct Order(char Op, Side Left, Side Right, ulong Key, Value Result);
+    List<Order> orders = [], ordersAside = [];
+    bool onlyAside;
+    const int MostOrders = 1000;
     /// <summary>Which look this is.</summary>
     public int Turn;
     /// <summary>The formula is being looked at again: nothing of that goes on the workbook's lists (Decline, Calculator.Work).</summary>
@@ -417,12 +451,11 @@ internal sealed partial class EvalContext
     List<Made> made = [], aside = [];
     int choices, next;
     ulong by;
-    /// <summary>Of the choices noted there is one that cuts a number at once or looks for exactly it, and one of another kind.</summary>
-    bool cuts, cutsAside, others, othersAside;
+    /// <summary>Of the choices noted there is one that cuts a number at once or looks for exactly it.</summary>
+    bool cuts, cutsAside;
 
     public bool AnyChoice => made.Count != 0;
     public bool AnyCut => cuts;
-    public bool AnyOther => others;
 
     /// <summary>A choice made at first was not met at all in this look, so that the formula went another way.</summary>
     public bool Unmet => Comparing && next < made.Count;
@@ -430,11 +463,12 @@ internal sealed partial class EvalContext
     public int Choices => choices;
 
     /// <summary>The choices of a cell that the formula reads are noted apart from the formula's own.</summary>
-    public void Exchange() => (made, aside, cuts, cutsAside, others, othersAside) = (aside, made, cutsAside, cuts, othersAside, others);
+    public void Exchange() => (made, aside, cuts, cutsAside, orders, ordersAside, OnlyOrders, onlyAside) = (aside, made, cutsAside, cuts, ordersAside, orders, onlyAside, OnlyOrders);
 
     void BeginWeighing()
     {
-        Slight = OfItsOwn = Apart = Crossed = EachMoved = folding = false;
+        slight = own = Apart = Crossed = EachMoved = folding = false;
+        Raw = 0;
         Hairs = 0;
         Level = Loose = choices = next = 0;
         read = default;
@@ -445,7 +479,9 @@ internal sealed partial class EvalContext
         counts = 0;
         if (Turn != 0) return;
         made.Clear();
-        cuts = others = false;
+        orders.Clear();
+        OnlyOrders = true;
+        cuts = false;
     }
 
     /// <summary>
@@ -465,7 +501,8 @@ internal sealed partial class EvalContext
         if (Turn == 0)
         {
             made.Add(new Made(choices - 1, by, result));
-            if (way is Way.Cuts or Way.Takes) cuts = true; else others = true;
+            if (way is Way.Cuts or Way.Takes) cuts = true;
+            if (Raw != 0) OnlyOrders = false;
             return result;
         }
         var first = made[next++];
@@ -500,7 +537,7 @@ internal sealed partial class EvalContext
     public Value Settled(Value result, Way way, ulong by, bool slight, Extent around)
     {
         if (Weighs(Slight, by) && !Blocked) result = Chose(result, way);
-        Slight |= slight;
+        Again(slight);
         Around = Around.With(around);
         return result;
     }
@@ -518,8 +555,90 @@ internal sealed partial class EvalContext
             result = single ? Told(order) : Map(order, Told);
             Value Told(Value x) => x.IsError ? x : Value.Bool(IsEqual(x) == equal);
         }
-        Slight |= slight;
+        Again(slight);
         return result;
+    }
+
+    /// <summary>What stands before a comparison: how many choices were noted, and Raw and OnlyOrders.</summary>
+    public (int Made, int Raw, bool Only) Before => (made.Count, Raw, OnlyOrders);
+
+    /// <summary>
+    /// A comparison has been made while the formula was first worked out. Where it was noted and lies between a column and one number, or between two single
+    /// values, of cells or the same in every look, all that is left of what it read is how it came out. <paramref name="leftSame"/>, <paramref name="rightSame"/>:
+    /// no number whose last figure may be another in Excel was met on that side.
+    /// </summary>
+    public void Ordered(char op, Node left, in Value l, bool leftSame, Node right, in Value r, bool rightSame, in (int Made, int Raw, bool Only) before)
+    {
+        if (made.Count != before.Made + 1 || Blocked || Looking || Theirs || orders.Count >= MostOrders || !Of(left, l, leftSame, out Side a) || !Of(right, r, rightSame, out Side b)) return;
+        ulong key = 0;
+        if (a.IsRange || b.IsRange)
+        {
+            if (a.IsRange == b.IsRange || (a.IsRange ? r : l).Kind != ValueKind.Number) return;
+            if (Cache.Get(a.IsRange ? a.Cells : b.Cells) is { } column && (column.GoThrough || (key = OrderKey(op, a, l, b, r)) == 0)) return;
+        }
+        orders.Add(new Order(op, a, b, key, key != 0 ? default : made[^1].Result));
+        (Raw, OnlyOrders) = (before.Raw, before.Only);
+
+        bool Of(Node node, in Value v, bool same, out Side side)
+        {
+            side = default;
+            if (v.Kind == ValueKind.Range)
+            {
+                var area = v.AsRange.Area;
+                if (area.Cols != 1 || area.Rows < RangeCache.KeepFrom || area.IsSingleCell) return false;
+                side = new(area, default);
+                return true;
+            }
+            if (v.Kind > ValueKind.Range) return false;
+            if (same) { side = new(default, v); return true; }
+            if (node is not CellRefNode || !node.TryArea(this, out var cell)) return false;
+            side = new(cell, default);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// How a comparison between a column and a number comes out, as one number: which rows hold the numbers below the one, and which those equal to it. All other
+    /// cells compare with every number as with this one, but the empty ones, which count as 0. 0 where the column holds an error.
+    /// </summary>
+    ulong OrderKey(char op, in Side a, in Value l, in Side b, in Value r)
+    {
+        if (b.IsRange) return OrderKey(op switch { '<' => '>', '>' => '<', 'L' => 'G', 'G' => 'L', _ => op }, b, r, a, l);
+        double x = r.Number;
+        var s = Cache.Get(a.Cells);
+        if (s.A.Error != ErrorCode.None) return 0;
+        var upTo = s.RowsUpTo;
+        var (below, belowOrEqual) = s.PositionAsTested(x, 0);
+        ulong key = Mixed(Mixed(upTo[^1] + (ulong)s.A.Filled) + ((ulong)op << 2) + (ulong)(Math.Sign(x) + 1));
+        if (op is not ('L' or '>')) key = Mixed(key + upTo[below]);
+        if (op is not ('G' or '<')) key = Mixed(key + upTo[belowOrEqual]);
+        return key | 1;
+    }
+
+    /// <summary>In a look: whether all those comparisons come out as at first. Where cells are still to be worked out in this look, they are asked for (Blocked).</summary>
+    public bool SameOrders()
+    {
+        bool same = true;
+        foreach (var order in orders)
+        {
+            bool ready = Read(order.Left, out Value l) & Read(order.Right, out Value r);
+            if (!ready || Blocked) continue;
+            if (order.Key == 0) same = Identical(order.Result, order.Op is '=' or 'N' ? OrderOf(l, r) : BinaryNode.Apply(order.Op, l, r));
+            else same = (order.Left.IsRange ? r : l).Kind == ValueKind.Number && OrderKey(order.Op, order.Left, l, order.Right, r) == order.Key;
+            if (!same) return false;
+        }
+        return same;
+
+        bool Read(in Side side, out Value v)
+        {
+            v = side.Same;
+            if (side.Cells.Sheet == null) return true;
+            var cells = side.Cells;
+            if (side.IsRange) return Enter(ref cells, shaped: true);
+            v = ReadCell(cells.Sheet, cells.Row0, cells.Col0);
+            return true;
+        }
+        static bool Identical(in Value a, in Value b) => a.Kind == b.Kind && a.Kind != ValueKind.Text && a.Number == b.Number;
     }
 
     /// <summary>Of two numbers -1, 0 or 1: the first is below the second, equal to it as = compares, or above. Of anything else whether they are equal.</summary>
@@ -555,19 +674,22 @@ internal sealed partial class EvalContext
     public Value Placed(Value place, bool slight)
     {
         if (Weighs(Slight, 5) && !Blocked) place = Chose(place, Way.Holds);
-        Slight |= slight;
+        Again(slight);
         return place;
     }
 
     /// <summary>A place in the formula to which the choices are taken back, where a part of it is worked out a second time, or for something else first.</summary>
-    public readonly record struct Mark(int Choices, int Next, int Made, ulong Hairs, ulong Key, bool Comparing);
+    public readonly record struct Mark(int Choices, int Next, int Made, ulong Hairs, ulong Key, bool Comparing, int Orders, int Raw, bool Only);
 
-    public Mark Here() => new(choices, next, made.Count, Hairs, Key, Comparing);
+    public Mark Here() => new(choices, next, made.Count, Hairs, Key, Comparing, orders.Count, Raw, OnlyOrders);
 
     public void BackTo(in Mark mark)
     {
         (choices, next, Hairs, Key, Comparing) = (mark.Choices, mark.Next, mark.Hairs, mark.Key, mark.Comparing);
-        if (Turn == 0) made.RemoveRange(mark.Made, made.Count - mark.Made);
+        if (Turn != 0) return;
+        made.RemoveRange(mark.Made, made.Count - mark.Made);
+        orders.RemoveRange(mark.Orders, orders.Count - mark.Orders);
+        (Raw, OnlyOrders) = (mark.Raw, mark.Only);
     }
 
     /// <summary>The room for the choices of one very long formula is not kept.</summary>
@@ -673,7 +795,7 @@ internal sealed partial class EvalContext
         return Mixed(key + 0x9E3779B97F4A7C15);
     }
 
-    static ulong Fold(ulong key, in Value v)
+    public static ulong Fold(ulong key, in Value v)
     {
         if (v.Kind == ValueKind.Text) return Fold(key, v.Text!);
         return v.Kind == ValueKind.Array ? Mixed(key + LikenessOf(v.AsArray).Key) : v.Kind is ValueKind.Empty or ValueKind.Range ? Mixed(key + 1) : Fold(key + (ulong)v.Kind, v.Number);
@@ -757,7 +879,7 @@ internal sealed partial class EvalContext
     public (bool Slight, Extent Size) TakeUp(in Gathered outside)
     {
         var met = (Slight, Around);
-        (Slight, folding, Around) = (outside.Slight, outside.Folding, outside.Around);
+        (slight, folding, Around) = (outside.Slight, outside.Folding, outside.Around);
         if (Turn != 0) (Scale, Terms, read) = (outside.Scale, outside.Terms, outside.Read is ReadNumbers was ? was : default);
         return met;
     }
@@ -765,8 +887,7 @@ internal sealed partial class EvalContext
     /// <summary>A value is read that was worked out before.</summary>
     public void Reads(bool slight, in Extent size, in Value v)
     {
-        Slight |= slight;
-        if (slight) Loose++;
+        if (slight) { Slight = true; Loose++; }
         Around = Around.With(size);
         FoldIn(v);
     }
@@ -1357,7 +1478,9 @@ internal sealed partial class Calculator
         if (!ctx.AnyChoice) return;
         if (viewBytes > ManyViewBytes) ForgetViews();
         var outside = (ctx.ReadBeyond, ctx.RateOfSeveral, ctx.SeveralReferences, ctx.Refused);
-        bool apart = false, same = true, cuts = ctx.AnyCut, others = ctx.AnyOther;
+        bool apart = false, same = true, cuts = ctx.AnyCut;
+        // Where the result shows such a number itself, one look has to say so (same); where it does not, it is the same in every look with the same choices.
+        bool byOrders = ctx.OnlyOrders && !RangeCache.Nothing, raw = ctx.Raw != 0;
         int choices = ctx.Choices;
         long since = Stopwatch.GetTimestamp();
         ctx.Weighing = true;
@@ -1394,7 +1517,12 @@ internal sealed partial class Calculator
         void Look(int look)
         {
             if (apart) return;
-            apart = !LookAt(look, definition, sheet, row, col, result, out Value other);
+            // In the look at the totals and in that in which numbers side by side are one, more may be otherwise than the comparisons.
+            bool quick = byOrders && !(raw && same) && look is not (EvalContext.Totals or EvalContext.Together);
+            // In a coarse look they stand as they were made.
+            if (quick && look is EvalContext.CoarseUp or EvalContext.CoarseDown) return;
+            apart = !LookAt(look, definition, sheet, row, col, result, out Value other, ref quick);
+            if (quick && !apart) return;
             // Where nothing came out otherwise there are as many choices as at first. If not, some were held against others than their own.
             if (!apart && !ctx.Apart && ctx.Choices != choices)
             {
@@ -1418,7 +1546,8 @@ internal sealed partial class Calculator
         ctx.Weighing = true;
         try
         {
-            LookAt(look, book.Formulas.Definition(sheet.ColOrNull(col)!.Formulas![row] - 1), sheet, row, col, sheet.GetValue(row, col), out Value result);
+            bool quick = false;
+            LookAt(look, book.Formulas.Definition(sheet.ColOrNull(col)!.Formulas![row] - 1), sheet, row, col, sheet.GetValue(row, col), out Value result, ref quick);
             return result;
         }
         finally
@@ -1447,7 +1576,8 @@ internal sealed partial class Calculator
     /// The formula in one look, and first the slight cells it reads, each from its own formula in the same look. False where a choice comes
     /// out otherwise and the result with it, and where the look comes to nothing: a cell that waits to be worked out again, a ring, something not calculated.
     /// </summary>
-    bool LookAt(int look, FormulaDefinition definition, Sheet sheet, int row, int col, Value before, out Value result)
+    /// <param name="quick">It is enough to ask how its comparisons come out. False afterwards where one came out otherwise, and the whole formula was worked out.</param>
+    bool LookAt(int look, FormulaDefinition definition, Sheet sheet, int row, int col, Value before, out Value result, ref bool quick)
     {
         result = default;
         var cache = ctx.Cache;
@@ -1484,9 +1614,17 @@ internal sealed partial class Calculator
                         if (ctx.Blocked) return false;
                     }
                     (ctx.Turn, ctx.Cache, ctx.Comparing) = (look, own, coarse || itself);
-                    v = Work(of, at.Sheet, at.Row, at.Col);
-                    if (itself && !ctx.Blocked && IsNoNumber(before)) ctx.EndsIn(v);
-                    unmet = ctx.Unmet;
+                    if (itself && quick)
+                    {
+                        v = before;
+                        if (!SameOrders(of, at.Sheet, at.Row, at.Col) && !ctx.Blocked) { quick = false; continue; }
+                    }
+                    else
+                    {
+                        v = Work(of, at.Sheet, at.Row, at.Col);
+                        if (itself && !ctx.Blocked && IsNoNumber(before)) ctx.EndsIn(v);
+                        unmet = ctx.Unmet;
+                    }
                 }
                 finally
                 {
@@ -1518,6 +1656,17 @@ internal sealed partial class Calculator
             ctx.Turn = 0;
             ctx.Comparing = false;
         }
+    }
+
+    /// <summary>Whether the comparisons by which the formula decided come out in this look as at first (EvalContext.SameOrders). False too where that cannot be told.</summary>
+    bool SameOrders(FormulaDefinition definition, Sheet sheet, int row, int col)
+    {
+        ctx.Begin(sheet, row, col, definition.Kind);
+        EvalContext.Now = ctx;
+        try { return ctx.SameOrders(); }
+        catch (Declining) { return false; }
+        catch (OutOfMemoryException) { ctx.Cache.Clear(); return false; }
+        finally { EvalContext.Now = null; }
     }
 
     static bool IsKnown((Sheet Sheet, int Row, int Col) at, int look) =>

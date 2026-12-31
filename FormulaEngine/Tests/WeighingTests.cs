@@ -21,6 +21,7 @@ static class WeighingTests
         T.Run("a file's result, whether it agrees or not, does not make such a choice one for use", FromFiles);
         T.Run("whole columns, long chains and many rows with such numbers", Many);
         T.RunLong("a worksheet with such numbers is the same however it came about", HoweverItCameAbout);
+        T.RunLong("what is kept of long columns is a short way to the same answers and marks", ShortWay);
         T.RunLong("in every place of every function: where a hair changes the answer, and where it does not", EveryPlace);
         T.RunLong("how far the last figures of Excel's answers lie away, and how far a number is moved", Reached);
         T.RunLong("ten thousand answers with the last figures that Excel has, wherever they may decide", AgainstExcel);
@@ -506,6 +507,16 @@ static class WeighingTests
     ];
     static readonly string[] Lists = ["R*1", "SORT(R)", "FILTER(R,R>=X,0)", "SEQUENCE(X)", "UNIQUE(R)", "OFFSET(A1,0,0,X,1)", "TRANSPOSE(LINEST(R,Q))", "R^(1/3)", "IF(X-Y=0,A1:A2,A1:A3)", "TAKE(R,X)", "R-X", "RANK(R,R)", "MMULT(R*1,X)"];
 
+    /// <summary>A cell's value in full, whether its last figure may be another in Excel (~), and whether it is for use.</summary>
+    static string Shown(Book b, int row, int col)
+    {
+        var v = b.S.GetValue(row, col);
+        if (v.IsEmpty) return "";
+        bool isSlight = b.S.ColOrNull(col) is { Flags: { } flags } && (flags[row] & (byte)CellFlags.Slight) != 0;
+        string text = v.Kind == ValueKind.Number ? v.Number.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : Book.Show(v);
+        return $"{text}{(isSlight ? " ~" : "")} {(b.S.IsUsable(row, col) ? "use" : "view")}";
+    }
+
     static void HoweverItCameAbout()
     {
         int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
@@ -572,15 +583,6 @@ static class WeighingTests
             if (content[0] == '=') b.S.SetFormula(row, col, content); else b.S.SetNumber(row, col, double.Parse(content, System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        static string Shown(Book b, int row, int col)
-        {
-            var v = b.S.GetValue(row, col);
-            if (v.IsEmpty) return "";
-            bool isSlight = b.S.ColOrNull(col) is { Flags: { } flags } && (flags[row] & (byte)CellFlags.Slight) != 0;
-            string text = v.Kind == ValueKind.Number ? v.Number.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : Book.Show(v);
-            return $"{text}{(isSlight ? " ~" : "")} {(b.S.IsUsable(row, col) ? "use" : "view")}";
-        }
-
         // Cells further up in C and D, and what the numbers' columns hold: no formula goes round. The lists in F and H read the columns before them.
         static string Formula(Random dice, int col, int row)
         {
@@ -609,6 +611,135 @@ static class WeighingTests
             return made.ToString();
         }
     }
+    /// <summary>What the test of the short way asks in every row: R is the calculated column, Q and P typed ones, X the calculated number of the row, Y a typed one.</summary>
+    static readonly string[] Conditional =
+    [
+        "COUNTIF(R,X)", "COUNTIF(R,\">\"&X)", "COUNTIF(R,\">=\"&X)", "COUNTIF(R,\"<\"&X)", "COUNTIF(R,\"<=\"&X)", "COUNTIF(R,\"<>\"&X)", "COUNTIF(R,Y)", "COUNTIF(R,\">\"&Y)", "COUNTIF(R,\"<>\"&Y)", "COUNTIF(D:D,\"<>\"&X)",
+        "COUNTIF(D:D,\"<>\"&X)-COUNTIF(R,\"<>\"&X)", "SUMIF(R,X,Q)", "SUMIF(R,\">=\"&X,Q)", "SUMIF(R,\"<\"&X,Q)", "SUMIF(R,\"<>\"&X,Q)", "SUMIF(R,\">\"&X)", "SUMIF(Q,\">\"&Y,R)", "SUMIF(R,\">\"&Y,Q)", "AVERAGEIF(R,\">\"&X,Q)",
+        "AVERAGEIF(R,X,Q)", "AVERAGEIF(Q,Y,R)", "AVERAGEIF(R,\"<=\"&X,P)", "COUNTIFS(R,\">=\"&X,P,\"<1.5\")", "COUNTIFS(R,\"<>\"&X,P,\"<>1.1\")", "COUNTIFS(D:D,\"<>\"&X,C:C,\"<>1.1\")-COUNTIFS(R,\"<>\"&X,P,\"<>1.1\")",
+        "COUNTIFS(R,X,P,\">0.5\")", "COUNTIFS(R,\">\"&X,R,\"<\"&X+1)", "SUMIFS(Q,R,\">=\"&X,P,\"<1.5\")", "SUMIFS(Q,R,\">=\"&Y,P,\"<1.5\")", "SUMIFS(R,P,\"<1.5\",R,\">\"&X)", "SUMIFS(Q,P,\"<1.5\",Q,\">\"&Y)", "AVERAGEIFS(Q,R,\">=\"&X,P,\"<1.5\")",
+        "AVERAGEIFS(Q,R,\"<=\"&X,R,\">\"&X/2)", "MAXIFS(Q,R,\"<=\"&X)", "MINIFS(Q,R,\">\"&X)", "MAXIFS(R,R,\"<\"&X)", "MINIFS(Q,R,X)", "SUMIF(R,\">\"&X,Q)-SUMIF(R,\">=\"&X,Q)", "SUMIF(R,\">\"&X,Q)/COUNTIF(R,\">\"&X)", "SUMIF(R,\"<\"&X,Q)+AVERAGEIF(R,\"<\"&X,Q)",
+        "SUMIF(R,\"x*\",Q)", "COUNTIFS(R,\"x\",P,\"<1.5\")", "SUM(SUMIF(R,\">\"&R,Q))", "LN(1+SUMIF(R,\">=\"&X,Q))", "IF(COUNTIF(R,X)>1,\"tie\",X)", "RANK(X,R)", "PERCENTRANK(R,X)", "MATCH(X,R,0)", "XLOOKUP(X,R,Q,-1,-1)",
+    ];
+    static readonly string[] Comparing =
+    [
+        "SUMPRODUCT((R>=X)*(P<1.5))", "SUMPRODUCT(--(R<>X))", "SUMPRODUCT((R>X)*R)", "SUMPRODUCT((R=X)*Q)", "SUMPRODUCT((R>X)*(R<=X+0.3)*Q)", "SUM(IF(R>X,Q,0))", "SUM(IF(R<X,Q))", "SUM(IF(X<=R,Q,0))", "SUM((X>R)*Q)", "SUM(IF(R=X,Q,0))",
+        "SUM(IF(R>Y,Q,0))", "SUM(IF(R>0.7,Q,0))", "SUM(IF(Y>=R,Q,0))", "COUNT(IF(X>=R,1))", "MAX(IF(R<=X,Q))", "AVERAGE(IF(R>X,R))", "AVERAGE(IF(R>X,Q))", "IF(X=\"\",\"\",SUMPRODUCT((R>=X)*(P<1.5)))", "IF(X>1,SUM(IF(R>X,Q,0)),0)", "IF(X=Y,0,SUM(--(R>X)))",
+        "SUM(IF(R>X,IF(P<1.5,Q,0),0))", "SUM(IF((R>X)*(P>1),Q,0))", "SUM(IF(R>X,IF(R<Y,1,2),3))", "X*SUM(--(R>X))", "SUM(--(R>X))/COUNT(R)", "RANK(X,R)+SUM(--(R=X))", "INDEX(Q,SUM(--(R>X))+1)", "LARGE(IF(R>=X,Q,0),1)", "MEDIAN(IF(R>=X,Q,\"\"))",
+        "STDEV.S(IF(R>=X,Q,0))", "SUM(FILTER(Q,R>X,0))", "SUM(FILTER(R,R>X,0))", "LET(t,R>X,SUM(t*Q))", "SUM(IF(R>AVERAGE(R),1,0))", "SUM(IF(R>X/2,1,0))", "SUM(IF(ROUND(R,6)>X,1,0))", "SUM(IF(R>X,Q,0))-SUM(IF(R>=X,Q,0))", "SUM(IF(R>X,Q,0))=SUM(IF(R>=X,Q,0))",
+        "IF(SUM(--(R>X))=0,\"top\",X)", "IFERROR(1/SUM(--(R>X)),0)", "1/SUM(--(R>X))", "SUM(BYROW(R,LAMBDA(v,--(v>X))))", "SUM(MAP(Q,LAMBDA(v,SUM(--(R>v)))))", "ROUND(SUM(IF(R>X,Q,0)),1)", "INT(SUM(IF(R>X,Q,0)))", "SUM(IF(R>X,STDEV.S(Q),0))",
+        "XLOOKUP(TRUE,R>X,Q,-1)", "MATCH(TRUE,R>X,0)", "SUM(IF(D:D>X,1,0))", "AND(R>=X/2)", "OR(R>X)", "IF(X>Y,SUM(--(R>X)),SUM(--(R>Y)))", "IF(AND(X>0,X<5),SUM(--(R>X)),0)", "SUM(--(R>X))&\" of \"&COUNT(R)", "OFFSET(A1,SUM(--(R>X)),0)", "CHOOSE(1+SUM(--(R>X))/9,X,Y,3)",
+        "SUM(IF(R>=X,X,0))", "SUM(IF(ISNUMBER(R),IF(R>X,1,0),0))", "SUM(IFERROR((R>X)*Q,0))", "MOD(SUM(IF(R>X,Q,0)),1)", "SUM((R>X)-(R>=X))", "IF(R>X,1,0)", "SUM(TAKE(IF(R>X,Q,0),5))", "(X>Y)*SUM(--(R>X))", "IF(X>\"a\",1,SUM(--(R>X)))",
+    ];
+    static readonly string[] Calculated =
+    [
+        "=SUM(A#:C#)", "=AVERAGE(A#:C#)", "=STDEV.S(A#:C#)", "=A#/3", "=(A#+B#)/7", "=A#^(1/3)", "=LN(A#+1)", "=A#-B#", "=A#*1.1", "=SUM(C#,B#,A#)", "=A#+B#+C#", "=AVERAGE(C#,B#,A#)", "=(A#+B#+C#)/3", "=EXP(LN(A#))", "=SQRT(A#)*SQRT(A#)", "=IF(A#>B#,A#/3,B#/3)", "=A#",
+    ];
+
+    /// <summary>
+    /// What is kept of long columns, which rows pass a test and how a comparison between a column and a number comes out, is a shorter way to the same answer and
+    /// the same mark as going through every cell in every look. The numbers have one decimal, so that many of those calculated from them are equal, or equal
+    /// but for the last figure, some of them only in one look.
+    /// </summary>
+    static void ShortWay()
+    {
+        int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
+        int skip = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_SKIP"), out int passed) ? passed : 0;
+        int sheets = 300 * more;
+        var ways = new List<(string Where, string Shown)>[2][];
+        for (int way = 0; way < 2; way++)
+        {
+            if (way == 0) RangeCache.KeepNothing(); else RangeCache.KeepAlways(true);
+            try
+            {
+                var found = ways[way] = new List<(string, string)>[sheets];
+                Parallel.For(0, sheets, i => found[i] = OfSheet(skip + i + 1));
+            }
+            finally { RangeCache.KeepAlways(false); }
+        }
+        int usable = 0, doubted = 0, slight = 0, faults = 0;
+        var told = new List<string>();
+        for (int i = 0; i < sheets; i++)
+            for (int k = 0; k < ways[0][i].Count; k++)
+            {
+                var (one, two) = (ways[0][i][k], ways[1][i][k]);
+                if (one.Shown.EndsWith("view")) doubted++; else usable++;
+                if (one.Shown.Contains('~')) slight++;
+                if (one == two) continue;
+                faults++;
+                if (told.Count < 5) told.Add($"seed {skip + i + 1}, {one.Where}: {one.Shown}; by the short way {two.Shown}");
+            }
+        T.Note($"{usable} cells for use, {doubted} for viewing only, {slight} hold a number whose last figure may be another in Excel.");
+        T.True(faults == 0, $"{faults} cells: {string.Join("\n    ", told)}");
+        T.True(usable > 20000 * more && doubted > 5000 * more && slight > 2000 * more, "every kind of cell came up");
+
+        static List<(string, string)> OfSheet(int seed)
+        {
+            var dice = new Random(seed);
+            int rows = dice.Next(6, 30), values = dice.Next(3, 25);
+            var b = new Book();
+            string Typed() => (dice.Next(1, values) / 10.0).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            for (int r = 0; r < rows; r++) for (int c = 0; c < 3; c++) Put(c, r, Typed());
+            string[] kinds = [Calculated[dice.Next(Calculated.Length)], Calculated[dice.Next(Calculated.Length)]];
+            bool odd = dice.Next(3) == 0;
+            for (int r = 0; r < rows; r++) Put(3, r, Fourth(r));
+            var formulas = new string[7];
+            for (int c = 0; c < 7; c++)
+            {
+                string kind = c % 2 == 0 ? Conditional[dice.Next(Conditional.Length)] : Comparing[dice.Next(Comparing.Length)];
+                bool ordinary = dice.Next(4) == 0 && (c % 2 == 0 || kind.StartsWith("SUMPRODUCT", StringComparison.Ordinal));
+                // A list goes into one row alone, as nothing stands to its right or below it there.
+                bool list = kind == "IF(R>X,1,0)";
+                formulas[c] = kind;
+                for (int r = 0; r < rows; r++)
+                    if (!list || r == rows - 1)
+                    {
+                        b.S.SetFormula(r, 4 + c, "=" + Named(kind, r + 1), ordinary ? FormulaKind.Ordinary : FormulaKind.Dynamic);
+                    }
+            }
+            var shown = new List<(string, string)>();
+            for (int step = 0; step < 4; step++)
+            {
+                if (step > 0)
+                {
+                    int r = dice.Next(rows);
+                    if (dice.Next(3) == 0) Put(3, r, Fourth(r)); else Put(dice.Next(3), r, Typed());
+                }
+                b.Calc();
+                for (int c = 3; c < 11; c++)
+                    for (int r = 0; r < 2 * rows; r++)
+                        if (Shown(b, r, c) is { Length: > 0 } text) shown.Add(($"step {step}, {(char)('A' + c)}{r + 1} {(c == 3 ? "" : formulas[c - 4])}", text));
+            }
+            return shown;
+
+            string Fourth(int r) => odd && dice.Next(8) == 0 ? dice.Next(6) switch { 0 => "x", 1 => "TRUE", 2 => "", 3 => Typed(), 4 => "0.5", _ => dice.Next(4) == 0 ? "#N/A" : "y" } : kinds[dice.Next(5) == 0 ? 1 : 0].Replace("#", $"{r + 1}");
+
+            void Put(int col, int row, string content)
+            {
+                if (content.Length == 0) b.S.Clear(row, col);
+                else if (content[0] == '=') b.S.SetFormula(row, col, content);
+                else if (content == "TRUE") b.S.SetValue(row, col, Value.Bool(true));
+                else if (content[0] == '#') b.S.SetValue(row, col, Value.Err(ErrorCode.NA));
+                else if (char.IsLetter(content[0])) b.S.SetText(row, col, content);
+                else b.S.SetNumber(row, col, double.Parse(content, System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            string Named(string kind, int row)
+            {
+                var made = new System.Text.StringBuilder();
+                for (int i = 0; i < kind.Length; i++)
+                {
+                    bool alone = (i == 0 || !char.IsLetterOrDigit(kind[i - 1]) && kind[i - 1] != '.') && (i + 1 == kind.Length || !char.IsLetterOrDigit(kind[i + 1]) && kind[i + 1] != '(');
+                    made.Append(!alone ? kind[i].ToString() : kind[i] switch
+                    {
+                        'R' => $"D$1:D${rows}", 'Q' => $"B$1:B${rows}", 'P' => $"C$1:C${rows}", 'X' => $"D{row}", 'Y' => $"A{row}", _ => kind[i].ToString(),
+                    });
+                }
+                return made.ToString();
+            }
+        }
+    }
+
     /// <summary>
     /// In recorded formulas each whole number in turn is replaced by a cell. With numbers a unit or two of the last figure beside it in the cell some
     /// answers jump. There, and only there, the answer is for viewing only when a formula has given the cell its whole number. Left out are the ends

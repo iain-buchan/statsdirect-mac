@@ -279,6 +279,32 @@ internal sealed partial class RangeCache
         return true;
     }
 
+    readonly Dictionary<ulong, (GroupTotal Total, long Rows, long Stamp)> groups = [];
+
+    /// <summary>
+    /// What the rows that passed some tests add up to, by which rows these are (FunctionTable.RowsThat): in nearly every look at numbers whose last figure may
+    /// be another in Excel (Weighing.cs) the same rows pass as at first. A column about which thousands of formulas ask is not gone through once more in each
+    /// look at each of them. <paramref name="areas"/> are the ranges read: nothing may have been written since in those that are the same in every look.
+    /// </summary>
+    public bool TryGroup(ulong rows, ReadOnlySpan<RangeArea> areas, out GroupTotal total, out long count)
+    {
+        if (under != null) return under.TryGroup(rows, areas, out total, out count);
+        bool known = groups.TryGetValue(rows, out var one) && one.Stamp >= trustFrom;
+        foreach (var area in areas) known = known && (!SameInEveryLook(area) || Unchanged(area, one.Stamp));
+        (total, count) = known ? (one.Total, one.Rows) : default;
+        return known;
+    }
+
+    public void KeepGroup(ulong rows, in GroupTotal total, long count)
+    {
+        if (under != null) { under.KeepGroup(rows, total, count); return; }
+        if (groups.Count >= MostTested) groups.Clear();
+        groups[rows] = (total with { Numbers = null }, count, book.Clock);
+    }
+
+    /// <summary>Of a range of one column: it holds no number whose last figure may be another in Excel.</summary>
+    public static bool SameInEveryLook(in RangeArea area) => area.Sheet.ColOrNull(area.Col0) is not { } column || (column.SlightCount == 0 && column.View == null);
+
     public void KeepTested(EvalContext ctx, in Tested question, in Value answer)
     {
         if (tested.Count >= MostTested) tested.Clear();

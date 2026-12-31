@@ -268,8 +268,10 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         if (compares) ctx.Slight = false;
         long held = ctx.Holding.Bytes;
         int loose = ctx.Loose;
+        var start = ctx.Before;
         ctx.Depth++;
         Value l = ctx.OneOf(left), r;
+        int raw = ctx.Raw;
         // Whether a quotient is an error turns on the divisor alone.
         bool divisor = false;
         if (op != '/') r = ctx.OneOf(right);
@@ -279,7 +281,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             ctx.Slight = false;
             r = ctx.OneOf(right);
             divisor = ctx.Slight;
-            ctx.Slight |= slight;
+            ctx.Again(slight);
         }
         ctx.Depth--;
         ctx.FoldIn(op);
@@ -305,7 +307,12 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             if (divisor && r.Kind == ValueKind.Range && !ctx.Blocked) r = Value.Arr(ctx.ToArray(r));
             Value each = ctx.Broadcast(o, l, r);
             if (op == '/') ctx.Bordered(each, '/', divisor && ctx.Turn == 0 && EvalContext.NextToNothing(r));
-            if (compares) each = op is '=' or 'N' ? ctx.Equal(op, l, r, each, before) : ctx.Settled(each, Way.Holds, op, before, ctx.Around);
+            if (compares)
+            {
+                bool rightSame = ctx.Raw == raw;
+                each = op is '=' or 'N' ? ctx.Equal(op, l, r, each, before) : ctx.Settled(each, Way.Holds, op, before, ctx.Around);
+                if (ctx.Turn == 0) ctx.Ordered(op, left, l, raw == start.Raw, right, r, rightSame, start);
+            }
             ctx.Holding.Keep(held, each);
             return each;
         }
@@ -314,7 +321,11 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         if (op == '^' && ctx.Nudge != 0 && result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, ResultScale.Own));
         if (op == '^') result = ctx.Raised(l, r, result);
         else if (op == '/') ctx.Bordered(result, '/', divisor && EvalContext.NextToNothing(r));
-        return !compares ? result : op is '=' or 'N' ? ctx.Equal(op, l, r, result, before) : ctx.Settled(result, Way.Holds, op, before, ctx.Around);
+        if (!compares) return result;
+        bool same = ctx.Raw == raw;
+        result = op is '=' or 'N' ? ctx.Equal(op, l, r, result, before) : ctx.Settled(result, Way.Holds, op, before, ctx.Around);
+        if (ctx.Turn == 0) ctx.Ordered(op, left, l, raw == start.Raw, right, r, same, start);
+        return result;
     }
 
     /// <summary>One operator on two single values. L, G and N stand for &lt;=, &gt;= and &lt;&gt;; p and m for a formula's last + and -.</summary>
@@ -427,6 +438,7 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
         if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this, use);
         if (Def.Whole != null && WholeColumns.Of(this) is { } whole && whole.Answer(ctx, use, this, out Value answer)) return answer;
         bool own = ctx.OfItsOwn, slight = ctx.Slight;
+        int raw = ctx.Raw;
         Extent around = ctx.Around;
         ctx.OfItsOwn = false;
         Value result;
@@ -438,19 +450,21 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
             case Way.Chooses:
                 ctx.Slight = false;
                 result = Called(ctx, use);
-                ctx.Slight |= slight;
+                ctx.Again(slight);
                 break;
             case Way.Counts when !TellsErrors:
                 result = Called(ctx, use);
-                (ctx.Slight, ctx.Around) = (slight, around);
+                ctx.Slight = false;
+                ctx.Again(slight);
+                (ctx.Raw, ctx.Around) = (raw, around);
                 break;
             default:
                 (ctx.Slight, ctx.Around) = (false, default);
                 result = ctx.Settled(Called(ctx, use), Def.Way == Way.Counts ? Way.Holds : Def.Way, Def.Likeness, slight, around);
                 break;
         }
-        ctx.Slight |= ctx.OfItsOwn;
-        ctx.OfItsOwn = own;
+        ctx.Again(ctx.OfItsOwn);
+        ctx.AgainOfItsOwn(own);
         return result;
     }
 

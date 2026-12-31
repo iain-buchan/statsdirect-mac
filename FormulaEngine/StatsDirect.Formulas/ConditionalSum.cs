@@ -13,20 +13,26 @@ internal static partial class FunctionTable
         result = default;
         if (!ctx.Dynamic || ctx.Depth != 1 || ctx.Looking || ctx.Theirs || RangeCache.Nothing ||
             choice.Args is not [BinaryNode { Op: '<' or '>' or 'L' or 'G', Left: AreaRefNode, Right: CellRefNode } test,
-                AreaRefNode amounts, ConstNode { Value.IsNumber: true, Value.Number: 0 } otherwise] ||
+                var amounts, ConstNode { Value.IsNumber: true, Value.Number: 0 } otherwise] ||
             !test.Left.TryArea(ctx, out var keys) || keys.Cols != 1 || keys.Rows < 256 ||
             !test.Right.TryArea(ctx, out var cell) || cell.Sheet != keys.Sheet || cell.Col0 != keys.Col0 ||
             cell.Row0 < keys.Row0 || cell.Row0 > keys.Row1 ||
-            !amounts.TryArea(ctx, out var values) || !FixedNumbers(values, keys.Rows) ||
             keys.Sheet.ColOrNull(keys.Col0) is not { AnyDoubt: false } column || column.Capacity <= keys.Row1 ||
             (column.View is { Shown: not 0 } view ? view.Kinds : column.Kinds)
                 .AsSpan(keys.Row0, keys.Rows).ContainsAnyExcept((byte)ValueKind.Number)) return false;
 
-        // Estimate reuse on the original keys, including when checking a
-        // perturbed view. This affects only the choice of evaluator. A column
-        // of unique cutoffs is better served by the usual array calculation.
+        double unit = amounts is ConstNode { Value.IsNumber: true } c ? c.Value.Number : 0;
+        bool constant = unit is >= 1 and <= 100_000_000 && unit == Math.Truncate(unit);
+        RangeArea values = default;
+        if (!constant && (amounts is not AreaRefNode || !amounts.TryArea(ctx, out values) ||
+            !FixedNumbers(values, keys.Rows))) return false;
+
+        // A column of unique cutoffs does not need a table of different
+        // answers. Each formula can still use its own first selection during
+        // the independent checks, if the same rows qualify.
         var original = column.View is { Shown: not 0 } shown ? shown.Numbers : column.Numbers;
-        if (!ctx.Cache.Get(keys).RepeatedKeys(original.AsSpan(keys.Row0, keys.Rows))) return false;
+        bool repeated = !constant && ctx.Cache.Get(keys).RepeatedKeys(original.AsSpan(keys.Row0, keys.Rows));
+        if (!repeated && keys.Rows > 100_000) return false;
 
         // Read the whole expression on a cache hit too. In particular a pending
         // amount, a disputed spill or a new value of the pivot must still count.
@@ -49,13 +55,22 @@ internal static partial class FunctionTable
         double x = threshold.Number, near = moving ? ctx.Nearby(1) : 0;
         if (moving && ctx.Turn == EvalContext.Together && ctx.Comparing) ctx.CheckBoundary(keys, x);
         var stats = ctx.Cache.Get(keys);
-        var numbers = values.Sheet.ColOrNull(values.Col0)!.Numbers;
+        var numbers = constant ? null : values.Sheet.ColOrNull(values.Col0)!.Numbers;
         int words = (n + 31) / 32;
         var first = ctx.OriginalFilter(words);
         bool below = test.Op is '<' or 'L';
         bool indexed = first == null && stats.Owner != null && !stats.GoThrough;
-        double cut = indexed ? ProductCut(stats, test.Op, x, near) : 0;
-        if (!indexed || !stats.TryConditional(values, below, cut, out var group))
+        int rank = 0;
+        double cut = indexed ? ProductCut(stats, test.Op, x, near, out rank) : 0;
+        bool keep = indexed && repeated;
+        (int[] Rows, Agg Total) group;
+        var prior = ctx.FirstSum;
+        if (indexed && prior != null && ctx.SameFilter(prior.Rows) && prior.Keys == keys &&
+            prior.Values == values && prior.Unit == unit && prior.Below == below && prior.Rank == rank &&
+            (constant || RangeCache.Unchanged(values, prior.Stamp)) &&
+            stats.InOrder(prior.Order, column.Numbers, keys.Row0, n))
+            group = (prior.Rows, prior.Total);
+        else if (!keep || !stats.TryConditional(values, below, cut, out group))
         {
             int[] rows = first ?? new int[words];
             Agg total = Agg.New();
@@ -71,12 +86,15 @@ internal static partial class FunctionTable
                 }
                 else selected = (rows[i >> 5] & (1 << (i & 31))) != 0;
                 // Even a trailing zero can affect Excel's last addition.
-                total.Add(selected ? numbers[values.Row0 + i] : 0);
+                total.Add(selected ? (constant ? unit : numbers![values.Row0 + i]) : 0);
             }
             group = (rows, total);
-            if (indexed) stats.KeepConditional(cut, group);
+            if (keep) stats.KeepConditional(cut, group);
         }
         ctx.Selected(group.Rows, columns: false, Way.Groups);
+        if (!repeated && indexed && ctx.Turn == 0 && moving && stats.Owner != null && stats.FrequentSum())
+            ctx.FirstSum = new(keys, values, unit, below, rank, stats.Owner.ClockForMasks,
+                stats.KeyRows(), group.Rows, group.Total);
         Agg a = group.Total;
         ctx.NoteRead(a);
         if (!Quick(ctx, a, false, out result))
@@ -85,15 +103,25 @@ internal static partial class FunctionTable
             result = Give(ctx, Added.Of(tally =>
             {
                 for (int i = 0; i < n; i++)
-                    tally.Number((rows[i >> 5] & (1 << (i & 31))) != 0 ? numbers[values.Row0 + i] : 0);
+                    tally.Number((rows[i >> 5] & (1 << (i & 31))) != 0 ? (constant ? unit : numbers![values.Row0 + i]) : 0);
             }, a.ByExcel), a.ByExcel, a.Sum, 1, a.Size);
         }
         return true;
     }
 }
 
+internal sealed partial class EvalContext
+{
+    internal sealed record SumCheck(RangeArea Keys, RangeArea Values, double Unit, bool Below, int Rank,
+        long Stamp, RangeStats.RowMap Order, int[] Rows, Agg Total);
+    internal SumCheck? FirstSum;
+}
+
 internal sealed partial class RangeStats
 {
+    int sums;
+    internal bool FrequentSum() => sums >= 64 || ++sums >= 64;
+
     sealed record Conditional(RangeArea Values, bool Below, long Stamp)
     {
         internal readonly Dictionary<double, (int[] Rows, Agg Total)> Totals = [];

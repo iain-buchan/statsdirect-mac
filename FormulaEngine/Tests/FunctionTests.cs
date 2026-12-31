@@ -15,6 +15,8 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("saved rank and match positions need review when they move", SavedPositions);
+        T.Run("distinct cutoffs need the same rows on every check", DistinctSelections);
         T.Run("conditional sums reuse the same rows only while their inputs agree", ConditionalColumns);
         T.Run("a disputed filter blocks the result and its readers until corrected", DisputedFilter);
         T.Run("saved filter totals, discrepancies and restored weights", SavedFilterTotals);
@@ -175,6 +177,90 @@ static class FunctionTests
         T.True(b.Usable("D1") && b.V("D1").Number == 317, "literal replaces formula");
         b.Set("C1", 5).Calc();
         T.True(b.Usable("D1") && b.V("D1").Number == 319, "changed filter after release");
+    }
+
+    static void SavedPositions()
+    {
+        var b = new Book();
+        b.W.BeginLoad();
+        for (int i = 1; i <= 101; i++) b.Set($"A{i}", i);
+        string[] cases = [
+            "RANK(A51,A1:A101)", "RANK.EQ(A51,A1:A101)", "RANK.AVG(A51,A1:A101)",
+            "MATCH(A51,A1:A101,0)", "XMATCH(A51,A1:A101)",
+            "PERCENTRANK(A1:A101,A51)", "PERCENTRANK.INC(A1:A101,A51)", "PERCENTRANK.EXC(A1:A101,A51)"];
+        for (int i = 0; i < cases.Length; i++)
+        {
+            double right = i < 5 ? 51 : 0.5;
+            b.Saved($"B{i+1}", cases[i], Value.Num(right - (i < 5 ? 1 : 0.001)));
+            b.Saved($"C{i+1}", cases[i], Value.Num(right));
+            b.F($"D{i+1}", $"=IFERROR(N(B{i+1}),-7)");
+        }
+        b.W.EndLoad();
+        b.W.VerifySaved();
+        for (int i = 1; i <= cases.Length; i++)
+            T.True(b.State($"B{i}").Held && !b.Usable($"D{i}") && b.Usable($"C{i}"), cases[i-1]);
+        b.W.ReleaseHolds();
+        for (int i = 1; i <= cases.Length; i++)
+            T.True(b.Usable($"B{i}") && b.Usable($"D{i}") && b.V($"D{i}").Number == (i <= 5 ? 51 : 0.5),
+                cases[i-1]);
+    }
+
+    static void DistinctSelections()
+    {
+        const int n = 321;
+        var b = new Book();
+        var keys = new int[n];
+        var amount = new double[n];
+        var gate = new int[n];
+        for (int r = 1; r <= n; r++)
+        {
+            b.Set($"A{r}", keys[r-1] = 1 + (r * 83) % n).Set($"B{r}", amount[r-1] = (r % 11 - 5) / 4.0)
+                .Set($"C{r}", gate[r-1] = r % 8).F($"D{r}", $"=LN(A{r}+1)");
+            string test = $"D$1:D$321>=D{r}";
+            b.F($"E{r}", $"=SUMPRODUCT(({test})*(C$1:C$321<5)*B$1:B$321)")
+                .F($"F{r}", $"=SUMPRODUCT(({test})*(C$1:C$321<5)*6300000)")
+                .F($"G{r}", $"=SUM(IF({test},B$1:B$321,0))")
+                .F($"H{r}", $"=SUM(IF({test},6300000,0))");
+        }
+        void Check()
+        {
+            b.Calc();
+            for (int i = 0; i < n; i++)
+            {
+                double total = 0, filtered = 0;
+                int count = 0, chosen = 0;
+                for (int j = 0; j < n; j++)
+                    if (keys[j] >= keys[i])
+                    {
+                        total += amount[j]; count++;
+                        if (gate[j] < 5) { filtered += amount[j]; chosen++; }
+                    }
+                double[] expected = [filtered, chosen * 6300000.0, total, count * 6300000.0];
+                for (int j = 0; j < expected.Length; j++)
+                {
+                    string addr = $"{(char)('E'+j)}{i+1}";
+                    T.True(b.Usable(addr) && b.V(addr).IsNumber && b.V(addr).Number == expected[j], addr);
+                }
+            }
+        }
+        Check();
+        b.Set("B320", amount[319] = -31.5).Set("C100", gate[99] = 7);
+        Check();
+        (keys[5], keys[199]) = (keys[199], keys[5]);
+        b.Set("A6", keys[5]).Set("A200", keys[199]);
+        Check();
+
+        // A replay can select the same number of rows and give the same
+        // total while exchanging two observations across the cutoff.
+        for (int r = 1; r <= n; r++)
+            b.Set($"D{r}", -r).Set($"C{r}", 1).Set($"B{r}", 1);
+        b.Set("D321", 0.5).F("D1", "=SUM(1E16,1,-1E16)").F("D320", "=1-D1");
+        b.F("J1", "=IFERROR(N(E321),-7)").Calc();
+        foreach (string addr in new[] { "E321", "F321", "G321", "H321", "J1" })
+            T.True(!b.Usable(addr), addr);
+        b.Set("D1", 1).Calc();
+        foreach (string addr in new[] { "E321", "F321", "G321", "H321", "J1" })
+            T.True(b.Usable(addr), addr);
     }
 
     static void ConditionalColumns()

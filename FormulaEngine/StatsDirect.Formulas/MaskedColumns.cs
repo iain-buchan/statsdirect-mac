@@ -14,7 +14,11 @@ internal static partial class FunctionTable
         if (ctx.Blocked || ctx.Theirs || ctx.Looking || ctx.Depth >= EvalContext.LookFrom - 2 ||
             ctx.Ordinary && ctx.Zone != Zone.Arrays) return false;
         bool sum = expression.Right is AreaRefNode;
-        if ((sum ? expression.Left : expression) is not BinaryNode { Op: '*', Left: BinaryNode key, Right: BinaryNode fixedTest } ||
+        // A positive integer repeated once per selected worksheet row has
+        // an exact running sum up to this bound, including a full column.
+        double factor = expression.Right is ConstNode { Value.IsNumber: true } m ? m.Value.Number : 0;
+        bool scaled = factor is >= 1 and <= 100_000_000 && factor == Math.Truncate(factor);
+        if ((sum || scaled ? expression.Left : expression) is not BinaryNode { Op: '*', Left: BinaryNode key, Right: BinaryNode fixedTest } ||
             key.Op is not ('G' or 'L' or '>' or '<') || fixedTest.Op is not ('G' or 'L' or '>' or '<') ||
             key.Left is not AreaRefNode || key.Right is not CellRefNode || fixedTest.Left is not AreaRefNode ||
             fixedTest.Right is not ConstNode { Value.IsNumber: true } literal ||
@@ -44,7 +48,7 @@ internal static partial class FunctionTable
         ctx.OneOf(literal);
         ctx.FoldIn(fixedTest.Op);
         ctx.FoldIn('*');
-        if (sum) { ctx.OneOf(expression.Right); ctx.FoldIn('*'); }
+        if (sum || scaled) { ctx.OneOf(expression.Right); ctx.FoldIn('*'); }
         ctx.Again(before);
         if (ctx.Blocked) { answer = Value.Empty; return true; }
         if (!limit.IsNumber || source.Kind != ValueKind.Range || column.AnyDoubt ||
@@ -74,12 +78,21 @@ internal static partial class FunctionTable
         int words = (n + 31) / 32;
         var first = ctx.OriginalFilter(words);
         bool index = first == null && !RangeCache.Nothing && stats.Owner != null && !stats.GoThrough && !fixedStats.GoThrough;
-        double cut = index ? ProductCut(stats, key.Op, x, near) : 0;
-        double end = index ? ProductCut(fixedStats, fixedTest.Op, filter.Number, 0) : 0;
+        int rank = 0;
+        double cut = index ? ProductCut(stats, key.Op, x, near, out rank) : 0;
+        double end = index ? ProductCut(fixedStats, fixedTest.Op, filter.Number, 0, out _) : 0;
         var values = weights.Sheet.ColOrNull(weights.Col0)!.Numbers;
         var gates = gate.Sheet.ColOrNull(gate.Col0)!.Numbers;
         var numbers = column.Numbers;
-        if (!index || !stats.TryMask(gate, weights, below, less, sum, cut, end, out var group))
+        var previous = ctx.FirstFilter;
+        RangeStats.Mask group;
+        if (index && previous != null && ctx.SameFilter(previous.Group.Rows) && previous.Keys == keys && previous.Gate == gate &&
+            previous.Weights == weights && previous.Sum == sum && previous.Below == below &&
+            previous.Less == less && previous.End == end && previous.Rank == rank &&
+            RangeCache.Unchanged(gate, previous.Stamp) && RangeCache.Unchanged(weights, previous.Stamp) &&
+            stats.InOrder(previous.Order, numbers, keys.Row0, n))
+            group = previous.Group;
+        else if (!index || !stats.TryMask(gate, weights, below, less, sum, cut, end, out group))
         {
             int[] rows = first ?? new int[words];
             Running total = default;
@@ -109,10 +122,15 @@ internal static partial class FunctionTable
         // Membership is a choice in its own right. A count, a total or
         // even both can stay unchanged when two observations trade places.
         ctx.Selected(group.Rows, columns: false, Way.Groups);
+        if (index && ctx.Turn == 0 && moving && n <= 100_000 && stats.Owner != null && stats.ManyMasks)
+            ctx.FirstFilter = new(keys, gate, weights, below, less, sum, end, rank, stats.Owner.ClockForMasks,
+                stats.KeyRows(), group);
         if (!sum)
         {
-            ctx.NoteRead(group.Count, 0, group.Count == 0 ? 0 : 1);
-            answer = Real(ctx.Met(group.Count, group.Count, group.Count));
+            double unit = scaled ? factor : 1;
+            double value = group.Count * unit;
+            ctx.NoteRead(group.Count, 0, group.Count == 0 ? 0 : unit);
+            answer = Real(ctx.Met(value, value, value));
             return true;
         }
         var r = group.Total;
@@ -154,7 +172,21 @@ internal static partial class FunctionTable
         var args = f.Args;
         switch (f.Def.Name)
         {
-            case "COUNTIF" or "COUNTIFS":
+            // Ranks are whole or half positions. At the default precision the
+            // percent rank of a member of the actual range changes in steps
+            // of .001. A different position requires review, not a new set
+            // of rounding trials on every member of the range. Leave
+            // interpolated percentiles and explicit precision to those trials.
+            case "RANK" or "RANK.EQ" or "RANK.AVG":
+                return gap >= 0.5;
+            case "PERCENTRANK" or "PERCENTRANK.INC" or "PERCENTRANK.EXC":
+                return gap >= 0.0005 && args is [AreaRefNode set, CellRefNode point] &&
+                    set.TryArea(ctx, out var data) && point.TryArea(ctx, out var member) &&
+                    data.Sheet == member.Sheet && data.Cols == 1 && member.Col0 == data.Col0 &&
+                    member.Row0 >= data.Row0 && member.Row0 <= data.Row1 &&
+                    data.Sheet.ColOrNull(data.Col0) is { } source && member.Row0 < source.Capacity &&
+                    source.Kinds[member.Row0] == (byte)ValueKind.Number;
+            case "MATCH" or "XMATCH" or "COUNTIF" or "COUNTIFS":
                 return gap >= 1;
             case "SUMIFS" or "AVERAGEIFS" when args.Length >= 3:
                 measure = args[0];
@@ -164,6 +196,9 @@ internal static partial class FunctionTable
                 break;
             case "SUMPRODUCT" when args is [BinaryNode { Op: '*' } pair]:
                 if (Test(pair.Left) && Test(pair.Right)) return gap >= 1;
+                if (pair.Left is BinaryNode { Op: '*' } masks && Test(masks.Left) && Test(masks.Right) &&
+                    pair.Right is ConstNode { Value.IsNumber: true } m && m.Value.Number is >= 1 and <= 100_000_000 &&
+                    m.Value.Number == Math.Truncate(m.Value.Number)) return gap >= 1;
                 if (pair.Left is not BinaryNode { Op: '*', Left: BinaryNode left, Right: BinaryNode right } ||
                     !Test(left) || !Test(right) || !left.Left.TryArea(ctx, out var keys1) || keys1.Cols != 1 ||
                     !right.Left.TryArea(ctx, out var keys2) || keys2.Cols != 1 || keys1.Rows != keys2.Rows ||
@@ -187,7 +222,7 @@ internal static partial class FunctionTable
     }
 
     // As in BinaryNode.NumericTest, including its relative equality band.
-    static double ProductCut(RangeStats stats, char op, double x, double near)
+    static double ProductCut(RangeStats stats, char op, double x, double near, out int rank)
     {
         var a = stats.Sorted;
         int lo = 0, hi = a.Length;
@@ -197,6 +232,7 @@ internal static partial class FunctionTable
             if (Lower(a[k], op, x, near)) lo = k + 1;
             else hi = k;
         }
+        rank = lo;
         return lo == a.Length ? double.PositiveInfinity : a[lo];
     }
 
@@ -262,6 +298,19 @@ internal static partial class FunctionTable
 
 internal sealed partial class EvalContext
 {
+    // One entry for this formula. Only a replay of the very same selection
+    // may use it. Other choices and turns use the ordinary mask calculation.
+    internal sealed record FirstMask(RangeArea Keys, RangeArea Gate, RangeArea Weights, bool Below,
+        bool Less, bool Sum, double End, int Rank, long Stamp, RangeStats.RowMap Order, RangeStats.Mask Group);
+    internal FirstMask? FirstFilter;
+
+    internal bool SameFilter(int[] rows)
+    {
+        if (Turn == 0 || !Comparing || next >= made.Count) return false;
+        var first = made[next];
+        return first.At == choices && first.By == ByRows && ReferenceEquals(first.Positions, rows);
+    }
+
     // Chose returns the first comparison in the coarse looks. Use those
     // same rows for the summation too: a changed count could otherwise
     // conceal a different OFFSET choice in the surrounding expression.
@@ -282,6 +331,28 @@ internal sealed partial class RangeStats
         internal long Held;
     }
     Masks? masks;
+    internal bool ManyMasks => masks?.Results.Count >= 64;
+
+    // A rank alone does not identify a set of rows. Check that the original
+    // permutation also sorts this look's keys. Equal cuts then select exactly
+    // the same prefix or suffix, even with ties. RangeStats expires with its
+    // keys. Remember only the last comparison and never keep an old map alive.
+    WeakReference<RowMap>? checkedOrder;
+    bool sameOrder;
+    internal bool InOrder(RowMap order, double[] values, int start, int n)
+    {
+        if (checkedOrder != null && checkedOrder.TryGetTarget(out var last) && ReferenceEquals(order, last))
+            return sameOrder;
+        if (checkedOrder == null) checkedOrder = new(order);
+        else checkedOrder.SetTarget(order);
+        sameOrder = false;
+        for (int k = 1; k < n; k++)
+        {
+            if ((k & 1023) == 0) EvalContext.Look();
+            if (values[start + order[k - 1]] > values[start + order[k]]) return false;
+        }
+        return sameOrder = true;
+    }
 
     internal bool TryMask(in RangeArea gate, in RangeArea weights, bool below, bool less, bool sum,
         double cut, double end, out Mask group)

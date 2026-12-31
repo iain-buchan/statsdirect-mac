@@ -535,6 +535,8 @@ internal sealed partial class EvalContext
         Key = 0;
         counts = 0;
         if (Turn != 0) return;
+        FirstFilter = null;
+        FirstSum = null;
         made.Clear();
         orders.Clear();
         OnlyOrders = true;
@@ -833,6 +835,8 @@ internal sealed partial class EvalContext
     /// <summary>The room for the choices of one very long formula is not kept.</summary>
     public void ForgetChoices()
     {
+        FirstFilter = null;
+        FirstSum = null;
         if (made.Capacity > 4096) made = [];
         if (aside.Capacity > 4096) aside = [];
     }

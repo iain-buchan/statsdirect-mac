@@ -555,6 +555,7 @@ internal static partial class FunctionTable
                 if (!Fits(grids[k], byCol)) return VALUE;
             var work = byCol ? Transposed(source) : source;
             var lines = Ints(0, work.Rows);
+            for (int k = 1; k <= keys; k++) grids[k] = ctx.Merged(grids[k]);
             // Equal lines keep their first order; an empty value comes last whichever way the order runs.
             EvalContext.Sort(lines, (a, b) =>
             {

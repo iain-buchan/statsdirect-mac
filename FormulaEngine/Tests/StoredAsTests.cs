@@ -22,8 +22,8 @@ static class StoredAsTests
         T.RunLong("empty cells that a LAMBDA hands on to the function round MAP and its kin", () => Asked("excel-blank-cells.txt", fewestForUse: 533, mostOtherwise: 527));
         T.RunLong("several values that a LAMBDA hands to a lookup, an array function, LINEST or OFFSET", () => Asked("excel-named-lookups.txt", fewestForUse: 4982, mostOtherwise: 3395));
         T.RunLong("numbers a hair beside a whole number", () => Asked("excel-near-whole.txt", fewestForUse: 9884, mostOtherwise: 8));
-        // The two counts of the first list are to be set to what they are once such numbers are held back (1,424 answers for use were not Excel's on 30 December 2026).
-        T.RunLong("totals, roots and slopes that are whole but for their last figure, where a function cuts them or looks for them", () => Asked("excel-whole-steps.txt", fewestForUse: 2226, mostOtherwise: 1499, asArrays: false));
+        // 1,424 answers of the first list were for use and not Excel's before a choice by a last figure was held back.
+        T.RunLong("totals, roots and slopes that are whole but for their last figure, where a function cuts them or looks for them", () => Asked("excel-whole-steps.txt", fewestForUse: 2209, mostOtherwise: 1499, asArrays: false));
         T.RunLong("numbers that are the same whichever way they are worked out, in the same places", () => Asked("excel-whole-numbers.txt", fewestForUse: 1837, mostOtherwise: 4, asArrays: false));
         T.RunLong("the least count whose chance reaches a limit, with limits on a step and between two", () => Asked("excel-binomial-steps.txt", fewestForUse: 615, mostOtherwise: 210, asArrays: false));
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));

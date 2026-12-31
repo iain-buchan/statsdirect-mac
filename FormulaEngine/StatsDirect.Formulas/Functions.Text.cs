@@ -785,7 +785,8 @@ internal static partial class FunctionTable
             return Value.Str(new StringBuilder().Insert(0, s, (int)n).ToString());
         }));
         Reg("EXACT", 2, 2, Each(v =>
-            ToText(v[0], out string a, out var e) && ToText(v[1], out string b, out e) ? Value.Bool(string.Equals(a, b, StringComparison.Ordinal)) : e));
+            ToText(v[0], out string a, out var e) && ToText(EvalContext.Now is { } now ? now.AsFirst(v[0], v[1]) : v[1], out string b, out e)
+                ? Value.Bool(string.Equals(a, b, StringComparison.Ordinal)) : e));
         Reg("VALUE", 1, 1, Each(v =>
         {
             if (v[0].IsError || v[0].IsNumber) return v[0];

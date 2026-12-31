@@ -55,27 +55,37 @@ hold. That goes for some 260 functions which cut a number to a whole one, look f
 COUNTIF, ROUND at half way), for comparisons, and for differences made large afterwards: `=IF(SUM(A1:A3)-1=0,1,2)` for 0.7, 0.2 and
 0.1. The number itself is right and for use. ROUND before the choice settles it, in Excel too: `=OFFSET(A1,ROUND(C1,8),0)` is for use.
 
+Whether something is a number or an error is such a choice as well. A list that holds 0.1 three times has no correlation with another one, and
+`=IFERROR(CORREL(A1:A3,B1:B3),"none")` is "none" here. Excel's mean of the list is 0.10000000000000002, by which the list has a spread, and its
+correlation is 0. CORREL alone is an error here, as it should be; what hides that is for viewing only.
+
 A formula that has met such a number and made a choice is worked out again (`Weighing.cs`): with totals and percentiles as Excel's own
 steps have them, which are known to the last figure, and with the answers of the other functions as far away as Excel's may lie, up, down,
-side by side and apart. Where a choice comes out otherwise, and the result with it, nobody can tell which of them is Excel's. How far
-away they may lie is told for each function by what it is given: a constant of a line by the size and the spread of its numbers, a
-payment by its rate. Of 37,622 answers of both Excels 37,617 lie within that.
+every two of them apart, and together, on the short number too that is typed beside them. Where a choice comes out otherwise, and the
+result with it, nobody can tell which of them is Excel's. How far away they may lie is told for each function by what it is given: a
+constant of a line by the size and the spread of its numbers, a payment by its rate. Of 59,499 answers of Excel all but 13 lie within that.
 
 - Of 1,424 formulas with totals, roots and slopes that chose otherwise in Excel all are for viewing only but eight, such as
   `=MOD(SUM(1.1,1.3,0.6),1)`: 0 here, and a rest of 1E-15 in Excel. 1,837 formulas of the same kinds, whose choice is the same in both, are
   for use. (`Tests/excel-whole-steps.txt`, `Tests/excel-whole-numbers.txt`)
-- 10,597 formulas have Excel's answers to all 17 figures (`Tests/excel-last-figures.txt`). Put where only the last figure decides, in 132,066
-  uses, they choose otherwise in 21,426. Two of these are for use here: a quantile of a distribution, and a number of payments, each taken
-  back by its own inverse.
+- 27,500 formulas have Excel's answers to all 17 figures (`Tests/excel-last-figures.txt`, `Tests/excel-more-figures.txt`). Put where only the
+  last figure decides, in 431,273 uses, they choose otherwise in 70,816. Of these fewer than 30 are for use here: what is left over of a net present
+  value of 0, made large afterwards.
+- 6,673 formulas that choose otherwise in Excel were made for it on Windows with numbers that the engine had not seen
+  (`Tests/excel-choices.txt`). All are for viewing only but one, which shows what is left over of a MOD. Of 7,663 formulas beside them whose choice
+  turns on no last figure 11 are for viewing only without need.
+- A search outside these tests put the recorded answers to all kinds of use, 3.4 million with one of them and 18.2 million with two. In nine
+  of the last a choice was for use that is another in Excel: the same rest of two covariances by chance, mostly.
 - Of 10,000 ranks of averages 4,183 are marked, as many as Excel ranks otherwise.
 - None of the formulas in the table below is out of use for it.
 
 A comparison for exactly the same number is what it mostly meets, and there it says so more often than Excel's answer needs: whether a slope,
-a rate or a deviation is exactly 0, whether two numbers worked out in two ways are equal, the ranks of such numbers, and COUNTIF with one of
-them as the limit for the others. A number that is looked for among those it was taken from (`=MATCH(MAX(E:E),E:E,0)`) is no such case.
-Left out are an answer here where Excel has an error, as its number lies a hair outside the range of ACOS, SQRT, LN or a distribution, and the last
-figures of a number within a text. All of this takes time: a worksheet of 100,000 rows with LN, IF and ROUND 0.7 seconds in place of 0.3,
-and 2,000 SUMPRODUCTs of 2,000 calculated numbers each 1.6 in place of 0.2. Other worksheets hardly notice.
+a rate or a deviation is exactly 0, whether two numbers worked out in two ways are equal, the ranks of such numbers, COUNTIF with one of
+them as the limit for the others, and what IFERROR makes of the statistics of a list that is one decimal again and again. A number that is
+looked for among those it was taken from (`=MATCH(MAX(E:E),E:E,0)`) is no such case.
+Left out are the last figures of a number within a text. And a number is shown as it is here where nothing but a rest is left of larger ones,
+which may be 0 here and 1E-15 in Excel, or the other way round. All of this takes time: a worksheet of 100,000 rows with LN, IF and
+ROUND 0.7 seconds in place of 0.3, and 2,000 SUMPRODUCTs of 2,000 calculated numbers each 1.6 in place of 0.2. Other worksheets hardly notice.
 
 ## How it agrees with Excel
 

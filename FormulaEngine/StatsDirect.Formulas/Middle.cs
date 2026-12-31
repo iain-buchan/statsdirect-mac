@@ -97,6 +97,9 @@ internal readonly struct Middle
     }
 
     /// <summary>The answer of KURT, of four numbers or more that are not all the same: a difference, which may be next to nothing or 0.</summary>
+    /// <summary>A spread of less than ten units of the last figure of the mean says no more than how the numbers were rounded.</summary>
+    public bool AllButLevel(long n) => Squares.Hi / n < Mean.Hi * Mean.Hi * (10.0 / (1L << 52)) * (10.0 / (1L << 52));
+
     public double Kurtosis(ReadOnlySpan<double> list)
     {
         double n = list.Length;
@@ -137,6 +140,8 @@ internal sealed class PairStats
         if (N == 0) return;
         X = new(xs);
         Y = new(ys);
+        XSame = X.Squares.Hi == 0 && EvalContext.IsSame(xs[0], N);
+        YSame = Y.Squares.Hi == 0 && EvalContext.IsSame(ys[0], N);
         products = Middle.Products(X, xs, Y, ys, out double sizes);
         // Products that all but cancel out, such as those of numbers with nothing to do with one another, are taken without any rounding.
         // So are those that come to next to nothing: the numbers of a list may be so far apart in size that products of the small ones vanish.
@@ -163,6 +168,8 @@ internal sealed class PairStats
     /// <summary>2^-600. Lists whose numbers are all but the same give products of 2^-306 and more; what vanishes beside this is less than 2^-900.</summary>
     static readonly double Vanishing = Math.ScaleB(1, -600);
 
+    /// <summary>The list is one number again and again, and its mean that number however one works it out.</summary>
+    public bool XSame, YSame;
     public bool NoSlope => N == 0 || X.Squares.Hi == 0;
     public bool NoCorrelation => NoSlope || Y.Squares.Hi == 0;
     public double Correlation => exact?.Correlation ?? Math.Clamp((products / Wide.Sqrt(X.Squares * Y.Squares)).Value, -1, 1);

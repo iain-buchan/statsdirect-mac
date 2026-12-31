@@ -633,6 +633,12 @@ public sealed class ArrayValue
     internal bool OfCells;
     /// <summary>What the values add to the key of a calculation that reads them (EvalContext.LikenessOf).</summary>
     internal Likeness? Likeness;
+    /// <summary>
+    /// In a look at a formula, where a function has given several numbers of unknown last figures: the key of each (HairSets.One; 0 for one that is known), and
+    /// what stands behind all of them. Whoever takes one of the numbers leaves the others (EvalContext.TakeOf).
+    /// </summary>
+    internal ulong[]? Hairs;
+    internal ulong Behind;
 
     public const string TooLarge = "an array of more values than sixteen whole columns hold";
     public const string TooManyToFill = "an array formula that would fill more cells than a whole column has";

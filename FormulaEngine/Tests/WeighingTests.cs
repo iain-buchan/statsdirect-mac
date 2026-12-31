@@ -24,15 +24,17 @@ static class WeighingTests
         T.RunLong("in every place of every function: where a hair changes the answer, and where it does not", EveryPlace);
         T.RunLong("how far the last figures of Excel's answers lie away, and how far a number is moved", Reached);
         T.RunLong("ten thousand answers with the last figures that Excel has, wherever they may decide", AgainstExcel);
+        T.RunLong("fourteen thousand formulas in which such a number decides, or decides nothing, asked of Excel", AskedInPlace);
     }
 
-    /// <summary>Formulas with one number as Excel's answer: of excel-last-figures.txt (Excel for Windows) with the cells they read, and of excel-everyday.txt (Excel for Mac).</summary>
+    /// <summary>Formulas with one number as Excel's answer: of excel-last-figures.txt and excel-more-figures.txt (Excel for Windows) with the cells they read, and of excel-everyday.txt (Excel for Mac).</summary>
     static (List<(string At, double Holds)> Cells, List<(string Formula, double Excel, double Beside, bool Exact)> Formulas) Answers(bool everyday)
     {
         var plain = System.Globalization.CultureInfo.InvariantCulture;
         var cells = new List<(string, double)>();
         var formulas = new List<(string, double, double, bool)>();
-        foreach (string line in File.ReadLines(System.IO.Path.Combine(AppContext.BaseDirectory, everyday ? "excel-everyday.txt" : "excel-last-figures.txt")))
+        foreach (string file in everyday ? new[] { "excel-everyday.txt" } : ["excel-last-figures.txt", "excel-more-figures.txt"])
+        foreach (string line in File.ReadLines(System.IO.Path.Combine(AppContext.BaseDirectory, file)))
         {
             if (line.Length == 0 || line[0] == '#') continue;
             string[] parts = line.Split('\t');
@@ -107,24 +109,22 @@ static class WeighingTests
             foreach (var one in list.GetRange(0, Math.Min(each, list.Count))) tell.Append($"\n      {one.By:G3} times as far: {one.Tell}");
         }
         T.Note($"{asked} answers held against the numbers that Excel has. {outsideOnPurpose} lie outside for a listed reason.");
-        T.Same(outsideOnPurpose, 5, "answers that lie outside for a listed reason");
+        T.Same(outsideOnPurpose, 13, "answers that lie outside for a listed reason");
         T.True(all == 0, $"{all} of Excel's numbers lie outside:{tell}");
     }
 
     /// <summary>
-    /// Some 10,600 formulas with the last figures that Excel for Windows has (excel-last-figures.txt), each in the places where they may decide. Every such use is
-    /// worked out twice, with the formula and with Excel's own number in its place. Where the two come out otherwise, the first must not be for use. It is in two
-    /// places where a function is taken back by its inverse, and Excel's rounding of both together brings out the very number that is looked for.
+    /// Some 27,500 formulas with the last figures that Excel for Windows has (excel-last-figures.txt, excel-more-figures.txt), each in the places where they may decide.
+    /// Every such use is worked out twice, with the formula and with Excel's own number in its place. Where the two come out otherwise, the first must not be for use.
     /// </summary>
     static void AgainstExcel()
     {
         const string theirs = "$BA$1", target = "$BB$1";
-        string[] inTurn = ["IFERROR(MATCH(X,$BB$1:$BB$2,0),0) of F.INV(F.DIST(4.1,20,14,TRUE),20,14)", "COUNTIF($BB$1,X) of NPER(0.1,PMT(0.1,48,125.5),125.5)"];
         string[] ofAll = ["IF(X=Y,1,2)", "IF(X>Y,1,2)", "IF(X<Y,1,2)", "SIGN(X-Y)", "IFERROR(MATCH(X,$BB$1:$BB$2,0),0)", "DELTA(X,Y)", "COUNTIF($BB$1,X)"];
         string[] ofShort = ["IF(X-Y=0,1,2)", "OFFSET($BC$5,X-Y,0)", "INT(X)", "INT(X-Y)", "ROUND((X-Y)*1E15,0)", "IF(X-Y,1,2)"];
         string[] ofShares = ["CHOOSE(X/Y+1,1,2,3)", "TRUNC(X/Y)", "MOD(X,Y)"];
         var (cells, formulas) = Answers(everyday: false);
-        int asked = 0, held = 0, alike = 0, all = 0, places = Math.Max(1, Environment.ProcessorCount - 2);
+        int asked = 0, held = 0, alike = 0, all = 0, rests = 0, places = Math.Max(1, Environment.ProcessorCount - 2);
         var missed = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         Parallel.For(0, places, place =>
         {
@@ -147,7 +147,9 @@ static class WeighingTests
                         Interlocked.Increment(ref alike);
                         if (!usable) Interlocked.Increment(ref held);
                     }
-                    else if (usable && Array.IndexOf(inTurn, $"{use} of {formula}") < 0)
+                    // What a payment series leaves at its own rate says how far that is off, no more: 3.3721337E-08 here and 3.3721262E-08 in Excel, here 1E15 times as large.
+                    else if (use == "ROUND((X-Y)*1E15,0)" && formula.StartsWith("NPV(IRR(", StringComparison.Ordinal) && Math.Abs(ours.Number - own.Number) <= 1E-5 * Math.Abs(own.Number)) Interlocked.Increment(ref rests);
+                    else if (usable)
                         lock (missed)
                         {
                             all++;
@@ -167,7 +169,7 @@ static class WeighingTests
             tell.Append($"\n    {by} {list.Count}");
             foreach (string one in list.GetRange(0, Math.Min(each, list.Count))) tell.Append("\n      " + one);
         }
-        T.True(all == 0, $"{all} are for use though Excel's last figures choose otherwise:{tell}");
+        T.True(all == 0 && rests < 30, $"{all} are for use though Excel's last figures choose otherwise:{tell}");
     }
 
     /// <summary>The cells of the review: C1 is a slope of 1 that Excel shows as 1 and holds as 0.99999999999999989, or 1.0000000000000002 with 15 in B1.</summary>
@@ -181,6 +183,65 @@ static class WeighingTests
         b.Set("J1", 0.7).Set("J2", 0.2).Set("J3", 0.1).Set("K1", 27).Set("K2", 81).Set("K3", 8).Set("ZA1", 5000000000000001).Set("ZA2", -5000000000000000);
         b.Calc();
         return b;
+    }
+
+    /// <summary>
+    /// Formulas that make a choice by a calculated number, with Excel's answers (excel-choices.txt). Those of the first groups had another answer than Excel's here, for
+    /// use, before this engine looked at the last figures: none may have one now. In the others the last figures decide nothing: they are to stay for use.
+    /// </summary>
+    static void AskedInPlace()
+    {
+        var plain = System.Globalization.CultureInfo.InvariantCulture;
+        var cells = new List<(string At, string Holds)>();
+        var formulas = new List<(string Group, string Formula, string Excel)>();
+        string group = "";
+        foreach (string line in File.ReadLines(System.IO.Path.Combine(AppContext.BaseDirectory, "excel-choices.txt")))
+        {
+            if (line.Length == 0) continue;
+            int tab = line.IndexOf('\t');
+            if (line[0] == '#') group = line[1..].Trim();
+            else if (line.StartsWith("cell ", StringComparison.Ordinal)) cells.Add((line[5..tab], line[(tab + 1)..]));
+            else formulas.Add((group, line[..tab], line[(tab + 1)..]));
+        }
+        bool Same(Value ours, string excel) => ours.Kind switch
+        {
+            // The rest that a payment series leaves at its own rate is another one in Excel from the fourth figure on: it says how far the rate is off, no more.
+            ValueKind.Number => double.TryParse(excel, plain, out double x) && Math.Abs(x - ours.Number) <= Math.Max(1E-12, 1E-11 * Math.Max(Math.Abs(x), Math.Abs(ours.Number))),
+            ValueKind.Text => excel == $"\"{ours.Text}\"",
+            ValueKind.Boolean => excel == (ours.Number != 0 ? "TRUE" : "FALSE"),
+            _ => false,
+        };
+        int wrong = 0, held = 0, lost = 0, controls = 0, places = Math.Max(1, Environment.ProcessorCount - 2);
+        var tell = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        Parallel.For(0, places, place =>
+        {
+            var b = new Book();
+            foreach (var (at, holds) in cells)
+                if (holds[0] == '=') b.F(at, holds); else b.Set(at, double.Parse(holds, plain));
+            for (int k = place; k < formulas.Count; k += places)
+            {
+                var (of, formula, excel) = formulas[k];
+                Value ours = b.Eval("=" + formula, "ZZ1000");
+                bool usable = b.Usable("ZZ1000"), control = of.StartsWith("control", StringComparison.Ordinal) || of is "ident ABS<" or "ident ROUND";
+                if (control) Interlocked.Increment(ref controls);
+                string what;
+                if (usable && !Same(ours, excel)) { Interlocked.Increment(ref wrong); what = "for use and not as Excel"; }
+                else if (usable) continue;
+                else if (control) { Interlocked.Increment(ref lost); what = "not for use, though nothing turns on the last figure"; }
+                else { Interlocked.Increment(ref held); continue; }
+                lock (tell)
+                {
+                    if (!tell.TryGetValue(what + " · " + of, out var list)) tell[what + " · " + of] = list = [];
+                    list.Add($"{formula} = {Book.Show(ours)}, Excel {excel}");
+                }
+            }
+        });
+        int each = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_TELL"), out int n) ? n : 2;
+        var text = new System.Text.StringBuilder();
+        foreach (var (what, list) in tell) text.Append($"\n    {what} {list.Count}").Append(string.Concat(list.GetRange(0, Math.Min(each, list.Count)).ConvertAll(one => "\n      " + one)));
+        T.Note($"{formulas.Count - controls} choices that Excel made otherwise: {held} for viewing only. {controls} that turn on no last figure: {lost} for viewing only.");
+        // Two counts beside a limit that is 0.01 away, of 14 figures; seven rates that are held against 1E-9; and two products held against logarithms to six places.
+        T.True(wrong == 0 && lost <= 11, $"{wrong} for use and not as Excel, {lost} out of use without need:{text}");
     }
 
     static void Ask(Book b, bool usable, params string[] cases)
@@ -237,6 +298,39 @@ static class WeighingTests
             // One decides that another is in doubt, an error among them.
             "IFERROR(OFFSET(A1,C1,0),0) -> 8", "IFERROR(N(OFFSET(A1,C1,0)),0) -> 8", "N(OFFSET(A1,C1,0)) -> 8", "IFERROR(1/(C1-1),0) -> 0", "IFERROR(MATCH(27^(1/3),{1,2,3},0),0) -> 3",
             "COUNT(OFFSET(A1,0,0,8^(1/3),1)) -> 2", "SUM(OFFSET(A1,0,0,1,8^(1/3))) -> 13", "COUNT(OFFSET(A1,(C1-1)*1E16,0)) -> 1", "ISERROR(1/(C1-1)) -> TRUE");
+        // Whether something is a number or an error is a choice too.
+        for (int i = 1; i <= 11; i++) b.Set($"N{i}", 3.83).Set($"O{i}", i);
+        b.F("F1", "=27^(1/3)").F("F2", "=81^(1/4)").Set("F3", 3).Set("G1", 1.0000000253).Calc();
+        Ask(b, false,
+            "COUNT(1/(27^(1/3)-3)) -> 0", "TYPE(1/(C1-1)) -> 16", "IFERROR(ACOS(C1),9) -> 0", "IFERROR(SQRT(C1-1),9) -> 0", "IFERROR(LN(C1-1),9) -> 9", "IFERROR(PERCENTILE(B1:B5,C1),9) -> 50",
+            "IFERROR(NORM.DIST(1,0,C1-1,TRUE),9) -> 9", "IFERROR(PERCENTOF(C1,C1-D1*81^(1/4)/3),9) -> 9", "CHOOSE(1+STEYX({24.7;24.7;12.7},{9.7;9.7;8.5}),11,12) -> 11",
+            // Excel's mean of 3.83 eleven times lies beside 3.83, by which it may have a number for each of these: CORREL({0.1,0.1,0.1},{1,2,3}) is 0 there.
+            "IFERROR(CORREL(N1:N11,O1:O11),9) -> 9", "IFERROR(RSQ(O1:O11,N1:N11),9) -> 9", "IFERROR(SLOPE(O1:O11,N1:N11),9) -> 9", "IFERROR(INTERCEPT(O1:O11,N1:N11),9) -> 9", "IFERROR(STEYX(O1:O11,N1:N11),9) -> 9",
+            "IFERROR(FORECAST(2,O1:O11,N1:N11),9) -> 9", "IFERROR(SKEW(N1:N11),9) -> 9", "IFERROR(SKEW.P(N1:N11),9) -> 9", "IFERROR(KURT(N1:N11),9) -> 9", "IFERROR(F.TEST(N1:N11,O1:O11),9) -> 9",
+            "IFERROR(Z.TEST(N1:N11,3),9) -> 9", "IFERROR(T.TEST(N1:N11,N1:N11,2,2),9) -> 9", "IFERROR(T.TEST({1.1;2.1;3.1},{1;2;3},2,1),9) -> 9",
+            // Two calculated numbers that are one here and two in Excel, or one calculated and one typed.
+            "ROWS(UNIQUE(F1:F3)) -> 1", "ROWS(UNIQUE(VSTACK(27^(1/3),3))) -> 1", "RANK(3,F1:F3) -> 1", "GESTEP(27^(1/3),81^(1/4)) -> 1", "GESTEP(27^(1/3),3) -> 1", "AGGREGATE(13,4,F1:F3) -> 3",
+            "DELTA(27^(1/3),3) -> 1", "ROWS(GROUPBY(F1:F3,F1:F3,SUM,0,0)) -> 1",
+            // Two spreads that are 0 here: only one of them is in Excel. And three such numbers, of which two make one side.
+            "GESTEP(AVEDEV({0.61;0.61;0.61;0.61}),AVEDEV({0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6})) -> 1",
+            "MATCH(AVEDEV({0.61;0.61;0.61;0.61}),HSTACK(-1,AVEDEV({0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6;0.6})),1) -> 2", "IF(HYPGEOM.DIST(0,2,3,5,FALSE)>COT(ACOT(0.1)),1,2) -> 2",
+            // 18 or 19 counted: at the end of the distribution both have nearly the same chance.
+            "BINOM.DIST(6859^(1/3),20,0.3,TRUE) -> 0.9999999983379662", "POISSON.DIST(6859^(1/3),3,TRUE) -> 0.9999999994411638",
+            // What is chosen after a function that has both an end of its range and a margin of its own.
+            "SWITCH(ACOSH(G1),0.000224944437589574,1,2) -> 2", "MATCH(COT(PI()/4)*3,A1:A9,0) -> #N/A",
+            """IF(CONVERT(-18,"C","F")=-0.4,1,2) -> 1""", "IF(POWER(4096,0.75)<512,1,2) -> 2",
+            // One number of a list, and one that lies beside it.
+            "COUNT(1/(GROWTH({6;1.2;0.24;0.048},{0;1;2;3},3)-T.DIST.2T(T.INV.2T(0.048,2),2))) -> 1");
+        // Two numbers out of two regressions are 0 here. They are tried apart, however many others the regressions gave.
+        static string Explained(int k) => $"INDEX(LINEST({{{k % 17}.3;{k % 23}.1;{k % 17}.3}},{{1;2;3}},TRUE,TRUE),5,1)";
+        var alike = new List<string>();
+        for (int i = 1; i <= 400; i++)
+        {
+            if (Explained(i) == Explained(7 * i + 5)) continue;
+            string two = $"IF({Explained(i)}={Explained(7 * i + 5)},1,2)";
+            if (b.Eval("=" + two).Number != 1 || b.Usable("Z100")) alike.Add(two);
+        }
+        T.True(alike.Count == 0, $"{alike.Count} of 400 are for use: {string.Join("; ", alike.GetRange(0, Math.Min(alike.Count, 3)))}");
     }
 
     static void Firm()
@@ -248,7 +342,7 @@ static class WeighingTests
             // The numbers themselves.
             "C1 -> 1", "C2 -> 1", "INDEX(LINEST(B1:B5,B1:B5),1,1) -> 1", "27^(1/3) -> 3", "SUM(0.7,0.2,0.1) -> 1", "C1*2+1 -> 3", "MAX(C1:C2) -> 1",
             // Rounded before the choice.
-            "OFFSET(A1,ROUND(C1,8),0) -> 8", "OFFSET(A1,ROUND(C1,0),0) -> 8", "OFFSET(A1,ROUND(SUM(0.7,0.2,0.1),0),0) -> 8", "OFFSET(A1,ROUND(8^(1/3),9),0) -> 1", "CHOOSE(ROUND(8^(1/3),0),11,12) -> 12",
+            "OFFSET(A1,ROUND(C1,8),0) -> 8", "OFFSET(A1,ROUND(C1,0),0) -> 8", "OFFSET(A1,ROUND(SUM(0.7,0.2,0.1),0),0) -> 8", "OFFSET(A1,ROUND(8^(1/3),9),0) -> 1", "CHOOSE(ROUND(8^(1/3),0),11,12) -> 12", "BINOM.DIST(ROUND(6859^(1/3),0),20,0.3,TRUE) -> 0.9999999999651321",
             """IF(ROUND(SUM(J1:J3)-1,9)=0,"right","wrong") -> right""", "SIGN(ROUND(C1-1,9)) -> 0", "MATCH(ROUND(27^(1/3),9),A1:A9,0) -> 1",
             // Far from a step.
             "OFFSET(A1,C1*0.5,0) -> 3", "OFFSET(A1,C1/2,0) -> 3", "IF(C1>0.5,1,0) -> 1", "OFFSET(A1,1.5*C1,0) -> 8", """REPT("x",27^(1/3)+0.5) -> xxx""",
@@ -272,6 +366,12 @@ static class WeighingTests
         b.Set("L1000", -999999999999.99);
         Ask(b, true, "IF(SUM(L1:L1000)=0,999,1) -> 1", "SIGN(SUM(L1:L1000)) -> 1", "IF(SUMPRODUCT(L1:L1000)=0,999,1) -> 1", "IF(AVERAGE(L1:L1000)=0,999,1) -> 1", "SUM(ZA1:ZA2)*2 -> 2",
             "IFERROR(FV(-0.5,1075,0,-(2^1023))*2^52,7) -> 1", "IFERROR(SERIESSUM(1E-200,2,1,{1E300})*1E100,7) -> 1", "IF(SERIESSUM(0.1,322,1,{1E300})*1E22=0,999,1) -> 1", "IFERROR(PV(-0.5,1000,0,2^-1000)*0,7) -> 0", "IF(FV(0.05,10,0,-100)>162,1,2) -> 1");
+        // A number, or an error, whatever the last figures are.
+        Ask(b, true,
+            "COUNT(1/C1) -> 1", "COUNT(LN(E1:E9)) -> 9", "TYPE(C1*2) -> 1", "IFERROR(C1/H9,9) -> 9", "IFERROR(SQRT(C1),9) -> 1", "PERCENTILE(B1:B5,0.5*C1) -> 30", "SUBTOTAL(9,B1:B5)*C1 -> 150",
+            "IFERROR(CORREL(H1:H3,A1:A3),9) -> 9", "IFERROR(SLOPE(A1:A3,H1:H3),9) -> 9", "IFERROR(SKEW(H1:H3),9) -> 9", "IFERROR(T.TEST({2;3;4},{1;2;3},2,1),9) -> 9", "IFERROR(F.TEST(H1:H3,A1:A3),9) -> 9",
+            "IF(COVARIANCE.P(H1:H3,A1:A3)=0,1,2) -> 1", "IF(SLOPE(H1:H3,A1:A3)=0,1,2) -> 1", "IF(T.TEST(A1:A5,B1:B5,2,2)<0.05,1,2) -> 1", "SWITCH(27^(1/3),81^(1/4),1,2) -> 1", "SUBTOTAL(8^(1/3),B1:B5) -> 5",
+            """IF(CONVERT(212,"F","C")>=99,1,2) -> 1""");
         // The constant of a line through the origin is next to nothing beside the data, and for use as it is.
         T.True(b.Eval("=LET(d,LINEST(B1:B5,B1:B5),INDEX(d,1,2))").IsNumber && b.Usable("Z100"), "INDEX of a line that has a name takes its second number whatever its last figures are");
     }
@@ -310,6 +410,10 @@ static class WeighingTests
         b.F("T1", "=IF(SUM(J1:J3)-1=0,A1:A2,A1:A3)").Calc();
         (row, col) = Book.At("T3");
         T.True(!b.Usable("T1") && b.W.Calc.InRoom(b.S, row, col), "a third cell that Excel fills");
+        // A cell that shows an error where Excel may have a number, and one that shows it whatever the last figures are.
+        b.F("G1", "=1/(C1-1)").F("G2", "=IFERROR(G1,0)").F("G3", "=COUNT(G1)").F("G4", "=C1/H9").F("G5", "=IFERROR(G4,0)").F("G6", "=COUNT(G4)").Calc();
+        foreach (string cell in (string[])["G2", "G3"]) T.True(!b.Usable(cell), $"{cell} is for viewing only: {Book.Show(b.V(cell))}");
+        foreach (string cell in (string[])["G5", "G6"]) T.True(b.Usable(cell), $"{cell} is for use: {Book.Show(b.V(cell))}");
         // The choice rounded: all of it is for use at once, and again in doubt.
         b.F("F1", "=OFFSET(A1,ROUND(C1,8),0)").Calc();
         foreach (string cell in (string[])["F1", "F2", "F3", "F4"]) T.True(b.Usable(cell), $"{cell} is for use once the number is rounded");

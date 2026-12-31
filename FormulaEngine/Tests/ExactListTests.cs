@@ -113,10 +113,11 @@ static class ExactListTests
             }
         }
         // STEYX next to a line, tests of numbers that differ by their rounding alone, totals of long numbers that all but cancel out, and LINEST and
-        // TREND outside their range. Of the others those whose answer, or a step of it, is less than any number.
+        // TREND outside their range. Of the others those whose answer, or a step of it, is less than any number. Since 31 December 2026 also what is made of a list
+        // whose numbers are all the same, or the same but for their last figures: Excel has an error there, or a number, by the last figure of its mean.
         int some = withheldOfOrdinary.Values.Sum();
         T.Note($"{withheld} of {all} answers are withheld; of lists without very large and very small numbers {some} of {ordinary}: " + string.Join(", ", withheldOfOrdinary.OrderByDescending(w => w.Value).Select(w => $"{w.Key} {w.Value}")));
-        T.True(all > 12000 && withheld < 0.11 * all && some < 0.05 * ordinary, $"{withheld} of {all} answers are withheld, {some} of {ordinary} of ordinary lists");
+        T.True(all > 12000 && withheld < 0.13 * all && some < 0.09 * ordinary, $"{withheld} of {all} answers are withheld, {some} of {ordinary} of ordinary lists");
     }
 
     static void Fits()

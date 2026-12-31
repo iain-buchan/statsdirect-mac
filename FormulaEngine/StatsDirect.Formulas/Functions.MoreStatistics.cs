@@ -335,6 +335,7 @@ internal static partial class FunctionTable
         {
             var values = ModeNumbers(ctx, call, out var early);
             if (values == null) return early;
+            values = ctx.Merged(values);
             var counts = new Dictionary<double, int>();
             int most = 1;
             foreach (double x in values)

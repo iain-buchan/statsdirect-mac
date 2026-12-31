@@ -311,7 +311,11 @@ internal static partial class FunctionTable
         var s = Numbers(ctx, call, out var early, 0, 1);
         if (s == null) return early;
         if (!Num(ctx, call.Args[1], out double k, out var error)) return error;
-        return PercentileOf(s, k, exclusive, quartile);
+        Value result = PercentileOf(s, k, exclusive, quartile);
+        if (quartile || call.Args[1] is ConstNode) return result;
+        // Beyond the first and the last of the numbers there is an error.
+        double place = exclusive ? k * (s.Count + 1) : k, last = exclusive ? s.Count : 1;
+        return ctx.Bordered(result, call.Def.Likeness, Math.Abs(place - (exclusive ? 1 : 0)) < 1E-9 || Math.Abs(place - last) < 1E-9 * last);
     }
 
     /// <summary>The value a share of the way along the numbers, or so many quarters of the way, by either of Excel's two rules.</summary>
@@ -347,7 +351,7 @@ internal static partial class FunctionTable
             if (way.IsText) return VALUE;
             if (!ToNum(way, out order, out error)) return error;
         }
-        var (below, belowOrEqual) = s.Position(x);
+        var (below, belowOrEqual) = ctx.Nearby(x) is > 0 and var near ? s.Position(x, near) : s.Position(x);
         int ties = belowOrEqual - below;
         if (ties == 0) return NA;
         double first = order != 0 ? below + 1 : s.Count - belowOrEqual + 1;
@@ -433,6 +437,26 @@ internal static partial class FunctionTable
         double error = p.AboutLine;
         if (error != 0 && p.OnLine) Value.Unsure++;
         return Real(error);
+    }
+
+    /// <summary>
+    /// Whether numbers are all the same. Excel works out their mean in plain numbers: that of 3.83 eleven times lies beside 3.83, so that there is a spread, and a
+    /// number where the answer here is an error. Unless the mean is certainly the number itself the error is for viewing only, and so is what is made of it.
+    /// The same holds of a spread that says no more than how the numbers were rounded.
+    /// </summary>
+    static bool IsLevel(in Middle m, RangeStats s)
+    {
+        bool level = m.Squares.Hi == 0;
+        if (level ? !EvalContext.IsSame(s.A.Min, s.Count) : m.AllButLevel(s.Count)) Value.Unsure++;
+        return level;
+    }
+
+    /// <summary>The same for two lists: whether there is no slope, or no correlation.</summary>
+    static bool IsLevel(PairStats p, bool either)
+    {
+        bool level = either ? p.NoCorrelation : p.NoSlope;
+        if (p.N > 1 && (level ? !(p.XSame || (either && p.YSame)) : p.X.AllButLevel(p.N) || (either && p.Y.AllButLevel(p.N)))) Value.Unsure++;
+        return level;
     }
 
     static Fn OfPair(bool yFirst, Func<PairStats, Value> f) => (ctx, call) =>
@@ -1076,13 +1100,13 @@ internal static partial class FunctionTable
                 if (ctx.Blocked || !ctx.Enter(ref area)) return Value.Empty;
                 var s = ctx.Stats(call, 0, area);
                 if (s.A.Error != ErrorCode.None) return Value.Err(s.A.Error);
-                mode = s.Count == 0 ? double.NaN : s.Kept(4, t => MostMet(t.Values));
+                mode = s.Count == 0 ? double.NaN : ctx.Turn == EvalContext.Together ? MostMet(ctx.Merged(s.Values)) : s.Kept(4, t => MostMet(t.Values));
             }
             else
             {
                 var values = ModeNumbers(ctx, call, out var early);
                 if (values == null) return early;
-                mode = MostMet(values);
+                mode = MostMet(ctx.Merged(values));
             }
             return double.IsNaN(mode) ? NA : Value.Num(mode);
         });
@@ -1091,7 +1115,7 @@ internal static partial class FunctionTable
             long n = s.Count;
             if (n < 3) return DIV0;
             Middle m = s.Middle;
-            if (m.Squares.Hi == 0) return DIV0;
+            if (IsLevel(m, s)) return DIV0;
             return Real(s.Kept(5, t => m.Cubes(t.Values, n - 1) * n / ((n - 1.0) * (n - 2.0))));
         }));
         Reg("SKEW.P", 1, Any, OfNumbers(s =>
@@ -1099,7 +1123,7 @@ internal static partial class FunctionTable
             long n = s.Count;
             if (n < 3) return DIV0;
             Middle m = s.Middle;
-            if (m.Squares.Hi == 0) return DIV0;
+            if (IsLevel(m, s)) return DIV0;
             return Real(s.Kept(6, t => m.Cubes(t.Values, n) / n));
         }));
         Reg("KURT", 1, Any, OfNumbers(s =>
@@ -1107,7 +1131,7 @@ internal static partial class FunctionTable
             long n = s.Count;
             if (n < 4) return DIV0;
             Middle m = s.Middle;
-            if (m.Squares.Hi == 0) return DIV0;
+            if (IsLevel(m, s)) return DIV0;
             return Real(s.Kept(7, t => m.Kurtosis(t.Values)));
         }));
         Reg("LARGE", 2, 2, (ctx, call) => NthLargest(ctx, call, largest: true));
@@ -1139,19 +1163,19 @@ internal static partial class FunctionTable
         Reg("FISHER", 1, 1, F1(x => Math.Abs(x) >= 1 ? NUM : Value.Num(Math.Atanh(x))));
         Reg("FISHERINV", 1, 1, F1(x => Value.Num(Math.Tanh(x))));
 
-        Reg("CORREL|PEARSON", 2, 2, OfPair(false, p => p.NoCorrelation ? DIV0 : Real(p.Correlation)));
-        Reg("RSQ", 2, 2, OfPair(true, p => p.NoCorrelation ? DIV0 : Real(p.Explained)));
-        Reg("SLOPE", 2, 2, OfPair(true, p => p.NoSlope ? DIV0 : Real(p.Slope)));
-        Reg("INTERCEPT", 2, 2, OfPair(true, p => p.NoSlope ? DIV0 : Real(p.At(0))));
+        Reg("CORREL|PEARSON", 2, 2, OfPair(false, p => IsLevel(p, either: true) ? DIV0 : Real(p.Correlation)));
+        Reg("RSQ", 2, 2, OfPair(true, p => IsLevel(p, either: true) ? DIV0 : Real(p.Explained)));
+        Reg("SLOPE", 2, 2, OfPair(true, p => IsLevel(p, either: false) ? DIV0 : Real(p.Slope)));
+        Reg("INTERCEPT", 2, 2, OfPair(true, p => IsLevel(p, either: false) ? DIV0 : Real(p.At(0))));
         Reg("COVARIANCE.P|COVAR", 2, 2, OfPair(false, p => p.N == 0 ? DIV0 : Real(p.Covariance(p.N))));
         Reg("COVARIANCE.S", 2, 2, OfPair(false, p => p.N < 2 ? DIV0 : Real(p.Covariance(p.N - 1))));
-        Reg("STEYX", 2, 2, OfPair(true, p => p.N < 3 || p.NoSlope ? DIV0 : AboutLine(p)));
+        Reg("STEYX", 2, 2, OfPair(true, p => p.N < 3 || IsLevel(p, either: false) ? DIV0 : AboutLine(p)));
         Reg("FORECAST.LINEAR|FORECAST", 3, 3, (ctx, call) =>
         {
             if (!Num(ctx, call.Args[0], out double x, out var error)) return error;
             var p = Pair(ctx, call.Args[1], call.Args[2], yFirst: true, out var early);
             if (p == null) return early;
-            return p.NoSlope ? DIV0 : Real(p.At(x));
+            return IsLevel(p, either: false) ? DIV0 : Real(p.At(x));
         });
         Reg("SUMPRODUCT", 1, Any, SumProduct);
         Reg("SUMXMY2", 2, 2, (ctx, call) => TwoArrays(ctx, call, Squares.Difference));

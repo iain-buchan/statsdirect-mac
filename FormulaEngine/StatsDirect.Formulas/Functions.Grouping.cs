@@ -340,7 +340,7 @@ internal static partial class FunctionTable
             });
             var inOrder = new List<int>(place.Length);
             foreach (int p in place) inOrder.Add(all[p]);
-            var nested = Groups(fields, start, inOrder, 0, k, []);
+            var nested = Groups(EvalContext.Now?.Merged(fields) ?? fields, start, inOrder, 0, k, []);
             var top = table ? Leaves(nested) : nested;
 
             var keys = new List<(int At, bool Down)>(sort);

@@ -426,6 +426,7 @@ internal static partial class FunctionTable
         if (place.IsError) return place;
         int r = (int)(place.Number / InRow), c = (int)(place.Number % InRow);
         bool oneIndex = args.Length < 3;
+        ulong before = ctx.Hairs;
         if (ctx.AreaOf(args[0], out var area, out Value given))
         {
             if (ctx.Blocked) return Value.Empty;
@@ -442,8 +443,9 @@ internal static partial class FunctionTable
         var array = ctx.ToArray(given);
         if (oneIndex && array.Rows == 1) { c = r; r = 1; }
         if (r > array.Rows || c > array.Cols) return REF;
-        if (r > 0 && c > 0) return array[r - 1, c - 1];
         int rows = r > 0 ? 1 : array.Rows, cols = c > 0 ? 1 : array.Cols;
+        ctx.TakeOf(array, before, Math.Max(r - 1, 0), rows, Math.Max(c - 1, 0), cols);
+        if (r > 0 && c > 0) return array[r - 1, c - 1];
         var slice = new ArrayValue(rows, cols);
         for (int i = 0; i < rows; i++)
             for (int j = 0; j < cols; j++)
@@ -845,6 +847,8 @@ internal static partial class FunctionTable
             for (int i = 0; i < directions.Length; i++)
                 if ((directions[i] = Value.Down(directions[i])) is not (1 or -1)) return VALUE;
             var work = byCol ? Transposed(source) : source;
+            var given = work;
+            work = ctx.Merged(work);
             if (indices.Length > work.Cols || (directions.Length != 1 && directions.Length != indices.Length)) return VALUE;
             var by = Array.ConvertAll(indices, index => (int)Value.Whole(index) - 1);
             foreach (int column in by)
@@ -879,7 +883,7 @@ internal static partial class FunctionTable
                     Value x = work.Get(a * cols + key), y = work.Get(b * cols + key);
                     return x.IsEmpty || y.IsEmpty || direction > 0 ? CompareForSort(x, y) : CompareForSort(y, x);
                 });
-            var sorted = Rows(work, order);
+            var sorted = Rows(given, order);
             return Value.Arr(byCol ? Transposed(sorted) : sorted);
         });
         Reg("UNIQUE", 1, 3, (ctx, call) =>
@@ -891,6 +895,7 @@ internal static partial class FunctionTable
             if (call.Args.Length > 2 && call.Args[2] is not MissingNode && !Truth(FirstWhereAlone(ctx, call.Args[2]), out once)) return VALUE;
             var work = byCol ? Transposed(source) : source;
             int cols = work.Cols;
+            var alike = ctx.Merged(work);
             var seen = new Dictionary<string, (int First, int Count)>(StringComparer.Ordinal);
             var keys = new string[work.Rows];
             var key = new System.Text.StringBuilder();
@@ -902,7 +907,7 @@ internal static partial class FunctionTable
                 for (int j = 0; j < cols; j++)
                 {
                     Value v = work.Get(i * cols + j);
-                    key.Append((char)('0' + (int)v.Kind)).Append(v.IsText ? KeyOfText(v.Text) : v.IsEmpty ? "" : Value.RoundTrip(v.Number)).Append('\u0001');
+                    key.Append((char)('0' + (int)v.Kind)).Append(v.IsText ? KeyOfText(v.Text) : v.IsEmpty ? "" : Value.RoundTrip(alike.Numbers[i * cols + j])).Append('\u0001');
                 }
                 string k = keys[i] = key.ToString();
                 if (!seen.TryGetValue(k, out var had)) { seen[k] = (i, 1); continue; }

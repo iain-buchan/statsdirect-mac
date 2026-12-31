@@ -19,15 +19,21 @@ namespace StatsDirect.Formulas;
 // Whether a choice turns on the last figure cannot be told from one number near a whole one: it may be made long before
 // the last step, after it, or in another cell. So the whole formula is worked out again with those numbers as they may be
 // in Excel, and each choice in it is held against the one made at first. How far away they may lie is told for each function
-// (Leeway, held against Excel's own numbers in Tests/excel-last-figures.txt). The looks (EvalContext.Turn):
+// (Leeway, held against Excel's own numbers in Tests/excel-last-figures.txt and excel-more-figures.txt). The looks (EvalContext.Turn):
 //
 //   1       every total, and every percentile, as Excel adds it up (known to the last figure: Agg.ByExcel, AtPlace), here
 //           and in all others;
 //   2, 3    the answers of the functions whose last figures nobody knows a small share further away than they may lie, up
 //           and down, for the functions that cut at once or look for exactly the number (Way.Cuts, Way.Takes);
 //   4, 5    all of them as far away as they may lie, up, and down;
-//   6, 7    those that lie side by side brought together: they may be one number in Excel;
-//   8 on    some up and the others down, in as many patterns, with their opposites, as part every two of them (HairSets).
+//   6       those that lie side by side taken for one, and what may be a short number (0.09) for that: so they may be in Excel;
+//   7       the same for the functions of the second and the third look, by a grid on which neighbours meet;
+//   8 on    some up and the others down, in as many patterns, with their opposites, as part every two of them; three numbers go
+//           every way there is (HairSets).
+//
+// Whether something is a number or an error is a choice too, where that lies at an end of a function's range (Bordered, EndsIn):
+// =IFERROR(1/(C1-1),0) hides which it was. So is the count that a distribution cuts (Counted). Choices are known by their number
+// in the formula: every look has to come by as many as there were at first, or nothing is for use (Calculator.Miscounted).
 //
 // A comparison, INT and ROUND take a number for the whole one beside it, as in Excel, and are asked in all but the first two.
 // Where a choice comes out otherwise and the result stays, but for its last figures, nothing has turned on it.
@@ -76,6 +82,8 @@ internal enum Loss : byte
     Line,
     /// <summary>What a line leaves of the first list.</summary>
     Residual,
+    /// <summary>A share of a probability that grows with how large the numbers are beside their standard error (FunctionTable.Beside).</summary>
+    Chance,
 }
 
 /// <summary>
@@ -91,6 +99,28 @@ internal sealed record Leeway(double Own, double Short = double.MaxValue, Loss O
     public Func<Value[], double, (double Units, double Beyond)>? By;
     /// <summary>For some values the answer here is Excel's to the last figure: By then gives nothing at all.</summary>
     public bool OrNone;
+}
+
+/// <summary>At which of its arguments a function ends at 0, and at which at 1 (FunctionTable.Borders). Between: also where the first is one of those from the fourth on.</summary>
+internal sealed record Border(int[] AtZero, int[]? AtOne = null)
+{
+    public bool Between;
+
+    public bool Near(int at, in Value v) => v.Kind == ValueKind.Number
+        && ((EvalContext.NextToNothing(v.Number) && Array.IndexOf(AtZero, at) >= 0) || (AtOne != null && Math.Abs(Math.Abs(v.Number) - 1) < 1E-9 && Array.IndexOf(AtOne, at) >= 0));
+
+    public bool Near(Value[] values)
+    {
+        for (int k = 0; k < values.Length; k++)
+            if (Near(k, values[k]) || (Between && k > 2 && values[k].TryNumber(out double end) && values[0].TryNumber(out double x) && Math.Abs(x - end) <= 1E-9 * Math.Max(1, Math.Abs(end)))) return true;
+        return false;
+    }
+}
+
+/// <summary>How large the numbers were that something is made of, and by how much the farthest of them was moved in a look.</summary>
+internal readonly record struct Extent(double Size, double Moved = 0)
+{
+    public Extent With(in Extent other) => new(Math.Max(Size, other.Size), Math.Max(Moved, other.Moved));
 }
 
 internal static partial class FunctionTable
@@ -122,52 +152,56 @@ internal static partial class FunctionTable
     static readonly (Leeway Leeway, string Names)[] Leeways =
     [
         // From the system's mathematics library.
-        (new(1), "ACOS ACOT ASIN ATAN ATAN2 COS COSH CSC EXP LN LOG LOG10 SIN SINH TAN"),
+        (new(1), "ACOT ATAN EXP LN LOG10"),
+        (new(4), "CSCH SECH SINH"),
+        (new(6), "COTH"),
         // A logarithm, a quotient or a root of something near 1: there the last figure of 1 is lost. What is 0 is 0 in Excel too.
-        (new(4, Of: Loss.One, Units: 1) { Zero = true }, "ACOSH ACOTH ASINH ATANH ERF ERF.PRECISE FISHER FISHERINV GAMMALN GAMMALN.PRECISE GAUSS TANH"),
+        (new(6, Of: Loss.One, Units: 1.5) { Zero = true }, "ACOSH ACOTH ATANH ERF ERF.PRECISE FISHER FISHERINV GAMMALN GAMMALN.PRECISE GAUSS TANH"),
+        (new(4, Of: Loss.One, Units: 2) { Zero = true }, "ASINH"),
         (new(64, 16, Loss.One, 2) { Zero = true }, "ERFC ERFC.PRECISE NORM.S.INV NORMSINV"),
         (new(4, Of: Loss.One, Units: 8), "MIRR RRI"),
         // Densities, tails, and the numbers that belong to them.
         (new(8, 2), "NORM.S.DIST NORMSDIST"),
         (new(32, 4), "EXPON.DIST EXPONDIST WEIBULL WEIBULL.DIST"),
-        (new(64, 8), "LOGNORM.DIST LOGNORMDIST PHI T.DIST T.DIST.RT T.DIST.2T TDIST"),
+        (new(128, 16), "LOGNORM.DIST LOGNORMDIST PHI T.DIST T.DIST.RT T.DIST.2T TDIST"),
         (new(512, 32), "BETA.DIST BETADIST BINOM.DIST BINOM.DIST.RANGE BINOMDIST CHIDIST CHISQ.DIST CHISQ.DIST.RT F.DIST F.DIST.RT FDIST GAMMA.DIST GAMMADIST HYPGEOM.DIST HYPGEOMDIST "
             + "NEGBINOM.DIST NEGBINOMDIST NORM.DIST NORMDIST POISSON POISSON.DIST PROB"),
         (new(128, 16), "BETA.INV BETAINV CHIINV CHISQ.INV CHISQ.INV.RT F.INV F.INV.RT FINV GAMMA.INV GAMMAINV NORM.INV NORMINV"),
         (new(256, 32), "CONFIDENCE CONFIDENCE.NORM LOGINV LOGNORM.INV"),
         (new(2048, 64) { Zero = true }, "T.INV T.INV.2T TINV"),
         (new(4096, 64), "CONFIDENCE.T"),
-        (new(1024, 512), "CHISQ.TEST CHITEST F.TEST FTEST T.TEST TTEST Z.TEST ZTEST"),
+        (new(1 << 13, 1 << 11), "CHISQ.TEST CHITEST"),
+        (new(1 << 13, 1 << 11, Loss.Chance, 4), "F.TEST FTEST T.TEST TTEST Z.TEST ZTEST"),
         // Of a list of numbers: a mean that is off by its last figure, squares that are added before the mean is taken away.
         (new(6), "GEOMEAN HARMEAN"),
         (new(2, Of: Loss.Data, Units: 4), "AMORLINC SERIESSUM TRIMMEAN"),
-        (new(2, Of: Loss.Deviation, Units: 2), "AVEDEV"),
-        (new(4, Of: Loss.Spread, Units: 5), "DSTDEV DSTDEVP STDEV STDEV.P STDEV.S STDEVA STDEVP STDEVPA"),
-        (new(4, Of: Loss.Variance, Units: 5), "DVAR DVARP VAR VAR.P VAR.S VARA VARP VARPA"),
-        (new(4, Of: Loss.Squares, Units: 10), "DEVSQ"),
-        (new(2, Of: Loss.Shape, Units: 12), "KURT SKEW SKEW.P"),
+        (new(2, Of: Loss.Deviation, Units: 5), "AVEDEV"),
+        (new(4, Of: Loss.Spread, Units: 7), "DSTDEV DSTDEVP STDEV STDEV.P STDEV.S STDEVA STDEVP STDEVPA"),
+        (new(4, Of: Loss.Variance, Units: 7), "DVAR DVARP VAR VAR.P VAR.S VARA VARP VARPA"),
+        (new(4, Of: Loss.Squares, Units: 20), "DEVSQ"),
+        (new(2, Of: Loss.Shape, Units: 24), "KURT SKEW SKEW.P"),
         // Of two.
-        (new(1, Of: Loss.One, Units: 1.5), "CORREL PEARSON"),
-        (new(3, Of: Loss.One, Units: 3), "RSQ"),
-        (new(1, Of: Loss.Product, Units: 0.5), "COVAR COVARIANCE.P COVARIANCE.S"),
+        (new(2, Of: Loss.One, Units: 2), "CORREL PEARSON"),
+        (new(4, Of: Loss.One, Units: 4), "RSQ"),
+        (new(2, Of: Loss.Product, Units: 1), "COVAR COVARIANCE.P COVARIANCE.S"),
         (new(0.7, Of: Loss.Slope, Units: 0.7), "SLOPE"),
-        (new(1.2, Of: Loss.Line, Units: 1.2), "FORECAST FORECAST.LINEAR INTERCEPT TREND"),
+        (new(2, Of: Loss.Line, Units: 2), "FORECAST FORECAST.LINEAR INTERCEPT TREND"),
         (new(2, Of: Loss.Residual, Units: 1.5), "STEYX"),
         (new(64), "GROWTH LOGEST"),
-        (new(32), "MDETERM"),
+        (new(64), "MDETERM"),
         (new(8), "MINVERSE"),
         // Of a bond, a loan, a machine.
         (new(16), "DURATION MDURATION ODDFPRICE ODDLPRICE PRICE PRICEMAT VDB"),
         (new(64), "DB DISC INTRATE YIELDDISC"),
         (new(4), "FVSCHEDULE IMABS IMARGUMENT"),
-        (new(8), "COMBIN COMBINA CONVERT DDB"),
+        (new(12), "COMBIN COMBINA DDB"),
         (new(32), "MULTINOMIAL"),
         (new(128), "TBILLEQ"),
         (new(4096), "YIELDMAT"),
         (new(64, Of: Loss.Data, Units: 64), "NPV XNPV"),
         // A rate that Excel finds by stepping towards it, and leaves as much as 5E-8 from where it is. IRR goes to the end but for a rate of 0.
         (new(1 << 29, 1 << 29, Loss.One, 1 << 29), "ODDFYIELD RATE XIRR YIELD"),
-        (new(4) { AtZero = 1 << 15 }, "IRR"),
+        (new(8) { AtZero = 1 << 15 }, "IRR"),
     ];
 
     /// <summary>
@@ -192,21 +226,37 @@ internal static partial class FunctionTable
             double units = Lost(v, 1), growth = Growth(v), rate = Math.Abs(At(v, 0)), periods = Math.Abs(At(v, 1));
             return (Share(x), units * EvalContext.Unit((Math.Abs(At(v, 2)) * growth + Math.Abs(At(v, 3))) / (rate == 0 ? periods : Math.Abs(growth - 1) / rate)));
         }),
-        ("CUMIPMT CUMPRINC", (v, _) => (2 * Lost(v, 1), 0)),
+        ("CUMIPMT CUMPRINC", (v, _) => (3 * Lost(v, 1), 0)),
         ("IPMT PPMT", (v, _) => (Lost(v, 2), 0)),
-        ("NPER", (v, _) => (Lost(v, -1), 0)),
+        // The nearer the payment is to the interest alone, the less is left of it: the growth over all the periods says how near.
+        ("NPER", (v, x) => (Lost(v, -1), At(v, 0) is var rate && rate > 0 ? 2 * EvalContext.Unit(1) * Math.Min(1E15, Math.Pow(1 + rate, Math.Abs(x))) / Math.Log(1 + rate) : 0)),
         ("PDURATION", (v, _) => (Lost(v, -1) + 2 * (Logarithm(At(v, 1)) + Logarithm(At(v, 2))) / Math.Max(Logarithm(At(v, 2) / At(v, 1)), 1E-300), 0)),
         ("EFFECT NOMINAL", (v, _) => (4, 2 * Math.Abs(At(v, 1)) * EvalContext.Unit(1))),
         ("NORM.INV NORMINV", (v, _) => (128, 4 * EvalContext.Unit(Math.Max(Math.Abs(At(v, 1)), Math.Abs(At(v, 2)))))),
         // Excel takes a number of quarter turns away that is right to 66 binary places: next to a whole number of them that is what remains.
-        ("COS SIN", (v, _) => (1, Turned(v))),
-        ("COT CSC SEC TAN", (v, x) => (3, Turned(v) * (1 + x * x))),
+        ("COS SIN", (v, _) => (1, 1.5 * Turned(v))),
+        // The square of the argument taken from 1: of what is left the last figure of 1 is lost, and more of its root the smaller that is.
+        ("ACOS", (v, x) => (2, EvalContext.Unit(1) * (1.5 + (At(v, 0) < 0 ? 0.9 / Math.Max(Math.Sin(x), 1E-8) : 0)))),
+        ("ASIN", (_, x) => (2, 0.9 * EvalContext.Unit(1) / Math.Max(Math.Cos(x), 1E-8))),
+        ("ACOSH", (_, x) => (4, x == 0 ? 0 : EvalContext.Unit(1) / x)),
+        ("CONVERT", (v, _) => OfTemperature(v)),
+        ("COT CSC SEC TAN", (v, x) => (6, 1.5 * Turned(v) * (1 + x * x))),
         ("GAMMA", (v, _) => (8 + 8 * Math.Abs(At(v, 0)), 0)),
         ("FACT FACTDOUBLE", (_, answer) => (answer < 9007199254740992 ? 0 : 8, 0)),
         // To places behind the point Excel for Mac is a unit off now and then: ROUNDUP(-80.125,2) is -80.13000000000001 there.
-        ("ROUNDUP", (v, _) => (At(v, 1) >= 1 ? 1 : 0, 0)),
-        ("TIME", (v, _) => (At(v, 0) is >= 0 and < 24 && At(v, 1) is >= 0 and < 60 && At(v, 2) is >= 0 and < 60 ? 0 : 8, 0)),
+        ("ROUNDUP", (v, _) => (At(v, 1) >= 1 ? 2 : 0, 0)),
+        ("TIME", (v, _) => (At(v, 0) is >= 0 and < 24 && At(v, 1) is >= 0 and < 60 && At(v, 2) is >= 0 and < 60 ? 0 : 12, 0)),
     ];
+
+    /// <summary>A temperature is counted from another zero: what is lost is a share of the last figure of that, or of the number of degrees Fahrenheit that was given.</summary>
+    static (double Units, double Beyond) OfTemperature(Value[] v)
+    {
+        string from = Of(1), to = Of(2);
+        return from is "K" or "kel" or "Rank" || to is "K" or "kel" or "Rank" ? (3, 0.75 * EvalContext.Unit(273.15))
+            : from is "F" or "fah" ? (3, 0.4 * EvalContext.Unit(At(v, 0))) : to is "F" or "fah" ? (3, 0.6 * EvalContext.Unit(32)) : (8, 0);
+
+        string Of(int i) => i < v.Length && v[i].IsText ? v[i].Text : "";
+    }
 
     static double Turned(Value[] v) => Math.Abs(At(v, 0)) * (1.0 / (1L << 33) / (1L << 32));
     static double At(Value[] v, int i) => i >= 0 && i < v.Length && v[i].TryNumber(out double x) ? x : 0;
@@ -223,7 +273,7 @@ internal static partial class FunctionTable
         (Way.Chooses, "CHOOSE IF IFERROR IFNA IFS SWITCH"),
         (Way.Cuts, "ACCRINT ACCRINTM AGGREGATE AMORDEGRC AMORLINC BASE BESSELI BESSELJ BESSELK BESSELY BIN2DEC BIN2HEX BIN2OCT BINOM.DIST BINOM.DIST.RANGE BINOM.INV "
             + "BINOMDIST BITAND BITLSHIFT BITOR BITRSHIFT BITXOR CHIDIST CHIINV CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT COMBIN COMBINA "
-            + "CONFIDENCE CONFIDENCE.NORM CONFIDENCE.T COUPDAYBS COUPDAYS COUPDAYSNC COUPNCD COUPNUM COUPPCD CRITBINOM CUMIPMT CUMPRINC DATEDIF DAYS DB DDB DEC2BIN "
+            + "CONFIDENCE CONFIDENCE.NORM CONFIDENCE.T COUPDAYBS COUPDAYS COUPDAYSNC COUPNCD COUPNUM COUPPCD CRITBINOM CUMIPMT CUMPRINC DATEDIF DAYS DB DEC2BIN "
             + "DEC2HEX DEC2OCT DECIMAL DELTA DISC DOLLARDE DOLLARFR DURATION EDATE EFFECT EOMONTH EVEN F.DIST F.DIST.RT F.INV F.INV.RT FACTDOUBLE FDIST FINV "
             + "FREQUENCY GCD GESTEP GROUPBY HEX2BIN HEX2DEC HEX2OCT HYPGEOM.DIST HYPGEOMDIST INTRATE IPMT ISPMT LARGE LCM MAKEARRAY MATCH "
             + "MDURATION MID MIDB MOD MULTINOMIAL MUNIT NEGBINOM.DIST NEGBINOMDIST NETWORKDAYS NETWORKDAYS.INTL NOMINAL OCT2BIN OCT2DEC OCT2HEX "
@@ -232,15 +282,37 @@ internal static partial class FunctionTable
             + "T.DIST.RT T.INV T.INV.2T T.TEST TBILLEQ TBILLPRICE TBILLYIELD TDIST TINV TRIMMEAN TTEST VDB WORKDAY WORKDAY.INTL "
             + "XIRR XMATCH XNPV YEARFRAC YIELD YIELDDISC YIELDMAT"),
         (Way.Takes, "CHOOSECOLS CHOOSEROWS DROP EXPAND HLOOKUP INDIRECT LOOKUP MODE MODE.MULT MODE.SNGL OFFSET SORT SORTBY TAKE TOCOL TOROW TRIMRANGE UNIQUE VLOOKUP WRAPCOLS WRAPROWS XLOOKUP"),
-        (Way.Holds, "ADDRESS AND AVERAGEIF AVERAGEIFS CHAR COUNTIF COUNTIFS DATE DAVERAGE DAY DAYS360 DCOUNT DCOUNTA DGET DMAX DMIN DOLLAR DPRODUCT DSTDEV DSTDEVP DSUM DVAR "
+        (Way.Holds, "ADDRESS AND AVERAGEIF AVERAGEIFS CHAR COUNTIF COUNTIFS DATE DAVERAGE DAY DAYS360 DCOUNT DCOUNTA DDB DGET DMAX DMIN DOLLAR DPRODUCT DSTDEV DSTDEVP DSUM DVAR "
             + "DVARP ERROR.TYPE EXACT FACT FILTER FIND FINDB FIXED HOUR ISBLANK ISERR ISERROR ISEVEN ISLOGICAL ISNA ISNONTEXT ISNUMBER ISODD ISOWEEKNUM ISTEXT LEFT LEFTB "
             + "LEN LENB MAXIFS MINIFS MINUTE MONTH NOT OR REPLACE REPLACEB RIGHT RIGHTB SEARCH SEARCHB SECOND SEQUENCE SUBSTITUTE SUMIF SUMIFS TEXTAFTER TEXTBEFORE TIME UNICHAR "
             + "WEEKDAY WEEKNUM XOR YEAR"),
         (Way.Rounds, "CEILING CEILING.MATH CEILING.PRECISE FLOOR FLOOR.MATH FLOOR.PRECISE INT ISO.CEILING MROUND ROUND ROUNDDOWN ROUNDUP TRUNC"),
     ];
 
+    /// <summary>
+    /// Functions of single values that have no answer beyond 0 or beyond 1 (-1 too) for some of their arguments, which are counted from 0: there Excel may have an error
+    /// where a number is here, or the other way round (EvalContext.Bordered).
+    /// </summary>
+    static readonly (Border Border, string Names)[] Borders =
+    [
+        (new([0]), "COT COTH CSC CSCH GAMMALN GAMMALN.PRECISE LN LOG10 SQRT SQRTPI"),
+        (new([], [0]), "ACOS ACOSH ACOTH ASIN ATANH FISHER"),
+        (new([0, 1]), "ATAN2 EXPON.DIST EXPONDIST RRI"),
+        (new([0, 1], [1]), "LOG"),
+        (new([0], [0]), "GAMMA NORM.S.INV NORMSINV"),
+        (new([1]), "PMT"),
+        (new([2]), "NORM.DIST NORMDIST SLN STANDARDIZE"),
+        (new([0, 2]), "LOGNORM.DIST LOGNORMDIST"),
+        (new([0, 2], [0]), "LOGINV LOGNORM.INV NORM.INV NORMINV"),
+        (new([0, 1, 2]), "GAMMA.DIST GAMMADIST PDURATION WEIBULL WEIBULL.DIST"),
+        (new([0, 1, 2], [0]) { Between = true }, "BETA.DIST BETADIST"),
+        (new([0, 1, 2], [0]), "BETA.INV BETAINV GAMMA.INV GAMMAINV"),
+    ];
+
     static void MarkWays()
     {
+        foreach (var (border, names) in Borders)
+            foreach (string name in names.Split(' ')) table[name].Border = border;
         foreach (var (way, names) in Ways)
             foreach (string name in names.Split(' ')) table[name].Way = way;
         foreach (string name in InexactNames)
@@ -290,7 +362,7 @@ internal static partial class FunctionTable
     {
         if (a.Kind != b.Kind) return false;
         if (!ctx.Weighs(ctx.Slight, 3) || ctx.Blocked) return Value.EqualOp(a, b);
-        return EvalContext.IsEqual(ctx.Chose(EvalContext.OrderOf(a, b), Way.Holds));
+        return EvalContext.IsEqual(ctx.Chose(EvalContext.OrderOf(a, ctx.AsFirst(a, b)), Way.Holds));
     }
 
     /// <summary>One decision between yes and no.</summary>
@@ -337,8 +409,8 @@ internal sealed partial class EvalContext
     public bool Apart, Comparing;
     /// <summary>In a look: of two numbers the other one is the larger. They may be equal in Excel.</summary>
     public bool Crossed;
-    /// <summary>In a look: the size of the numbers that were added, or that a remainder was taken of. Beside it, next to nothing is nothing.</summary>
-    public double Around;
+    /// <summary>In a look: the numbers that were added, or that a remainder was taken of. Beside them, next to nothing is nothing.</summary>
+    public Extent Around;
 
     /// <summary>One choice made while the formula was first worked out: its number among all the choices, and who made it.</summary>
     readonly record struct Made(int At, ulong By, Value Result);
@@ -354,6 +426,8 @@ internal sealed partial class EvalContext
 
     /// <summary>A choice made at first was not met at all in this look, so that the formula went another way.</summary>
     public bool Unmet => Comparing && next < made.Count;
+    /// <summary>How many choices the formula has come to so far, noted or not. As long as none comes out otherwise there are as many in every look.</summary>
+    public int Choices => choices;
 
     /// <summary>The choices of a cell that the formula reads are noted apart from the formula's own.</summary>
     public void Exchange() => (made, aside, cuts, cutsAside, others, othersAside) = (aside, made, cutsAside, cuts, othersAside, others);
@@ -364,9 +438,11 @@ internal sealed partial class EvalContext
         Hairs = 0;
         Level = Loose = choices = next = 0;
         read = default;
-        Around = Scale = 0;
+        Around = default;
+        Scale = 0;
         Terms = 0;
         Key = 0;
+        counts = 0;
         if (Turn != 0) return;
         made.Clear();
         cuts = others = false;
@@ -421,11 +497,11 @@ internal sealed partial class EvalContext
     }
 
     /// <summary>What a function or a comparison has made of what it was given, held against the first time; and what was met before it (Slight, Around).</summary>
-    public Value Settled(Value result, Way way, ulong by, bool slight, double around)
+    public Value Settled(Value result, Way way, ulong by, bool slight, Extent around)
     {
         if (Weighs(Slight, by) && !Blocked) result = Chose(result, way);
         Slight |= slight;
-        Around = Math.Max(Around, around);
+        Around = Around.With(around);
         return result;
     }
 
@@ -457,6 +533,22 @@ internal sealed partial class EvalContext
     public void Compared(double a, double b)
     {
         if (Weighs(Slight, 4) && !Blocked) Chose(Value.Num(Math.Sign(a - b)), Way.Cuts);
+    }
+
+    /// <summary>The counts and degrees of freedom that the function at work has cut, told in one number; 0 where it took none.</summary>
+    ulong counts;
+    public void Cut(double count) => counts = Mixed(counts + (ulong)BitConverter.DoubleToInt64Bits(count) + 1);
+
+    /// <summary>
+    /// They are a choice of their own: at the end of a distribution two counts have nearly the same chance, by which one would not see that the other was
+    /// taken. An answer of 0 is none: a chance of nothing it is with every count.
+    /// </summary>
+    void Counted(in Value answer)
+    {
+        if (counts == 0) return;
+        double taken = counts >> 12;
+        counts = 0;
+        if (Weighs(Slight, 7) && !Blocked && (Turn != 0 || answer.Kind != ValueKind.Number || answer.Number != 0)) Chose(Value.Num(taken), Way.Cuts);
     }
 
     /// <summary>The place that INDEX takes, or the error it gives, by the numbers it was given for that. What stands there is no part of the choice.</summary>
@@ -521,7 +613,7 @@ internal sealed partial class EvalContext
         double apart = Math.Abs(a - b), share = way == Way.Rounds ? 3E-15 : Math.Clamp(1E5 * Moved, 1E-11, 1E-4);
         if (apart <= share * Math.Max(Math.Abs(a), Math.Abs(b))) return true;
         // What is taken from a table of very small numbers may be another of them, however large the number that was looked for.
-        if ((way != Way.Takes || a == 0 || b == 0) && apart <= Around * Math.Max(1E-13, 4 * Moved)) return true;
+        if ((way != Way.Takes || a == 0 || b == 0) && apart <= Math.Max(1E-13 * Around.Size, way == Way.Rounds ? 0 : 4 * Around.Moved)) return true;
         return way != Way.Rounds && Calc.AsCell(a, b);
     }
 
@@ -552,7 +644,7 @@ internal sealed partial class EvalContext
     /// </summary>
     public double Met(double ours, double excel, double size)
     {
-        if (Turn != 0) Around = Math.Max(Around, size);
+        if (Turn != 0) Around = Around.With(new(size));
         // Where numbers that lie side by side are one, what is left of them is nothing. Of numbers known to the last figure the total is known too.
         if (Turn == Together && Slight && Math.Abs(excel) <= 4.1 * Moved * size) return 0;
         if (ours == excel) return ours;
@@ -652,17 +744,17 @@ internal sealed partial class EvalContext
     }
 
     /// <summary>What was being gathered for the function round it, while something is worked out once for all that read it (a name of LET).</summary>
-    public readonly record struct Gathered(bool Slight, bool Folding, double Around, double Scale, long Terms, object? Read);
+    public readonly record struct Gathered(bool Slight, bool Folding, Extent Around, double Scale, long Terms, object? Read);
 
     public Gathered SetAside()
     {
         var outside = new Gathered(Slight, folding, Around, Scale, Terms, folding ? read : null);
-        (Slight, folding, Around) = (false, false, 0);
+        (Slight, folding, Around) = (false, false, default);
         return outside;
     }
 
     /// <summary>Goes on with that, and says what was met meanwhile. Whoever reads the value has met it too (Reads).</summary>
-    public (bool Slight, double Size) TakeUp(in Gathered outside)
+    public (bool Slight, Extent Size) TakeUp(in Gathered outside)
     {
         var met = (Slight, Around);
         (Slight, folding, Around) = (outside.Slight, outside.Folding, outside.Around);
@@ -671,12 +763,18 @@ internal sealed partial class EvalContext
     }
 
     /// <summary>A value is read that was worked out before.</summary>
-    public void Reads(bool slight, double size, in Value v)
+    public void Reads(bool slight, in Extent size, in Value v)
     {
         Slight |= slight;
         if (slight) Loose++;
-        Around = Math.Max(Around, size);
+        Around = Around.With(size);
         FoldIn(v);
+    }
+
+    /// <summary>In a look: a remainder is taken of this number.</summary>
+    public void Divided(double x)
+    {
+        if (Turn != 0) Around = Around.With(new(Math.Abs(x), Math.Abs(x) * Moved));
     }
 
     /// <summary>In the look in which numbers that lie side by side are one: how far from this one a number may lie and be the same. 0 in every other.</summary>
@@ -684,6 +782,71 @@ internal sealed partial class EvalContext
 
     /// <summary>A sum or a difference, 0 where it is no more than what the last figures of such numbers may make.</summary>
     public double AsOne(double x, double result) => Math.Abs(result) <= 4.1 * Moved * Math.Abs(x) ? 0 : result;
+
+    /// <summary>In that look the first number in place of the second where the two may be one; else the second.</summary>
+    public Value AsFirst(Value a, Value b) => Turn == Together && a.Kind == ValueKind.Number && b.Kind == ValueKind.Number && a.Number != b.Number
+        && Math.Abs(a.Number - b.Number) <= Nearby(Math.Max(Math.Abs(a.Number), Math.Abs(b.Number))) ? a : b;
+
+    /// <summary>The same for two numbers of a sum: the second that leaves nothing of the first.</summary>
+    public Value AsOpposite(Value a, Value b) => a.Kind == ValueKind.Number && AsFirst(Value.Num(-a.Number), b) is var c && c.Kind == ValueKind.Number ? c : b;
+
+    /// <summary>The same for a list, of whose values only the numbers count.</summary>
+    public ArrayValue Merged(ArrayValue list)
+    {
+        if (Turn != Together || !Slight) return list;
+        var one = new ArrayValue(list.Rows, list.Cols) { Texts = list.Texts, AllNumbers = list.AllNumbers };
+        var numbers = new List<double>(list.Count);
+        for (int k = 0; k < list.Count; k++)
+            if ((one.Kinds[k] = list.Kinds[k]) == (byte)ValueKind.Number) numbers.Add(list.Numbers[k]);
+        double[] merged = Merged(numbers.ToArray());
+        for (int k = 0, n = 0; k < list.Count; k++)
+            one.Numbers[k] = one.Kinds[k] == (byte)ValueKind.Number ? merged[n++] : list.Numbers[k];
+        return one;
+    }
+
+    /// <summary>In that look the numbers of a list, each as the least of those it may be one with; else as they are.</summary>
+    public double[] Merged(double[] numbers)
+    {
+        if (Turn != Together || !Slight || numbers.Length < 2) return numbers;
+        var order = (double[])numbers.Clone();
+        Array.Sort(order);
+        var least = new Dictionary<double, double>();
+        double first = order[0];
+        foreach (double x in order)
+        {
+            if (x - first > Nearby(Math.Max(Math.Abs(x), Math.Abs(first)))) first = x;
+            least[x] = first;
+        }
+        return Array.ConvertAll(numbers, x => least[x]);
+    }
+
+    /// <summary>
+    /// What a division or a function makes of a number next to the end of those that it takes (1/x of 0, SQRT of 0, ACOS of 1): whether that is a number or an error is a choice
+    /// too. COUNT(1/x) says which, and x may be 0 here and 1E-17 in Excel.
+    /// </summary>
+    public Value Bordered(Value result, ulong by, bool near)
+    {
+        if (Weighs(Slight && near, by) && !Blocked) Chose(result.Kind < ValueKind.Range ? Value.Bool(result.IsError) : Map(result, v => Value.Bool(v.IsError)), Way.Holds);
+        return result;
+    }
+
+    /// <summary>The same for a whole formula that comes to an error: there may be a number in Excel.</summary>
+    public void EndsIn(in Value result)
+    {
+        if (Weighs(Slight, 6)) Chose(Value.Bool(result.IsError), Way.Holds);
+    }
+
+    public static bool NextToNothing(double x) => Math.Abs(x) < 1E-3;
+
+    /// <summary>Whether a divisor, or one of several, is next to nothing.</summary>
+    public static bool NextToNothing(in Value v)
+    {
+        if (v.Kind != ValueKind.Array) return v.TryNumber(out double x) && NextToNothing(x);
+        var list = v.AsArray;
+        for (int k = 0; k < list.Count; k++)
+            if (list.Kinds[k] == (byte)ValueKind.Number && NextToNothing(list.Numbers[k])) return true;
+        return false;
+    }
 
     /// <summary>For each pattern a bit: up in the first of its two looks and down in the second, or the other way round.</summary>
     public static ulong Patterns(ulong key) => Mixed(HairSets.One(key) + 0x9E3779B97F4A7C15);
@@ -709,8 +872,10 @@ internal sealed partial class EvalContext
         public readonly double Largest => Math.Max(Math.Abs(Least), Math.Abs(Most));
 
         /// <summary>One number again and again whose sum, square and sum of squares are exact: then its mean is that number, however one works it out.</summary>
-        public readonly bool Same => Least == Most && Exact(Least, Count) && Exact(Least, Least) && Exact(Least * Least, Count);
-        static bool Exact(double a, double b) => Math.FusedMultiplyAdd(a, b, -(a * b)) == 0;
+        public readonly bool Same => Least == Most && IsSame(Least, Count);
+        /// <summary>The first list, or the second, is such a number again and again.</summary>
+        public readonly bool FirstSame => FirstWidth == 0 && IsSame(First, Count / 2);
+        public readonly bool SecondSame => SecondWidth == 0 && IsSame(Others, Count / 2);
 
         /// <summary>How wide the second list is, how far from 0 it goes, and how the first rises with it. Where there is none, 1, 2, 3 ... stand in its place.</summary>
         readonly double Width => Lists < 2 ? Math.Max(1, Count - 1) : SecondWidth;
@@ -720,6 +885,13 @@ internal sealed partial class EvalContext
         public readonly double Leaning => Width > 0 ? (Unit(First) + Unit(Farthest) * Steepness) / Width : 0;
     }
     ReadNumbers read;
+
+    /// <summary>A number whose sum, square and sum of squares are exact so many times over.</summary>
+    public static bool IsSame(double x, long count)
+    {
+        static bool Exact(double a, double b) => Math.FusedMultiplyAdd(a, b, -(a * b)) == 0;
+        return Exact(x, count) && Exact(x, x) && Exact(x * x, count);
+    }
 
     /// <summary>One unit of the last figure of a number.</summary>
     public static double Unit(double x) => x == 0 || !double.IsFinite(x) ? 0 : Math.BitIncrement(Math.Abs(x)) - Math.Abs(x);
@@ -738,9 +910,11 @@ internal sealed partial class EvalContext
             Loss.Variance => x > 0 ? last * size : read.Same ? 0 : last * last,
             Loss.Squares => x > 0 || read.Same ? 0 : last * last,
             Loss.Shape => read.Most > read.Least ? units * Unit(1) * (1 + x) * (1 + read.Largest / (read.Most - read.Least)) : 0,
-            Loss.Product => units * Unit(1) * read.FirstWidth * (read.Lists > 1 ? read.SecondWidth : read.FirstWidth),
-            Loss.Slope => units * (read.Leaning + Unit(1) * read.Steepness),
+            Loss.Product => units * Unit(1) * (read.FirstWidth > 0 || read.FirstSame ? read.FirstWidth : Unit(read.First))
+                * (read.Lists < 2 ? read.FirstWidth : read.SecondWidth > 0 || read.SecondSame ? read.SecondWidth : Unit(read.Others)),
+            Loss.Slope => x == 0 && read.Lists > 1 && read.FirstSame ? 0 : units * (read.Leaning + Unit(1) * read.Steepness),
             Loss.Line => first + units * read.Farthest * read.Leaning,
+            Loss.Chance => last * x * (1 + (x > 0 ? Math.Abs(Math.Log(x)) : 0)),
             Loss.Residual => x > 0 ? first * read.First / (2 * x) : Math.Sqrt(first * read.First),
             _ => 0,
         };
@@ -769,12 +943,13 @@ internal sealed partial class EvalContext
         double size = Math.Abs(x), outward = units * Unit(x) + beyond, inward = units * (size - Math.BitDecrement(size)) + beyond, far = Math.Max(outward, inward);
         if (!(far > 0) || !double.IsFinite(x) || !double.IsFinite(far)) return x;
         Loose++;
-        double most = x != 0 ? size : Math.Max(far, Math.Max(Scale, read.Largest));
+        // What may be nothing but a rest is measured by the numbers it was left of.
+        double most = size > far ? size : Math.Max(far, Math.Max(Scale, read.Largest));
         while (Level < MostLevel && far > most * MovedByLevel[Level]) Level++;
-        Around = Math.Max(Around, most);
         if (Turn < CoarseUp)
         {
             Hairs = Calc.Sets.With(Hairs, HairSets.One(key));
+            Around = Around.With(new(most, far));
             return x;
         }
         double moved, up = x < 0 ? inward : outward, down = x < 0 ? outward : inward;
@@ -787,12 +962,29 @@ internal sealed partial class EvalContext
                 break;
             case FarUp: moved = x + up; break;
             case FarDown: moved = x - down; break;
-            // Two that lie side by side come to stand in one place, in one of these two looks at least.
-            case Together: moved = Math.Round(x / (2 * far)) * (2 * far); break;
+            // What may be a short number is that number. Others stay, and whoever compares two numbers takes those that lie side by side for one (Nearby).
+            case Together: moved = Shortest(x, far) is var plain && double.IsNaN(plain) ? x : plain; break;
             case Beside: moved = (Math.Floor(x / (2 * far)) + 0.5) * (2 * far); break;
             default: moved = ((Patterns(key) >> ((Turn - Parted) >> 1)) & 1) == 0 == ((Turn & 1) == 0) ? x + up : x - down; break;
         }
-        return double.IsFinite(moved) ? moved : x;
+        if (!double.IsFinite(moved)) return x;
+        Around = Around.With(new(most, Math.Abs(moved - x)));
+        return moved;
+    }
+
+    /// <summary>The number of the fewest figures within that distance of another; NaN where it takes more than twelve figures, and beyond 1E15 and 1E-10.</summary>
+    static double Shortest(double x, double far)
+    {
+        double size = Math.Abs(x);
+        if (size <= far) return 0;
+        int first = (int)Math.Floor(Math.Log10(size));
+        if (first is > 15 or < -10) return double.NaN;
+        for (int places = -first; places <= 11 - first; places++)
+        {
+            double scale = Math.Pow(10, Math.Abs(places)), s = places >= 0 ? Math.Round(size * scale) / scale : Math.Round(size / scale) * scale;
+            if (Math.Abs(s - size) <= far) return x < 0 ? -s : s;
+        }
+        return double.NaN;
     }
 
     /// <summary>The answer of a function by its own Leeway.</summary>
@@ -800,6 +992,9 @@ internal sealed partial class EvalContext
     {
         var leeway = def.Leeway;
         if (x == 0 && leeway.Zero) return x;
+        // A spread that was moved below 0 would have no root.
+        if (leeway.Of is Loss.Deviation or Loss.Spread or Loss.Variance or Loss.Squares)
+            return Math.Max(0, Shifted(x, key, leeway.Own, Beyond(leeway.Of, leeway.Units, x)));
         if (leeway.By != null && values != null)
         {
             var (units, beyond) = leeway.By(values, x);
@@ -811,10 +1006,12 @@ internal sealed partial class EvalContext
     /// <summary>The answer of a function of one or two single values, for these.</summary>
     public Value Shifted(FunctionDef def, in Value answer, in Value a, in Value b = default)
     {
+        Counted(answer);
+        if (def.Hair && def.Leeway.By != null && def.Likeness != PowerLikeness && answer.Kind == ValueKind.Number && (Turn != 0 || def.Leeway.OrNone)) return Shifted(def, answer, [a, b]);
+        if (def.Border is { } border) Bordered(answer, def.Likeness, border.Near(0, a) || border.Near(1, b));
         if (!def.Hair) return answer;
         if (def.Likeness == PowerLikeness) return Raised(a, b, answer);
         if (answer.Kind != ValueKind.Number) return answer;
-        if (def.Leeway.By != null && (Turn != 0 || def.Leeway.OrNone)) return Shifted(def, answer, [a, b]);
         OfItsOwn = true;
         return Turn == 0 ? answer : Alone(def, answer.Number, Fold(Fold(def.Likeness, a), b), null);
     }
@@ -822,6 +1019,8 @@ internal sealed partial class EvalContext
     /// <summary>The same for as many as the function takes.</summary>
     public Value Shifted(FunctionDef def, in Value answer, Value[] values)
     {
+        Counted(answer);
+        if (def.Border is { } border) Bordered(answer, def.Likeness, border.Near(values));
         if (!def.Hair || answer.Kind != ValueKind.Number || (def.Leeway.OrNone && def.Leeway.By!(values, answer.Number) == (0, 0))) return answer;
         OfItsOwn = true;
         if (Turn == 0) return answer;
@@ -860,6 +1059,7 @@ internal sealed partial class EvalContext
         {
             var from = result.AsArray;
             var to = new ArrayValue(from.Rows, from.Cols);
+            if (Turn == Totals) (to.Hairs, to.Behind) = (new ulong[from.Count], Hairs);
             double largest = 0;
             if (def.Name == "MINVERSE") for (int k = 0; k < from.Count; k++) largest = Math.Max(largest, Math.Abs(from.Numbers[k]));
             for (int k = 0; k < from.Count; k++)
@@ -869,12 +1069,14 @@ internal sealed partial class EvalContext
                 {
                     ulong key = Mixed(Key + (ulong)k);
                     double x = item.Number;
+                    int loose = Loose;
                     item = Value.Result(def.Name switch
                     {
                         "LINEST" or "LOGEST" => OfLine(from, k, key, def.Name == "LOGEST"),
                         "MINVERSE" => Shifted(x, key, def.Leeway.Own, def.Leeway.Own * Unit(largest)),
                         _ => Shifted(def, x, key),
                     });
+                    if (to.Hairs != null && Loose != loose) to.Hairs[k] = HairSets.One(key);
                 }
                 to.Set(k, item);
             }
@@ -889,6 +1091,18 @@ internal sealed partial class EvalContext
         return result;
     }
 
+    /// <summary>
+    /// Of all that a function gave some numbers alone are taken: the others do not stand behind the formula. <paramref name="before"/>: what stood there before
+    /// the function was worked out.
+    /// </summary>
+    public void TakeOf(ArrayValue all, ulong before, int row, int rows, int col, int cols)
+    {
+        if (all.Hairs is not { } hairs) return;
+        Hairs = Calc.Sets.With(before, all.Behind);
+        for (int i = 0; i < rows; i++)
+            for (int j = 0; j < cols; j++) Hairs = Calc.Sets.With(Hairs, hairs[(row + i) * all.Cols + col + j]);
+    }
+
     /// <summary>One of the numbers that LINEST and LOGEST give: the line itself, and below it how well it fits.</summary>
     double OfLine(ArrayValue all, int k, ulong key, bool curve)
     {
@@ -896,13 +1110,13 @@ internal sealed partial class EvalContext
         double x = all.Numbers[k];
         // The logarithms that a curve goes through.
         if (curve) (read.First, read.FirstWidth) = (Math.Max(1, Math.Abs(Math.Log(Math.Max(read.First, 1E-300)))), 1);
-        double last = 8 * Unit(read.First), slope = Beyond(Loss.Slope, 0.7, x), line = Beyond(Loss.Line, 1.2, x), squares = 8 * Unit(read.First * read.First * read.Count);
+        double last = 8 * Unit(read.First), slope = Beyond(Loss.Slope, 0.7, x), line = Beyond(Loss.Line, 2, x), squares = 8 * Unit(read.First * read.First * read.Count);
         // What the line explains and what it leaves, of which the others are made.
         double explained = all.Rows > 4 ? all.Numbers[4 * cols] : 0, left = all.Rows > 4 && cols > 1 ? all.Numbers[4 * cols + 1] : 0, share = left > 0 ? squares / left : 0;
         return (row, col) switch
         {
             (0, _) when curve => Shifted(x, key, 64, 0),
-            (0, _) => col == cols - 1 ? Shifted(x, key, 1.2, line) : Shifted(x, key, 0.7, slope),
+            (0, _) => col == cols - 1 ? Shifted(x, key, 2, line) : Shifted(x, key, 0.7, slope),
             (1, _) => Shifted(x, key, 128, x == 0 ? 2 * (col == cols - 1 ? line : slope) : x * share),
             (2, 0) => Shifted(x, key, 8, 8 * Unit(1) + (explained + left > 0 ? squares / (explained + left) : 0)),
             (2, _) => Shifted(x, key, 128, x == 0 ? last : x * share),
@@ -949,7 +1163,7 @@ internal sealed partial class EvalContext
         if (y == -1 && Math.Abs(Math.FusedMultiplyAdd(r, x, -1) / x) < nearly) return answer;
         Slight = true;
         // The larger the logarithm of the answer, the more of its last figures the library leaves uncertain. A number below 0 Excel multiplies by itself.
-        return Turn == 0 ? answer : Value.Result(Shifted(r, Fold(Fold(PowerLikeness, x), y), 2 + Math.Floor(Math.Abs(Math.Log(Math.Abs(r)))) + (x < 0 ? Math.Abs(y) / 8 : 0), 0));
+        return Turn == 0 ? answer : Value.Result(Shifted(r, Fold(Fold(PowerLikeness, x), y), 2 + 2.4 * Math.Abs(Math.Log(Math.Abs(r))) + (x < 0 ? Math.Abs(y) / 8 : 0), 0));
     }
 }
 
@@ -985,20 +1199,20 @@ internal sealed class ColumnView(int rows)
         public Behind Asked;
     }
 
-    /// <summary>What stands behind some cells: the numbers of which nobody knows the last figure (HairSets; in the first look alone), whether there are any, how far they may lie away, and the largest slight number.</summary>
+    /// <summary>What stands behind some cells: the numbers of which nobody knows the last figure (HairSets; in the first look alone), whether there are any, how far they may lie away, and the largest slight number and the farthest that one was moved.</summary>
     internal struct Behind
     {
         public ulong Hairs;
         public bool Loose;
         public int Level;
-        public double Largest;
+        public Extent Largest;
 
         public void Add(in Behind other, HairSets sets)
         {
             Hairs = sets.With(Hairs, other.Hairs);
             Loose |= other.Loose;
             Level = Math.Max(Level, other.Level);
-            Largest = Math.Max(Largest, other.Largest);
+            Largest = Largest.With(other.Largest);
         }
     }
 
@@ -1063,7 +1277,10 @@ internal sealed class HairSets
         return name;
     }
 
-    /// <summary>The patterns in which each two of the numbers go apart, in one of them at least: as few as will do, a bit for each.</summary>
+    /// <summary>
+    /// The patterns in which each two of the numbers go apart, in one of them at least: as few as will do, a bit for each. Three numbers go every way there is:
+    /// what is made of two of them may lie the farthest from the third where one goes up and the other down.
+    /// </summary>
     public uint PatternsFor(ulong set)
     {
         if (set == 0 || IsOne(set)) return 0;
@@ -1072,6 +1289,17 @@ internal sealed class HairSets
         Span<ulong> ways = stackalloc ulong[Most];
         for (int k = 0; k < keys.Length; k++) ways[k] = EvalContext.Patterns(keys[k]);
         uint taken = 0;
+        if (keys.Length == 3)
+        {
+            for (int p = 0, seen = 0; p < EvalContext.MostPatterns && seen != 14; p++)
+            {
+                int way = (int)((ways[0] ^ ways[1]) >> p & 1) | (int)((ways[0] ^ ways[2]) >> p & 1) << 1;
+                if (way == 0 || (seen >> way & 1) != 0) continue;
+                seen |= 1 << way;
+                taken |= 1u << p;
+            }
+            return taken;
+        }
         for (int p = 0; p < EvalContext.MostPatterns; p++)
         {
             bool parts = false, left = false;
@@ -1124,10 +1352,13 @@ internal sealed partial class Calculator
     void Weigh(FormulaDefinition definition, Sheet sheet, int row, int col, Value result)
     {
         slight = ctx.Slight;
-        if (ctx.TaintedByInput || ctx.TaintedByFunction || ctx.NotCalculated || !ctx.AnyChoice) return;
+        if (ctx.TaintedByInput || ctx.TaintedByFunction || ctx.NotCalculated) return;
+        if (IsNoNumber(result)) ctx.EndsIn(result);
+        if (!ctx.AnyChoice) return;
         if (viewBytes > ManyViewBytes) ForgetViews();
         var outside = (ctx.ReadBeyond, ctx.RateOfSeveral, ctx.SeveralReferences, ctx.Refused);
         bool apart = false, same = true, cuts = ctx.AnyCut, others = ctx.AnyOther;
+        int choices = ctx.Choices;
         long since = Stopwatch.GetTimestamp();
         ctx.Weighing = true;
         try
@@ -1141,8 +1372,7 @@ internal sealed partial class Calculator
                 Look(EvalContext.FarDown);
                 Look(EvalContext.Together);
                 if (cuts && !HairSets.IsOne(hairs)) Look(EvalContext.Beside);
-                // What cuts a number at once has seen them apart in the coarse looks.
-                if (others && !apart)
+                if (!apart)
                     for (uint patterns = Sets.PatternsFor(hairs), p = 0; patterns >> (int)p != 0; p++)
                         if ((patterns >> (int)p & 1) != 0)
                         {
@@ -1165,10 +1395,22 @@ internal sealed partial class Calculator
         {
             if (apart) return;
             apart = !LookAt(look, definition, sheet, row, col, result, out Value other);
+            // Where nothing came out otherwise there are as many choices as at first. If not, some were held against others than their own.
+            if (!apart && !ctx.Apart && ctx.Choices != choices)
+            {
+                apart = true;
+                Miscounted ??= $"{definition.Text}: {choices} choices, {ctx.Choices} in look {look}";
+            }
             same = same && Identical(result, other);
             if (book.FormulaTimeLimit > 0 && Stopwatch.GetElapsedTime(since).TotalMilliseconds > book.FormulaTimeLimit) apart = true;
         }
     }
+
+    /// <summary>For the tests: the first formula that made another number of choices in a look though none came out otherwise. There should be none.</summary>
+    internal static string? Miscounted;
+
+    /// <summary>What a calculation gives where there is no number: Excel may have one there, or it here, for the last figure of what it is made of.</summary>
+    static bool IsNoNumber(in Value v) => v.IsError && v.Error is ErrorCode.Div0 or ErrorCode.Num;
 
     /// <summary>For the tests: what a cell's formula gives in one look (EvalContext.Turn); empty where that comes to nothing.</summary>
     internal Value InLook(int look, Sheet sheet, int row, int col)
@@ -1243,6 +1485,7 @@ internal sealed partial class Calculator
                     }
                     (ctx.Turn, ctx.Cache, ctx.Comparing) = (look, own, coarse || itself);
                     v = Work(of, at.Sheet, at.Row, at.Col);
+                    if (itself && !ctx.Blocked && IsNoNumber(before)) ctx.EndsIn(v);
                     unmet = ctx.Unmet;
                 }
                 finally
@@ -1312,7 +1555,7 @@ internal sealed partial class Calculator
                 else if (item.Kind == ValueKind.Number && !double.IsFinite(item.Number)) item = Value.Err(ErrorCode.Num);
                 view.Write(cells, at.Row + i, item);
                 view.Known[at.Row + i] |= bits;
-                if (first) view.Hairs[at.Row + i] = ctx.Hairs;
+                if (first) view.Hairs[at.Row + i] = array?.Hairs is { } hairs ? Sets.With(array.Behind, hairs[i * cols + j]) : ctx.Hairs;
             }
         }
         return true;
@@ -1408,7 +1651,7 @@ internal sealed partial class Calculator
         ctx.Hairs = Sets.With(ctx.Hairs, behind.Hairs);
         if (behind.Loose) ctx.Loose++;
         ctx.Level = Math.Max(ctx.Level, behind.Level);
-        ctx.Around = Math.Max(ctx.Around, behind.Largest);
+        ctx.Around = ctx.Around.With(behind.Largest);
         return true;
 
         void Read(int r)
@@ -1433,7 +1676,8 @@ internal sealed partial class Calculator
                 Hairs = first ? view.Hairs[r] : 0,
                 Loose = view.Hairs[r] != 0,
                 Level = (int)(known[r] >> ColumnView.LevelAt),
-                Largest = cells.Kinds[r] == (byte)ValueKind.Number ? Math.Abs(cells.Numbers[r]) : 0,
+                Largest = cells.Kinds[r] != (byte)ValueKind.Number ? default
+                    : new(Math.Abs(cells.Numbers[r]), view.Kinds[r] == (byte)ValueKind.Number ? Math.Abs(cells.Numbers[r] - view.Numbers[r]) : 0),
             }, Sets);
         }
     }

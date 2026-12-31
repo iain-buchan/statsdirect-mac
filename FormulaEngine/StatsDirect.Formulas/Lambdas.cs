@@ -64,7 +64,7 @@ internal sealed class Locals
     public readonly FormulaKind Kind;
     /// <summary>What was met as the values were worked out (EvalContext.Slight, Around): whoever reads one has met it too.</summary>
     public bool Slight;
-    public double Size;
+    public Extent Size;
 
     public Locals(Scope scope, Locals? around, FormulaKind kind)
     {
@@ -291,7 +291,7 @@ internal sealed class GivenNode(Value value) : Node
 {
     /// <summary>What was met as the value was worked out (Locals.Slight).</summary>
     public bool Slight;
-    public double Size;
+    public Extent Size;
 
     public override Value Eval(EvalContext ctx) => As(ctx, Use.Whole);
 
@@ -587,7 +587,7 @@ internal sealed partial class EvalContext
         Value v = Given(at.Scope.Values![index]);
         var (slight, size) = TakeUp(outside);
         at.Slight |= slight;
-        at.Size = Math.Max(at.Size, size);
+        at.Size = at.Size.With(size);
         Depth--;
         Locals = here;
         Kind = kind;

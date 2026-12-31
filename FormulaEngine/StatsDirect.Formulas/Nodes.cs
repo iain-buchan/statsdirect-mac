@@ -269,9 +269,21 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         long held = ctx.Holding.Bytes;
         int loose = ctx.Loose;
         ctx.Depth++;
-        Value l = ctx.OneOf(left), r = ctx.OneOf(right);
+        Value l = ctx.OneOf(left), r;
+        // Whether a quotient is an error turns on the divisor alone.
+        bool divisor = false;
+        if (op != '/') r = ctx.OneOf(right);
+        else
+        {
+            bool slight = ctx.Slight;
+            ctx.Slight = false;
+            r = ctx.OneOf(right);
+            divisor = ctx.Slight;
+            ctx.Slight |= slight;
+        }
         ctx.Depth--;
         ctx.FoldIn(op);
+        if (compares && ctx.Turn == EvalContext.Together && ctx.Slight) r = l.Kind < ValueKind.Range && r.Kind < ValueKind.Range ? ctx.AsFirst(l, r) : ctx.Map2(l, r, ctx.AsFirst);
         // Two numbers that differ in their last figures alone may be one in Excel, and their difference 0.
         bool together = ctx.Turn == EvalContext.Together && op is '+' or '-' && ctx.Loose != loose;
         if (l.Kind == ValueKind.Number && r.Kind == ValueKind.Number)
@@ -282,14 +294,17 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
                 case '+': return Value.Result(together ? ctx.AsOne(x, x + y) : Last ? ctx.LastSum(x, x + y) : x + y);
                 case '-': return Value.Result(together ? ctx.AsOne(x, x - y) : Last ? ctx.LastSum(x, x - y) : x - y);
                 case '*': return Value.Product(x, y);
-                case '/': return Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y);
+                case '/': return ctx.Bordered(Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y), '/', divisor && EvalContext.NextToNothing(y));
             }
         }
         // p and m stand for the last + and - of a formula, P and M for the same further from 0 (Value.Further).
         char o = together ? op == '+' ? 'p' : 'm' : !Last || (ctx.PlainSums && ctx.SumsAs == 1) ? op : ctx.PlainSums ? (op == '+' ? 'P' : 'M') : op == '+' ? 'p' : 'm';
         if (l.Kind >= ValueKind.Range || r.Kind >= ValueKind.Range)
         {
+            if (together) r = ctx.Map2(l, r, op == '-' ? ctx.AsFirst : ctx.AsOpposite);
+            if (divisor && r.Kind == ValueKind.Range && !ctx.Blocked) r = Value.Arr(ctx.ToArray(r));
             Value each = ctx.Broadcast(o, l, r);
+            if (op == '/') ctx.Bordered(each, '/', divisor && ctx.Turn == 0 && EvalContext.NextToNothing(r));
             if (compares) each = op is '=' or 'N' ? ctx.Equal(op, l, r, each, before) : ctx.Settled(each, Way.Holds, op, before, ctx.Around);
             ctx.Holding.Keep(held, each);
             return each;
@@ -298,6 +313,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         // A power comes from the system's mathematics library, whose last digit differs between machines.
         if (op == '^' && ctx.Nudge != 0 && result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, ResultScale.Own));
         if (op == '^') result = ctx.Raised(l, r, result);
+        else if (op == '/') ctx.Bordered(result, '/', divisor && EvalContext.NextToNothing(r));
         return !compares ? result : op is '=' or 'N' ? ctx.Equal(op, l, r, result, before) : ctx.Settled(result, Way.Holds, op, before, ctx.Around);
     }
 
@@ -411,7 +427,7 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
         if (ctx.Depth >= EvalContext.LookFrom && ctx.StackShort()) return ctx.Elsewhere(this, use);
         if (Def.Whole != null && WholeColumns.Of(this) is { } whole && whole.Answer(ctx, use, this, out Value answer)) return answer;
         bool own = ctx.OfItsOwn, slight = ctx.Slight;
-        double around = ctx.Around;
+        Extent around = ctx.Around;
         ctx.OfItsOwn = false;
         Value result;
         switch (Def.Way)
@@ -424,19 +440,22 @@ internal sealed class FuncNode(FunctionDef def, Node[] args) : Node
                 result = Called(ctx, use);
                 ctx.Slight |= slight;
                 break;
-            case Way.Counts:
+            case Way.Counts when !TellsErrors:
                 result = Called(ctx, use);
                 (ctx.Slight, ctx.Around) = (slight, around);
                 break;
             default:
-                (ctx.Slight, ctx.Around) = (false, 0);
-                result = ctx.Settled(Called(ctx, use), Def.Way, Def.Likeness, slight, around);
+                (ctx.Slight, ctx.Around) = (false, default);
+                result = ctx.Settled(Called(ctx, use), Def.Way == Way.Counts ? Way.Holds : Def.Way, Def.Likeness, slight, around);
                 break;
         }
         ctx.Slight |= ctx.OfItsOwn;
         ctx.OfItsOwn = own;
         return result;
     }
+
+    /// <summary>COUNT and TYPE of a calculation: whether that comes to a number or to an error may be a matter of a last figure, as in =COUNT(1/A1).</summary>
+    bool TellsErrors => Def.Name is "COUNT" or "TYPE" && !Array.TrueForAll(Args, arg => arg is CellRefNode or AreaRefNode or SpillRefNode or ConstNode or MissingNode);
 
     Value Called(EvalContext ctx, Use use)
     {

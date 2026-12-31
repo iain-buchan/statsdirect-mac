@@ -182,7 +182,7 @@ internal static partial class FunctionTable
             case 12: return s.Count == 0 ? NUM : AtPlace(s.Sorted, 0.5, s.Sorted.Length - 1);
             case 13:
             {
-                double mode = s.Count == 0 ? double.NaN : MostMet(s.Values);
+                double mode = s.Count == 0 ? double.NaN : MostMet(ctx.Merged(s.Values));
                 return double.IsNaN(mode) ? NA : Value.Num(mode);
             }
             case 14: return NthOf(s, k, largest: true);
@@ -203,7 +203,9 @@ internal static partial class FunctionTable
         {
             if (!Num(ctx, call.Args[0], out double code, out var error)) return error;
             if (ctx.Blocked) return Value.Empty;
-            double t = Value.Whole(code), c = t > 100 ? t - 100 : t;
+            double t = Value.Whole(code);
+            if (call.Args[0] is not ConstNode) t = ctx.Placed(Value.Num(t), ctx.Slight).Number;
+            double c = t > 100 ? t - 100 : t;
             if (c < 1 || c > 11 || (t > 11 && t < 101)) return VALUE;
             var read = ReadCounted(ctx, call, 1, call.Args.Length, nested: true, t > 100 ? Hidden.LeftOut : Hidden.LeftOutWhenFiltered,
                 errors: false, arrays: false, out var early);

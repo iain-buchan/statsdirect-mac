@@ -82,13 +82,15 @@ internal sealed class FunctionDef(string name, int minArgs, int maxArgs, Fn call
     public Leeway Leeway = Leeway.Usual;
     /// <summary>One number for all the names of one function: what they give of the same is the same.</summary>
     public ulong Likeness;
+    /// <summary>Where it has no answer beyond 0 or 1 (EvalContext.Bordered).</summary>
+    public Border? Border;
 
     /// <summary>The same function under a further rule.</summary>
     public FunctionDef With(Fn ruled) => new(Name, MinArgs, MaxArgs, ruled)
     {
         Checked = Checked, Volatile = Volatile, AtRunTime = AtRunTime, ComplexText = ComplexText, Inexact = Inexact, Scale = Scale, Reads = Reads, PassesFunctions = PassesFunctions,
         GivesOne = GivesOne, OfEach = OfEach, Spreads = Spreads, Lifts = Lifts, AtRow = AtRow, FromTop = FromTop, Ones = Ones, HandsOn = HandsOn,
-        Way = Way, Hair = Hair, HairOfEach = HairOfEach, Leeway = Leeway, Likeness = Likeness,
+        Way = Way, Hair = Hair, HairOfEach = HairOfEach, Leeway = Leeway, Likeness = Likeness, Border = Border,
     };
 }
 
@@ -940,7 +942,7 @@ internal static partial class FunctionTable
     {
         if (d == 0) return DIV0;
         if (Math.Abs(n / d) >= 1125900000000.0) return NUM;
-        if (EvalContext.Now is { Turn: not 0 } now) now.Around = Math.Max(now.Around, Math.Abs(n));
+        EvalContext.Now?.Divided(n);
         double r = n % d;
         if (r != 0 && (r < 0) != (d < 0)) r += d;
         // A hair less than the divisor, which no double is: 0 in Excel.

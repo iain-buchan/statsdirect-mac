@@ -99,6 +99,12 @@ RealFiles.All(Environment.GetEnvironmentVariable("FORMULA_TEST_FILES"));
 T.RunLater();
 if (T.InParts) Console.WriteLine("COVERED " + string.Join(' ', T.Covered));
 else T.Run("the checked list is exactly what the tests cover", CheckedFunctions.Check);
+// Of everything that was worked out above, in every part.
+if (Calculator.Miscounted is { } miscounted)
+{
+    T.FailedCount++;
+    Console.WriteLine($"FAIL  each look at a formula finds the choices it made at first: {miscounted}");
+}
 
 Console.WriteLine();
 Console.WriteLine("Largest difference from a reference value, as a share of it:");
@@ -116,8 +122,10 @@ namespace StatsDirect.Formulas.Tests
         {
             var b = new Book();
             var formulas = new List<string>();
-            // With FORMULA_TEST_SLIGHT set, a ~ after the formula says that the last figure of its result may be another in Excel.
+            // With FORMULA_TEST_SLIGHT set, a ~ after the formula says that the last figure of its result may be another in Excel. With FORMULA_TEST_LOOKS=n
+            // the first n looks follow at that number, each with what the formula gives in it (Weighing.cs).
             bool loading = false, slights = Environment.GetEnvironmentVariable("FORMULA_TEST_SLIGHT") is { Length: > 0 };
+            int looks = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_LOOKS"), out int most) ? most : 0;
             foreach (string raw in File.ReadLines(path))
             {
                 string line = raw.TrimEnd();
@@ -135,6 +143,7 @@ namespace StatsDirect.Formulas.Tests
                         var size = b.S.GetSpillSize(r, c);
                         Console.WriteLine($"{cell,-6} {Book.Show(b.V(cell)),-44} {(state.Usable ? "usable" : state.Held ? "on hold" : "viewing only")}" +
                             (size is { } s ? $", fills {s.Rows}x{s.Cols}" : "") + $"   {b.S.GetFormula(r, c)}" + (slights && (b.S.Columns[c]!.Flags![r] & (byte)CellFlags.Slight) != 0 ? "   ~" : ""));
+                        for (int look = 1; look <= looks; look++) Console.WriteLine($"         {look,2}  {Book.Show(b.W.Calc.InLook(look, b.S, r, c))}");
                     }
                     Console.WriteLine();
                     continue;

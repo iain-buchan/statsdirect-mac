@@ -27,7 +27,7 @@ internal sealed class OnceNode(Node inner) : Node
     public RangeStats? Stats;
     /// <summary>What was met as it was worked out (Locals.Slight).</summary>
     bool slight;
-    double size;
+    Extent size;
 
     Value Held(EvalContext ctx)
     {

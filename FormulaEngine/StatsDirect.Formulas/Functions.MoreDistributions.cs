@@ -81,7 +81,7 @@ internal static partial class FunctionTable
     static Value Hypergeometric(double sampleSuccesses, double sample, double populationSuccesses, double population, bool cumulative)
     {
         if (sampleSuccesses < 0 || sample < 0 || populationSuccesses < 0 || population < 0) return NUM;
-        double k = Math.Floor(sampleSuccesses), n = Math.Floor(sample), K = Math.Floor(populationSuccesses), N = Math.Floor(population);
+        double k = WholeCount(sampleSuccesses), n = WholeCount(sample), K = WholeCount(populationSuccesses), N = WholeCount(population);
         if (n > N || K > N) return NUM;
         // Of larger counts N - K is rounded, and which can happen is not known.
         if (N > 9007199254740992) return NotCalculatedHere;
@@ -99,7 +99,7 @@ internal static partial class FunctionTable
     static Value NegativeBinomial(double failuresGiven, double successesGiven, double p, bool cumulative)
     {
         if (failuresGiven < 0 || successesGiven < 1 || p <= 0 || p >= 1) return NUM;
-        double failures = Math.Floor(failuresGiven), successes = Math.Floor(successesGiven);
+        double failures = WholeCount(failuresGiven), successes = WholeCount(successesGiven);
         if (failures + successes > MostCounted) return NotCalculatedHere;
         if (!cumulative) return Finite(successes / (successes + failures) * PointProbability.Binomial(successes, successes + failures, p, 1 - p), above: true);
         double lower = PDF.betain(p, 1 - p, Followed(successes), Followed(failures) + 1, out int fault);
@@ -274,7 +274,7 @@ internal static partial class FunctionTable
             if (!Three(v, out double trials, out double p, out double alpha, out var e)) return e;
             if (trials < 0 || p < 0 || p > 1 || alpha < 0 || alpha > 1) return NUM;
             if (p == 0 || p == 1 || alpha == 0 || alpha == 1) return NUM;       // though CRITBINOM's description allows them
-            double n = Followed(Math.Floor(trials));
+            double n = Followed(WholeCount(trials));
             if (n > MostCounted) return NotCalculatedHere;
             // Where a chance equals alpha, the last figure of Excel's own sum decides whether it has reached it. For an alpha that
             // BINOM.DIST has worked out Excel answers with that count, as R does (only where it is 0, with 1). But for a typed
@@ -295,7 +295,7 @@ internal static partial class FunctionTable
             if (!Three(v, out double trials, out double p, out double from, out var e)) return e;
             if (!Later(v, call, 3, from, out double to, out e)) return e;
             if (trials < 0 || p < 0 || p > 1 || from < 0) return NUM;
-            double n = Math.Floor(trials), s = Math.Floor(from), s2 = Math.Floor(to);
+            double n = WholeCount(trials), s = WholeCount(from), s2 = WholeCount(to);
             if (s > n || s2 < s || s2 > n) return NUM;
             return n > MostCounted ? NotCalculatedHere : Finite(BinomialBetween((long)Followed(n), p, (long)s, (long)s2), above: p is > 0 and < 1);
         }));

@@ -286,14 +286,20 @@ internal static partial class FunctionTable
             double b = 0;
             if (Given(v, 1) && !ToolPakNum(v[1], out b, out var e)) return e;
             if (!ToolPakNum(v[0], out double a, out e)) return e;
-            EvalContext.Now?.Compared(a, b);
+            if (EvalContext.Now is { } now)
+            {
+                b = now.AsFirst(Value.Num(a), Value.Num(b)).Number;
+                now.Compared(a, b);
+            }
             return Value.Num(a == b ? 1 : 0);
         })));
         Reg("GESTEP", 1, 2, ToolPak(1, Each(v =>
         {
             double step = 0;
             if (Given(v, 1) && !ToolPakNum(v[1], out step, out var e)) return e;
-            return ToolPakNum(v[0], out double n, out e) ? Value.Num(n >= step ? 1 : 0) : e;
+            if (!ToolPakNum(v[0], out double n, out e)) return e;
+            if (EvalContext.Now is { } now) n = now.AsFirst(Value.Num(step), Value.Num(n)).Number;
+            return Value.Num(n >= step ? 1 : 0);
         })));
 
         Reg("BASE", 2, 3, EachOf((v, call) =>
@@ -373,7 +379,7 @@ internal static partial class FunctionTable
         {
             if (!PercentSum(ctx, call.Args[0], out double part, out var e)) return e;
             if (!PercentSum(ctx, call.Args[1], out double all, out e)) return e;
-            return all == 0 ? DIV0 : Value.Quotient(part, all);
+            return ctx.Bordered(all == 0 ? DIV0 : Value.Quotient(part, all), call.Def.Likeness, EvalContext.NextToNothing(all));
         });
     }
 }

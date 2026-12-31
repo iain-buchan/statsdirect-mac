@@ -15,10 +15,18 @@ internal static partial class FunctionTable
 {
     const double LogRootTwoPi = 0.91893853320467274178;
 
+    /// <summary>A count as Excel takes it: the whole number.</summary>
+    static double WholeCount(double given)
+    {
+        double count = Math.Floor(given);
+        EvalContext.Now?.Cut(count);
+        return count;
+    }
+
     /// <summary>Degrees of freedom as Excel takes them: the whole number, and at least one.</summary>
     static bool Df(double given, out double df)
     {
-        df = Math.Floor(given);
+        df = WholeCount(given);
         return df >= 1 && df <= 1e10;
     }
 
@@ -170,14 +178,14 @@ internal static partial class FunctionTable
         Reg("CONFIDENCE.NORM|CONFIDENCE", 3, 3, Each(v =>
         {
             if (!ToNum(v[0], out double alpha, out var e) || !ToNum(v[1], out double sd, out e) || !ToNum(v[2], out double size, out e)) return e;
-            double n = Math.Floor(size);
+            double n = WholeCount(size);
             if (alpha <= 0 || alpha >= 1 || sd <= 0 || n < 1) return NUM;
             return Finite(-PDF.gauinv(alpha / 2) * sd / Math.Sqrt(n), above: true);
         }));
         Reg("CONFIDENCE.T", 3, 3, Each(v =>
         {
             if (!ToNum(v[0], out double alpha, out var e) || !ToNum(v[1], out double sd, out e) || !ToNum(v[2], out double size, out e)) return e;
-            double n = Math.Floor(size);
+            double n = WholeCount(size);
             if (alpha <= 0 || alpha >= 1 || sd <= 0 || n < 1) return NUM;
             if (n == 1) return DIV0;
             if (!Df(n - 1, out _)) return NUM;
@@ -254,7 +262,7 @@ internal static partial class FunctionTable
         Reg("BINOM.DIST|BINOMDIST", 4, 4, Each(v =>
         {
             if (!ToNum(v[0], out double successes, out var e) || !ToNum(v[1], out double trials, out e) || !ToNum(v[2], out double p, out e) || !Flag(v[3], out bool cumulative, out e)) return e;
-            double k = Math.Floor(successes), n = Math.Floor(trials);
+            double k = WholeCount(successes), n = WholeCount(trials);
             if (k < 0 || k > n || p < 0 || p > 1 || n > 1e15) return NUM;
             if (p == 0 || p == 1)
             {
@@ -267,7 +275,7 @@ internal static partial class FunctionTable
         Reg("POISSON.DIST|POISSON", 3, 3, Each(v =>
         {
             if (!ToNum(v[0], out double events, out var e) || !ToNum(v[1], out double mean, out e) || !Flag(v[2], out bool cumulative, out e)) return e;
-            double k = Math.Floor(events);
+            double k = WholeCount(events);
             if (k < 0 || mean < 0 || k > 1e15) return NUM;
             return Finite(cumulative ? FunnelLimits.PoissonCdf((long)Followed(k), Followed(mean)) : PointProbability.Poisson(k, mean), above: mean > 0);
         }));

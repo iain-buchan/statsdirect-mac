@@ -78,8 +78,14 @@ internal static partial class FunctionTable
             // In whole numbers where a double cannot hold the squares, and where the differences are all but the same: whether they are is a
             // matter of every figure (second review of 1.4.0, finding 8).
             if (largest is > 1e-100 and < 1e100 && !Exact.Doubtful(squares.Hi, largest * largest, n)) t = mean.Value / Math.Sqrt((squares / (n - 1) / n).Value);
-            else if (double.IsNaN(t = Exact.PairedT(one, two))) return DIV0;
+            else if (double.IsNaN(t = Exact.PairedT(one, two)))
+            {
+                if (differences[0].Lo != 0 || !EvalContext.IsSame(differences[0].Hi, n)) Value.Unsure++;
+                return DIV0;
+            }
             df = n - 1;
+            foreach (double x in one) largest = Math.Max(largest, Math.Abs(x));
+            Beside(ctx, largest, Math.Abs(mean.Value / t));
             if (Math.Abs(t) > 1 / RoundingOfData) Value.Unsure++;
         }
         else
@@ -111,14 +117,29 @@ internal static partial class FunctionTable
                 variance = v1 + v2;
                 df = variance * variance / (v1 * v1 / (n1 - 1) + v2 * v2 / (n2 - 1));
             }
-            if (one.Squares.Hi == 0 && two.Squares.Hi == 0) return DIV0;
+            if (one.Squares.Hi == 0 && two.Squares.Hi == 0)
+            {
+                if (!EvalContext.IsSame(x.A.Min, x.Count) || !EvalContext.IsSame(y.A.Min, y.Count)) Value.Unsure++;
+                return DIV0;
+            }
             // A spread that all but vanishes beside the numbers of the other list is none that this arithmetic holds.
             if (variance < 1e-290) return NotCalculatedHere;
             double error = Math.Sqrt(variance);
             t = difference / error;
+            Beside(ctx, Math.Max(Math.Abs(one.Mean.Times(one.Power - power).Hi), Math.Abs(two.Mean.Times(two.Power - power).Hi)), error);
             if (error < RoundingOfData * Math.Max(Math.Abs(one.Mean.Times(one.Power - power).Hi), Math.Abs(two.Mean.Times(two.Power - power).Hi))) Value.Unsure++;
         }
         return Worked(tails * PDF.TProbability(Math.Abs(t), df), above: true);
+    }
+
+    /// <summary>
+    /// How large numbers are beside the standard error that is made of them. As many figures are lost of a probability, and twice as many where a variance is the
+    /// difference of two sums of squares, as Excel has it (Weighing.cs).
+    /// </summary>
+    static void Beside(EvalContext ctx, double largest, double error)
+    {
+        double times = error > 0 ? largest / error : 0;
+        if (ctx.Turn != 0 && double.IsFinite(times)) ctx.Scale = Math.Max(ctx.Scale, Math.Min(1E15, times * Math.Max(1, times)));
     }
 
     static Value FTest(EvalContext ctx, FuncNode call)
@@ -129,7 +150,12 @@ internal static partial class FunctionTable
         if (y == null) return early;
         if (x.Count < 2 || y.Count < 2) return DIV0;
         Middle one = x.Middle, two = y.Middle;
-        if (one.Squares.Hi == 0 || two.Squares.Hi == 0) return DIV0;
+        if (one.Squares.Hi == 0 || two.Squares.Hi == 0)
+        {
+            if (!(one.Squares.Hi == 0 && EvalContext.IsSame(x.A.Min, x.Count)) && !(two.Squares.Hi == 0 && EvalContext.IsSame(y.A.Min, y.Count))) Value.Unsure++;
+            return DIV0;
+        }
+        foreach (var (m, n) in ((Middle, long)[])[(one, x.Count), (two, y.Count)]) Beside(ctx, Math.Abs(m.Mean.Hi), Math.Sqrt(m.Squares.Hi / n) / Math.Sqrt(Math.Sqrt(n)));
         // The ratio of the variances may lie outside the range of a double where its probability does not (second review of 1.4.0, finding 12).
         double ratio = (one.Squares / (x.Count - 1) / (two.Squares / (y.Count - 1))).Value;
         int power = 2 * (one.Power - two.Power);
@@ -194,11 +220,12 @@ internal static partial class FunctionTable
         Middle m = sample.Middle;
         if (!given)
         {
-            if (m.Squares.Hi == 0) return DIV0;
+            if (IsLevel(m, sample)) return DIV0;
             sigma = Math.Sqrt((m.Squares / (n - 1)).Value);
         }
         else if (sigma <= 0) return NUM;
         double from = m.From(x).Value;
+        Beside(ctx, Math.Max(Math.Abs(x), Math.Max(Math.Abs(sample.A.Min), Math.Abs(sample.A.Max))), Math.ScaleB(sigma, given ? 0 : m.Power) / Math.Sqrt(n));
         // A spread that is given may be next to nothing beside the numbers, and so may what is left of them (second review of 1.4.0, finding 11).
         if (given && (m.Power != 0 || Exact.Doubtful(from, Math.Max(Math.Abs(x), Math.Max(Math.Abs(sample.A.Min), Math.Abs(sample.A.Max))), (int)n)))
             return Worked(PDF.alnorm(-Exact.FromMean(sample.Values, x, sigma)), above: true);

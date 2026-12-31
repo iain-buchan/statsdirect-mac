@@ -26,6 +26,12 @@ static class WeighingTests
         T.Run("changed ties in calculated columns and readers of their ranks", ChangedTies);
         T.Run("dense numeric criteria keep the answers and marks of individual cell comparisons", DenseCriteria);
         T.Run("repeated MAXIFS and MINIFS preserve ties, edits and analytical eligibility", RepeatedExtremes);
+        T.Run("one extrema range keeps its own sort and reuses it for close ties", OneExtremeRange);
+        T.Run("short standard deviation rows preserve precision and holds", ShortRowKeys);
+        T.Run("nearby conditional measures and their readers", CloseGroups);
+        T.Run("close winners remain protected through readers", CloseWinners);
+        T.Run("threshold midpoints protect readers and preserve coarse rounding", ThresholdMidpoints);
+        T.Run("numeric comparisons retain Excel text at the decimal boundaries", NumericCriteriaText);
         T.Run("overlapping MAXIFS and MINIFS keep bounded row positions across edits", OverlappingExtremes);
         T.Run("whole columns, long chains and many rows with such numbers", Many);
         T.RunLong("a worksheet with such numbers is the same however it came about", HoweverItCameAbout);
@@ -751,6 +757,177 @@ static class WeighingTests
                 }
             }
         }
+    }
+
+    static void OneExtremeRange()
+    {
+        // Reusing the last sort must never lend it to a different range, even
+        // if both have the same length and only the cutoff has changed.
+        try
+        {
+            RangeCache.KeepAlways(true);
+            var b = new Book();
+            for (int i = 1; i <= 321; i++) b.Set($"A{i}", i).Set($"B{i}", i);
+            b.F("D1", "=MAXIFS(B1:B320,A1:A320,\"<=\"&C1)");
+            b.F("E1", "=MAXIFS(B1:B320,A2:A321,\"<=\"&C1)");
+            b.F("F1", "=IFERROR(D1-E1,-1)");
+            foreach (int cutoff in new[] { 78, 2, 300, 78 })
+            {
+                b.Set("C1", cutoff).Calc();
+                T.True(b.Usable("D1") && b.V("D1").Number == cutoff, "original order");
+                T.True(b.Usable("E1") && b.V("E1").Number == cutoff - 1, "shifted order");
+                T.True(b.Usable("F1") && b.V("F1").Number == 1, "dependent");
+                var cache = b.W.Calc.Cache;
+                for (int offset = 0; offset <= 1; offset++)
+                {
+                    var stats = cache.Get(new RangeArea(b.S, offset, 0, offset + 319, 0));
+                    long before = cache.HeldNow;
+                    int low = cutoff - offset - 1;
+                    T.True(stats.Position(cutoff, 0.25) == (low, low + 1), "both sides of a tie");
+                    T.True(cache.HeldNow == before, "checking for a tie allocated a second sorted column");
+                }
+            }
+            b.F("G1", "=MEDIAN(A1:A320)").Set("A320", 1).Calc();
+            T.True(b.V("G1").Number == 159.5 && b.V("D1").Number == 320 && b.V("E1").Number == 319, "changed order");
+            b.Set("A320", 320).Set("B1", 999).Calc();
+            T.True(b.V("G1").Number == 160.5 && b.V("D1").Number == 999 && b.V("E1").Number == 999, "changed winner");
+        }
+        finally { RangeCache.KeepAlways(false); }
+    }
+
+    static void ShortRowKeys()
+    {
+        // Compare a single horizontal reference with explicit arguments on
+        // either side of the short-row cutoff and at large common offsets.
+        var b = new Book();
+        for (int n = 2; n <= 17; n++)
+        {
+            var refs = new List<string>();
+            for (int c = 0; c < n; c++)
+            {
+                string cell = $"{(char)('A' + c)}{n}";
+                refs.Add(cell);
+                b.Set(cell, 1e12 + (c * 37 % 41));
+            }
+            b.F($"R{n}", $"=STDEV.S(A{n}:{refs[^1]})");
+            b.F($"S{n}", $"=STDEV.S({string.Join(",", refs)})");
+        }
+        b.F("T2", "=IFERROR(R2,42)").Calc();
+        for (int n = 2; n <= 17; n++)
+            T.True(Shown(b, n - 1, 17) == Shown(b, n - 1, 18) && b.Usable($"R{n}"), $"row width {n}");
+        b.Set("B2", Math.BitIncrement(1e12)).Calc();
+        double sd = (Math.BitIncrement(1e12) - 1e12) / Math.Sqrt(2);
+        T.True(Math.Abs(b.V("R2").Number - sd) < 1e-19 && b.Usable("T2"), "adjacent measurements");
+        b.Set("B2", "missing").Calc();
+        T.True(b.V("R2").IsError && b.V("T2").Number == 42, "one observation");
+        b.Set("B2", 1e12 + 2).Calc();
+        T.True(b.Usable("T2") && b.V("T2").Number == Math.Sqrt(2), "numeric again");
+        var held = new Book();
+        held.W.BeginLoad();
+        held.Set("A2", 1).Saved("B2", "=A2+1", Value.Num(2), held: true);
+        held.F("R2", "=STDEV.S(A2:B2)").F("T2", "=IFERROR(R2,42)");
+        held.W.EndLoad();
+        held.W.VerifySaved();
+        held.Set("A2", 4).Calc();
+        T.True(!held.Usable("R2") && !held.Usable("T2"), "a held observation or its reader was released");
+    }
+
+    static void CloseWinners()
+    {
+        // These tests separate different choices of observation from
+        // slightly different values of the same measurement.
+        var b = new Book();
+        b.Set("A1", -1).F("A2", "=(2-8^(1/3))*1").Set("B1", 1).Set("B2", 1.00000000000001);
+        b.F("F2", "=MAXIFS(B1:B2,A1:A2,\"<=0\")").F("F3", "=AVERAGEIF(A1:A2,\"<=0\",B1:B2)");
+        b.F("G2", "=(F2-1)*1E14").F("G3", "=IFERROR((F3-1)*1E14,0)");
+        b.F("H2", "=(MAXIFS(B1:B2,A1:A2,\"<=0\")-1)*1E14").F("H3", "=(AVERAGEIF(A1:A2,\"<=0\",B1:B2)-1)*1E14");
+        b.F("I2", "=MAXIFS(B1:B2,A1:A2,\"<=0.001\")").F("I3", "=AVERAGEIF(A1:A2,\"<=0.001\",B1:B2)").Calc();
+        foreach (string cell in new[] { "F2", "F3", "G2", "G3", "H2", "H3" })
+            T.True(!b.Usable(cell), $"selection can change at {cell}");
+        T.True(b.Usable("I2") && b.Usable("I3"), "fixed selection");
+        b.Set("A2", -1).Calc();
+        T.True(b.Usable("G2") && b.Usable("G3") && b.V("G2").Number > 0.9, "settled selection");
+
+        var c = new Book();
+        c.F("A1", "=0.7*(1-5/1E15)").Set("A2", 0.7).F("B1", "=\"<=\"&A1");
+        c.F("C1", "=COUNTIF(A1:A2,B1)").F("D1", "=IFERROR(C1,0)").Calc();
+        T.True(!c.Usable("B1") && !c.Usable("C1") && !c.Usable("D1"), "product used as a threshold");
+        c.Set("A1", 0.65).Calc();
+        T.True(c.Usable("D1") && c.V("D1").Number == 1, "ordinary product threshold");
+    }
+
+    static void ThresholdMidpoints()
+    {
+        // Windows and Mac Excel can choose different rows on these same bits.
+        var b = new Book();
+        b.Set("B1", 3).Set("B2", 8).Set("C1", 1).Set("C2", 1.00500000000001);
+        b.F("D1", "=\"<=\"&A1").F("E1", "=MAXIFS(B1:B2,C1:C2,D1)");
+        b.F("F1", "=SUMIF(C1:C2,\"<=\"&A1,B1:B2)").F("G1", "=IFERROR(N(E1),17)");
+        b.F("H1", "=COUNTIF(C1:C2,\"<=\"&ROUND(A1,14))").F("I1", "=COUNTIF(C1:C2,\"<=\"&ROUND(A1,12))");
+        b.F("J1", "=CONCAT(\"<=\",-A1)").F("K1", "=C2<=A1");
+        string[] held = ["D1", "E1", "F1", "G1", "H1", "J1"];
+        foreach (string formula in new[] { "=1+22517998136875/2^52", "=1.005*(1+5/1E15)" })
+        {
+            b.F("A1", formula).Calc();
+            T.True(b.Usable("A1") && b.Usable("I1") && b.V("I1").Number == 1 && b.Usable("K1"), "ordinary comparison and coarser ROUND");
+            foreach (string cell in held) T.True(!b.Usable(cell), $"disputed threshold {cell}");
+            foreach (double delta in new[] { -1, 1 })
+            {
+                b.Set("A1", 1 + (22517998136875d + delta) / (1L << 52)).Calc();
+                foreach (string cell in held) T.True(b.Usable(cell), $"neighbour {cell} {delta}");
+                T.True(b.V("E1").Number == (delta < 0 ? 3 : 8), "changed membership");
+            }
+        }
+    }
+
+    static void NumericCriteriaText()
+    {
+        foreach (double x in new[] { 0, -0.0, 1, 1.25, 1.234567890123455, 999999999999999d, 1e15,
+                                      1e19, 1e20, 1e-19, 1e-20, 1e-100, 1e-300, 1e300 })
+            foreach (double v in new[] { x, -x, Math.BitIncrement(x), Math.BitDecrement(x) })
+                foreach (var op in new[] { "<", ">=", "<=", "<>" })
+                    T.True(Value.NumberText(v, 20, op) == op + Value.NumberText(v), $"criterion {op} {v:R}");
+        T.True(Value.NumberText(-999999999999999d) == "-999999999999999", "signed integer");
+        T.True(Value.NumberText(1e20) == "1E+20" && Value.NumberText(1e20, 21) == "100000000000000000000", "width");
+        T.True(Value.NumberText(0.00000000000000000001) == "1E-20", "negative exponent");
+    }
+
+    // Both desktop Excels put 8^(1/3) one step below 2. A changed cohort can
+    // move an average or an extreme by a last digit which a later calculation exposes.
+    static void CloseGroups()
+    {
+        const string key = "=(2-8^(1/3))*1";
+        var b = new Book().Set("A1", "Key").Set("B1", "Value").Set("C1", "Weight")
+            .Set("A2", -1).Set("B2", 1).Set("C2", 1)
+            .F("A3", key).Set("B3", 1.00000000000001).Set("C3", 1e-14)
+            .Set("D1", "Key").Set("D2", "<=0").Set("E1", "Key").Set("E2", "<1");
+        var read = b.W.AddSheet("Read");
+        string[] sensitive = [
+            "MAXIFS(B2:B3,A2:A3,\"<=0\")", "MINIFS(C2:C3,A2:A3,\"<=0\")",
+            "AVERAGEIF(A2:A3,\"<=0\",B2:B3)", "AVERAGEIFS(B2:B3,A2:A3,\"<=0\")",
+            "SUMIF(A2:A3,\"<=0\",C2:C3)", "SUMIFS(C2:C3,A2:A3,\"<=0\")",
+            "DMAX(A1:C3,2,D1:D2)", "DAVERAGE(A1:C3,2,D1:D2)", "DSUM(A1:C3,3,D1:D2)"
+        ];
+        for (int i = 0; i < sensitive.Length; i++)
+        {
+            b.F($"F{i+1}", "=" + sensitive[i]).F($"G{i+1}", $"=({sensitive[i]}-1)*1E14");
+            b.F($"A{i+1}", $"=IFERROR((Sheet1!F{i+1}-1)*1E14,-7)", read);
+        }
+        b.F("H1", "=MAXIFS(B2:B3,A2:A3,\"<1\")").F("H2", "=DSUM(A1:C3,3,E1:E2)")
+            .Set("I1", 1).Set("I2", 1).F("J1", "=8^(1/3)").Set("J2", 1)
+            .F("H3", "=MAXIFS(J1:J2,I1:I2,1)").F("H4", "=AVERAGEIF(I1:I2,1,J1:J2)");
+        void Check(bool safe)
+        {
+            b.Calc();
+            for (int i = 1; i <= sensitive.Length; i++)
+                T.True(b.Usable($"F{i}") == safe && b.Usable($"G{i}") == safe && b.Usable($"A{i}", read) == safe,
+                    $"conditional measure {sensitive[i-1]}, safe {safe}");
+            for (int i = 1; i <= 4; i++) T.True(b.Usable($"H{i}"), $"stable measure H{i}");
+        }
+        Check(false);
+        b.W.VerifySaved(); b.W.ReleaseHolds(); Check(false);
+        b.Set("A3", 0); Check(true);
+        b.F("A3", key); Check(false);
     }
 
     static void OverlappingExtremes()

@@ -58,7 +58,7 @@ static class ListTests
         ]),
         ("the exact total of the numbers as they are held: Excel rounds each sum on the way",
         [
-            "SUMIF(L1:L6,\">2\",C1:C3)", "SUM(SUMIF(L1:L6,\">2\",C1:C3))", "ARRAYTOTEXT(SUMIF(L1:L6,\">2\",C1:C3),1)",
+            "SUMIF(L1:L6,\">2\",C1:C3)", "SUM(SUMIF(L1:L6,\">2\",C1:C3))",
         ]),
         ("a column below 1 over several keys: Excel writes the error in quotation marks, as if it were a text",
         [
@@ -145,6 +145,16 @@ static class ListTests
                 bool forUse = sheet.GetState(row, Column(kind, row)).Usable;
                 if (forUse) usable++;
                 var judged = EdgeTests.Judge(here, there, EdgeTests.Allowed(formula));
+                // The exact sum is zero, but Excel writes its rounding error
+                // into the text. That text can become another formula's key.
+                // Check all three entry modes explicitly, outside the allowance
+                // for unlisted differences. Neither count may grow.
+                if (file == "excel-nested.txt" && row + 1 == 141937)
+                {
+                    T.True(!forUse && here.IsText && here.Text == "{0}" &&
+                        there == "\"{5.55111512312578E-17}\"", "nested SUMIF text is for viewing only");
+                    continue;
+                }
                 // Excel puts quotation marks round the three #VALUE!s. This was formerly
                 // a listed difference for use. Its lookup is sensitive to the last figure.
                 if (file == "excel-nested.txt" && row + 1 == 113162 && kind == 2)

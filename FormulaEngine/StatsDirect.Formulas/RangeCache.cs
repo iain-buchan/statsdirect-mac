@@ -249,8 +249,12 @@ internal struct GroupTotal
     /// <summary>What came of that.</summary>
     public Added? Full;
 
-    public void Add(double x)
+    // Use the same row codes as RowsUpTo, with a disjoint block for
+    // each column. The key depends on membership, not summation order.
+    public ulong Members;
+    public void Add(double x, ulong position)
     {
+        Members += EvalContext.Mixed(position + 1);
         if (Added.Count == 0) Min = Max = x;
         else if (x < Min) Min = x;
         else if (x > Max) Max = x;
@@ -502,6 +506,7 @@ internal sealed class RangeStats
     }
 
     RowMap? keyRows;
+    long sortNumber;
 
     // Both the ordinary scans during warm-up and the indexed comparisons
     // use exactly the same keys. A change to a key discards this RangeStats.
@@ -509,9 +514,14 @@ internal sealed class RangeStats
     {
         get
         {
+            if (sorted != null) return new(sorted, null);
             if (extremes == null || Owner == null || Area.Cols != 1 || Count != Area.Rows)
                 return new(Sorted, null);
-            return new(Area.Sheet.ColOrNull(Area.Col0)!.Numbers.AsSpan(Area.Row0, Area.Rows), KeyRows());
+            var rows = KeyRows();
+            var ordered = Owner.LastSort(sortNumber, Area.Rows);
+            return ordered.IsEmpty
+                ? new(Area.Sheet.ColOrNull(Area.Col0)!.Numbers.AsSpan(Area.Row0, Area.Rows), rows)
+                : new(ordered, null);
         }
     }
 
@@ -520,7 +530,7 @@ internal sealed class RangeStats
         if (keyRows != null) return keyRows;
         int n = Area.Rows;
         var order = new RowMap(n);
-        var work = Owner!.ExtremeWork(n);
+        var work = Owner!.ExtremeWork(n, out sortNumber);
         Area.Sheet.ColOrNull(Area.Col0)!.Numbers.AsSpan(Area.Row0, n).CopyTo(work);
         order.Sort(work);
         Took(order.Size);
@@ -804,8 +814,28 @@ internal sealed class RangeStats
     }
 
     /// <summary>How many of the numbers are below x, and how many are below or equal, where those as near as this are equal.</summary>
-    public (int Below, int BelowOrEqual) Position(double x, double near) =>
-        (Position(Math.BitDecrement(x - near)).BelowOrEqual, Position(x + near).BelowOrEqual);
+    public (int Below, int BelowOrEqual) Position(double x, double near)
+    {
+        double before = Math.BitDecrement(x - near), last = x + near;
+        if (keyRows == null || Owner == null || sorted != null)
+            return (Position(before).BelowOrEqual, Position(last).BelowOrEqual);
+
+        // The extrema order includes all equal keys. Avoid a second sort just
+        // to count the possible ties. Preserve both original rounded cuts.
+        var order = CutOrder;
+        return (Through(order, before), Through(order, last));
+
+        static int Through(CutValues order, double value)
+        {
+            int lo = 0, hi = order.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >>> 1;
+                if (order[mid] <= value) lo = mid + 1; else hi = mid;
+            }
+            return lo;
+        }
+    }
 
     /// <summary>How many of the numbers are below x, and how many are below or equal.</summary>
     public (int Below, int BelowOrEqual) Position(double x)
@@ -846,8 +876,15 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
     // At most one temporary key column per cache. Sorting is synchronous,
     // overwrites the entire span and publishes only an independent row map.
     double[]? extremeWork;
-    internal Span<double> ExtremeWork(int rows)
+    // While one range is queried repeatedly its sorted keys are already in
+    // the buffer. The next sort cancels this shortcut before touching the buffer.
+    long sortNumber;
+    internal ReadOnlySpan<double> LastSort(long number, int rows) =>
+        number == sortNumber ? extremeWork.AsSpan(0, rows) : default;
+
+    internal Span<double> ExtremeWork(int rows, out long number)
     {
+        number = ++sortNumber;
         if (extremeWork == null || extremeWork.Length < rows)
         {
             int before = extremeWork?.Length ?? 0;

@@ -223,9 +223,49 @@ internal static partial class FunctionTable
     {
         long n = s.Count;
         if (n < (sample ? 2 : 1)) return DIV0;
-        ref readonly Middle m = ref s.Middle;
+        return Spread(s.Middle, n, sample, root);
+    }
+
+    static Value Spread(in Middle m, long n, bool sample, bool root)
+    {
         double v = (m.Squares / (sample ? n - 1 : n)).Value;
         return Real(root ? Value.Scaled(Math.Sqrt(v), m.Power) : Value.Scaled(v, 2.0 * m.Power));
+    }
+
+    // A short row of measurements is a common calculated key for MAXIFS.
+    // Enter the range exactly once. Keep the ordinary path for other arguments
+    // and for any row with an error, a gap or a cell held from analysis.
+    static Value SampleDeviation(EvalContext ctx, FuncNode call)
+    {
+        if (call.Args.Length != 1 || call.Args[0] is not AreaRefNode reference ||
+            !reference.TryArea(ctx, out var area) || area.Rows != 1 || area.Cols is < 2 or > 16)
+        {
+            var all = Numbers(ctx, call, out var early);
+            return all == null ? early : Spread(all, sample: true, root: true);
+        }
+        if (ctx.Blocked || !ctx.Enter(ref area)) return Value.Empty;
+        int row = area.Row0;
+        if (area.Rows == 1 && area.Cols is >= 2 and <= 16)
+        {
+            Span<double> data = stackalloc double[area.Cols];
+            var read = Agg.New();
+            for (int j = 0; j < data.Length; j++)
+            {
+                var column = area.Sheet.ColOrNull(area.Col0 + j);
+                if (column == null || column.AnyDoubt || row >= column.Capacity ||
+                    column.Kinds[row] != (byte)ValueKind.Number) break;
+                read.Add(data[j] = column.Numbers[row]);
+            }
+            if (read.Count == data.Length)
+            {
+                ctx.NoteRead(read);
+                return Spread(new Middle(data), read.Count, sample: true, root: true);
+            }
+        }
+        var kept = ctx.Stats(call, 0, area);
+        if (kept.A.Error != ErrorCode.None) return Value.Err(kept.A.Error);
+        ctx.NoteRead(kept.A);
+        return Spread(kept, sample: true, root: true);
     }
 
     /// <summary>The value met most often and, among those met as often, the one that stands first; not a number when none is met twice.</summary>
@@ -482,6 +522,7 @@ internal static partial class FunctionTable
         if (criterionValue.IsLong) return VALUE;
         var criterion = Criterion.Parse(criterionValue).In(ctx);
         if (criterion.IsUnsure) return NotCalculatedHere;
+        bool testMayMove = what != 0 && ctx.Slight;
         bool separate = what != 0 && args.Length > 2;
         if (separate && args[2] is MissingNode) return VALUE;
         RangeArea values = tests;
@@ -497,6 +538,12 @@ internal static partial class FunctionTable
             if (!ctx.Enter(ref values)) return Value.Empty;
         }
         ctx.Selected(SplitGroup(ctx, tests, criterion) ? 1 : 0);
+        ctx.Members = null;
+        return ctx.GroupAnswer(testMayMove, GroupIf(ctx, call, what, full, tests, values, criterion, criterionValue));
+    }
+
+    static Value GroupIf(EvalContext ctx, FuncNode call, int what, in RangeArea full, in RangeArea tests, in RangeArea values, in Criterion criterion, in Value criterionValue)
+    {
         bool large = values.Rows * (long)values.Cols >= RangeCache.KeepFrom, sure = false;
         if (large && tests.Col0 == tests.Col1)
         {
@@ -560,6 +607,7 @@ internal static partial class FunctionTable
     /// </summary>
     static bool TotalOf(EvalContext ctx, ref GroupTotal group, bool mean, out Value answer)
     {
+        ctx.Members = (group.Members, group.Added.Count);
         Running r = group.Added;
         answer = default;
         if (group.Numbers is { } numbers) group.Full = InFull(numbers, r.Sum, mean, ctx.SumsAs != 0);
@@ -666,7 +714,7 @@ internal static partial class FunctionTable
                 else if (!counts) continue;
                 else if (criterion.ComparesTexts && criterion.SameInDoubt(tc!.Texts![tr])) Value.Unsure++;
                 if (vk == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)vc.Numbers[vr]);
-                total.Add(vc.Numbers[vr]);
+                total.Add(vc.Numbers[vr], ((ulong)j << 20) + (uint)i);
             }
         }
         if (doubt) return NotCalculatedHere;
@@ -765,7 +813,7 @@ internal static partial class FunctionTable
     // allowing all members of the boundary group to move at once.
     // With two calculated tests on a row, both may also have to change for
     // the row to pass. That matters to counts, totals and means as well.
-    static bool JointBoundary(EvalContext ctx, RangeArea[] areas, Criterion[] criteria, int what)
+    static bool JointBoundary(EvalContext ctx, ReadOnlySpan<RangeArea> areas, ReadOnlySpan<Criterion> criteria, int what)
     {
         bool extreme = what is 3 or 4;
         if (!extreme)
@@ -859,6 +907,7 @@ internal static partial class FunctionTable
         int first = what == 0 ? 0 : 1;
         if ((args.Length - first) % 2 != 0 || args.Length - first < 2) return VALUE;
         int tests = (args.Length - first) / 2;
+        if (tests == 1 && what is 3 or 4) return OneExtreme(ctx, call, what);
         // The ranges of the tests, and last that of the values, or once more the first where rows are counted.
         var areas = new RangeArea[tests + 1];
         var criteria = new Criterion[tests];
@@ -888,6 +937,7 @@ internal static partial class FunctionTable
             (criteria[first1], criteria[t]) = (criteria[t], criteria[first1]);
             (given[first1], given[t]) = (given[t], given[first1]);
         }
+        bool testMayMove = what != 0 && ctx.Slight;
         RangeArea values = areas[0];
         if (what != 0)
         {
@@ -903,10 +953,43 @@ internal static partial class FunctionTable
             for (int t = 0; t < tests; t++) given[tests + t] = Value.Num((criteria[t] = criteria[t].In(ctx)).Near);
         }
         ctx.Selected(JointBoundary(ctx, areas, criteria, what) ? 1 : 0);
-        if (what is 3 or 4 && tests == 1 && shape.Cols == 1 && shape.Rows == values.Rows &&
-            RangeStats.TryExtreme(ctx, what, areas[0], values, criteria[0], false, out double best, out _))
-            return Value.Num(best);
+        ctx.Members = null;
+        return ctx.GroupAnswer(testMayMove, ManyIfsReady(ctx, what, shape, areas, criteria, given));
+    }
 
+    // A filled column can ask about the same range thousands of times, including
+    // the checks for last-figure changes. Only a scan needs arrays it can retain.
+    static Value OneExtreme(EvalContext ctx, FuncNode call, int what)
+    {
+        var args = call.Args;
+        if (!Cells(ctx, args[1], out var keys, out var notCells)) return notCells;
+        var shape = keys;
+        if (ctx.Blocked || !ctx.Enter(ref keys)) return Value.Empty;
+        Value given = One(ctx, args[2]);
+        if (ctx.Blocked) return Value.Empty;
+        if (given.IsLong) return VALUE;
+        var test = Criterion.Parse(given);
+        if (test.IsUnsure) return NotCalculatedHere;
+        bool testMayMove = ctx.Slight;
+        if (!Cells(ctx, args[0], out var values, out var noValues)) return noValues;
+        if (values.Rows != shape.Rows || values.Cols != shape.Cols) return VALUE;
+        if (!ctx.Enter(ref values)) return Value.Empty;
+        bool nearby = ctx.Nearby(1) > 0;
+        if (nearby) test = test.In(ctx);
+        ctx.Selected(JointBoundary(ctx, [keys, values], [test], what) ? 1 : 0);
+        ctx.Members = null;
+        if (shape.Cols == 1 && shape.Rows == values.Rows &&
+            RangeStats.TryExtreme(ctx, what, keys, values, test, false, out double best, out _))
+            return ctx.GroupAnswer(testMayMove, Value.Num(best));
+        return ctx.GroupAnswer(testMayMove, ManyIfsReady(ctx, what, shape, [keys, values], [test],
+            nearby ? [given, Value.Num(test.Near)] : [given]));
+    }
+
+    static Value ManyIfsReady(EvalContext ctx, int what, in RangeArea shape, RangeArea[] areas,
+        Criterion[] criteria, Value[] given)
+    {
+        int tests = criteria.Length;
+        ref readonly var values = ref areas[tests];
         int rows = values.Rows, cols = shape.Cols;
         if (what == 0) foreach (var area in areas) rows = Math.Max(rows, area.Rows);
         else
@@ -1013,7 +1096,7 @@ internal static partial class FunctionTable
                 if (inDoubt) { doubt = true; continue; }
                 if (what == 0) { n++; continue; }
                 if (vc!.Kinds[vr] == (byte)ValueKind.Error) return Value.Err((ErrorCode)(int)vc.Numbers[vr]);
-                total.Add(vc.Numbers[vr]);
+                total.Add(vc.Numbers[vr], ((ulong)j << 20) + (uint)i);
                 n++;
             }
 
@@ -1361,7 +1444,7 @@ internal static partial class FunctionTable
             if (!Total(ctx, call, ref agg)) return Value.Empty;
             return agg.Error != ErrorCode.None ? Value.Err(agg.Error) : Value.Num(agg.Count == 0 ? 0 : agg.Max);
         });
-        Reg("STDEV.S|STDEV", 1, Any, OfNumbers(s => Spread(s, sample: true, root: true)));
+        Reg("STDEV.S|STDEV", 1, Any, SampleDeviation);
         Reg("STDEV.P|STDEVP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: true)));
         Reg("VAR.S|VAR", 1, Any, OfNumbers(s => Spread(s, sample: true, root: false)));
         Reg("VAR.P|VARP", 1, Any, OfNumbers(s => Spread(s, sample: false, root: false)));

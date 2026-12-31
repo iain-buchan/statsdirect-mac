@@ -61,6 +61,8 @@ internal enum Way : byte
     Holds,
     /// <summary>The same, and its answer is a rounded number, in which no difference is one of the last figure.</summary>
     Rounds,
+    /// <summary>A choice of rows by numeric tests. Two measures can differ in the last figure alone.</summary>
+    Groups,
 }
 
 /// <summary>What the steps of a function in plain numbers lose beside a share of its answer.</summary>
@@ -549,7 +551,7 @@ internal sealed partial class EvalContext
     // 1, 2, 3 and 5 identify branch tests, CHOOSE, SWITCH and INDEX respectively. Other selectors
     // record the actual address or positions before reading any values. The arrays belong to the
     // selector and are complete at this point, so they need no copy.
-    const ulong ByAddress = 8, ByPosition = 9, ByRows = 10, ByColumns = 11;
+    const ulong ByAddress = 8, ByPosition = 9, ByRows = 10, ByColumns = 11, ByGroup = 12;
 
     public void Selected(FuncNode call, in RangeArea area, Use use)
     {
@@ -582,6 +584,24 @@ internal sealed partial class EvalContext
         }
     }
 
+    // For a conditional sum or mean compare the selected observations,
+    // not the rounding of the sum. A cached answer carries the same key.
+    public (ulong Key, long Count)? Members;
+
+    // A changed cohort can give an almost identical answer whose difference is amplified afterwards.
+    // Keep the usual leeway when only the measurements may move, with all tests fixed.
+    public Value GroupAnswer(bool testMayMove, Value answer)
+    {
+        if (Weighs(testMayMove, ByGroup) && !Blocked)
+        {
+            if (Members is { } rows)
+                Chose(Value.Num(rows.Count), Way.Groups, [unchecked((int)rows.Key), unchecked((int)(rows.Key >> 32))]);
+            else
+                Chose(answer, Way.Groups);
+        }
+        return answer;
+    }
+
     public void Selected(int position)
     {
         if (Weighs(Slight, ByPosition) && !Blocked) Chose(Value.Num(position), Way.Takes);
@@ -594,7 +614,7 @@ internal sealed partial class EvalContext
 
     static bool Mask(in Made entry) => entry.Result.Kind == ValueKind.Array && entry.By is '=' or 'N' or 'L' or 'G' or '<' or '>';
 
-    static bool Selects(ulong by) => by is 1 or 2 or 3 or 5 or ByAddress or ByPosition or ByRows or ByColumns;
+    static bool Selects(ulong by) => by is 1 or 2 or 3 or 5 or ByAddress or ByPosition or ByRows or ByColumns or ByGroup;
 
     /// <summary>Whether the choices of this maker say which of two numbers is the larger (OrderOf).</summary>
     static bool IsOrder(ulong by) => by is '=' or 'N' or 1 or 3 or 4;
@@ -809,6 +829,7 @@ internal sealed partial class EvalContext
     bool Near(double a, double b, Way way)
     {
         if (a == b) return true;
+        if (way == Way.Groups) return false;
         const double end = 9007199254740992;
         if (Math.Floor(a) == a && Math.Floor(b) == b && Math.Abs(a) < end && Math.Abs(b) < end) return false;
         double apart = Math.Abs(a - b), share = way == Way.Rounds ? 3E-15 : Math.Clamp(1E5 * Moved, 1E-11, 1E-4);
@@ -1558,12 +1579,16 @@ internal sealed partial class Calculator
         slight = ctx.Slight;
         if (ctx.TaintedByInput || ctx.TaintedByFunction || ctx.NotCalculated) return;
         if (IsNoNumber(result)) ctx.EndsIn(result);
-        if (!ctx.AnyChoice) return;
+        // A text helper may itself be used as a criterion in another cell.
+        // Check its spelling in the arithmetic replay even if it makes no choice.
+        bool checkText = slight && result.IsText;
+        bool choicesToCheck = ctx.AnyChoice;
+        if (!choicesToCheck && !checkText) return;
         if (viewBytes > ManyViewBytes) ForgetViews();
         var outside = (ctx.ReadBeyond, ctx.RateOfSeveral, ctx.SeveralReferences, ctx.Refused);
         bool apart = false, same = true, cuts = ctx.AnyCut;
         // Where the result shows such a number itself, one look has to say so (same); where it does not, it is the same in every look with the same choices.
-        bool byOrders = ctx.OnlyOrders && !RangeCache.Nothing, raw = ctx.Raw != 0;
+        bool byOrders = !checkText && ctx.OnlyOrders && !RangeCache.Nothing, raw = ctx.Raw != 0;
         int choices = ctx.Choices;
         long since = Stopwatch.GetTimestamp();
         ctx.Weighing = true;
@@ -1571,7 +1596,7 @@ internal sealed partial class Calculator
         {
             Look(EvalContext.Totals);
             ulong hairs = ctx.Hairs;
-            if (hairs != 0)
+            if (choicesToCheck && hairs != 0)
             {
                 if (cuts) { Look(EvalContext.CoarseUp); Look(EvalContext.CoarseDown); }
                 Look(EvalContext.FarUp);
@@ -1606,6 +1631,7 @@ internal sealed partial class Calculator
             if (quick && look is EvalContext.CoarseUp or EvalContext.CoarseDown) return;
             apart = !LookAt(look, definition, sheet, row, col, result, out Value other, ref quick);
             if (quick && !apart) return;
+            if (checkText && look == EvalContext.Totals && !Identical(result, other)) apart = true;
             // Where nothing came out otherwise there are as many choices as at first. If not, some were held against others than their own.
             if (!apart && !ctx.Apart && ctx.Choices != choices)
             {

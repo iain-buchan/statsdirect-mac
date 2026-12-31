@@ -894,7 +894,18 @@ internal static partial class FunctionTable
         double wanted = mode == 0 ? Value.Whole(places) : Math.Truncate(places);
         if (x == 0) return Value.Num(0);
         if (mode == 1 && wanted < -308) return NUM;
-        x = Value.To15(x);
+        x = Value.To15(x, out double alternative);
+        Value result = RoundFigures(x, wanted, mode);
+        if (alternative != 0)
+        {
+            Value other = RoundFigures(alternative, wanted, mode);
+            if (result.Kind != other.Kind || result.Number != other.Number) Value.Unsure++;
+        }
+        return result;
+    }
+
+    static Value RoundFigures(double x, double wanted, int mode)
+    {
         // Every one of the number's fifteen figures stands before that place: it is its own rounding (ROUND(2.15,400) is 2.15).
         if (wanted >= 16 - Math.Floor(Math.Log10(Math.Abs(x)))) return Value.Num(x);
         int digits = (int)Math.Max(-400, Math.Min(400, wanted));

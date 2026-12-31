@@ -96,6 +96,20 @@ public readonly struct Value
         return Result(d);
     }
 
+    // Rounding a product to 64 significant bits before 53 can choose the
+    // even neighbour of an odd result. E.g. Excel on Windows and Mac
+    // disagree for .7 * (1 - 5 / 1e15). A 64-bit rounding bin extends
+    // 1/4096 of a double step to either side of its centre. FMA recovers
+    // the residual without a second rounding of the product.
+    internal static double OtherProduct(double x, double y, double product)
+    {
+        if ((BitConverter.DoubleToInt64Bits(product) & 1) == 0 || !double.IsFinite(product)) return product;
+        double residual = Math.FusedMultiplyAdd(x, y, -product);
+        if (residual == 0) return product;
+        double neighbour = residual > 0 ? Math.BitIncrement(product) : Math.BitDecrement(product);
+        return Math.Abs(residual) >= (2047.0 / 4096) * Math.Abs(neighbour - product) ? neighbour : product;
+    }
+
     public static Value Product(double x, double y)
     {
         double p = x * y;
@@ -180,31 +194,71 @@ public readonly struct Value
     /// those take twenty characters at most, otherwise with an exponent. The parts of a complex number are written in
     /// plain digits up to 21 characters (<paramref name="most"/>).
     /// </summary>
-    public static string NumberText(double d, int most = 20)
+    public static string NumberText(double d, int most = 20) => NumberText(d, most, "");
+
+    // Formatting a comparison such as "<="&D1 should allocate just the joined
+    // text. Keep the usual fifteen figures, including exact half-way rounding.
+    internal static string NumberText(double d, int most, string prefix)
     {
-        if (d == 0) return "0";
-        Figures15(Math.Abs(d), out long figures, out int exponent);
+        if (d == 0) return prefix.Length == 0 ? "0" : prefix + "0";
+        if (most >= 15 && Math.Abs(d) < 1e15 && d == Math.Truncate(d))
+        {
+            Span<char> wholeDigits = stackalloc char[16];
+            ((long)d).TryFormat(wholeDigits, out int count, default, CultureInfo.InvariantCulture);
+            return string.Concat(prefix.AsSpan(), wholeDigits[..count]);
+        }
+        Figures15(Math.Abs(d), out long figures, out int exponent, out double alternative);
+        // General number-to-text conversion. Complex components (width 21)
+        // have their own Excel spelling and are not numeric criteria.
+        if (most == 20 && alternative != 0) Unsure++;
         Span<char> digits = stackalloc char[20];
         figures.TryFormat(digits, out int n, default, CultureInfo.InvariantCulture);
         while (n > 1 && digits[n - 1] == '0') n--;
-        var text = new System.Text.StringBuilder(24);
-        if (d < 0) text.Append('-');
-        // In plain digits unless that takes more than twenty characters, the sign aside: 1E+20, 1.42857142857143E-06.
         int plain = exponent < 0 ? 1 - exponent + n : n <= exponent + 1 ? exponent + 1 : n + 1;
+        Span<char> text = stackalloc char[plain > most ? 24 : plain + 1];
+        int used = 0;
+        if (d < 0) text[used++] = '-';
         if (plain > most)
         {
-            text.Append(digits[0]);
-            if (n > 1) text.Append('.').Append(digits[1..n]);
-            text.Append(exponent < 0 ? "E-" : "E+").Append(Math.Abs(exponent).ToString("00", CultureInfo.InvariantCulture));
+            text[used++] = digits[0];
+            if (n > 1)
+            {
+                text[used++] = '.';
+                digits[1..n].CopyTo(text[used..]);
+                used += n - 1;
+            }
+            text[used++] = 'E';
+            text[used++] = exponent < 0 ? '-' : '+';
+            Math.Abs(exponent).TryFormat(text[used..], out int count, "D2", CultureInfo.InvariantCulture);
+            used += count;
         }
-        else if (exponent < 0) text.Append("0.").Append('0', -exponent - 1).Append(digits[..n]);
+        else if (exponent < 0)
+        {
+            text[used++] = '0';
+            text[used++] = '.';
+            text.Slice(used, -exponent - 1).Fill('0');
+            used += -exponent - 1;
+            digits[..n].CopyTo(text[used..]);
+            used += n;
+        }
         else
         {
             int whole = exponent + 1;
-            if (n <= whole) text.Append(digits[..n]).Append('0', whole - n);
-            else text.Append(digits[..whole]).Append('.').Append(digits[whole..n]);
+            if (n <= whole)
+            {
+                digits[..n].CopyTo(text[used..]);
+                text.Slice(used + n, whole - n).Fill('0');
+                used += whole;
+            }
+            else
+            {
+                digits[..whole].CopyTo(text[used..]);
+                text[used + whole] = '.';
+                digits[whole..n].CopyTo(text[(used + whole + 1)..]);
+                used += n + 1;
+            }
         }
-        return text.ToString();
+        return string.Concat(prefix.AsSpan(), text[..used]);
     }
 
     /// <summary>A text cut off at the longest there is: never within a character that is held as a pair, such as an emoji.</summary>
@@ -388,15 +442,19 @@ public readonly struct Value
     }
 
     /// <summary>A number to fifteen significant figures, halves away from zero.</summary>
-    public static double To15(double x)
+    public static double To15(double x) => To15(x, out _);
+
+    internal static double To15(double x, out double alternative)
     {
+        alternative = 0;
         if (x == 0 || !double.IsFinite(x)) return x;
         double a = Math.Abs(x);
         if (a < 1e15 && a == Math.Truncate(a)) return x;
         // A count of hundredths is its own rounding too (74.5, 0.07): the usual case, and it needs no text.
         double hundredths = Math.Round(a * 100);
         if (hundredths < 1e13 && hundredths / 100 == a) return x;
-        Figures15(a, out long figures, out int exponent);
+        Figures15(a, out long figures, out int exponent, out alternative);
+        if (x < 0) alternative = -alternative;
         double rounded = Of15(figures, exponent - 14);
         return x < 0 ? -rounded : rounded;
     }
@@ -416,7 +474,43 @@ public readonly struct Value
     /// first of them: 0.1+0.2 is 300000000000000 and -1.
     /// </summary>
     internal static void Figures15(double a, out long figures, out int exponent)
+        => Figures15(a, out figures, out exponent, out _);
+
+    // Excel builds have made opposite text and ROUND choices on the same
+    // binary input (e.g. 1 + 22517998136875 / 2^52). For a decision within
+    // 1/128 of one binary step of the decimal midpoint, also report the
+    // other 15-digit result. This covers the observed differences up to
+    // 0.00201 steps with margin. Do not change direct numeric comparisons.
+    static void Figures15(double a, out long figures, out int exponent, out double alternative)
     {
+        alternative = 0;
+        // Numeric comparisons in a filled column can ask for these same
+        // figures millions of times. For this interval the decimal scale
+        // is an exact integer and the binary denominator is 2^3 to 2^56.
+        // The product has at most 103 bits. Adding half the denominator
+        // before the shift gives the same exact half-up result.
+        if (a >= 0.1 && a < 1e15)
+        {
+            int lo = 0, hi = 15;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (a >= PowersOfTen[mid]) lo = mid + 1; else hi = mid;
+            }
+            exponent = lo - 1;
+            ulong bits = BitConverter.DoubleToUInt64Bits(a);
+            int shift = 1075 - (int)(bits >> 52);
+            ulong mantissa = (bits & 0xFFFFFFFFFFFFFUL) | (1UL << 52);
+            UInt128 product = Math.BigMul(mantissa, (ulong)PowersOfTen[14 - exponent]);
+            long half = 1L << (shift - 1);
+            long remainder = (long)(product & (ulong)(2 * half - 1)) - half;
+            figures = (long)((product + (ulong)half) >> shift);
+            if (Math.Abs(remainder) <= (long)PowersOfTen[14 - exponent] / 128)
+                alternative = Of15(figures + (remainder < 0 ? 1 : -1), exponent - 14);
+            if (figures == 1000000000000000) { figures = 100000000000000; exponent++; }
+            return;
+        }
+
         // Seventeen figures, correctly rounded, are quick to write. The two beyond the fifteenth say which way to go,
         // unless they read 50: then the number is within half a step of the half-way point, and exact arithmetic decides.
         Span<char> text = stackalloc char[32];          // d.dddddddddddddddd E+ddd
@@ -427,12 +521,14 @@ public readonly struct Value
         for (int i = 20; i < length; i++) exponent = exponent * 10 + (text[i] - '0');
         if (text[19] == '-') exponent = -exponent;
         int beyond = (text[16] - '0') * 10 + (text[17] - '0');
-        bool up = beyond > 50 || (beyond == 50 && AtLeastHalf(a, figures, exponent));
+        bool close = false;
+        bool up = beyond > 50 || (beyond == 50 && AtLeastHalf(a, figures, exponent, out close));
+        if (close) alternative = Of15(up ? figures : figures + 1, exponent - 14);
         if (up && ++figures == 1000000000000000) { figures = 100000000000000; exponent++; }
     }
 
     /// <summary>Whether a is at least the number half way between the fifteen figures given and the next: worked out exactly.</summary>
-    static bool AtLeastHalf(double a, long figures, int exponent)
+    static bool AtLeastHalf(double a, long figures, int exponent, out bool close)
     {
         long bits = BitConverter.DoubleToInt64Bits(a);
         int binary = (int)((bits >> 52) & 0x7FF);
@@ -443,6 +539,8 @@ public readonly struct Value
         int power = exponent - 15;
         if (binary >= 0) left <<= binary; else right <<= -binary;
         if (power >= 0) right *= System.Numerics.BigInteger.Pow(10, power); else left *= System.Numerics.BigInteger.Pow(10, -power);
+        // One binary step in these units is left / mantissa.
+        close = (System.Numerics.BigInteger.Abs(left - right) * mantissa << 7) <= left;
         return left >= right;
     }
 

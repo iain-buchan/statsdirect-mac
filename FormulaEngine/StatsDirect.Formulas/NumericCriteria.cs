@@ -54,7 +54,7 @@ internal static partial class FunctionTable
             for (int i = 0; i < rows; i++)
             {
                 EvalContext.Steps(ref taken, 2);
-                if (((x[i] < limit) == below) & ((z[i] < right) == less)) Take(ref total, what, y[i]);
+                if (((x[i] < limit) == below) & ((z[i] < right) == less)) Take(ref total, what, y[i], i);
             }
         }
         else
@@ -62,16 +62,16 @@ internal static partial class FunctionTable
             for (int i = 0; i < rows; i++)
             {
                 EvalContext.Steps(ref taken);
-                if ((x[i] < limit) == below) Take(ref total, what, y[i]);
+                if ((x[i] < limit) == below) Take(ref total, what, y[i], i);
             }
         }
         return true;
 
         // The group cache is keyed by operation. A count or an extremum does
         // not use the sum. A sum or mean also needs the extrema for NoteRead.
-        static void Take(ref GroupTotal group, int operation, double number)
+        static void Take(ref GroupTotal group, int operation, double number, int row)
         {
-            if (operation is 1 or 2) group.Add(number);
+            if (operation is 1 or 2) group.Add(number, (uint)row);
             else if (operation == 0) group.Added.Count++;
             else
             {

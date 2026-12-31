@@ -399,7 +399,18 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             {
                 case '+': return Value.Result(together ? ctx.AsOne(x, x + y) : Last ? ctx.LastSum(x, x + y) : x + y);
                 case '-': return Value.Result(together ? ctx.AsOne(x, x - y) : Last ? ctx.LastSum(x, x - y) : x - y);
-                case '*': return Value.Product(x, y);
+                case '*':
+                {
+                    Value answer = Value.Product(x, y);
+                    if (!answer.IsNumber) return answer;
+                    double other = Value.OtherProduct(x, y, answer.Number);
+                    if (other != answer.Number)
+                    {
+                        ctx.Slight = true;
+                        if (ctx.Turn == EvalContext.Totals) return Value.Result(other);
+                    }
+                    return answer;
+                }
                 case '/': return ctx.Bordered(Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y), '/', divisor && EvalContext.NextToNothing(y));
             }
         }
@@ -432,6 +443,15 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         return result;
     }
 
+    // Outside the scalar path there may be no separate look at the
+    // alternate product. Do not promote an unchecked array or conversion.
+    static Value WorksheetProduct(double x, double y)
+    {
+        Value v = Value.Product(x, y);
+        if (v.IsNumber && Value.OtherProduct(x, y, v.Number) != v.Number) Value.Unsure++;
+        return v;
+    }
+
     /// <summary>One operator on two single values. L, G and N stand for &lt;=, &gt;= and &lt;&gt;; p and m for a formula's last + and -.</summary>
     public static Value Apply(char op, in Value l, in Value r)
     {
@@ -451,13 +471,15 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
                     'm' => Value.Result(Value.NearZero(x, x - y)),
                     'P' => Value.Result(Value.Further(x, x + y)),
                     'M' => Value.Result(Value.Further(x, x - y)),
-                    '*' => Value.Product(x, y),
+                    '*' => WorksheetProduct(x, y),
                     '/' => Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y),
                     _ => Power(x, y),
                 };
             case '&':
                 if (l.IsError) return l;
                 if (r.IsError) return r;
+                if (l.Kind == ValueKind.Text && l.Text.Length <= 2 && r.Kind == ValueKind.Number)
+                    return Value.Str(Value.NumberText(r.Number, 20, l.Text));
                 string first = l.ToString(), second = r.ToString();
                 // No text is longer than Excel's 32,767 characters: the rest is cut off, as in Excel.
                 return Value.Str(first.Length + second.Length > Value.MostText ? Value.Cut(string.Concat(first, second.AsSpan(0, Value.MostText - first.Length))) : string.Concat(first, second));
@@ -1334,7 +1356,10 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
                     case 'm': v = Value.NearZero(p, p - q); break;
                     case 'P': v = Value.Further(p, p + q); break;
                     case 'M': v = Value.Further(p, p - q); break;
-                    case '*': v = p * q; if (v == 0 && p != 0 && q != 0) Value.Unsure++; break;
+                    case '*':
+                        v = p * q;
+                        if ((v == 0 && p != 0 && q != 0) || (double.IsFinite(v) && Value.OtherProduct(p, q, v) != v)) Value.Unsure++;
+                        break;
                     case '/':
                         if (Math.Abs(q) < Value.SmallestKept) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Div0; clean = false; continue; }
                         v = p / q; if (v == 0 && p != 0) Value.Unsure++; break;

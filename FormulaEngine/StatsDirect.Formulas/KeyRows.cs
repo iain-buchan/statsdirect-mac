@@ -236,7 +236,7 @@ internal sealed partial class RangeCache
     public static int KeepTestedFrom { get; private set; } = 256;
 
     readonly Dictionary<Column, KeyRows> columns = [];
-    readonly Dictionary<Tested, (Value Answer, long Stamp, bool Slight, Extent Size)> tested = [];
+    readonly Dictionary<Tested, (Value Answer, long Stamp, bool Slight, Extent Size, (ulong Key, long Count)? Members)> tested = [];
 
     /// <summary>
     /// The index of a column (KeyRows), or null where the caller has to look at its cells one by one: the column has
@@ -274,6 +274,7 @@ internal sealed partial class RangeCache
         foreach (var area in question.Areas)
             if (kept.Stamp < trustFrom || !Unchanged(area, kept.Stamp)) return false;
         answer = kept.Answer;
+        ctx.Members = kept.Members;
         ctx.OfItsOwn |= kept.Slight;
         ctx.Around = ctx.Around.With(kept.Size);
         return true;
@@ -308,6 +309,6 @@ internal sealed partial class RangeCache
     public void KeepTested(EvalContext ctx, in Tested question, in Value answer)
     {
         if (tested.Count >= MostTested) tested.Clear();
-        tested[question] = (answer, book.Clock, ctx.OfItsOwn, ctx.Around);
+        tested[question] = (answer, book.Clock, ctx.OfItsOwn, ctx.Around, ctx.Members);
     }
 }

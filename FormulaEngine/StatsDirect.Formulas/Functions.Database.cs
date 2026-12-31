@@ -210,6 +210,16 @@ internal static partial class FunctionTable
         var agg = Agg.New();
         long count = 0;
         Value found = Value.Empty, firstError = Value.Empty;
+        // Record the field and one bit for each selected record. A different set can
+        // change the answer by only a last figure, amplified by a later calculation.
+        int[]? included = null;
+        if (ctx.Slight || ctx.Comparing)
+        {
+            int size = 1 + ((db.Height + 31) >> 5);
+            ctx.Holding.Take(24L + 4L * size);
+            included = new int[size];
+            included[0] = col;
+        }
         bool several = false, anyDoubt = false;
         for (int r = 1; r < db.Height; r++)
         {
@@ -236,6 +246,7 @@ internal static partial class FunctionTable
                     break;
                 }
             if (!selected) { anyDoubt |= inDoubt; continue; }
+            if (included != null) included[1 + (r >> 5)] |= 1 << (r & 31);
             Value v = col < 0 ? Value.Num(0) : db.At(r, col);
             switch (what)
             {
@@ -255,6 +266,7 @@ internal static partial class FunctionTable
                     break;
             }
         }
+        ctx.Selected(included ?? [], columns: false, Way.Holds);
         if (anyDoubt) return NotCalculatedHere;
         if (firstError.IsError) return firstError;
         long n = agg.Count;

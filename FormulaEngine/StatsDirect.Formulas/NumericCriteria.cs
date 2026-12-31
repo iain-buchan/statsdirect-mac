@@ -16,7 +16,7 @@ internal static partial class FunctionTable
         if (!test.IsNumberTest || !below && test.Op is not ('>' or 'G')) return false;
         var stats = ctx.Cache.Get(area);
         if (stats.GoThrough || stats.Count != area.Rows) return false;
-        var ordered = stats.Sorted;
+        var ordered = stats.CutOrder;
         int low = 0, high = ordered.Length;
         while (low < high)
         {

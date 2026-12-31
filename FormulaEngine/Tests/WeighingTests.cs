@@ -26,6 +26,7 @@ static class WeighingTests
         T.Run("changed ties in calculated columns and readers of their ranks", ChangedTies);
         T.Run("dense numeric criteria keep the answers and marks of individual cell comparisons", DenseCriteria);
         T.Run("repeated MAXIFS and MINIFS preserve ties, edits and analytical eligibility", RepeatedExtremes);
+        T.Run("overlapping MAXIFS and MINIFS keep bounded row positions across edits", OverlappingExtremes);
         T.Run("whole columns, long chains and many rows with such numbers", Many);
         T.RunLong("a worksheet with such numbers is the same however it came about", HoweverItCameAbout);
         T.RunLong("what is kept of long columns is a short way to the same answers and marks", ShortWay);
@@ -752,6 +753,64 @@ static class WeighingTests
         }
     }
 
+    static void OverlappingExtremes()
+    {
+        // The initial measurements set a new maximum at every row. Changing the shared measurements must
+        // replace the winners without accumulating copies of the key columns.
+        const int rows = 2048, ranges = 24, questions = 80;
+        var b = new Book();
+        for (int i = 0; i < rows + ranges; i++)
+        {
+            b.S.SetNumber(i, 0, i + 1);
+            if (i < rows) b.S.SetNumber(i, 1, i + 1);
+        }
+        for (int j = 0; j < ranges; j++)
+            for (int k = 0; k < questions; k++)
+            {
+                int r = j * questions + k + 1;
+                b.Set($"C{r}", rows + j - k);
+                b.F($"D{r}", $"=MAXIFS(B1:B{rows},A{1 + j}:A{rows + j},\"<=\"&C{r})");
+            }
+
+        var cache = b.W.Calc.Cache;
+        foreach (int first in new[] { 1, 5000, 1 })
+        {
+            b.Set("B1", first).Calc();
+            for (int j = 0; j < ranges; j++)
+                for (int k = 0; k < questions; k++)
+                {
+                    string cell = $"D{j * questions + k + 1}";
+                    T.True(b.Usable(cell) && b.V(cell).Number == Math.Max(first, rows - k), cell);
+                }
+            // Count in units of eight bytes, independent of GC timing. Allow
+            // one temporary sort column plus two two-byte offsets per row.
+            long budget = rows + (long)ranges * rows / 2;
+            T.True(cache.HeldNow == budget, $"range cache held {cache.HeldNow}, expected {budget}");
+        }
+        cache.Clear();
+        T.True(cache.HeldNow == 0 && cache.KeptCount == 0, "overlapping ranges released");
+
+        // Last offset 65535 fits in a ushort. The next one must not wrap.
+        foreach (int n in new[] { 65_536, 65_537 })
+        {
+            var large = new Book();
+            for (int i = 0; i < n; i++)
+            {
+                large.S.SetNumber(i, 0, i + 1);
+                large.S.SetNumber(i, 1, -i);
+            }
+            for (int i = 1; i <= questions; i++)
+                large.F($"C{i}", $"=MINIFS(B1:B{n},A1:A{n},\"<={n}\")");
+            foreach (int last in new[] { n, n + 1, n })
+            {
+                large.Set($"A{n}", last).Calc();
+                int best = last == n ? 1 - n : 2 - n;
+                for (int i = 1; i <= questions; i++)
+                    T.True(large.Usable($"C{i}") && large.V($"C{i}").Number == best, $"MINIFS {last} C{i}");
+            }
+        }
+    }
+
     static void RepeatedExtremes()
     {
         // Each direction and each function gets its own book so each has a
@@ -798,7 +857,12 @@ static class WeighingTests
                 if (turn == 8) b.Clear("A1");
                 b.Calc();
                 if (normal && turn == 0)
-                    T.True(b.W.Calc.Cache.HeldNow >= before + 321, $"{function} {op}: no index added between 64 and 96");
+                {
+                    // One shared sort column and 320 two-byte key positions at 64.
+                    // Another 320 two-byte positions hold the winners at 96.
+                    T.True(before == 320 + 80 && b.W.Calc.Cache.HeldNow == before + 80,
+                        $"{function} {op}: expected one winner index added between 64 and 96");
+                }
                 for (int r = 0; r < 96; r++)
                     for (int c = 2; c <= 4; c++) seen.Add(Shown(b, r, c));
             }

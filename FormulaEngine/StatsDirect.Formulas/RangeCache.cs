@@ -465,15 +465,74 @@ internal sealed class RangeStats
         }
     }
 
-    // For MAXIFS and MINIFS filled down a column, put the values in the order of
-    // the keys once. Best[k] is the greatest of the first k values in that order
-    // (negate for MINIFS, reverse for a lower bound). Keep one such index per
-    // range of keys. An edit to the keys drops the RangeStats. An independent
-    // edit to the values changes their stamp and requires a new index.
+    // Preserve the original numbers and their full precision. A position within
+    // the range fits in two bytes up to and including 65,536 rows.
+    internal sealed class RowMap
+    {
+        readonly ushort[]? small;
+        readonly int[]? large;
+
+        internal RowMap(int n)
+        {
+            if (n <= 65_536) small = new ushort[n];
+            else large = new int[n];
+        }
+
+        internal int Size => small != null ? (small.Length + 3) / 4 : (large!.Length + 1) / 2;
+
+        public int this[int index]
+        {
+            get => small != null ? small[index] : large![index];
+            set { if (small != null) small[index] = (ushort)value; else large![index] = value; }
+        }
+
+        internal void Sort(Span<double> keys)
+        {
+            for (int i = 0; i < keys.Length; i++) this[i] = i;
+            if (small != null) keys.Sort(small.AsSpan());
+            else keys.Sort(large.AsSpan());
+        }
+    }
+
+    internal readonly ref struct CutValues(ReadOnlySpan<double> numbers, RowMap? order)
+    {
+        readonly ReadOnlySpan<double> keys = numbers;
+        internal int Length => keys.Length;
+        internal double this[int index] => keys[order == null ? index : order[index]];
+    }
+
+    RowMap? keyRows;
+
+    // Both the ordinary scans during warm-up and the indexed comparisons
+    // use exactly the same keys. A change to a key discards this RangeStats.
+    internal CutValues CutOrder
+    {
+        get
+        {
+            if (extremes == null || Owner == null || Area.Cols != 1 || Count != Area.Rows)
+                return new(Sorted, null);
+            return new(Area.Sheet.ColOrNull(Area.Col0)!.Numbers.AsSpan(Area.Row0, Area.Rows), KeyRows());
+        }
+    }
+
+    RowMap KeyRows()
+    {
+        if (keyRows != null) return keyRows;
+        int n = Area.Rows;
+        var order = new RowMap(n);
+        var work = Owner!.ExtremeWork(n);
+        Area.Sheet.ColOrNull(Area.Col0)!.Numbers.AsSpan(Area.Row0, n).CopyTo(work);
+        order.Sort(work);
+        Took(order.Size);
+        return keyRows = order;
+    }
+
+    // One index per key range and comparison direction. Changing the values
+    // invalidates the winning rows but leaves the order of the keys intact.
     sealed record Extremes(RangeArea Area, long Stamp, bool Minimum, bool Ascending)
     {
         public int Asked;
-        public double[]? Best;
+        public RowMap? Best;
     }
     Extremes? extremes;
     bool avoidExtremes;
@@ -501,7 +560,7 @@ internal sealed class RangeStats
         if (measure.avoidExtremes || score.Owner == null) return false;
         if (kept == null || kept.Stamp != measure.Stamp)
         {
-            if (kept?.Best != null) score.Took(-kept.Best.Length);
+            if (kept?.Best != null) score.Took(-kept.Best.Size);
             score.extremes = kept = new Extremes(values, measure.Stamp, minimum, ascending);
         }
         if (kept.Best == null)
@@ -511,35 +570,31 @@ internal sealed class RangeStats
             // starting again when either range changes. KeepAlways tests both paths.
             if (GoneThrough != 0 && (checkBoundary || ++kept.Asked < 65)) return false;
             if (score.Count != n || measure.Count != n) return false;
-            // Both columns have a number in every row. Sort copies, leaving the
-            // workbook and its cached orders alone until the whole index is ready.
-            var order = keyColumn.Numbers.AsSpan(keys.Row0, n).ToArray();
-            var winners = new double[n + 1];
-            var candidates = winners.AsSpan(1);
-            valueColumn.Numbers.AsSpan(values.Row0, n).CopyTo(candidates);
-            order.AsSpan().Sort(candidates);
-            if (!ascending) candidates.Reverse();
-            winners[0] = double.NegativeInfinity;
-            int steps = 0;
-            for (int i = 1; i <= n; i++)
+            var order = score.KeyRows();
+            var winners = new RowMap(n);
+            double high = double.NegativeInfinity;
+            int winner = 0, steps = 0;
+            for (int i = 0; i < n; i++)
             {
                 EvalContext.Steps(ref steps);
-                double v = winners[i];
+                int offset = order[ascending ? i : n - i - 1];
+                double v = valueColumn.Numbers[values.Row0 + offset];
                 if (!double.IsFinite(v) || v == 0 && double.IsNegative(v))
                 {
                     // Preserve the scan's tie order for signed zeros.
                     measure.avoidExtremes = true;
                     return false;
                 }
-                winners[i] = Math.Max(winners[i - 1], minimum ? -v : v);
+                double candidate = minimum ? -v : v;
+                if (candidate > high) { high = candidate; winner = offset; }
+                winners[i] = winner;
             }
-            if (score.sorted == null) { score.sorted = order; score.Took(n); }
-            score.Took(winners.Length);
+            score.Took(winners.Size);
             kept.Best = winners;
         }
 
         // Use the same fifteen-figure comparison as the scan, including its tolerance.
-        var sorted = score.Sorted;
+        var sorted = score.CutOrder;
         int lo = 0, hi = n;
         while (lo < hi)
         {
@@ -549,7 +604,8 @@ internal sealed class RangeStats
         }
         int count = ascending ? lo : n - lo;
         var best = kept.Best;
-        if (count > 0) answer = minimum ? -best[count] : best[count];
+        var candidates = valueColumn.Numbers.AsSpan(values.Row0, n);
+        if (count > 0) answer = candidates[best[count - 1]];
         if (!checkBoundary) return true;
 
         // JointBoundary compares the best definite winner with the best possible
@@ -576,7 +632,9 @@ internal sealed class RangeStats
             else lo = mid + 1;
         }
         if (cut < first || cut > lo) return false;
-        uncertain = ascending ? best[lo] > best[first] : best[n - first] > best[n - lo];
+        int possible = ascending ? lo : n - first, definite = ascending ? first : n - lo;
+        uncertain = possible > 0 && (definite == 0 ||
+            candidates[best[possible - 1]] != candidates[best[definite - 1]]);
         return true;
     }
 
@@ -785,8 +843,23 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
 
     public int KeptCount => kept.Count + pairs.Count + columns.Count + tested.Count;
 
+    // At most one temporary key column per cache. Sorting is synchronous,
+    // overwrites the entire span and publishes only an independent row map.
+    double[]? extremeWork;
+    internal Span<double> ExtremeWork(int rows)
+    {
+        if (extremeWork == null || extremeWork.Length < rows)
+        {
+            int before = extremeWork?.Length ?? 0;
+            extremeWork = new double[Math.Max(rows, Math.Min(100_000, before * 2))];
+            Holds(extremeWork.Length - before);
+        }
+        return extremeWork.AsSpan(0, rows);
+    }
+
     public void Clear()
     {
+        extremeWork = null;
         // An answer that is let go may still be in a function's hands: what it takes from now is not counted here.
         foreach (var s in kept.Values) s.Owner = null;
         kept.Clear(); pairs.Clear(); columns.Clear(); tested.Clear(); groups.Clear();

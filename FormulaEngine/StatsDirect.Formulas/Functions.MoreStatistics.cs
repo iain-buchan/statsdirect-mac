@@ -202,6 +202,23 @@ internal static partial class FunctionTable
                 if ((over - under * Written.Of(cut)).Sign < 0 || (over - under * Written.Of(cut + 1)).Sign >= 0) Value.Unsure++;
             }
         }
+        // Moving groups of calculated numbers together need not put x at both ends
+        // of a near tie. Check the cut at both ends, including in the coarse looks
+        // where apparently equal numbers can separate. An exact tie that stays
+        // together has one place, that of its first member.
+        bool disputed = false;
+        if ((ctx.Turn is EvalContext.Together or EvalContext.CoarseUp or EvalContext.CoarseDown) && ctx.ShiftRadius(x) is > 0 and var near)
+        {
+            var (first, end) = s.Position(x, near);
+            if (end > first && (first != below || end != belowOrEqual ||
+                ctx.Turn == EvalContext.Together && s.MaySeparate(x, near)))
+            {
+                double At(int i) => Math.Floor(Value.To15((exclusive ? (i + 1.0) / (n + 1) : (double)i / (n - 1)) * scale));
+                disputed = At(first) != cut || At(end - 1) != cut;
+            }
+        }
+        // A change of cut is a discrete choice, even inside an expression that rounds it away.
+        ctx.Selected(disputed ? 1 : 0);
         return Value.Num(cut / scale);
     }
 

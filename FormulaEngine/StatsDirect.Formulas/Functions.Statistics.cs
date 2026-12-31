@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 
 namespace StatsDirect.Formulas;
 
@@ -352,6 +353,8 @@ internal static partial class FunctionTable
             if (!ToNum(way, out order, out error)) return error;
         }
         var (below, belowOrEqual) = ctx.Nearby(x) is > 0 and var near ? s.Position(x, near) : s.Position(x);
+        ctx.Selected(ctx.Turn == EvalContext.Together && ctx.Comparing && ctx.Slight &&
+            s.MaySeparate(x, ctx.ShiftRadius(x)) ? 1 : 0);
         int ties = belowOrEqual - below;
         if (ties == 0) return NA;
         double first = order != 0 ? below + 1 : s.Count - belowOrEqual + 1;
@@ -363,17 +366,19 @@ internal static partial class FunctionTable
         var s = Numbers(ctx, call, out var early, 0, 1);
         if (s == null) return early;
         if (!Num(ctx, call.Args[1], out double k, out var error)) return error;
-        return NthOf(s, k, largest);
+        return NthOf(ctx, s, k, largest);
     }
 
     /// <summary>The largest or the smallest of the numbers but so many.</summary>
-    static Value NthOf(RangeStats s, double k, bool largest)
+    static Value NthOf(EvalContext ctx, RangeStats s, double k, bool largest)
     {
         // A place that is not whole: LARGE takes the next one up, SMALL the one below (LARGE(…,1.5) is the second largest). LARGE counts from the other end, so
         // that a place a hair above a whole number is that number, as in Excel: =LARGE(A1:A9,(0.1+0.2)*10) is the third, not the fourth largest of nine.
         if (!(k >= 1 && k <= s.Count)) return NUM;
         var sorted = s.Sorted;
-        return Value.Num(sorted[(int)Math.Floor(largest ? sorted.Length - k + 1 : k) - 1]);
+        int index = (int)Math.Floor(largest ? sorted.Length - k + 1 : k) - 1;
+        ctx.Selected(index);
+        return Value.Num(sorted[index]);
     }
 
     /// <summary>
@@ -491,6 +496,7 @@ internal static partial class FunctionTable
             if (values.Row1 > given.Row1 || values.Col1 > given.Col1) ctx.ReadBeyond = true;
             if (!ctx.Enter(ref values)) return Value.Empty;
         }
+        ctx.Selected(SplitGroup(ctx, tests, criterion) ? 1 : 0);
         bool large = values.Rows * (long)values.Cols >= RangeCache.KeepFrom, sure = false;
         if (large && tests.Col0 == tests.Col1)
         {
@@ -623,6 +629,14 @@ internal static partial class FunctionTable
 
         // The two are read side by side as far as the values' worksheet has been used. A test cell beyond the part of
         // its own worksheet that has been used is an empty cell.
+        if (kept == null && !known && full.Cols == 1 &&
+            NumericGroup(ctx, what, tests, criterion, values, null, null, out var group))
+        {
+            if (!Totalled(ctx, what, ref group, group.Added.Count, out Value fast))
+                return CountOrSumIn(ctx, what, full, tests, values, criterion, sure, known, only, that, new DoubleList());
+            if (that != 0) ctx.Cache.KeepGroup(that, group, group.Added.Count);
+            return fast;
+        }
         GroupTotal total = new() { Numbers = kept };
         for (int j = 0; j < values.Cols; j++)
         {
@@ -722,6 +736,118 @@ internal static partial class FunctionTable
         }
     }
 
+    // Opposite changes in membership may leave a count or a mean unchanged.
+    // Check for a group whose members can cross separately, even if a handful
+    // of sampled recalculations happens to yield the same aggregate.
+    static bool SplitGroup(EvalContext ctx, in RangeArea area, in Criterion test)
+    {
+        if (ctx.Turn is not (EvalContext.Together or EvalContext.CoarseUp or EvalContext.CoarseDown) ||
+            !ctx.Comparing || !test.IsNumberTest || area.Rows == 0 || area.Cols == 0) return false;
+        double near = ctx.ShiftRadius(test.Number);
+        if (near <= 0) return false;
+        for (int c = area.Col0; c <= area.Col1; c++)
+        {
+            var column = area.Sheet.ColOrNull(c);
+            if (column == null || column.SlightCount == 0 || !column.AnySlight(area.Row0, area.Row1)) continue;
+            var stats = ctx.Cache.Get(area);
+            var (first, end) = stats.Position(test.Number, near);
+            if (end - first < 2) return false;
+            var (left, right) = stats.Position(test.Number);
+            return first != left || end != right ||
+                ctx.Turn == EvalContext.Together && stats.MaySeparate(test.Number, near);
+        }
+        return false;
+    }
+
+    // Several observations can tie at a boundary on one machine and split on
+    // another. Moving the observations separately can leave a duplicate winner
+    // each time. Compare the best certain value with the best possible value,
+    // allowing all members of the boundary group to move at once.
+    // With two calculated tests on a row, both may also have to change for
+    // the row to pass. That matters to counts, totals and means as well.
+    static bool JointBoundary(EvalContext ctx, RangeArea[] areas, Criterion[] criteria, int what)
+    {
+        bool extreme = what is 3 or 4;
+        if (!extreme)
+            for (int t = 0; t < criteria.Length; t++)
+                if (SplitGroup(ctx, areas[t], criteria[t])) return true;
+        if (ctx.Turn != EvalContext.Together || !ctx.Comparing || !extreme && criteria.Length < 2) return false;
+        // One group with several possible winners, or two separate boundaries
+        // each with only one candidate, can defeat the one-at-a-time checks.
+        int needed = 2;
+        Span<bool> uncertain = criteria.Length <= 16 ? stackalloc bool[criteria.Length] : new bool[criteria.Length];
+        uncertain.Clear();
+        for (int t = 0; t < criteria.Length; t++)
+        {
+            ref readonly var test = ref criteria[t];
+            ref readonly var area = ref areas[t];
+            if (test.Near <= 0 || area.Rows == 0 || area.Cols == 0) continue;
+            for (int c = area.Col0; c <= area.Col1; c++)
+            {
+                var column = area.Sheet.ColOrNull(c);
+                if (column == null || column.SlightCount == 0 || !column.AnySlight(area.Row0, area.Row1)) continue;
+                var (first, end) = ctx.Cache.Get(area).Position(test.Number, test.Near);
+                if (end > first)
+                {
+                    uncertain[t] = true;
+                    needed -= extreme && end - first >= 2 ? 2 : 1;
+                }
+                break;
+            }
+        }
+        if (needed > 0) return false;
+
+        ref readonly var values = ref areas[^1];
+        double definite = double.NegativeInfinity, possible = double.NegativeInfinity;
+        int taken = 0;
+        for (int j = 0; j < values.Cols; j++)
+        {
+            var source = values.Sheet.ColOrNull(values.Col0 + j);
+            if (source == null) continue;
+            int n = Math.Min(values.Rows, source.Capacity - values.Row0);
+            for (int i = 0; i < n; i++)
+            {
+                EvalContext.Steps(ref taken, criteria.Length);
+                int vr = values.Row0 + i;
+                var type = (ValueKind)source.Kinds[vr];
+                if (what != 0 && type is not (ValueKind.Number or ValueKind.Error)) continue;
+                double value = what == 3 ? -source.Numbers[vr] : source.Numbers[vr];
+                if (extreme && type == ValueKind.Number && value <= definite && !source.InDoubt(vr)) continue;
+                int may = 0;
+                bool pass = true;
+                for (int t = 0; t < criteria.Length; t++)
+                {
+                    ref readonly var area = ref areas[t];
+                    ref readonly var test = ref criteria[t];
+                    var column = area.Sheet.ColOrNull(area.Col0 + j);
+                    int r = area.Row0 + i;
+                    var kind = column == null || r >= column.Capacity ? ValueKind.Empty : (ValueKind)column.Kinds[r];
+                    double number = kind == ValueKind.Empty ? 0 : column!.Numbers[r];
+                    if (uncertain[t] && kind == ValueKind.Number && Math.Abs(number - test.Number) <= test.Near)
+                    {
+                        may++;
+                        continue;
+                    }
+                    if (!test.Matches(kind, number, kind == ValueKind.Text ? column!.Texts![r] : null))
+                    {
+                        pass = false;
+                        break;
+                    }
+                }
+                if (!pass) continue;
+                if (!extreme)
+                {
+                    if (may >= 2) return true;
+                    continue;
+                }
+                if (source.InDoubt(vr) || type == ValueKind.Error) return true;
+                if (may != 0) possible = Math.Max(possible, value);
+                else definite = Math.Max(definite, value);
+            }
+        }
+        return possible > definite;
+    }
+
     /// <summary>COUNTIFS, SUMIFS, AVERAGEIFS, MINIFS, MAXIFS: several tests that must all pass.</summary>
     static Value ManyIfs(EvalContext ctx, FuncNode call, int what)
     {
@@ -772,6 +898,7 @@ internal static partial class FunctionTable
             Array.Resize(ref given, 2 * tests);
             for (int t = 0; t < tests; t++) given[tests + t] = Value.Num((criteria[t] = criteria[t].In(ctx)).Near);
         }
+        ctx.Selected(JointBoundary(ctx, areas, criteria, what) ? 1 : 0);
         int rows = values.Rows, cols = shape.Cols;
         if (what == 0) foreach (var area in areas) rows = Math.Max(rows, area.Rows);
         else
@@ -819,6 +946,14 @@ internal static partial class FunctionTable
     {
         int tests = criteria.Length, cols = shape.Cols;
         var values = areas[tests];
+        if (kept == null && by < 0 && cols == 1 && rows == areas[0].Rows &&
+            NumericGroup(ctx, what, areas[0], criteria[0], values, areas, criteria, out var group))
+        {
+            if (!Totalled(ctx, what, ref group, group.Added.Count, out Value fast))
+                return ManyIfsIn(ctx, what, shape, areas, criteria, rows, by, only, unsureRows, that, new DoubleList());
+            if (that != 0) ctx.Cache.KeepGroup(that, group, group.Added.Count);
+            return fast;
+        }
         bool watch = false, doubt = false;
         foreach (var c in criteria) watch |= c.CanDoubt;
         bool texts = false;
@@ -900,9 +1035,102 @@ internal static partial class FunctionTable
         return answer;
     }
 
+    // SUMPRODUCT((A1:A1000>D1)*B1:B1000) or a second comparison. Keep both comparisons
+    // on the normal path (including the checks for a change in a last figure).
+    static bool ProductColumn(EvalContext ctx, Node n, out int count)
+    {
+        count = 0;
+        if (n is BinaryNode { Op: '>' or '<' or 'L' or 'G' or '=' or 'N', Right: CellRefNode or ConstNode { Value.IsNumber: true } } test) n = test.Left;
+        if (n is not AreaRefNode || !n.TryArea(ctx, out var area) || area.Cols != 1) return false;
+        count = area.Rows;
+        return count >= 64;
+    }
+
+    static Value MaskedProduct(EvalContext ctx, BinaryNode product)
+    {
+        ctx.Depth++;
+        Value left = ctx.OneOf(product.Left);
+        Value right = ctx.OneOf(product.Right);
+        ctx.Depth--;
+        ctx.FoldIn('*');
+        if (ctx.Blocked) return Value.Empty;
+        ctx.ListForCells = true;
+        if (left.Kind != ValueKind.Array || left.AsArray.Kinds.AsSpan().ContainsAnyExcept((byte)ValueKind.Boolean))
+            return Other();
+        var mask = left.AsArray;
+        int count = mask.Count;
+        double[] values;
+        int offset = 0;
+        if (right.Kind == ValueKind.Array && right.AsArray.Count == count && !right.AsArray.Kinds.AsSpan().ContainsAnyExcept((byte)ValueKind.Boolean))
+        {
+            values = right.AsArray.Numbers;
+        }
+        else if (right.Kind == ValueKind.Range)
+        {
+            var area = right.AsRange.Area;
+            var c = area.Sheet.ColOrNull(area.Col0);
+            if (area.Rows != count || c == null || c.Capacity <= area.Row1 || c.Kinds.AsSpan(area.Row0, count).ContainsAnyExcept((byte)ValueKind.Number)) return Other();
+            if (EvalContext.AnyTaint(c, area.Row0, area.Row1)) ctx.TaintedByInput = true;
+            offset = area.Row0;
+            values = c.Numbers;
+            ctx.Holding.Take(9L * count);
+        }
+        else return Other();
+        // Charge the same space as for multiplication, even though the array of products
+        // need never exist. Every non-zero factor of the comparison is exactly one.
+        ctx.Holding.Take(9L * count);
+        ctx.Tick();
+        var flags = mask.Numbers;
+        if (right.Kind == ValueKind.Array && ctx.SumsAs == 0)
+        {
+            // Two comparisons: a count of at most one worksheet column, exact in any order.
+            int i = 0;
+            var sum = Vector<double>.Zero;
+            for (; i <= count - Vector<double>.Count; i += Vector<double>.Count)
+            {
+                if ((i & 1023) == 0) EvalContext.Look();
+                sum += new Vector<double>(flags, i) * new Vector<double>(values, i);
+            }
+            double n = System.Numerics.Vector.Sum(sum);
+            for (; i < count; i++) n += flags[i] * values[i];
+            ctx.NoteRead((long)n, 0, n == 0 ? 0 : 1);
+            return Real(ctx.Met(n, n, n));
+        }
+        double largest = 0;
+        Running r = default;
+        for (int i = 0; i < count; i++)
+        {
+            if ((i & 1023) == 0) EvalContext.Look();
+            if (flags[i] == 0) continue;
+            double x = values[offset + i];
+            if (Math.Abs(x) < Value.SmallestKept) { Value.Vanished(x); continue; }
+            r.Add(x);
+            largest = Math.Max(largest, Math.Abs(x));
+        }
+        ctx.NoteRead(r.Count, 0, largest);
+        if (ctx.SumsAs == 0 && Added.Quick(r, out double total)) return Real(ctx.Met(total, r.Sum, r.Size));
+        return Give(ctx, Added.Of(tally =>
+        {
+            for (int i = 0; i < count; i++)
+                if (flags[i] != 0 && Math.Abs(values[offset + i]) >= Value.SmallestKept) tally.Number(values[offset + i]);
+        }, r.Sum, 1, ctx.SumsAs != 0), r.Sum, r.Sum, 1, r.Size);
+
+        Value Other()
+        {
+            var array = ctx.Broadcast('*', left, right).AsArray;
+            for (int i = 0; i < array.Count; i++)
+                if (array.Kinds[i] == (byte)ValueKind.Error) return array.Get(i);
+            return ProductsInFull(ctx, [array]);
+        }
+    }
+
     static Value SumProduct(EvalContext ctx, FuncNode call)
     {
         var args = call.Args;
+        if (args.Length == 1 && args[0] is BinaryNode { Op: '*', Left: BinaryNode } pair &&
+            (!ctx.Ordinary || ctx.Zone == Zone.Arrays) && ctx.Depth < EvalContext.LookFrom &&
+            ProductColumn(ctx, pair.Left, out int rows) && ProductColumn(ctx, pair.Right, out int other) && rows == other)
+            return MaskedProduct(ctx, pair);
         if (args.Length == 2 && args[0].TryArea(ctx, out var a) && args[1].TryArea(ctx, out var b) && a.Rows == b.Rows && a.Rows > 1 && a.Cols == b.Cols && a.Cols == 1)
         {
             // Two columns side by side, the usual case: read straight from the sheet.

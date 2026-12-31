@@ -81,7 +81,9 @@ internal static partial class FunctionTable
             }
         }
         if ((long)picked.Count * (columns ? grid.Rows : grid.Cols) > RangeArea.MostAsArray) return ctx.Decline(TooLarge);
-        return columns ? Select(grid, Ints(0, grid.Rows), picked.ToArray()) : Select(grid, picked.ToArray(), Ints(0, grid.Cols));
+        int[] selected = picked.ToArray();
+        ctx.Selected(selected, columns);
+        return columns ? Select(grid, Ints(0, grid.Rows), selected) : Select(grid, selected, Ints(0, grid.Cols));
     };
 
     /// <summary>TAKE and DROP: the first (below nothing: the last) n of a size, as the span from one place up to another.</summary>
@@ -98,7 +100,7 @@ internal static partial class FunctionTable
     {
         var args = call.Args;
         if (args[0] is MissingNode) return VALUE;
-        Use use = ctx.Use == Use.Reference ? Use.Reference : Use.Whole;
+        Use use = ctx.Use;
         bool among = ctx.Among;
         bool rowsGiven = Has(call, 1), colsGiven = Has(call, 2);
         double rows = 0, cols = 0;
@@ -114,7 +116,16 @@ internal static partial class FunctionTable
         var (r0, r1) = Part(reference ? area.Rows : grid!.Rows, rows, rowsGiven, take);
         var (c0, c1) = Part(reference ? area.Cols : grid!.Cols, cols, colsGiven, take);
         if (r1 <= r0 || c1 <= c0) return NoArray;
-        if (reference) return Reference(ctx, new RangeArea(area.Sheet, area.Row0 + r0, area.Col0 + c0, area.Row0 + r1 - 1, area.Col0 + c1 - 1), use);
+        if (reference)
+        {
+            var part = new RangeArea(area.Sheet, area.Row0 + r0, area.Col0 + c0, area.Row0 + r1 - 1, area.Col0 + c1 - 1);
+            ctx.Selected(call, part, use);
+            return ctx.CellsFor(part, use == Use.Reference ? Use.Reference : Use.Whole);
+        }
+        ctx.Selected(r0);
+        ctx.Selected(r1);
+        ctx.Selected(c0);
+        ctx.Selected(c1);
         return Select(grid!, Ints(r0, r1), Ints(c0, c1));
     };
 
@@ -475,7 +486,7 @@ internal static partial class FunctionTable
                 }
             if (r2 < 0) return REF;
             int byRows = (int)rows, byCols = (int)cols;
-            return Reference(ctx, new RangeArea(area.Sheet,
+            return Reference(ctx, call, new RangeArea(area.Sheet,
                 (byRows & 1) != 0 ? area.Row0 + r1 : area.Row0, (byCols & 1) != 0 ? area.Col0 + c1 : area.Col0,
                 (byRows & 2) != 0 ? area.Row0 + r2 : area.Row1, (byCols & 2) != 0 ? area.Col0 + c2 : area.Col1), use);
         });
@@ -567,6 +578,7 @@ internal static partial class FunctionTable
                 }
                 return 0;
             });
+            ctx.Selected(lines, byCol);
             var sorted = Rows(work, lines);
             return Value.Arr(byCol ? Transposed(sorted) : sorted);
         });

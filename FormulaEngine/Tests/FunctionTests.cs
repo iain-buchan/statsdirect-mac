@@ -15,6 +15,7 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("tied computed criteria can lose every copy of an extreme", TiedCriteria);
         T.Run("statistics on a longer column (kept answers)", LongerColumn);
         T.Run("a column of 100,000 numbers: the total, the mean and the spreads to the last digit", HundredThousand);
         T.Run("numbers that are all the same have no spread at all", NoSpread);
@@ -67,6 +68,62 @@ static class FunctionTests
                 b.S.SetNumber(row, 3, Reference.K[i]);
             }
         return b;
+    }
+
+    static void TiedCriteria()
+    {
+        // Excel chooses 5.4 and -5.4. Here both copies of 8.7 pass the test.
+        // Neither changing only one of them nor admitting the entire tie detects this.
+        var b = new Book();
+        (double, double, double)[] inputs = [(6.4,5.4,8.4), (7.7,8.7,5.7), (5.7,3.7,6.7), (5.7,8.7,7.7)];
+        for (int r = 1; r <= inputs.Length; r++)
+        {
+            var (x, y, z) = inputs[r - 1];
+            b.Set($"A{r}", x).Set($"B{r}", y).Set($"C{r}", z)
+                .F($"D{r}", $"=STDEV.S(A{r}:C{r})").F($"E{r}", $"=-B{r}").F($"F{r}", $"=ROUND(D{r},8)");
+        }
+        b.F("H1", "=MAXIFS(B1:B4,D1:D4,\"<=\"&D1)").F("H2", "=MINIFS(E1:E4,D1:D4,\"<=\"&D1)")
+            .F("I1", "=IFERROR(N(H1),-77)").F("I2", "=IFERROR(N(H2),-77)")
+            .F("J1", "=MAXIFS(B1:B4,F1:F4,\"<=\"&F1)").F("J2", "=MINIFS(E1:E4,F1:F4,\"<=\"&F1)")
+            .F("K1", "=MAXIFS(B1:B4,D1:D4,\"<=\"&D1,B1:B4,\">20\")")
+            .F("K2", "=MAXIFS(B1:B4,D1:D4,\"<8\")")
+            .F("L1", "=COUNTIFS(D1:D2,\">\"&D1,D3:D4,\">\"&D1)")
+            .F("L2", "=SUMIFS(B1:B2,D1:D2,\">\"&D1,D3:D4,\">\"&D1)")
+            .F("L3", "=IFERROR(AVERAGEIFS(B1:B2,D1:D2,\">\"&D1,D3:D4,\">\"&D1),0)");
+        foreach (double change in new[] { 8.4, 18.4, 8.4 })
+        {
+            b.Set("C1", change).Calc();
+            for (int i = 1; i <= 2; i++)
+            {
+                double want = i == 1 ? 8.7 : -8.7;
+                T.True(b.Usable($"H{i}") == (change > 10) && b.Usable($"I{i}") == (change > 10), $"eligibility of H{i} and its reader at {change}");
+                T.True(b.V($"H{i}").IsNumber && b.V($"H{i}").Number == want, $"display of H{i}");
+                T.True(b.Usable($"J{i}") && b.V($"J{i}").Number == want, $"rounded J{i}");
+            }
+            foreach (string address in new[] { "L1", "L2", "L3" })
+                T.True(b.Usable(address) == (change > 10), $"both comparisons can move at {address}, C1={change}");
+            T.True(b.Usable("K1") && b.V("K1").Number == 0 && b.Usable("K2") && b.V("K2").Number == 8.7, "unaffected controls");
+        }
+
+        // Excel can admit just part of a group which is tied here, and
+        // obtain a mean of 6.6 rather than 5.2. Rounding is an explicit choice.
+        var a = new Book();
+        inputs = [(2.6,4.8,6.3), (2.6,6.3,4.1), (4.7,6.9,3.2), (5.6,3.4,7.1),
+                  (5.8,2.1,3.6), (6.2,7.7,4.0), (8.9,5.2,7.4)];
+        for (int r = 1; r <= inputs.Length; r++)
+        {
+            var (x, y, z) = inputs[r - 1];
+            a.Set($"A{r}", x).Set($"B{r}", y).Set($"C{r}", z)
+                .F($"D{r}", $"=STDEV.S(A{r}:C{r})").F($"E{r}", $"=ROUND(D{r},8)");
+        }
+        a.F("G1", "=AVERAGEIF(D1:D7,\">=\"&D7,B1:B7)")
+            .F("G2", "=AVERAGEIFS(B1:B7,D1:D7,\"=\"&D7)")
+            .F("G3", "=IFERROR(N(G1),-77)")
+            .F("G4", "=AVERAGEIF(E1:E7,\">=\"&E7,B1:B7)").Calc();
+        foreach (string address in new[] { "G1", "G2", "G3" })
+            T.True(!a.Usable(address) && a.V(address).IsNumber, $"split mean and reader at {address}");
+        T.True(a.Usable("G4") && a.V("G4").Number == 5.2, "rounded mean");
+
     }
 
     static void Statistics()
@@ -1702,6 +1759,23 @@ static class FunctionTests
         b.IsNumber("=COUPPCD(DATE(2011,10,5),DATE(2030,8,31),2,0)", 40786); b.IsNumber("=COUPNCD(DATE(2011,10,5),DATE(2030,8,31),2,0)", 40968); b.IsNumber("=COUPNCD(DATE(2010,10,5),DATE(2030,8,31),2,0)", 40602);
 
         // ---- bonds ----
+        // Two coupons to go. The first step of Excel's search fails at 35 and succeeds at 36.
+        const string terms = "DATE(2011,1,25),DATE(2011,11,15),0.0575";
+        foreach (string price in new[] { "75", "95.04287", "112" })
+        {
+            for (int redemption = 1; redemption <= 35; redemption++)
+            {
+                Value value = b.Eval($"=YIELD({terms},{price},{redemption},2,0)");
+                T.True(value.IsNumber && !b.Usable("Z100"), $"Excel stops at price {price}, redemption {redemption}");
+            }
+        }
+        b.IsNear($"=YIELD({terms},95.04287,36,2,0)", -0.8296504658624347, 1e-10);
+        b.IsNear($"=YIELD({terms},75,36,2,0)", -0.6413245835354366, 1e-10);
+        b.IsNear($"=YIELD({terms},112,36,2,0)", -0.9445534484244396, 1e-10);
+        b.IsNear($"=SUM(IFERROR(YIELD({terms},95.04287,8,2,0),1))", -1.46039429134389, 1e-13);
+        T.True(!b.Usable("Z100"), "A yield where Excel takes the fallback must remain for viewing only");
+        // With one coupon left the direct expression has no such restriction.
+        b.IsNear("=YIELD(DATE(2011,6,25),DATE(2011,11,15),0.0575,95.04287,8,2,0)", -2.2791650716871064, 1e-12);
         Doc("PRICE(DATE(2008,2,15),DATE(2017,11,15),0.0575,0.065,100,2,0)", "94.63436162"); Doc("YIELD(DATE(2008,2,15),DATE(2016,11,15),0.0575,95.04287,100,2,0)", "0.065");
         Doc("DURATION(DATE(2008,1,1),DATE(2016,1,1),0.08,0.09,2,1)", "5.993775"); Doc("MDURATION(DATE(2008,1,1),DATE(2016,1,1),0.08,0.09,2,1)", "5.736");
         Doc("ACCRINT(DATE(2008,3,1),DATE(2008,8,31),DATE(2008,5,1),0.1,1000,2,0)", "16.666667"); Doc("ACCRINT(DATE(2008,3,5),DATE(2008,8,31),DATE(2008,5,1),0.1,1000,2,0,FALSE)", "15.555556");

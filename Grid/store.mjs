@@ -474,8 +474,7 @@ export class GridStore {
   blankInDoubt(c, r) { return this.doubtfulRow(c, r, r) === r; }
   // The first of rows `from` to `to` of column c whose cell is such a one (the last, with `last`), or -1. known: only where the array
   // wants this very cell and has no room for its results.
-  doubtfulRow(c, from, to, last = false, known = false) {
-    const rooms = arrayRooms(this);
+  doubtfulRow(c, from, to, last = false, known = false, rooms = arrayRooms(this)) {
     if (!rooms.length || from > to) return -1;
     const spans = roomSpans(rooms, c, known), column = this.cols[c], step = last ? -1 : 1;
     const blank = r => (column ? column.kindAt(r) : BLANK) === BLANK && (!this.readOnly(c, r) || this.leftEmpty(c, r));
@@ -487,11 +486,25 @@ export class GridStore {
   }
   // Whether array formulas may fill empty cells of these columns, from one row to another, whose results are on their way or have been
   // stopped: what an analysis would read there, and how far down the columns reach, is not known.
+  get awaitingArrayRanges() { return !!this.localCalculation && (this.formulasStale || !!this.reviewRooms); }
   arraysAwaited(columns, first = 0, last = MAX_ROWS - 1) {
-    return !!this.localCalculation && this.formulasStale && columns.some(c => this.doubtfulRow(c, first, last) >= 0);
+    if (!this.awaitingArrayRanges) return false;
+    if (this.formulasStale) return columns.some(c => this.doubtfulRow(c, first, last) >= 0);
+    // During review, only the possible extension into visible blank cells is in question.
+    const {rooms, axes} = this.reviewRooms;
+    for (const c of columns) {
+      if (axes.columns.hidden(c)) continue;
+      let r = this.doubtfulRow(c, first, last, false, false, rooms);
+      while (r >= 0 && axes.rows.hidden(r)) r = this.doubtfulRow(c, axes.rows.next(r), last, false, false, rooms);
+      if (r >= 0) return true;
+    }
+    return false;
   }
   // What a reader of whole columns, rows or worksheets then says.
-  get whyAwaited() { return this.formulaHold?.() || CALCULATING('The worksheet'); }
+  get whyAwaited() {
+    if (!this.formulasStale && this.reviewRooms) return 'An array on hold may fill more cells. Choose Review results before reading the data.';
+    return this.formulaHold?.() || CALCULATING('The worksheet');
+  }
   // A formula cell whose value cannot be used: the workbook has been edited since it was opened, so
   // results may be out of date, or the file saved no result. A saved result of empty text (the
   // loader's savedEmpty flag) is a blank cell, not a missing result. An empty cell that an array formula

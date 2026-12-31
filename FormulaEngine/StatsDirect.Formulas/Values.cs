@@ -694,7 +694,8 @@ public sealed class ArrayValue
     {
         var numbers = Numbers;
         int k = 0;
-        while (k < numbers.Length && Math.Abs(numbers[k]) is 0 or >= Value.SmallestKept and <= double.MaxValue) k++;
+        // Dense IF results commonly alternate normal values and zeros. Test both in one pass.
+        while (k < numbers.Length && ((numbers[k] == 0) | double.IsNormal(numbers[k]))) k++;
         if (k == numbers.Length) return;
         var kinds = Kinds;
         for (; k < numbers.Length; k++)

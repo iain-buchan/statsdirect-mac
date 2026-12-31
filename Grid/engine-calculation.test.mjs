@@ -230,7 +230,7 @@ const basic = () => [...weights.map((v, r) => cell(0, r, v)), cell(1, 0, 377.95,
 function open({cells = basic(), info, prepare, calculation = {}} = {}) {
   const w = new WorkbookStore(), sheets = [sheetOf(cells)], {session, calc, fake, log, told, formulaSession, settled} = follow(w, sheets, prepare);
   w.enableFormulaAuthoring();
-  w.load({name: 'Engine.xlsx', id: 'engine', sheets, calculation, formulaCount: formulaSession.formulas, formulaSession: info ?? formulaSession});
+  w.load({name: 'Engine.xlsx', id: 'engine', sheets, calculation, formulaCount: formulaSession.formulas, formulaSession: info === undefined ? formulaSession : info});
   const store = w.sheets[0].store;
   const typed = (c, r, text) => { const ok = store.type([[c, r, text]]); if (ok) w.changed(); return ok; };
   const type = async (c, r, text) => { const ok = typed(c, r, text); await settled(); return ok; };
@@ -314,20 +314,31 @@ test('the line under the grid counts the results for viewing only, and says when
   assert.deepEqual(none.calc.state, {status: 'idle', generation: 1});
 });
 
-test('a workbook without a session is not calculated, and says why', async () => {
-  const {w, calc, store, settled, type, asked} = open({info: {engine: 'csharp', declined: 'This workbook counts its dates from 1904.'}});
-  await settled();
-  assert.deepEqual(asked(), []);
-  assert.deepEqual([calc.state.status, calc.state.message], ['idle', 'The formulas of this workbook are not calculated here. This workbook counts its dates from 1904.']);
-  // The file's results stand while nothing they depend on has changed.
-  assert.equal(store.cols[1].numAt(0), 377.95);
-  assert.equal(store.formulaUnavailable(1, 0), false);
-  assert.equal(calc.holdsForSave(), undefined);
-  assert.throws(() => store.type([[3, 0, '=A1*2']]), /The formulas of this workbook are not calculated here, so none can be entered\./);
-  await type(0, 0, '80');
-  assert.deepEqual(asked(), []);
-  assert.equal(store.cols[1].numAt(0), 377.95);
-  assert.equal(store.formulaUnavailable(1, 0), true);
+test('an absent or declined session never vouches for saved answers, even after Undo', async () => {
+  for (const info of [null, {engine: 'csharp', declined: 'This workbook counts its dates from 1904.'}]) {
+    const {w, calc, store, settled, type, asked} = open({info,
+      cells: [cell(0, 0, 5), cell(0, 1, 6), cell(1, 0, 901, 'A1*2'), cell(1, 1, 902, 'A2*2')]});
+    function check() {
+      assert.equal(calc.state.status, 'blocked');
+      assert.match(calc.state.message, /on hold.*not calculated here/);
+      if (info) assert.match(calc.state.message, /1904/);
+      assert.equal(calc.holdsForSave(), undefined);
+      assert.deepEqual(asked(), []);
+      for (const r of [0, 1]) {
+        assert.equal(store.cols[1].numAt(r), 901 + r);
+        assert.equal(store.formulaUnavailable(1, r), true);
+        assert.equal(analysed(w, 1, r), false);
+        assert.equal(analysed(w, 0, r), true);
+      }
+    }
+    await settled(); check();
+    assert.throws(() => store.type([[3, 0, '=A1*2']]), /The formulas of this workbook are not calculated here, so none can be entered\./);
+    await type(0, 0, '9'); check();
+    for (const step of ['undo', 'redo', 'undo']) {
+      assert.equal(w[step](), 0);
+      w.changed(); await settled(); check();
+    }
+  }
 });
 
 test('results on hold are listed for review, a save carries them, and releasing them is for this session only', async () => {

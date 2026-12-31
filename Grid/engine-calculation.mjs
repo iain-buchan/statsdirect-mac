@@ -16,9 +16,10 @@
 // formula's cell or in the range of an array, that every cell of such a range has its result). Where they differ, where
 // the session can no longer follow the page, or where it gives no answer, every result goes on hold with the reason,
 // until the workbook is saved and opened again. Where a workbook has no session (the engine declines workbooks that
-// count their dates from 1904, and those whose references need Excel), its formulas are not calculated at all: the
-// file's results stand until something changes.
+// count their dates from 1904, and those whose references need Excel), nothing can verify the file's saved results.
+// The same hold applies even before the first edit and after Undo.
 import {kindIndex, columnName} from './store.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
 import {blockNumbers, spelling, pageResult, compareValues} from './formula-session.mjs';
 
 const ROWS = 1048576, COLS = 16384;
@@ -142,7 +143,24 @@ function takeRooms(sheets, reply) {
     rooms[s].push({firstColumn: c, firstRow: r, lastColumn: c + cols - 1, lastRow: r + rows - 1, column, known: known === 1});
   }
   const [rated, ...at] = reply.rates ?? [];
-  sheets.forEach(({store}, s) => { store.calculationRooms = rooms[s].length ? rooms[s] : null; store.severalRates = s === rated ? at : null; });
+  sheets.forEach(({store}, s) => {
+    store.calculationRooms = rooms[s].length ? rooms[s] : null;
+    store.severalRates = s === rated ? at : null;
+    // A hidden array on hold can acquire visible cells when the user accepts the calculation.
+    // Keep the uncertain ranges of those formulas for readers that infer the extent of the data.
+    // The session may combine several ranges in a column, or give -1 for more than one source.
+    store.reviewRooms = null;
+    if (!store.calculationRooms || !store.hiddenSpans?.length || !store.calcErrors?.size) return;
+    // The hold can be on an input of the array, and an error saved by Excel has no preview warning.
+    const axes = hiddenAxes(store), held = new Set();
+    for (const {firstColumn: c, firstRow: r, arrayKind} of store.formulaRegions)
+      if (arrayKind === 'dynamic' && (axes.columns.hidden(c) || axes.rows.hidden(r)) && store.calcErrors.has(c + ',' + r))
+        held.add(c);
+    if (held.size) {
+      const review = rooms[s].filter(a => !a.known && (a.column === -1 || held.has(a.column)));
+      if (review.length) store.reviewRooms = {rooms: review, axes};
+    }
+  });
 }
 
 // Finds the range a cell lies in. Ranges of one worksheet never share a cell; two that do are an error.
@@ -392,8 +410,9 @@ export class EngineCalculation {
     const {w, session} = this;
     if (!session.info) {
       this.off = session.declined ?? '';
-      this.state = {status: 'idle', generation: this.document,
-        ...(w.formulaCount ? {message: 'The formulas of this workbook are not calculated here.' + (this.off ? ' ' + this.off : '')} : {})};
+      if (w.formulaCount || w.sheets.some(({store}) => store.formulaRegions.length || store.cols.some(col => col.formula.size)))
+        return this.hold('The formulas of this workbook are not calculated here.' + (this.off ? ' ' + this.off : ''));
+      this.state = {status: 'idle', generation: this.document};
       return;
     }
     this.opening = w.revision;
@@ -410,18 +429,18 @@ export class EngineCalculation {
     // The line under the grid keeps what it said: an answer comes in milliseconds, and the line would only flicker.
     this.state = {status: 'pending', generation: this.document, message: this.shown && this.state.message ? this.state.message : 'Calculating…'};
   }
-  hold() {
+  hold(reason = this.problem) {
     for (const {store} of this.w.sheets) { store.localCalculation = true; store.formulasStale = true; }
     textsNotFetched(this.w);
-    this.state = {status: 'blocked', generation: this.document, message: 'Formula results are on hold. ' + this.problem};
+    this.state = {status: 'blocked', generation: this.document, message: 'Formula results are on hold. ' + reason};
   }
 
   // The workbook has changed (WorkbookStore.changed, after the session has been told).
   calculate() {
     const {w} = this;
     if (this.off !== null) {
-      // No session: the file's results stand while nothing they depend on has changed.
-      const changed = w.resultsChanged();
+      // Restoring an input cannot verify cached answers that were already unverified on opening.
+      const changed = this.state.status === 'blocked' || w.resultsChanged();
       for (const sheet of w.sheets) sheet.store.formulasStale = changed;
       textsNotFetched(w);
       return;
@@ -443,9 +462,10 @@ export class EngineCalculation {
   // `changed` is its reply to an edit of cells, listing the results that changed, or null when everything must be
   // fetched (opening, rows, columns or worksheets changed, holds released). `moved`: rows or columns moved.
   async answered(revision, changed, moved = false) {
-    const {w, session} = this, document = this.document;
+    const {w, session} = this, document = this.document, run = session.run;
+    const sameSession = () => document === this.document && session === this.session && run === session.run;
     if (moved) this.moved = true;
-    const current = () => document === this.document && this.off === null && !this.problem && revision === w.revision && session.answered === revision;
+    const current = () => sameSession() && this.off === null && !this.problem && revision === w.revision && session.answered === revision;
     if (!current()) { this.behind = true; return; }
     const started = session.now();
     let whole = false, fetchMs = 0, results;
@@ -457,6 +477,7 @@ export class EngineCalculation {
         whole = true;
         this.behind = true;
         const answer = await session.ask({action: 'all'});
+        if (!sameSession()) return;
         if (answer.reply.error) throw new Error(answer.reply.error);
         session.remember(answer.reply);
         fetchMs = answer.roundTripMs + answer.parseMs;
@@ -470,6 +491,7 @@ export class EngineCalculation {
           const every = textsMoved(w) && w.formulaCells <= FORMULA_TEXTS_UP_TO, typed = every ? null : typedCells(w.sheets);
           if (every || typed.length) {
             const texts = await session.ask(every ? {action: 'formulas', limit: FORMULA_TEXTS_UP_TO} : {action: 'formulas', limit: typed.length, cells: typed});
+            if (!sameSession()) return;
             if (texts.reply.error) throw new Error(texts.reply.error);
             fetchMs += texts.roundTripMs + texts.parseMs;
             if (!current()) return;
@@ -484,6 +506,7 @@ export class EngineCalculation {
       // Where the formulas on hold stand now, for the review and for a save.
       if (this.holds === null || this.hadHolds) {
         const answer = await session.ask({action: 'holds'});
+        if (!sameSession()) return;
         if (answer.reply.error) throw new Error(answer.reply.error);
         if (!current()) { this.behind = true; return; }
         const {held, released} = answer.reply;
@@ -493,6 +516,7 @@ export class EngineCalculation {
       }
     } catch (e) {
       // The stores may hold part of an answer: nothing of it is used (stopped puts every result on hold).
+      if (!sameSession()) return;
       return session.stop('the results could not be shown: ' + (e?.message ?? e));
     }
     this.last = {revision, whole, results, fetchMs, applyMs: session.now() - started - fetchMs};
@@ -508,6 +532,7 @@ export class EngineCalculation {
     let previews = 0, marks = 0;
     for (const {store} of w.sheets) {
       store.formulasStale = false;
+      if (!this.holds.held.length) store.reviewRooms = null;
       previews += store.calcPreview?.size ?? 0; marks += store.calcErrors?.size ?? 0;
     }
     const errors = marks - previews, held = this.holds.held.length, generation = this.document;
@@ -557,18 +582,23 @@ export class EngineCalculation {
   // still carries the holds (holdsForSave).
   accept(generation) {
     if (this.state.status !== 'review' || generation !== this.state.generation || this.off !== null || this.problem) return false;
-    const {w, session} = this, document = this.document;
+    const {w, session} = this, document = this.document, run = session.run;
+    const sameSession = () => document === this.document && session === this.session && run === session.run;
     // What was read before no longer stands (WorkbookStore.contentRevision).
     w.acceptances++;
     this.wait();
     this.notify();
     session.queue = session.queue.then(async () => {
-      if (document !== this.document || this.problem) return;
+      if (!sameSession() || this.problem) return;
       try {
         const answer = await session.ask({action: 'release'});
+        if (!sameSession()) return;
         if (answer.reply.error) throw new Error(answer.reply.error);
         session.remember(answer.reply);
-      } catch (e) { return session.stop('the results on hold could not be released: ' + (e?.message ?? e)); }
+      } catch (e) {
+        if (sameSession()) session.stop('the results on hold could not be released: ' + (e?.message ?? e));
+        return;
+      }
       // Everything is fetched: the results that were on hold, and all that read one. A change made meanwhile is on
       // its way to the session, and its answer brings the results.
       this.behind = true;

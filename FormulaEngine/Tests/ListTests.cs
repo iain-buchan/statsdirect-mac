@@ -26,7 +26,8 @@ static class ListTests
     {
         // Of those not calculated 96 are a function of the former Analysis ToolPak given several cells beside a list (ToolPak), and two a LAMBDA
         // that is a lookup for several rows, inside SUM: Excel for Mac adds them all, Excel for Windows the first (CallNode).
-        [EdgeTests.Judged.OtherError] = 13, [EdgeTests.Judged.NotCalculated] = 668, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 0,
+        // The nested VLOOKUP in row 113162 is now held, checked below.
+        [EdgeTests.Judged.OtherError] = 13, [EdgeTests.Judged.NotCalculated] = 668, [EdgeTests.Judged.Viewing] = 0, [EdgeTests.Judged.Other] = 1,
     };
     /// <summary>The most cells of the array formulas over several cells that are not calculated: as many as there are now.</summary>
     const int MostOfAreas = 15;
@@ -64,7 +65,6 @@ static class ListTests
             "ARRAYTOTEXT(CEILING(VLOOKUP(RNa,I1:O6,0,I1:I6>{2,4}),{2;3}),1)",
             "ARRAYTOTEXT(TOCOL(VLOOKUP(RNd,I1:O6,-1,L1:L6=2.5)),1)",
             "ARRAYTOTEXT(HLOOKUP(A1:C1,A1:C5,-1,ISNUMBER(BYCOL(RNd,LAMBDA(va,SUM(va))))),1)",
-            """ARRAYTOTEXT(VLOOKUP(IFNA(ABS(A2),CHOOSE(2,{2,"a",TRUE},2,{1;2;3})),I1:O6,0,(IFS(TRUE,{1;2;3},TRUE,E1)>VAR(RNb))),1)""",
             "ARRAYTOTEXT(TRANSPOSE(N(HLOOKUP(A1:B3,A1:C5,0,A1:A5>2))),1)",
             "ARRAYTOTEXT(SWITCH(INDEX(A1:B5,{1;2;3},1),1,MAX(K1:K4),2,O1:O6,HLOOKUP({1,2,3},A1:C5,0,A1:A5>2)),1)",
             "ARRAYTOTEXT(XLOOKUP(HLOOKUP(LEN(RNb),A1:C5,E6,ISEVEN(E1)),I1:I6,O1:O6,INDEX(A4:A8,2)),1)",
@@ -145,6 +145,10 @@ static class ListTests
                 bool forUse = sheet.GetState(row, Column(kind, row)).Usable;
                 if (forUse) usable++;
                 var judged = EdgeTests.Judge(here, there, EdgeTests.Allowed(formula));
+                // Excel puts quotation marks round the three #VALUE!s. This was formerly
+                // a listed difference for use. Its lookup is sensitive to the last figure.
+                if (file == "excel-nested.txt" && row + 1 == 113162 && kind == 2)
+                    T.True(!forUse && here.IsText && here.Text == "{#VALUE!;#VALUE!;#VALUE!}", "nested VLOOKUP for viewing only");
                 if (!forUse || judged is EdgeTests.Judged.Same or EdgeTests.Judged.Close or EdgeTests.Judged.ErrorHere) counts[(int)judged]++;
                 if (judged is EdgeTests.Judged.Same or EdgeTests.Judged.Close) continue;
                 string what = $"{row + 1} ={formula}{kinds[kind]}: Excel {there}, here {Book.Show(here)}";

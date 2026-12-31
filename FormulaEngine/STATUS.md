@@ -378,7 +378,9 @@ Each was held to exact arithmetic or to R before it was listed.
   and Excel for Windows gives 64.43203896936353. From 5E-17 down it gives #NUM!; here 1E-300 is still right.
 - ERF between two limits far out or close together; FISHER, FISHERINV, GAUSS and ASINH next to nothing; CONFIDENCE next to 0 and 1.
 - YIELD, ODDFYIELD, XIRR and RATE where Excel gives its search up, and the first three also where it stops a little
-  before the answer. RATE and IRR take Excel's own steps and end where Excel ends: within 1E-7 of the rate, and mostly
+  before the answer. Where Excel’s first step in a multi-coupon YIELD leaves the discount domain,
+  the computed yield and its dependants are for viewing only. This also covers IFERROR choosing a different result.
+  RATE and IRR take Excel's own steps and end where Excel ends: within 1E-7 of the rate, and mostly
   within 1E-10.
 - Complex numbers: each part of a product, a quotient or a whole power is exact and rounded once, so that a part which cancels out
   is 0 and not what rounding leaves. (Before that 937 of 989 answers of all functions were right to the fifteenth figure here, and

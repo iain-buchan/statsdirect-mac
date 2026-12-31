@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 namespace StatsDirect.Formulas;
@@ -157,7 +158,10 @@ internal sealed class SingleNode(Node inner) : Node
             // formula's own row in another, in an ordinary formula.
             if (ctx.Ordinary && ValueOnlyNode.Within(Inner) is FuncNode lookup && NameNode.ListsColumns(lookup)
                 && ValueOnlyNode.Within(lookup.Args[2]) is LocalNode index && index.TryArea(ctx, out var columns) && !columns.IsSingleCell) ctx.TaintedByInput = true;
+            var outside = ctx.UnderAt;
+            ctx.UnderAt = ValueOnlyNode.Within(Inner);
             Value v = Inner.As(ctx, use == Use.Reference ? use : Use.Whole);
+            ctx.UnderAt = outside;
             if (v.Kind == ValueKind.Array)
             {
                 // Typed into Excel, =@IFERROR(1/0,A1:A6) becomes an ordinary formula without the @, which reads the cell of its
@@ -303,6 +307,60 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         ctx.Slight = false;
     }
 
+    // A column of numbers against a single numeric threshold. Use the same comparison and
+    // choices as Broadcast, also for a look which tries neighbouring figures as equal.
+    bool NumericTest(EvalContext ctx, in Value l, in Value r, out Value each)
+    {
+        each = default;
+        if (ctx.Blocked || op is not ('<' or '>' or 'G' or 'L') || !r.IsNumber) return false;
+        var area = l.AsRange.Area;
+        int n = area.Rows;
+        if (area.Cols != 1 || n < 64 || area.Sheet.ColOrNull(area.Col0) is not { } c || c.Capacity <= area.Row1 ||
+            c.Kinds.AsSpan(area.Row0, n).ContainsAnyExcept((byte)ValueKind.Number)) return false;
+
+        if (EvalContext.AnyTaint(c, area.Row0, area.Row1)) ctx.TaintedByInput = true;
+        bool together = ctx.Turn == EvalContext.Together && ctx.Slight;
+        // Count the same space as the range copy and, in this look, the copies for AsFirst.
+        ctx.Holding.Take((together ? 27L : 9L) * n);
+        var result = new ArrayValue(n, 1);
+        Array.Fill(result.Kinds, (byte)ValueKind.Boolean);
+        var numbers = c.Numbers;
+        double x = r.Number, near = together ? ctx.Nearby(1) : 0;
+        ctx.Tick();
+        int k = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            // Away from the boundary neither fifteen-figure rounding nor AsFirst can change
+            // the outcome. The comparisons nearest the boundary still go through Order15.
+            var threshold = new Vector<double>(x);
+            var close = new Vector<double>(Math.Abs(x) * (2 * Math.Max(near, 1e-14)));
+            for (; k <= n - Vector<double>.Count; k += Vector<double>.Count)
+            {
+                if ((k & 1023) == 0) EvalContext.Look();
+                var p = new Vector<double>(numbers, area.Row0 + k);
+                if (Vector.LessThanOrEqualAny(Vector.Abs(p - threshold), close))
+                {
+                    for (int j = k; j < k + Vector<double>.Count; j++) result.Numbers[j] = Answer(numbers[area.Row0 + j]);
+                    continue;
+                }
+                var yes = op is '<' or 'L' ? Vector.LessThan(p, threshold) : Vector.GreaterThan(p, threshold);
+                System.Numerics.Vector.ConditionalSelect(yes, Vector<double>.One, Vector<double>.Zero).CopyTo(result.Numbers, k);
+            }
+        }
+        for (; k < n; k++)
+        {
+            if ((k & 1023) == 0) EvalContext.Look();
+            result.Numbers[k] = Answer(numbers[area.Row0 + k]);
+        }
+        double Answer(double p)
+        {
+            int order = together && Math.Abs(p - x) <= near * Math.Max(Math.Abs(p), Math.Abs(x)) ? 0 : Value.Order15(p, x);
+            return (op switch { '<' => order < 0, '>' => order > 0, 'G' => order >= 0, _ => order <= 0 }) ? 1 : 0;
+        }
+        each = Value.Arr(result);
+        return true;
+    }
+
     bool Compares => op is '=' or 'N' or '<' or '>' or 'L' or 'G';
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -319,6 +377,18 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         }
         ctx.Depth--;
         ctx.FoldIn(op);
+        if (compares && ctx.Turn == EvalContext.Together && ctx.Comparing && ctx.Slight && !ctx.Blocked)
+        {
+            if (l.Kind == ValueKind.Range && r.IsNumber) ctx.CheckBoundary(l.AsRange.Area, r.Number);
+            if (r.Kind == ValueKind.Range && l.IsNumber) ctx.CheckBoundary(r.AsRange.Area, l.Number);
+        }
+        if (compares && l.Kind == ValueKind.Range && NumericTest(ctx, l, r, out Value mask))
+        {
+            mask = ctx.Settled(mask, Way.Holds, op, before, ctx.Around);
+            if (ctx.Turn == 0) ctx.Ordered(op, left, l, raw == start.Raw, right, r, raw == ctx.Raw, start);
+            ctx.Holding.Keep(held, mask);
+            return mask;
+        }
         if (compares && ctx.Turn == EvalContext.Together && ctx.Slight) r = l.Kind < ValueKind.Range && r.Kind < ValueKind.Range ? ctx.AsFirst(l, r) : ctx.Map2(l, r, ctx.AsFirst);
         // Two numbers that differ in their last figures alone may be one in Excel, and their difference 0.
         bool together = ctx.Turn == EvalContext.Together && op is '+' or '-' && ctx.Loose != loose;

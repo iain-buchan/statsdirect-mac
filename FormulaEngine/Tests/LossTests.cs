@@ -165,7 +165,7 @@ static class LossTests
         Is(b, "=YIELD(39493,39600,0,100,100,2,0)", 0); Is(b, "=YIELD(DATE(2008,5,15),DATE(2008,11,15),0.06,103,100,2,0)", 0); Is(b, "=YIELD(DATE(2008,5,15),DATE(2008,11,15),0.06,102.9999,100,2,0)", 0.0002 / 102.9999, within: 1e-14);
         // Two coupons left and none to be paid: 2((redemption / price)^(1 / (1 + 110/180)) - 1), also where most is lost and Excel's search ends without an answer.
         foreach (var (redemption, yield) in new (string, double)[] { ("8", -1.56957805101543656), ("50", -0.657578487391092198), ("99.5", 0.0577088059954469126), ("200", 1.17381283141418324) })
-            Is(b, $"=YIELD(DATE(2011,1,25),DATE(2011,11,15),0,95.04287,{redemption},2,0)", yield, within: 1e-13);
+            Is(b, $"=YIELD(DATE(2011,1,25),DATE(2011,11,15),0,95.04287,{redemption},2,0)", yield, usable: redemption != "8", within: 1e-13);
         // -218.52 degrees of Réaumur are absolute nothing, and so are the others.
         Is(b, """=CONVERT(-218.52,"Reau","K")""", 0); Is(b, """=CONVERT(-459.67,"F","K")""", 0); Is(b, """=CONVERT(-273.15,"C","Rank")""", 0); Is(b, """=CONVERT(-17.7777777777778,"C","F")""", -4e-14, within: last);
         Is(b, """=CONVERT(68,"F","C")""", 20); Is(b, """=CONVERT(37,"C","F")""", 98.6); Is(b, """=CONVERT(-40,"F","C")""", -40); Is(b, """=CONVERT(80,"Reau","F")""", 212); Is(b, """=CONVERT(0.1,"C","K")""", 273.25);

@@ -17,8 +17,14 @@ static class WeighingTests
         T.Run("every use of one such number and of two, held against all the numbers that may stand in their places", Pairs);
         T.Run("a choice by such a number in other cells, in names and in functions of one's own", Handed);
         T.Run("what such a choice gives stays out of use in the cells that read it, and in the cells it may fill", Readers);
+        T.Run("selection among close neighbours, its address and its readers", CloseNeighbours);
         T.Run("a slope of 1, OFFSET by it, and the numbers it was worked out from changed there and back", ThereAndBack);
         T.Run("a file's result, whether it agrees or not, does not make such a choice one for use", FromFiles);
+        T.Run("SUMPRODUCT and combined masks", CombinedMasks);
+        T.Run("SUMPRODUCT and SUM with numeric column comparisons and changes of membership", ProductTests);
+        T.Run("both ends of a group of near ties in a percent rank", PercentRankTies);
+        T.Run("changed ties in calculated columns and readers of their ranks", ChangedTies);
+        T.Run("dense numeric criteria keep the answers and marks of individual cell comparisons", DenseCriteria);
         T.Run("whole columns, long chains and many rows with such numbers", Many);
         T.RunLong("a worksheet with such numbers is the same however it came about", HoweverItCameAbout);
         T.RunLong("what is kept of long columns is a short way to the same answers and marks", ShortWay);
@@ -422,6 +428,106 @@ static class WeighingTests
         T.True(!b.Usable("F1") && !b.Usable("F4"), "and not without that");
     }
 
+    // Adjacent observations can be closer than the arithmetic tolerance. Changing observations
+    // matters even when they are equal and a subsequent subtraction reveals no difference yet.
+    static void CloseNeighbours()
+    {
+        const double first = 999999999999998, second = first + 1;
+        foreach (string fit in (string[])["INDEX(LINEST(B1:B5,B1:B5),1,1)", "SUM(0.7,0.2,0.1)"])
+        {
+            var b = Cells();
+            var read = b.W.AddSheet("Read");
+            b.Set("A1", first).Set("A2", second).Set("A3", first).Set("G1", 45000.4).Set("G2", 45000.4000004)
+                .F("C1", "=" + fit).F("D1", "=OFFSET(G1,C1,0)").F("E1", "=(D1-G1)*86400").F("F1", "=(OFFSET(G1,C1,0)-G1)*86400")
+                .F("H1", "=OFFSET(A1,C1,0)").F("I1", "=H1-A1").F("H2", "=ROUND((D1-G1)*86400,3)")
+                .F("M1", "=OFFSET(A1,C1,0,2,1)").F("N1", "=M2-A2")
+                .F("O1", "=OFFSET(G1,ROUND(C1,8),0)").F("P1", "=(O1-G1)*86400")
+                .F("A1", "=IFERROR(N(Sheet1!D1),-7)", read).F("B1", "=(A1-Sheet1!G1)*86400", read)
+                .F("C1", "=IFERROR(N(Sheet1!M2),-7)", read).F("D1", "=IFERROR(N(Sheet1!I1),-7)", read);
+
+            void Held()
+            {
+                b.Calc();
+                foreach (string cell in (string[])["D1", "E1", "F1", "H1", "H2", "I1", "M1", "M2", "N1"])
+                    T.True(!b.Usable(cell), $"{fit}, {cell} still usable");
+                foreach (string cell in (string[])["A1", "B1", "C1", "D1"])
+                    T.True(!b.Usable(cell, read), $"{fit}, Read!{cell} still usable");
+                T.True(b.Usable("C1") && b.V("C1").Number == 1 && b.Usable("P1"), fit + " and rounding before the choice stay usable");
+                T.Same(b.V("P1").Number, (b.V("G2").Number - b.V("G1").Number) * 86400, "direct timestamp difference");
+            }
+            Held();
+            T.Same(b.V("I1").Number, 1.0, "worksheet subtraction");
+            T.Same(b.V("F1").Number, b.V("P1").Number, "worksheet inline timestamp");
+            b.Set("A2", first).Set("G2", 45000.4); Held();
+            b.Set("A2", second).Set("G2", 45000.4000004).Set("B1", 15); Held();
+            b.Set("B1", 10); Held();
+            b.F("C1", "=ROUND(" + fit + ",8)").Calc();
+            T.True(b.Usable("M2") && b.Usable("F1") && b.Usable("D1", read), "early rounding recovered the child and both readers");
+        }
+
+        var choices = Cells().Set("A1", first).Set("A2", second).Set("A3", second)
+            .Set("G1", 45000.4).Set("G2", 45000.4000004).Set("G3", 45000.4000006).Set("H1", 45000.4000004).Set("H2", 45000.4);
+        Ask(choices, false,
+            "CHOOSE(8^(1/3),A1,A2)-A1 -> 1",
+            "INDEX(A1:A2,CHOOSE(8^(1/3),1,2))-A1 -> 1",
+            "XLOOKUP(CHOOSE(8^(1/3),1,2),{1;2},A1:A2)-A1 -> 1",
+            "INDEX(CHOOSEROWS(G1:G2,8^(1/3)),1,1) -> 45000.4000004",
+            "INDEX(CHOOSECOLS(G1:H1,8^(1/3)),1,1) -> 45000.4000004",
+            "INDIRECT(CHOOSE(8^(1/3),\"A1\",\"A2\")) -> 999999999999999",
+            "VLOOKUP(CHOOSE(8^(1/3),10,20),B1:G2,6,FALSE) -> 45000.4000004",
+            "INDEX(VLOOKUP(CHOOSE(8^(1/3),10,20),B1:H2,{6,7},FALSE),1,1) -> 45000.4000004",
+            "INDEX(FILTER(G1:G2,{1;2}=CHOOSE(8^(1/3),1,2)),1,1) -> 45000.4000004",
+            "SMALL(G1:G3,8^(1/3)) -> 45000.4000004",
+            "AGGREGATE(15,6,G1:G3,8^(1/3)) -> 45000.4000004",
+            "LARGE(G1:G3,2+(1-SUM(0.7,0.2,0.1))*8) -> 45000.4000004",
+            "AGGREGATE(14,6,G1:G3,2+(1-SUM(0.7,0.2,0.1))*8) -> 45000.4000004",
+            "OFFSET(A2,C1,0) -> 999999999999999",
+            "CHOOSE(8^(1/3),A2,A3) -> 999999999999999",
+            "OFFSET(A1,C1,0)-OFFSET(A1,C1,0) -> 0",
+            "INDEX(TAKE(A1:A2,8^(1/3)),1,1) -> 999999999999998");
+        Ask(choices, true, "CHOOSE(ROUND(8^(1/3),8),A1,A2)-A1 -> 1",
+            "OFFSET(A2,ROUND(C1,8),0) -> 999999999999999", "INDEX(A1:A2,2)-A1 -> 1",
+            "VLOOKUP(20,B1:G2,6,FALSE) -> 45000.4000004",
+            "SMALL(G1:G3,ROUND(8^(1/3),8)) -> 45000.4000004",
+            "AGGREGATE(14,6,G1:G3,ROUND(8^(1/3),8)) -> 45000.4000004");
+
+        // Each of the five stored near-ties can reverse the order of distinct observations.
+        for (int i = 1; i <= 5; i++) choices.Set($"K{i}", 10 * i);
+        foreach (string near in (string[])["8^(1/3)", "SUM(0.6,0.7,0.7)", "LOG(100,10)", "2*SUM(J1:J3)", "INDEX(LINEST(K1:K5,K1:K5),1,1)*2"])
+        {
+            choices.F("S1", $"=SORT(VSTACK(2,{near}))").F("T1", "=IFERROR(N(S2),0)").Calc();
+            T.True(choices.V("S1").Number == 2 && choices.V("S2").Number == 2 && !choices.Usable("S1") && !choices.Usable("S2") && !choices.Usable("T1"), near);
+        }
+        choices.F("S1", "=SORT(VSTACK(2,ROUND(8^(1/3),8)))").Calc();
+        T.True(choices.Usable("S1") && choices.Usable("S2") && choices.Usable("T1"), "rounding before sorting restores usability");
+
+        // The obsolete value and the other observation agree exactly. Taking local results
+        // resolves the former, but the uncertain choice must still be refused.
+        var file = new Book();
+        var raw = file.W.AddSheet("Raw");
+        var reader = file.W.AddSheet("Read");
+        file.W.BeginLoad();
+        for (int i = 1; i <= 5; i++) file.Set($"B{i}", 10 * i);
+        Value same = Value.Num(45000.4);
+        file.Saved("A1", "=40000.4", same, sheet: raw).Set("A2", same.Number, raw).Set("F1", same.Number, raw)
+            .Saved("C1", "=INDEX(LINEST(B1:B5,B1:B5),1,1)", Value.Num(1))
+            .Saved("D1", "=OFFSET(Raw!A1,C1,0)", same)
+            .Saved("E1", "=COUNT(D1)", Value.Num(1))
+            .Saved("F1", "=COUNT(OFFSET(Raw!A1,C1,0))", Value.Num(1))
+            .Saved("G1", "=COUNTA(CHOOSE(8^(1/3),Raw!A1,Raw!A2))", Value.Num(1))
+            .Saved("A1", "=IFERROR(N(Sheet1!D1),-803)", same, sheet: reader)
+            .Saved("B1", "=(A1-Raw!F1)*86400", Value.Num(0), sheet: reader);
+        file.W.EndLoad();
+        file.W.VerifySaved();
+        for (int i = 0; i < 3; i++)
+        {
+            T.True(file.Usable("A1", raw) == (i > 0), "only the obsolete value is released");
+            T.True(!file.Usable("D1") && !file.Usable("A1", reader) && !file.Usable("B1", reader), "equal saved observations, including readers");
+            T.True(!file.Usable("E1") && !file.Usable("F1") && !file.Usable("G1"), "a count does not clear an uncertain selection");
+            file.W.ReleaseHolds(); file.Calc();
+        }
+    }
+
     static void ThereAndBack()
     {
         var b = Cells();
@@ -471,6 +577,228 @@ static class WeighingTests
             b.Set("B1", 15).Calc(); Held("with 15 in B1");
             b.Set("B1", 10).Calc(); Held("with 10 again");
         }
+    }
+
+    static void CombinedMasks()
+    {
+        // Last figures can change both masks together. In desktop Excel for Mac, D2
+        // and D4 both exceeded D1, giving 1 in E1 rather than the 0 here.
+        var b = new Book();
+        double[][] triples = [[6.4, 5.4, 8.4], [7.7, 8.7, 5.7], [5.7, 3.7, 6.7], [5.7, 8.7, 7.7]];
+        for (int i = 1; i <= 4; i++)
+        {
+            for (int j = 0; j < 3; j++) b.S.SetNumber(i - 1, j, triples[i - 1][j]);
+            b.F($"D{i}", $"=STDEV.S(A{i}:C{i})");
+        }
+        b.F("E1", "=SUMPRODUCT((D1:D2>D1)*(D3:D4>D1))")
+            .F("E2", "=IFERROR(N(E1),999)")
+            .F("E3", "=SUMPRODUCT((D1:D2>D1)*(D3:D4>D1)*B1:B2)")
+            .F("E4", "=SUMPRODUCT(--(D1:D2>D1),--(D3:D4>D1))")
+            .F("E5", "=SUM(IF((D1:D2>D1)*(D3:D4>D1),1,0))")
+            .F("E6", "=LET(x,D1:D2>D1,y,D3:D4>D1,SUMPRODUCT(x*y))")
+            .F("E7", "=SUMPRODUCT((D1:D2>1)*(D3:D4<2))");
+        // Repeat the two comparisons on long columns, also using equality and
+        // reversed inequalities. The rows after the first two are never close.
+        b.F("G1", "=D1").F("G2", "=D2").F("H1", "=D3").F("H2", "=D4");
+        for (int i = 3; i <= 65; i++) b.Set($"G{i}", 0).Set($"H{i}", 0);
+        string[] ops = [">", ">=", "<", "<=", "=", "<>"];
+        for (int i = 0; i < ops.Length; i++)
+            b.F($"J{i + 1}", $"=SUMPRODUCT((G1:G65{ops[i]}D1)*(H1:H65{ops[i]}D1))");
+        int[] rounded = [0, 2, 63, 65, 2, 63];
+        foreach (bool round in new[] { false, true, false })
+        {
+            for (int i = 1; i <= 4; i++)
+                b.F($"D{i}", round ? $"=ROUND(STDEV.S(A{i}:C{i}),8)" : $"=STDEV.S(A{i}:C{i})");
+            b.Calc();
+            for (int i = 1; i <= 6; i++)
+            {
+                T.True(b.V($"E{i}").IsNumber && b.V($"E{i}").Number == 0 && b.Usable($"E{i}") == round, $"E{i}, rounded {round}");
+                T.True(b.V($"J{i}").IsNumber && b.V($"J{i}").Number == rounded[i - 1] && b.Usable($"J{i}") == round, $"J{i}, rounded {round}");
+            }
+            T.True(b.Usable("E7") && b.V("E7").Number == 2, "unambiguous masks");
+        }
+    }
+
+    static void ProductTests()
+    {
+        // One more than a multiple of 64: check both whole groups and the last observation.
+        var b = new Book();
+        const int n = 65;
+        for (int i = 1; i <= n; i++)
+            b.Set($"A{i}", i).Set($"B{i}", i - 24).Set($"C{i}", i % 5);
+        b.Set("D1", Math.BitIncrement(31d));
+        string[] tests = [">", ">=", "<", "<=", "=", "<>"];
+        for (int j = 1; j <= tests.Length; j++)
+        {
+            string test = $"(A1:A65{tests[j - 1]}D1)";
+            b.F($"E{j}", $"=SUMPRODUCT({test}*B1:B65)")
+                .F($"F{j}", $"=SUMPRODUCT({test}*(C1:C65<2))")
+                .F($"G{j}", $"=SUM(IF({test},B1:B65,0))");
+        }
+        foreach (int last in new[] { 65, 31, 65 })
+        {
+            b.Set("A65", last).Calc();
+            for (int j = 1; j <= tests.Length; j++)
+            {
+                int total = 0, count = 0;
+                for (int i = 1; i <= n; i++)
+                {
+                    int x = i == n ? last : i;
+                    bool yes = j switch { 1 => x > 31, 2 => x >= 31, 3 => x < 31, 4 => x <= 31, 5 => x == 31, _ => x != 31 };
+                    if (yes) { total += i - 24; if (i % 5 < 2) count++; }
+                }
+                foreach (char c in "EFG")
+                {
+                    string cell = $"{c}{j}";
+                    T.True(b.Usable(cell) && b.V(cell).IsNumber && b.V(cell).Number == (c == 'F' ? count : total), $"{cell} with last value {last}");
+                }
+            }
+        }
+        // An error in an unselected row survives multiplication by zero, but IF selects only its other arm.
+        b.F("B1", "=1/0").Calc();
+        T.True(b.V("E1").Error == ErrorCode.Div0 && b.Usable("G1") && b.V("G1").IsNumber, "unselected error");
+        // Equal standard deviations from distinct source observations. The final row may
+        // be included or excluded if the least significant figures change.
+        b.Set("B1", -23).Set("J1", 26.6).Set("K1", 36.9).Set("L1", 2.3)
+            .Set("J2", 37).Set("K2", 12.7).Set("L2", 2.4)
+            .F("A65", "=STDEV.S(J2:L2)").F("D1", "=STDEV.S(J1:L1)").F("H1", "=IFERROR(E1,0)").Calc();
+        foreach (string at in (string[])["E1", "F1", "G1", "H1"]) T.True(!b.Usable(at), $"{at} at calculated tie");
+        b.F("D1", "=ROUND(STDEV.S(J1:L1),8)").Calc();
+        foreach (string at in (string[])["E1", "F1", "G1", "H1"]) T.True(b.Usable(at), $"{at} after rounding");
+    }
+
+    // The order of these calculated inputs can turn on a last figure. An edit breaks one tie and makes another.
+    static void ChangedTies()
+    {
+        // These different measurements can give the same stored SD. With
+        // enough other observations the sampled shifts used to move them as
+        // one, admitting a wrong rank or an extra row of a masked sum.
+        var tied = new Book();
+        double[][] samples = [[.8, 5.8, 5.4], [6.1, 6.5, 1.5], [2, 2.4, 7], [8.2, .5, 3.5], [.5, 8.2, 5.2]];
+        for (int i = 1; i <= 80; i++)
+        {
+            double[] row = i <= 5 ? samples[i - 1] : [i, i * 3, 11];
+            for (int c = 0; c < 3; c++) tied.S.SetNumber(i - 1, c, row[c]);
+            tied.F($"D{i}", $"=STDEV.S(A{i}:C{i})").F($"E{i}", $"=ROUND(D{i},8)");
+        }
+        tied.F("G1", "=RANK.AVG(D2,D1:D80)").F("G2", "=SUMPRODUCT((D1:D80>=D5)*(C1:C80<5))")
+            .F("G3", "=SUM(IF(D1:D80>=D5,B1:B80,0))").F("G4", "=IFERROR(N(G2),-77)")
+            .F("H1", "=RANK.AVG(E2,E1:E80)").F("H2", "=SUMPRODUCT((E1:E80>=E5)*(C1:C80<5))");
+        foreach (double x in new[] { .5, 50, .5 })
+        {
+            tied.Set("A5", x).Calc();
+            T.True(!tied.Usable("G1") && tied.Usable("H1") && tied.Usable("H2"), "different sources and rounded ties");
+            foreach (string cell in new[] { "G2", "G3", "G4" })
+                T.True(tied.Usable(cell) == (x > 1), $"tied mask and reader at {cell} with A5={x}");
+        }
+
+        var b = new Book();
+        double[][] data = [[1, 2, 3], [3, 2, 1], [1, 4, 2], [2, 1, 4], [3, 4, 7], [8, 10, 5]];
+        for (int i = 1; i <= data.Length; i++)
+        {
+            for (int c = 0; c < 3; c++) b.S.SetNumber(i - 1, c, data[i - 1][c]);
+            b.F($"D{i}", $"=STDEV.S(A{i}:C{i})").F($"E{i}", $"=RANK.AVG(D{i},D$1:D$6)").F($"F{i}", $"=PERCENTRANK(D$1:D$6,D{i})")
+                .F($"G{i}", $"=IFERROR(E{i}+1,999)").F($"H{i}", $"=IFERROR(F{i}*10,999)");
+        }
+        foreach (int first in new[] {1, 6, 1})
+        {
+            b.Set("A1", first).Calc();
+            double[] ranks = first == 1 ? [5.5, 5.5, 3.5, 3.5, 2, 1] : [2.5, 6, 4.5, 4.5, 2.5, 1];
+            double[] places = first == 1 ? [0, 0, 0.4, 0.4, 0.8, 1] : [0.6, 0, 0.2, 0.2, 0.6, 1];
+            for (int i = 1; i <= data.Length; i++)
+            {
+                T.True(b.Usable($"D{i}") && b.V($"E{i}").Number == ranks[i - 1] && b.V($"F{i}").Number == places[i - 1], $"ranks in row {i} with A1={first}");
+                bool clear = i == 6 || i == (first == 1 ? 5 : 2);
+                foreach (char c in "EFGH") T.True(b.Usable($"{c}{i}") == clear, $"{c}{i} with A1={first}");
+            }
+        }
+    }
+
+    // Excel for Windows: the first SD can take the next higher cut (0.1, or 0.001).
+    // Moving groups of calculated numbers together need not put it on both sides.
+    static void PercentRankTies()
+    {
+        // The last figure of a distant SD has no bearing on two identical inputs.
+        var exact = new Book();
+        exact.Set("A1", 1).Set("A2", 1).F("A3", "=STDEV.S(6,7.3,87)").F("B1", "=PERCENTRANK.INC(A1:A3,A1)").Calc();
+        T.True(exact.Usable("B1") && exact.V("B1").Number == 0, "unchanged exact tie");
+
+        foreach (int n in (int[])[21, 41, 4001])
+        {
+            var b = new Book();
+            double[][] rows = [[1.2, 8.5, 1.5], [7.9, .6, .9], [1.1, 8.4, 1.4], [8, 7.7, .7], [1.3, 8.6, 8.3], [.4, .7, 7.7]];
+            int tied = n == 21 ? 3 : 6, places = n == 4001 ? 3 : 1;
+            for (int i = 1; i <= n; i++)
+            {
+                double[] values = i <= tied ? rows[i - 1] : [0, 20 + i, 35 + i];
+                for (int c = 0; c < 3; c++) b.S.SetNumber(i - 1, c, values[c]);
+                b.F($"D{i}", $"=STDEV.S(A{i}:C{i})").F($"F{i}", $"=ROUND(D{i},4)");
+            }
+            foreach (string name in (string[])["PERCENTRANK", "PERCENTRANK.INC", "PERCENTRANK.EXC"])
+            {
+                string call = $"{name}(D1:D{n},D1,{places})";
+                b.F("E1", "=" + call).F("E2", "=IFERROR(N(E1),-77)").F("E3", $"=IFERROR(N({call}),-77)");
+                b.F("E4", $"={name}(D1:D{n},D7,{places})").F("E5", $"={name}(F1:F{n},F1,{places})");
+                if (n == 4001) b.F("E6", $"={name}(D1:D{n},D1,1)");
+                foreach (double first in (double[])[1.2, 30, 1.2])
+                {
+                    b.Set("A1", first).Calc();
+                    foreach (string cell in (string[])["E1", "E2", "E3"])
+                        T.True(b.Usable(cell) == (first == 30), $"{cell} of {call} with A1={first}");
+                    T.True(b.Usable("D1") && b.Usable("E4") && b.Usable("E5") && (n != 4001 || b.Usable("E6")), $"unambiguous results of {call} with A1={first}");
+                }
+            }
+        }
+    }
+
+    static void DenseCriteria()
+    {
+        List<string> Answers()
+        {
+            var b = new Book();
+            for (int r = 0; r < 320; r++)
+            {
+                b.S.SetNumber(r, 0, (r % 11 - 5) / 10.0);
+                b.S.SetNumber(r, 1, r % 3 == 0 ? 1e16 : r % 3 == 1 ? 1 : -1e16);
+                b.S.SetNumber(r, 2, r % 9);
+                b.S.SetFormula(r, 3, $"=A{r + 1}*3");
+            }
+            string[] expressions =
+            [
+                "SUMIF(D1:D320,K,B1:B320)", "AVERAGEIF(D1:D320,K)",
+                "SUMIFS(B1:B320,D1:D320,K,C1:C320,\"<5\")", "SUMIFS(D1:D320,D1:D320,K,C1:C320,\">=5\")",
+                "COUNTIFS(D1:D320,K,C1:C320,\">5\")", "MAXIFS(B1:B320,D1:D320,K)",
+                "MINIFS(B1:B320,D1:D320,K)", "AVERAGEIFS(A1:A320,D1:D320,K,C1:C320,\"<=2\")"
+            ];
+            int k = 0;
+            foreach (string op in new[] { ">", "<", ">=", "<=" })
+                foreach (string arg in new[] { "D1", "D3", "D6", "D11", "0.3", "0.300000000000001", "-2", "2" })
+                    foreach (string expression in expressions)
+                        b.S.SetFormula(k++, 4, "=" + expression.Replace("K", $"\"{op}\"&{arg}"));
+            var result = new List<string>();
+            for (int turn = 0; turn < 6; turn++)
+            {
+                if (turn == 1) b.S.SetNumber(2, 0, Math.BitIncrement(0.1));
+                if (turn == 2) b.S.Clear(101, 2);
+                if (turn == 3) b.S.SetValue(204, 1, Value.Err(ErrorCode.NA));
+                if (turn == 4) b.S.SetText(101, 2, "3");
+                if (turn == 5) { b.S.SetNumber(101, 2, 2); b.S.SetNumber(204, 1, 1e16); b.S.SetNumber(2, 0, -0.3); }
+                b.Calc();
+                for (int i = 0; i < k; i++) result.Add(Shown(b, i, 4));
+            }
+            return result;
+        }
+
+        try
+        {
+            RangeCache.KeepNothing();
+            var slow = Answers();
+            RangeCache.KeepAlways(true);
+            var fast = Answers();
+            for (int i = 0; i < slow.Count; i++)
+                T.True(slow[i] == fast[i], $"observation {i}: {slow[i]} became {fast[i]}");
+        }
+        finally { RangeCache.KeepAlways(false); }
     }
 
     static void Many()
@@ -748,7 +1076,7 @@ static class WeighingTests
     static void EveryPlace()
     {
         int more = int.TryParse(Environment.GetEnvironmentVariable("FORMULA_TEST_MORE"), out int asked) && asked > 0 ? asked : 1;
-        int jumps = 0, firm = 0;
+        int jumps = 0, firm = 0, selected = 0;
         var missed = new System.Collections.Concurrent.ConcurrentBag<string>();
         var needless = new System.Collections.Concurrent.ConcurrentBag<string>();
         var seen = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
@@ -779,7 +1107,39 @@ static class WeighingTests
                         string what = $"{place}: ={formula} with {number}: {now}";
                         if (now != here) missed.Add(what + ", not " + here);
                         else if (jump) { Interlocked.Increment(ref jumps); if (forUse && place is not ("BETA.DIST,5" or "BETA.DIST,6" or "IMPOWER,2")) missed.Add(what); }
-                        else if (!coarse) { Interlocked.Increment(ref firm); if (!forUse) needless.Add(what); }
+                        else if (!coarse)
+                        {
+                            // COUNT, text or an @ outside the selection can conceal a change of
+                            // observation. Require independent evidence: expose the selector itself
+                            // and verify that adjacent literal inputs really change its result.
+                            if (!forUse && SelectionChanges()) Interlocked.Increment(ref selected);
+                            else { Interlocked.Increment(ref firm); if (!forUse) needless.Add(what); }
+                        }
+
+                        bool SelectionChanges()
+                        {
+                            string name = place[..place.IndexOf(',')];
+                            if (name is not ("CHOOSEROWS" or "CHOOSECOLS" or "OFFSET" or "SWITCH" or "CHOOSE" or "LOOKUP" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "TAKE" or "DROP")) return false;
+                            int start = formula.LastIndexOf(name + "(", at, StringComparison.Ordinal);
+                            if (start < 0) return false;
+                            int depth = 1, end = at;
+                            while (end < formula.Length && depth > 0)
+                            {
+                                char ch = formula[end++];
+                                if (ch == '(') depth++;
+                                if (ch == ')') depth--;
+                                if (ch == '"') { int quote = formula.IndexOf('"', end); if (quote < 0) return false; end = quote + 1; }
+                            }
+                            if (depth != 0 || start == 0 && end == formula.Length) return false;
+                            formula = formula[start..end];
+                            var original = kind;
+                            kind = FormulaKind.Dynamic;
+                            string? direct = With(number, out _);
+                            bool changed = direct != With(number - less, out _) || direct != With(number + unit, out _)
+                                || direct != With(number * (1 - 1e-12), out _) || direct != With(number * (1 + 1e-12), out _);
+                            kind = original;
+                            return changed;
+                        }
 
                         string? With(double x, out bool isUsable)
                         {
@@ -807,7 +1167,7 @@ static class WeighingTests
                 }
             });
         }
-        T.Note($"{jumps} places where a hair changes the answer, {firm} where it does not.");
+        T.Note($"{jumps} places where a hair changes the answer, {selected} where it changes the selection alone, {firm} where it does neither.");
         static string ByPlace(IEnumerable<string> list) => string.Join("\n    ", list.GroupBy(x => x[..x.IndexOf(':')]).OrderByDescending(g => g.Count()).Select(g => $"{g.Count()} x {g.OrderBy(x => x.Length).First()}").Take(60));
         T.True(missed.IsEmpty, $"{missed.Count} answers are for use though a hair changes them:\n    {ByPlace(missed)}");
         T.True(needless.IsEmpty, $"{needless.Count} answers are not for use though nothing changes them:\n    {ByPlace(needless)}");

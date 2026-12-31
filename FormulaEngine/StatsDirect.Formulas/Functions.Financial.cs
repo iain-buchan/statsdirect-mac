@@ -1145,6 +1145,41 @@ internal static partial class FunctionTable
         return p - coupon * a / e;
     }
 
+    // Excel starts its multi-coupon search with an annual estimate on a face value of 100, then
+    // reprices with the actual redemption. If its first Newton step leaves the discount domain,
+    // Excel returns #NUM!. A damped search can still find a different, usable-looking answer.
+    // Once inside the domain after the first step, convexity keeps later Newton steps inside.
+    static void CheckYieldStep(in Coupon dates, Ymd maturity, int basis, double fraction, double accrued,
+        double rate, double price, double redemption, int freq)
+    {
+        Ymd start = dates.Settle;
+        int years = maturity.Y - start.Y;
+        if (maturity.M < start.M || maturity.M == start.M && maturity.D < start.D) years--;
+        int y = start.Y + years;
+        Ymd from = new(y, start.M, Math.Min(start.D, MonthDaysExcel(y, start.M)));
+        double length = basis == 1 && IsLeap(maturity.Y) ? 366 : basis is 1 or 3 ? 365 : 360;
+        double term = years + DaysBetween(from, maturity, basis) / length;
+        double gain = (100 - price) / term;
+        double guess = (100 * rate + gain) / ((100 + price) / 2 - gain / 4);
+        double factor = 1 + guess / freq;
+        if (!(factor > 0) || !double.IsFinite(factor)) { Value.Unsure++; return; }
+
+        // At the first step, 1 + next/freq has the sign of duration + model price - given price.
+        double coupon = 100 * rate / freq;
+        double total = 0;
+        for (int k = 0; k < dates.N; k++)
+        {
+            double at = k + fraction;
+            double cash = k == dates.N - 1 ? coupon + redemption : coupon;
+            total += (1 + at) * cash / Math.Pow(factor, at);
+        }
+        double paid = price + coupon * accrued;
+        // Keep the root of the cash flows for display. A formula choosing a fallback
+        // on an Excel error may give another result, so hold this and its dependants.
+        if (!double.IsFinite(total) || !double.IsFinite(paid) || total - paid <= 1e-12 * Math.Max(total, paid))
+            Value.Unsure++;
+    }
+
     /// <summary>Macaulay's duration, in years.</summary>
     static double BondDuration(double settlement, double maturity, double rate, double yld, int freq, int basis)
     {
@@ -1801,6 +1836,7 @@ internal static partial class FunctionTable
                 }
                 return Steady(a, Left(back - paid, back + paid, 4, [rate, pr, redemption], InFull, (back - paid) * by, by, parts: true));
             }
+            CheckYieldStep(c, Ymd.Of(maturity), (int)basis, toCome / period, gone / period, rate, pr, redemption, freq);
             // The schedule does not turn on the yield: it is made once for all the prices the search asks for.
             double root = SolveDecreasing(y => BondPrice(n, period, gone, toCome, rate, y, redemption, freq) - pr, rate != 0 ? rate : 0.05, -freq + 1e-9);
             return double.IsNaN(root) ? NUM : Steady(a, Real(Remains(root, 1)));

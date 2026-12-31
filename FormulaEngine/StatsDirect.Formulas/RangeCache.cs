@@ -559,6 +559,73 @@ internal sealed class RangeStats
         return (below, lo);
     }
 
+    // A group of equal calculated numbers can come from different inputs.
+    // The finite set of trial shifts may move all its members in lockstep.
+    // Keep their existing calculation keys for this look only. Exact literals,
+    // or repetitions of the very same calculation, still tie.
+    Dictionary<double, ulong>? origins;
+
+    public bool MaySeparate(double x, double near)
+    {
+        static ulong Origin(Column c, int row) =>
+            c.Flags != null && (c.Flags[row] & (byte)CellFlags.Slight) != 0
+                ? c.View?.Hairs[row] ?? HairSets.Many : 0;
+
+        // One question per window is common. Do not sort or build a table
+        // for each prefix, or build a table larger than a worksheet column.
+        if (Area.Sheet != null && (GoThrough || (long)Area.Rows * Area.Cols > 1_048_576))
+        {
+            bool found = false;
+            ulong origin = 0;
+            double value = 0;
+            int taken = 0;
+            for (int col = Area.Col0; col <= Area.Col1; col++)
+            {
+                var c = Area.Sheet.ColOrNull(col);
+                if (c == null) continue;
+                int last = Math.Min(Area.Row1, c.Capacity - 1);
+                for (int row = Area.Row0; row <= last; row++)
+                {
+                    EvalContext.Steps(ref taken);
+                    if (c.Kinds[row] != (byte)ValueKind.Number) continue;
+                    double number = c.Numbers[row];
+                    if (number < x - near || number > x + near) continue;
+                    ulong key = Origin(c, row);
+                    if (found && (number != value || key != origin || key == HairSets.Many)) return true;
+                    (found, value, origin) = (true, number, key);
+                }
+            }
+            return false;
+        }
+        var (first, end) = Position(x, near);
+        if (end - first < 2) return false;
+        var sorted = Sorted;
+        if (sorted[first] != sorted[end - 1]) return true;
+        if (Area.Sheet == null) return false;
+        if (origins == null)
+        {
+            var keys = new Dictionary<double, ulong>();
+            int taken = 0;
+            for (int col = Area.Col0; col <= Area.Col1; col++)
+            {
+                var c = Area.Sheet.ColOrNull(col);
+                if (c == null) continue;
+                int last = Math.Min(Area.Row1, c.Capacity - 1);
+                for (int row = Area.Row0; row <= last; row++)
+                {
+                    EvalContext.Steps(ref taken);
+                    if (c.Kinds[row] != (byte)ValueKind.Number) continue;
+                    double number = c.Numbers[row];
+                    ulong key = Origin(c, row);
+                    if (!keys.TryAdd(number, key) && keys[number] != key) keys[number] = HairSets.Many;
+                }
+            }
+            Took(6L * keys.Count);
+            origins = keys;
+        }
+        return origins.TryGetValue(sorted[first], out ulong group) && group == HairSets.Many;
+    }
+
     /// <summary>How many of the numbers are below x, and how many are below or equal, where those as near as this are equal.</summary>
     public (int Below, int BelowOrEqual) Position(double x, double near) =>
         (Position(Math.BitDecrement(x - near)).BelowOrEqual, Position(x + near).BelowOrEqual);

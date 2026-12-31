@@ -147,6 +147,14 @@ static partial class EdgeTests
                 bool forUse = c.Sheet.GetState(c.Row, col).Usable;
                 if (forUse) usable++;
                 var judged = Judge(here, there, Allowed(c.Formula));
+                // Formerly approved as a more accurate yield. The computed number is
+                // still required, but no reader may use it where Excel took an error.
+                if (c.Formula.StartsWith("YIELD(", StringComparison.Ordinal) && Differ.ContainsKey(c.Formula))
+                {
+                    T.True(here.IsNumber && !forUse && judged == Judged.Viewing, $"Expected a held yield, Excel {there}, here {Book.Show(here)}");
+                    listed.Add(c.Formula);
+                    continue;
+                }
                 if (!forUse || judged is Judged.Same or Judged.Close or Judged.ErrorHere) counts[(int)judged]++;
                 if (judged is Judged.Same or Judged.Close) continue;
                 string what = $"{c.Sheet.Name}!{c.Row + 1} ={c.Formula}{(kind == 0 ? "" : kind == 1 ? " (array)" : " (dynamic)")}: Excel {there}, here {Book.Show(here)}";

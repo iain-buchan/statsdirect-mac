@@ -73,7 +73,7 @@ export function propensitySheet(workbook, {sheet: name, book, known}) {
     return value;
   };
   // A heading that an array formula may yet bring is refused, also beyond the last column.
-  for (const c of everyColumn(store, hiddenAxes(sheet), !store.formulasStale)) {
+  for (const c of everyColumn(store, hiddenAxes(sheet), !store.awaitingArrayRanges)) {
     if (hidden(c)) continue;
     const title = counted(heading(sheet, c));
     if (!title) continue;

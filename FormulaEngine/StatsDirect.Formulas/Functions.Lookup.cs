@@ -336,11 +336,14 @@ internal static partial class FunctionTable
             place = Find(ctx, call, vector, vertical ? full.Rows : full.Cols, key, sorted ? 1 : 0);
             count = vertical ? full.Cols : full.Rows;
         }
+        ctx.Selected(place);
         if (place < 0) return NA;
         if (!indexed) return error;
 
+        // Keep one list of selected positions, not a separate decision per result.
+        int[]? picked = columns == null ? null : new int[columns.Count];
         // False with the error of an index that names no column.
-        bool Answer(double index, out Value answer)
+        bool Answer(double index, int k, out Value answer)
         {
             index = Value.Whole(index);
             if (!(index >= 1 && index <= count))
@@ -349,12 +352,14 @@ internal static partial class FunctionTable
                 return false;
             }
             int offset = (int)index - 1;
+            if (picked == null) ctx.Selected(offset);
+            else picked[k] = offset;
             answer = array != null ? vertical ? array[place, offset] : array[offset, place]
                 : vertical ? ctx.ReadCell(full.Sheet!, full.Row0 + place, full.Col0 + offset) : ctx.ReadCell(full.Sheet!, full.Row0 + offset, full.Col0 + place);
             return true;
         }
 
-        if (columns == null) { Answer(wanted, out Value one); return one; }
+        if (columns == null) { Answer(wanted, 0, out Value one); return one; }
         var answers = new ArrayValue(columns.Rows, columns.Cols);
         for (int k = 0; k < columns.Count; k++)
         {
@@ -366,10 +371,11 @@ internal static partial class FunctionTable
                 Value doubt = column.IsError ? REF : Value.NotANumber(column);
                 return doubt.Error == ErrorCode.Unsupported ? doubt : REF;
             }
-            if (!Answer(index, out Value answer)) return answer;
+            if (!Answer(index, k, out Value answer)) return answer;
             answers.Set(k, answer);
         }
         if (ctx.Blocked) return Value.Empty;
+        ctx.Selected(picked!, vertical);
         answers.DetectNumbers();
         return Value.Arr(answers);
     }
@@ -512,6 +518,7 @@ internal static partial class FunctionTable
         if (!all && (array == null ? down ? results.Rows : results.Cols : down ? array.Rows : array.Cols) != size) return VALUE;
         int place = XFind(ctx, call, vector, size, lookup, matchMode, searchMode, out error);
         if (error.IsError) return error;
+        ctx.Selected(place);
         if (place < 0)
         {
             if (args.Length < 4 || args[3] is MissingNode) return NA;
@@ -540,9 +547,10 @@ internal static partial class FunctionTable
     }
 
     /// <summary>A reference worked out while the formula runs, as OFFSET and INDIRECT give, for the place that takes it.</summary>
-    static Value Reference(EvalContext ctx, RangeArea area, Use use)
+    static Value Reference(EvalContext ctx, FuncNode call, RangeArea area, Use use)
     {
         if (area.Row0 < 0 || area.Col0 < 0 || area.Row1 >= Sheet.MaxRows || area.Col1 >= Sheet.MaxColumns || area.Row1 < area.Row0 || area.Col1 < area.Col0) return REF;
+        ctx.Selected(call, area, use);
         return ctx.CellsFor(area, use);
     }
 
@@ -594,6 +602,7 @@ internal static partial class FunctionTable
                 NoteTaint(ctx, vector.Area);
                 place = HalvingPlace(vector, wide ? full.Cols : full.Rows, k);
             }
+            ctx.Selected(place);
             if (place < 0) return NA;
             if (!three)
             {
@@ -668,7 +677,7 @@ internal static partial class FunctionTable
             if (r1 < r0) (r0, r1) = (r1, r0);
             if (c1 < c0) (c0, c1) = (c1, c0);
             if (r0 < 0 || c0 < 0 || r1 >= Sheet.MaxRows || c1 >= Sheet.MaxColumns) return REF;
-            return Reference(ctx, new RangeArea(start.Sheet, (int)r0, (int)c0, (int)r1, (int)c1), use);
+            return Reference(ctx, call, new RangeArea(start.Sheet, (int)r0, (int)c0, (int)r1, (int)c1), use);
         });
         Reg("INDIRECT", 1, 2, (ctx, call) =>
         {
@@ -695,13 +704,13 @@ internal static partial class FunctionTable
             if (node is NameNode or SpillRefNode)
             {
                 // A name, or the cells an array formula fills ("A1#").
-                if (node.TryArea(ctx, out var named)) return Reference(ctx, named, use);
+                if (node.TryArea(ctx, out var named)) return Reference(ctx, call, named, use);
                 return ctx.Blocked ? Value.Empty : node is SpillRefNode ? REF : ctx.Decline(NoReference);
             }
             if (node is ConstNode or UnaryNode or FuncNode) return REF;
             if (node is not (CellRefNode or AreaRefNode)) return ctx.Decline(NoReference);
             if (!node.TryArea(ctx, out var area)) return REF;
-            return Reference(ctx, area, use);
+            return Reference(ctx, call, area, use);
         });
         Volatile("OFFSET INDIRECT");
         AtRunTime("OFFSET INDIRECT");
@@ -823,6 +832,8 @@ internal static partial class FunctionTable
                 if (v.IsText) return VALUE;
                 if (v.Number != 0) keep.Add(i);
             }
+            int[] selected = [.. keep];
+            ctx.Selected(selected, byCol, Way.Holds);
             if (keep.Count == 0)
             {
                 // What is given for nothing found: values, and never a range; 0 for one empty cell. An ordinary formula takes the
@@ -833,8 +844,8 @@ internal static partial class FunctionTable
                 if (ctx.Blocked) return Value.Empty;
                 return otherwise.IsLeftOut ? Value.Err(ErrorCode.Calc) : otherwise.IsEmpty ? Value.Num(0) : otherwise.Kind == ValueKind.Range ? Value.Arr(ctx.ToArray(otherwise)) : otherwise;
             }
-            if (byRow) return Value.Arr(Rows(source, [.. keep]));
-            return Value.Arr(Transposed(Rows(Transposed(source), [.. keep])));
+            if (byRow) return Value.Arr(Rows(source, selected));
+            return Value.Arr(Transposed(Rows(Transposed(source), selected)));
         });
         // The columns to sort by, one or a list of them, each with its order or all with one.
         Reg("SORT", 1, 4, (ctx, call) =>
@@ -883,6 +894,7 @@ internal static partial class FunctionTable
                     Value x = work.Get(a * cols + key), y = work.Get(b * cols + key);
                     return x.IsEmpty || y.IsEmpty || direction > 0 ? CompareForSort(x, y) : CompareForSort(y, x);
                 });
+            ctx.Selected(order, byCol);
             var sorted = Rows(given, order);
             return Value.Arr(byCol ? Transposed(sorted) : sorted);
         });
@@ -921,7 +933,9 @@ internal static partial class FunctionTable
                 if (first == i && (!once || count == 1)) keep.Add(i);
             }
             if (keep.Count == 0) return Value.Err(ErrorCode.Calc);
-            var unique = Rows(work, [.. keep]);
+            int[] selected = [.. keep];
+            ctx.Selected(selected, byCol);
+            var unique = Rows(work, selected);
             return Value.Arr(byCol ? Transposed(unique) : unique);
         });
         // One value stays one value, and an empty cell is 0. An ordinary formula reads of a range the one cell in its own

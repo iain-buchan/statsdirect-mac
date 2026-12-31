@@ -36,7 +36,8 @@ namespace StatsDirect.Formulas;
 // in the formula: every look has to come by as many as there were at first, or nothing is for use (Calculator.Miscounted).
 //
 // A comparison, INT and ROUND take a number for the whole one beside it, as in Excel, and are asked in all but the first two.
-// Where a choice comes out otherwise and the result stays, but for its last figures, nothing has turned on it.
+// A different cell, branch or position is a different choice even when the returned values coincide. Otherwise,
+// where a choice comes out differently and the result stays the same but for its last figures, nothing has turned on it.
 //
 // Two calculations that are written alike and read the same move alike, others apart, since the way a number moves goes by
 // the function and by what it was given (Fold): so =MATCH(MAX(E:E),E:E,0) is no question, and 27^(1/3)=81^(1/4) is one.
@@ -346,6 +347,13 @@ internal static partial class FunctionTable
     {
         static Value YesOrNo(Value t) => t.Kind == ValueKind.Number ? Value.Num(Math.Sign(t.Number)) : t;
         if (!ctx.Weighs(ctx.Slight, 1) || ctx.Blocked) return test;
+        // A list of truth values is already its own decision.
+        if (test.Kind == ValueKind.Array && test.AsArray is { Count: >= 64, OfCells: false, Hairs: null } mask &&
+            !mask.Kinds.AsSpan().ContainsAnyExcept((byte)ValueKind.Boolean))
+        {
+            ctx.Holding.Take(9L * mask.Count);
+            return ctx.Chose(test, Way.Holds);
+        }
         return ctx.Chose(test.Kind < ValueKind.Range ? YesOrNo(test) : ctx.Map(test, YesOrNo), Way.Holds);
     }
 
@@ -443,11 +451,15 @@ internal sealed partial class EvalContext
     public bool Apart, Comparing;
     /// <summary>In a look: of two numbers the other one is the larger. They may be equal in Excel.</summary>
     public bool Crossed;
+    /// <summary>A different choice selected, or could have selected, a different observation.</summary>
+    public bool SelectionInDoubt;
+    /// <summary>The argument of the current @. Only a direct reference is narrowed to its intersection.</summary>
+    public Node? UnderAt;
     /// <summary>In a look: the numbers that were added, or that a remainder was taken of. Beside them, next to nothing is nothing.</summary>
     public Extent Around;
 
     /// <summary>One choice made while the formula was first worked out: its number among all the choices, and who made it.</summary>
-    readonly record struct Made(int At, ulong By, Value Result);
+    readonly record struct Made(int At, ulong By, Value Result, int[]? Positions);
     List<Made> made = [], aside = [];
     int choices, next;
     ulong by;
@@ -467,7 +479,8 @@ internal sealed partial class EvalContext
 
     void BeginWeighing()
     {
-        slight = own = Apart = Crossed = EachMoved = folding = false;
+        slight = own = Apart = Crossed = SelectionInDoubt = EachMoved = folding = false;
+        UnderAt = null;
         Raw = 0;
         Hairs = 0;
         Level = Loose = choices = next = 0;
@@ -496,11 +509,11 @@ internal sealed partial class EvalContext
     }
 
     /// <summary>Notes a choice; in a look, holds it against the one noted. Gives what is to be used.</summary>
-    public Value Chose(in Value result, Way way)
+    public Value Chose(in Value result, Way way, int[]? positions = null)
     {
         if (Turn == 0)
         {
-            made.Add(new Made(choices - 1, by, result));
+            made.Add(new Made(choices - 1, by, result, positions));
             if (way is Way.Cuts or Way.Takes) cuts = true;
             if (Raw != 0) OnlyOrders = false;
             return result;
@@ -509,16 +522,79 @@ internal sealed partial class EvalContext
         // Another one in its place: the formula has gone another way.
         if (first.By == by)
         {
-            if (Alike(first.Result, result, way)) return result;
+            if (Alike(first.Result, result, way) &&
+                (ReferenceEquals(first.Positions, positions) || first.Positions.AsSpan().SequenceEqual(positions))) return result;
             // So small a share away as the coarse looks go, no comparison and no ROUND says anything: there the first answer stands.
             if (Turn is CoarseUp or CoarseDown && way is not (Way.Cuts or Way.Takes)) return first.Result;
         }
         Apart = true;
         Comparing = false;
+        // From this point the choices can no longer be paired. If this or a later choice
+        // selected a source, close (even equal) answers cannot establish that the same
+        // observation was used. Check now, before returning to the reading cell's choices.
+        // A changed comparison mask can change the selected observations even when the
+        // aggregate stays the same. For example, in a product of two masks each may be
+        // false in turn, though a change of both together would include another row.
+        if (Mask(first))
+            for (int i = 0; i < made.Count; i++)
+                if (i != next - 1 && Mask(made[i])) { SelectionInDoubt = true; break; }
+        SelectionInDoubt |= Selects(by);
+        for (int i = next - 1; !SelectionInDoubt && i < made.Count; i++)
+            SelectionInDoubt = Selects(made[i].By);
         // Below in one look and above in another: what the formula gives where the two are equal no look has shown.
         Crossed |= first.By == by && IsOrder(by) && Passed(first.Result, result);
         return result;
     }
+
+    // 1, 2, 3 and 5 identify branch tests, CHOOSE, SWITCH and INDEX respectively. Other selectors
+    // record the actual address or positions before reading any values. The arrays belong to the
+    // selector and are complete at this point, so they need no copy.
+    const ulong ByAddress = 8, ByPosition = 9, ByRows = 10, ByColumns = 11;
+
+    public void Selected(FuncNode call, in RangeArea area, Use use)
+    {
+        if (!Weighs(Slight, ByAddress) || Blocked) return;
+        // An explicit @ on this reference, or a single-cell read, selects only the crossing cell.
+        RangeArea used = area;
+        if (use == Use.One || UnderAt == call)
+        {
+            if (!Crossing(area, out used)) { Chose(Value.Err(ErrorCode.Value), Way.Takes); return; }
+        }
+        Chose(Value.Range(new RangeRef(used)), Way.Takes);
+    }
+
+    // A repeated comparison may be the mask in SUMPRODUCT or SUM(IF(...)).
+    // Even when none of the sampled shifts changes the total, independent
+    // members of a tie at the threshold can select different observations.
+    public void CheckBoundary(in RangeArea area, double x)
+    {
+        if (area.IsSingleCell || area.Rows == 0 || area.Cols == 0) return;
+        for (int c = area.Col0; c <= area.Col1; c++)
+        {
+            var column = area.Sheet.ColOrNull(c);
+            if (column == null || column.SlightCount == 0 || !column.AnySlight(area.Row0, area.Row1)) continue;
+            if (Cache.Get(area).MaySeparate(x, ShiftRadius(x)))
+            {
+                Apart = SelectionInDoubt = true;
+                Comparing = false;
+            }
+            break;
+        }
+    }
+
+    public void Selected(int position)
+    {
+        if (Weighs(Slight, ByPosition) && !Blocked) Chose(Value.Num(position), Way.Takes);
+    }
+
+    public void Selected(int[] positions, bool columns, Way way = Way.Takes)
+    {
+        if (Weighs(Slight, columns ? ByColumns : ByRows) && !Blocked) Chose(Value.Empty, way, positions);
+    }
+
+    static bool Mask(in Made entry) => entry.Result.Kind == ValueKind.Array && entry.By is '=' or 'N' or 'L' or 'G' or '<' or '>';
+
+    static bool Selects(ulong by) => by is 1 or 2 or 3 or 5 or ByAddress or ByPosition or ByRows or ByColumns;
 
     /// <summary>Whether the choices of this maker say which of two numbers is the larger (OrderOf).</summary>
     static bool IsOrder(ulong by) => by is '=' or 'N' or 1 or 3 or 4;
@@ -712,6 +788,9 @@ internal sealed partial class EvalContext
                 ArrayValue x = a.AsArray, y = b.AsArray;
                 if (ReferenceEquals(x, y)) return true;
                 if (x.Rows != y.Rows || x.Cols != y.Cols) return false;
+                if (x.Count >= 64 && !x.Kinds.AsSpan().ContainsAnyExcept((byte)ValueKind.Boolean) &&
+                    !y.Kinds.AsSpan().ContainsAnyExcept((byte)ValueKind.Boolean))
+                    return x.Numbers.AsSpan().SequenceEqual(y.Numbers);
                 for (int k = 0; k < x.Count; k++)
                 {
                     if (x.Kinds[k] != y.Kinds[k]) return false;
@@ -899,7 +978,10 @@ internal sealed partial class EvalContext
     }
 
     /// <summary>In the look in which numbers that lie side by side are one: how far from this one a number may lie and be the same. 0 in every other.</summary>
-    public double Nearby(double x) => Turn == Together ? 4.1 * Moved * Math.Abs(x) : 0;
+    public double Nearby(double x) => Turn == Together ? ShiftRadius(x) : 0;
+
+    /// <summary>The same allowance at the precision of the current look, including the coarse looks.</summary>
+    public double ShiftRadius(double x) => 4.1 * Moved * Math.Abs(x);
 
     /// <summary>A sum or a difference, 0 where it is no more than what the last figures of such numbers may make.</summary>
     public double AsOne(double x, double result) => Math.Abs(result) <= 4.1 * Moved * Math.Abs(x) ? 0 : result;
@@ -1455,6 +1537,7 @@ internal sealed partial class Calculator
     readonly List<(Sheet Sheet, int Row, int Col)> asked = [], open = [];
     readonly HashSet<(Sheet, int, int)> begun = [];
     HashSet<(double Ours, double Other)>? pairs;
+    bool askedPair;
 
     /// <summary>What was kept for the looks goes at the end of a calculation.</summary>
     void ForgetViews()
@@ -1631,7 +1714,7 @@ internal sealed partial class Calculator
                     PutBack();
                     if (coarse && !itself) ctx.Exchange();
                 }
-                if (ctx.Apart && !ctx.Blocked && (ctx.Crossed || ctx.TaintedByInput || ctx.TaintedByFunction || ctx.NotCalculated || !ctx.AsBefore(first, v))) return false;
+                if (ctx.Apart && !ctx.Blocked && (ctx.Crossed || ctx.SelectionInDoubt || ctx.TaintedByInput || ctx.TaintedByFunction || ctx.NotCalculated || !ctx.AsBefore(first, v))) return false;
                 if (ctx.Blocked)
                 {
                     if (asked.Count == 0) return false;
@@ -1743,7 +1826,7 @@ internal sealed partial class Calculator
             view.Shown = ctx.Turn;
             shown.Add((column, view));
         }
-        pairs = null;
+        pairs = null; askedPair = false;
         row1 = Math.Min(row1, view.Known.Length - 1);
         if (row0 > row1) return true;
         ulong bit = ColumnView.Bit(ctx.Turn);
@@ -1840,12 +1923,33 @@ internal sealed partial class Calculator
             (view.Numbers, view.Kinds, view.Texts, view.Shown) = ([], [], null, 0);
         }
         shown.Clear();
-        pairs = null;
+        pairs = null; askedPair = false;
     }
 
     /// <summary>Whether one of the slight cells read in this look holds the first number, and the second in the look.</summary>
     internal bool AsCell(double ours, double other)
     {
+        // A scalar usually asks just once. Look for that pair directly, building the index only
+        // on a second question about the same cells (as can happen for an array result).
+        if (!askedPair)
+        {
+            askedPair = true;
+            foreach (var (column, view) in shown)
+            {
+                if (column.Flags is not { } flags) continue;
+                ulong bit = ColumnView.Bit(view.Shown);
+                var values = view.Numbers.AsSpan(0, flags.Length);
+                for (int r = 0; r < values.Length; r++)
+                {
+                    int next = values[r..].IndexOf(ours);
+                    if (next < 0) break;
+                    r += next;
+                    if ((flags[r] & (byte)CellFlags.Slight) != 0 && (view.Known[r] & bit) != 0 &&
+                        view.Kinds[r] == (byte)ValueKind.Number && column.Numbers[r].Equals(other)) return true;
+                }
+            }
+            return false;
+        }
         if (pairs == null)
         {
             pairs = [];

@@ -1,7 +1,7 @@
 import {MAX_ROWS, columnName, firstIndex, kindIndex} from './store.mjs';
 
 import {everyColumn} from './array-rooms.mjs';
-import {awaitedInView, doubtInView, hiddenAxes} from './analysis-visibility.mjs';
+import {doubtInView, hiddenAxes} from './analysis-visibility.mjs';
 import {hiddenSubject} from './hidden-names.mjs';
 
 // Worksheet data for R, by the rules shared with StatsDirect for Windows ("Worksheet data sent to
@@ -385,8 +385,8 @@ function entirePlan(store, axes) {
       first = Math.min(first, r);
     }
   }
-  return visiblePlan(axes, span(left, bounds.right), first, bounds.last,
-    {columns: span(Math.min(left, all.left), all.right), first: Math.min(first, all.first), last: all.last});
+  return {...visiblePlan(axes, span(left, bounds.right), first, bounds.last,
+    {columns: span(Math.min(left, all.left), all.right), first: Math.min(first, all.first), last: all.last}), entire: true};
 }
 function selectedPlan(store, selection, axes) {
   const chosen = clipped(store, selection);
@@ -608,11 +608,16 @@ function listRows(store, plan, c, selected) {
   return sorted.subarray(0, n);
 }
 
-function awaited(store, selection, axes) {
+function checkAwaited(store, selection, axes) {
+  if (!store.awaitingArrayRanges) return;
   const {range, columns = everyColumn(store, axes), rows = []} = clipped(store, selection);
   const seen = (range ? span(range.x, range.x + range.width - 1) : columns).filter(c => !axes.columns.hidden(c));
   const [first, last] = range ? [range.y, range.y + range.height - 1] : rows.length ? [rows.reduce((a, b) => Math.min(a, b)), rows.reduce((a, b) => Math.max(a, b))] : [0, MAX_ROWS - 1];
-  return awaitedInView(store, seen, axes.rows, first, last);
+  for (const c of seen) {
+    if (!store.arraysAwaited([c], first, last)) continue;
+    const r = doubtInView(store, c, axes.rows, first, last);
+    if (r >= 0) throw new Error(store.whyInDoubt(c, r));
+  }
 }
 // Without a scope: the prompt's preview, {sheet, entire, selected, selectedReason}. With "entire"
 // or "selected": the data, {sheet, range, rangeAll, rowCount, columnCount, names, columns, dates}.
@@ -632,8 +637,9 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
   }
   if (!['entire', 'selected'].includes(scope)) throw new Error('Choose the entire worksheet or selected cells.');
   const plan = scope === 'entire' ? entirePlan(store, axes) : selectedPlan(store, selection, axes);
-  // Results that are on their way may fill cells of the selected rows and columns, and make them longer.
-  if (awaited(store, scope === 'entire' ? {} : selection, axes)) throw new Error(store.whyAwaited);
+  // Select All has the same scope as Entire even where its rectangle ends at the last visible data.
+  // Results still awaited may introduce new rows or columns beyond that rectangle.
+  checkAwaited(store, scope === 'entire' || plan?.entire ? {} : selection, axes);
   if (!plan || typeof plan === 'string') throw new Error(scope === 'entire' ? 'The worksheet contains no data.' : 'Select worksheet cells, columns or rows to import.');
   const rows = rowCount(plan), headings = options?.headings === true && rows > 1, list = options?.list === true;
   if (tooLarge(store, plan, headings ? 1 : 0, list, maximumBytes)) throw new Error(TOO_LARGE);

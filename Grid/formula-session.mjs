@@ -340,6 +340,7 @@ export class FormulaSession {
     }
     const values = w.exportValues();
     this.queue = this.queue.then(async () => {
+      if (run !== this.run || !this.active) return;
       let info;
       try { info = await this.open(values); }
       catch (e) { info = {declined: String(e?.message ?? e)}; }
@@ -472,6 +473,9 @@ export class FormulaSession {
 
   async exchange({sheets, lines, cells, hidden = [], state, stores, returned}, revision, at) {
     if (!this.active) return;
+    // One page can be loaded again while the host is applying part of a change.
+    // Finish a change overtaken by another edit, never one from a different session.
+    const {run} = this;
     const requests = [];
     if (sheets) requests.push([sheets, 'the worksheets']);
     for (const line of lines) requests.push([line, 'rows or columns']);
@@ -487,7 +491,11 @@ export class FormulaSession {
     for (const [request, what] of requests) {
       let answer;
       try { answer = await this.ask(request); }
-      catch (e) { return this.stop('the session did not answer: ' + (e?.message ?? e)); }
+      catch (e) {
+        if (run === this.run) this.stop('the session did not answer: ' + (e?.message ?? e));
+        return;
+      }
+      if (run !== this.run || !this.active) return;
       const {reply} = answer;
       if (reply.error) return this.stop(`the session refused ${what}: ${reply.error}`);
       if (!last) timing.queuedMs = answer.sentAt - at;
@@ -514,7 +522,11 @@ export function hostFormulaSession(workbook, snapshot) {
   if (!channel) return null;
   const session = new FormulaSession(workbook, request => channel.postMessage({request}),
     entry => { channel.postMessage({log: JSON.stringify(entry)}).catch(() => {}); });
-  session.open = async values => channel.postMessage({open: (await snapshot(values)).id});
+  session.open = async values => {
+    const {run} = session, stored = await snapshot(values);
+    // The host replaces its current session when it receives an open message.
+    if (run === session.run) return channel.postMessage({open: stored.id});
+  };
   globalThis.statsDirectFormulaSession = session;
   return session;
 }

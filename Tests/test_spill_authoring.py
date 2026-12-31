@@ -242,6 +242,63 @@ class SpillWorkbook(unittest.TestCase):
         self.assertNotIn('cm', a.attrib)
         self.assertEqual(a.find(NS+'v').text,'42.5')
 
+    def test_mac_recalculation_markers_in_spill_results(self):
+        # Mac Excel can put a bare recalculation request on a cached child.
+        # There are no additional formulas and the whole original spill is protected.
+        def markers(by,meta,parts):
+            for key,t,v in [('B2','n','2'),('B3','e','#N/A')]:
+                cell=by[key]
+                cell[:]=[]
+                cell.set('t',t)
+                ET.SubElement(cell,NS+'f',ca='1')
+                ET.SubElement(cell,NS+'v').text=v
+            by['D1'].find(NS+'f').set('ca','1')  # a real scalar
+        source=self.fixture(broken=markers)
+        sheet=self.read(self.inputs)['sheets'][0]
+        for r in (1,2):
+            self.assertNotIn([1,r],sheet['protectedFormulaCells'])
+            self.rejected([entry(1,r,'','number','100')],id=source)
+        self.save([],id=source)
+        self.assertEqual(self.inputs.read_bytes(),self.saved.read_bytes())
+        self.save([entry(0,0,'','number','1')],id=source)
+        xml=cells(self.saved)
+        self.assertEqual(xml['B1'].find(NS+'f').get('ref'),'B1')
+        self.assertEqual(xml['D1'].find(NS+'f').text,'A1+1')
+        self.assertEqual(xml['D1'].find(NS+'f').get('ca'),'1')
+        self.assertEqual(xml['B3'].get('s'),cells(self.inputs)['B3'].get('s'))
+        for key in ('B2','B3'):
+            for el in ('f','v','is'):
+                self.assertIsNone(xml[key].find(NS+el))
+        self.assertEqual(self.read(self.saved)['sheets'][0]['priorArrayErrors'],[[1,0]])
+        self.save([clear(1),entry(1,1,'','number','99')],id=source)
+        xml=cells(self.saved)
+        self.assertEqual(xml['B2'].find(NS+'v').text,'99')
+        self.assertIsNone(xml['B3'].find(NS+'f'))
+        self.assertNotIn('priorArrayErrors',self.read(self.saved)['sheets'][0])
+
+    def test_ambiguous_child_formulas_are_not_recalculation_markers(self):
+        for why in ('expression','metadata','duplicate','other flag','no cache','empty number','empty owner','no aca','wrong namespace','overlap'):
+            with self.subTest(why=why):
+                def change(by,meta,parts):
+                    c=by['B2']
+                    f=ET.Element(NS+'f',ca='1')
+                    c.insert(0,f)
+                    if why=='expression': f.text='A1*3'
+                    if why=='metadata': c.set('cm','2')
+                    if why=='duplicate': c.insert(1,ET.Element(NS+'f',ca='1'))
+                    if why=='other flag': f.set('si','1')
+                    if why=='no cache': c.remove(c.find(NS+'v'))
+                    if why=='empty number': c.find(NS+'v').text=None
+                    if why=='empty owner': by['B1'].find(NS+'f').text=' '
+                    if why=='no aca': del by['B1'].find(NS+'f').attrib['aca']
+                    if why=='wrong namespace': f.tag='{urn:other}f'
+                    if why=='overlap': by['C1'].find(NS+'f').set('ref','B2:C3')
+                source=self.fixture(broken=change)
+                sheet=self.read(self.inputs)['sheets'][0]
+                self.assertTrue(any(c.get('formula') for c in sheet['cells'] if c['col']==1 and c['row']==1))
+                self.rejected([entry(0,0,'','number','2')],id=source)
+                self.rejected([clear(1)],id=source)
+
     def test_input_change_invalidates_dynamic_cache_and_preserves_fixed_and_scalars(self):
         source=self.fixture()
         self.save([],id=source)

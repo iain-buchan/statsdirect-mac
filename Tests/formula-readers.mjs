@@ -17,6 +17,7 @@ import {worksheetRImport} from '../Grid/worksheet-r.mjs';
 import {worksheetPrintHTML} from '../Grid/printing.mjs';
 import {rDataTables} from '../Grid/r-data.mjs';
 import {propensitySheet} from '../Grid/propensity-sheet.mjs';
+import {tutorData, tutorInfo, worksheetAIData} from '../Grid/tutor-data.mjs';
 
 const {WALK = 1, WALKS = 240} = process.env, HEIGHT = 12;
 const random = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -234,4 +235,126 @@ test('what a formula out of sight may still bring beyond the edge of the workshe
   assert.equal(p.w.sheets[0].store.columns.length, 4);
   await p.run('hideColumns', 3, 0, 1, 1); await p.settled(); await stop(p); await p.settled();
   refused(p, 'stopped', ['all', 'rows'], ['print', 'R data', 'Propensity']);
+});
+
+test('a formula heading has to be verified before its column may be shared, including when row 1 is hidden', async () => {
+  for (const hidden of [false, true]) for (const [saved, local] of [
+    ['Patient ID', 'Patient ID'], ['Patient ID', 'Result'], ['Result', 'Patient ID'], ['Result', 'Result']
+  ]) {
+    const cells = {A1: ['"' + local + '"', saved], A2: 7002, A3: 7003, A4: 7004, A5: 7005, B1: 'Score', B2: 10, B3: 12, D2: 1};
+    const p = page(await excelWithResults([{name: 'Data', cells}]));
+    const {store} = p.w.sheets[0];
+    store.headerRow = true;
+    await p.settled();
+    if (hidden) await p.run('hideRows', 0, 0, 1, 1);
+    const check = withheld => {
+      const info = tutorInfo(p.w, 0).sheets[0].columns[0];
+      assert.equal(info.withheld, withheld);
+      assert.equal(info.title, withheld ? '[Withheld: possible identifier]' : hidden ? 'Column A' : 'Result');
+      for (const read of [tutorData, worksheetAIData]) {
+        const data = () => read(p.w, 0, {}, {columns: [0], firstRow: 2, lastRow: 5});
+        if (withheld) {
+          assert.throws(data, /cannot be shared/);
+          assert.throws(() => read(p.w, 0, {columns: [0, 1]}), /cannot be shared/);
+        } else assert.deepEqual(data().columns[0].values, ['7002', '7003', '7004', '7005']);
+        assert.deepEqual(read(p.w, 0, {columns: [1]}).columns[0].values, ['10', '12']);
+      }
+    };
+    check(saved !== local || local === 'Patient ID');
+    if (saved !== local) {
+      assert.ok(p.calc.accept(p.calc.state.generation));
+      check(true);
+      await p.settled(); check(local === 'Patient ID');
+    }
+    p.broken = true;
+    store.type([[3, 1, '9']]); p.changed();
+    assert.equal(p.calc.state.status, 'pending'); check(true);
+    await p.settled();
+    assert.equal(p.calc.state.status, 'blocked'); check(true);
+    await p.undo(); check(true);
+  }
+});
+
+test('a 1904 workbook has no calculation session, so no read takes its saved answers even after Undo or reopen', async () => {
+  const cells = {A1: 5, A2: 6, B1: ['A1*2', 901], B2: ['A2*2', 902], C1: ['IFERROR(B1,0)+1', 903], C2: ['IFERROR(B2,0)+1', 904]};
+  const p = page(await excelWithResults([{name: 'Data', cells}], {}, {date1904: true}));
+  const verify = async (q, value) => {
+    await q.settled();
+    const {store} = q.w.sheets[0];
+    assert.equal(store.date1904, true);
+    assert.match(q.calc.state.message, /on hold.*1904/);
+    for (const route of ['R data frame', 'R list', 'AI Assist', 'Tutor', 'summary', 'analysis']) {
+      for (const c of [1, 2]) assert.match(readings(q, {columns: [c]})[route], /on hold|stale/, route);
+      assert.deepEqual(readings(q, {columns: [0]})[route], [[value, '6']], route);
+    }
+    assert.throws(() => rDataTables(q.w, 0), /on hold/);
+    assert.throws(() => worksheetPrintHTML(store), /on hold/);
+    assert.throws(() => propensitySheet(q.w, {sheet: 'Data', book: 'Book'}), /on hold/);
+  };
+  await verify(p, '5');
+  await p.type('A1', '9'); await verify(p, '9');
+  await p.undo(); await verify(p, '5');
+  await p.redo(); await verify(p, '9');
+  await p.undo(); await verify(page((await p.save()).opened), '5');
+  // With a session, accepting the recalculation makes the actual answers usable.
+  const q = page(await excelWithResults([{name: 'Data', cells}]));
+  await q.settled();
+  assert.ok(q.calc.accept(q.calc.state.generation));
+  await q.settled();
+  assert.deepEqual(readings(q, {columns: [1, 2]}).analysis, [['10', '12'], ['11', '13']]);
+});
+
+test('R Select All includes what a hidden last column or row may bring after a shift or a review', async () => {
+  const sheet = {A1: 1, B1: 2, C1: 1, A2: 4, B2: 5, C2: 7, A90: 6};
+  for (const across of [true, false]) {
+    const extra = across ? {D1: [sequence('2,C1'), 1, 'D1:D2'], D2: 2} : {A100: [sequence('C1,1'), 1, 'A100:A100']};
+    const open = async (count, replacement = extra) => {
+      const p = page(await excelWithResults([{name: 'Data', cells: {...sheet, ...replacement, C1: count}}]));
+      await p.settled();
+      if (across) await p.run('hideColumns', 3, 0, 1, 1);
+      else await p.run('hideRows', 0, 99, 1, 1);
+      return p;
+    };
+    const check = (p, expected) => {
+      const {store} = p.w.sheets[0], width = store.columns.length, height = store.rows;
+      const selections = [null, {all: true, range: {x: 0, y: 0, width, height: 90}},
+        {range: {x: 0, y: 0, width, height}}, {columns: span(0, width - 1)}, {rows: span(0, height - 1)}];
+      for (const selection of selections) for (const list of [false, true]) {
+        const read = () => worksheetRImport(p.w, 0, selection ?? {}, selection ? 'selected' : 'entire', {headings: false, list});
+        if (!expected) assert.throws(read, /on hold|being calculated|viewing only|array formula in D1 may fill it/);
+        else {
+          const result = read();
+          assert.deepEqual([result.columnCount, result.rowCount], expected);
+          if (expected[0] === 4) assert.deepEqual(result.columns[3].values.slice(0, 2), ['2', '4']);
+          if (expected[1] === 100) assert.equal(result.columns[0].values.at(-1), '2');
+        }
+      }
+      // A bounded selection above and to the left of the disputed cells is unaffected.
+      const selected = {range: {x: 0, y: 0, width: 2, height: 2}};
+      assert.deepEqual(readings(p, selected)['R data frame'], [['1', '4'], ['2', '5']]);
+    };
+    const p = await open(1);
+    check(p, [3, 90]);
+    await p.run('insertCells', across ? 2 : 1, 25, 1, 1, {direction: across ? 'down' : 'right'});
+    await p.type('C1', '2');
+    assert.equal(p.calc.state.status, 'blocked');
+    check(p);
+    await p.undo(); check(p);
+    await p.redo(); check(p);
+    const grown = across ? [4, 90] : [3, 100], q = page((await p.save()).opened);
+    await q.settled(); check(q, grown);
+    const reviews = [extra];
+    if (across) reviews.push(
+      {D1: [sequence('2,C1'), '#REF!', 'D1:D1']},
+      {D6: ['1+1', 1], D1: [sequence('2,D6'), 1, 'D1:D2'], D2: 2},
+      {D6: ['1+1', '#REF!'], D1: [sequence('2,D6'), '#REF!', 'D1:D1']});
+    for (const replacement of reviews) {
+      const r = await open(2, replacement);
+      assert.equal(r.calc.state.status, 'review');
+      check(r);
+      assert.ok(r.calc.accept(r.calc.state.generation));
+      check(r);
+      await r.settled(); check(r, grown);
+    }
+  }
 });

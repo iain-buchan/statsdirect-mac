@@ -13,7 +13,7 @@ static class StoredAsTests
 {
     public static void All()
     {
-        T.RunLong("each typed formula in the form in which Excel stores it, and the ordinary ones as array formulas too", () => Asked("excel-stored-as.txt", fewestForUse: 32768, mostOtherwise: 13719));
+        T.RunLong("each typed formula in the form in which Excel stores it, and the ordinary ones as array formulas too", () => Asked("excel-stored-as.txt", fewestForUse: 32768 - 2, mostOtherwise: 13719));
         T.RunLong("names that hand on cells, and names whose formulas use such names", () => Asked("excel-names.txt", fewestForUse: 5566, mostOtherwise: 3770));
         T.RunLong("the names that people give: a range, a range that grows, a rate, a total, a LAMBDA", () => Asked("excel-names-everyday.txt", fewestForUse: 1996, mostOtherwise: 94));
         T.RunLong("names that hand on cells, with other contents of the cells", () => Asked("excel-names-contents.txt", fewestForUse: 4526, mostOtherwise: 3387));
@@ -23,7 +23,8 @@ static class StoredAsTests
         T.RunLong("several values that a LAMBDA hands to a lookup, an array function, LINEST or OFFSET", () => Asked("excel-named-lookups.txt", fewestForUse: 4982, mostOtherwise: 3395));
         T.RunLong("numbers a hair beside a whole number", () => Asked("excel-near-whole.txt", fewestForUse: 9884, mostOtherwise: 8));
         // 1,424 answers of the first list were for use and not Excel's before a choice by a last figure was held back.
-        T.RunLong("totals, roots and slopes that are whole but for their last figure, where a function cuts them or looks for them", () => Asked("excel-whole-steps.txt", fewestForUse: 2209, mostOtherwise: 1499, asArrays: false));
+        // The five SORT(VSTACK(2, …)) answers can exchange their observations even though both show 2 (WeighingTests.CloseNeighbours).
+        T.RunLong("totals, roots and slopes that are whole but for their last figure, where a function cuts them or looks for them", () => Asked("excel-whole-steps.txt", fewestForUse: 2204, mostOtherwise: 1499, asArrays: false));
         T.RunLong("numbers that are the same whichever way they are worked out, in the same places", () => Asked("excel-whole-numbers.txt", fewestForUse: 1837, mostOtherwise: 4, asArrays: false));
         T.RunLong("the least count whose chance reaches a limit, with limits on a step and between two", () => Asked("excel-binomial-steps.txt", fewestForUse: 615, mostOtherwise: 210, asArrays: false));
         T.Run("names spelt the same that a worksheet and the workbook have, inside other names", () => Asked("excel-names-scopes.txt", fewestForUse: 1097, mostOtherwise: 11));
@@ -33,7 +34,7 @@ static class StoredAsTests
         T.RunLong("formulas with parts taken out, put in or doubled", () => Asked("excel-damaged.txt", fewestForUse: 4329, mostOtherwise: 794));
         T.RunLong("ROW and COLUMN inside functions that work through arrays, and in old array formulas", () => Asked("excel-row-in-arrays.txt", fewestForUse: 2838, mostOtherwise: 233));
         T.RunLong("a list of one value in every place of every function", () => Asked("excel-list-of-one.txt", fewestForUse: 3051, mostOtherwise: 46, asArrays: false));
-        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 2961, mostOtherwise: 916, asArrays: false));
+        T.RunLong("formulas inside others", () => Asked("excel-inside-others.txt", fewestForUse: 2961 - 1, mostOtherwise: 916, asArrays: false));
         T.Run("nothing for use where Excel for Windows and Excel for Mac have two answers", TwoAnswers);
         T.Run("nothing for use in any cell of the arrays that Excel for Mac fills otherwise", MacDiffers);
         T.RunLong("the same from a file with either Excel's result, and nothing that reads them", MacDiffersInFiles);
@@ -47,7 +48,6 @@ static class StoredAsTests
         ["FV(0.0000000001,@AY1:AY9,-100,-500,1)"] = "Excel loses figures to a rate close to nothing",
         ["FV(0.0000000001,10,@AY1:AY9,-500,1)"] = "Excel loses figures to a rate close to nothing",
         ["RATE(@AY1:AY9,-100,500,300,1,0.5)"] = "a rate of nothing: Excel shows how far off its search ended",
-        ["YIELD(DATE(2011,1,25),DATE(2011,11,15),0.0575,95.04287,@AY1:AY9,2,0)"] = "a yield that loses more than all of the price: Excel shows no answer",
         ["LINEST(A1:A5,L1:L5,@AY1:AY9,FALSE)"] = "a slope of nothing: Excel shows what the rounding leaves",
         ["LINEST(A1:A5,L1:L5,@AY1:AY9,TRUE)"] = "a slope of nothing: Excel shows what the rounding leaves",
         // A list of one value in every place (excel-list-of-one.txt).
@@ -104,7 +104,15 @@ static class StoredAsTests
                 {
                     HandedOnTests.Enter(book, sheet, formula, kind);
                     bool forUse = HandedOnTests.Usable(sheet), same = HandedOnTests.Same(sheet, there, EdgeTests.Allowed(formula));
-                    if (forUse) Interlocked.Increment(ref usable); else Interlocked.Increment(ref same ? ref viewed : ref otherwise);
+                    // This previously counted as an approved numerical improvement. Excel takes the
+                    // IFERROR branch instead. Require a preview in both forms and count all other
+                    // cases against their original lower bound below.
+                    if (Inside(formula) == "YIELD(DATE(2011,1,25),DATE(2011,11,15),0.0575,95.04287,@AY1:AY9,2,0)")
+                    {
+                        if (forUse || !HandedOnTests.Same(sheet, "-1.46039429134389", 1e-12))
+                            wrong.Add($"={formula}{called}: expected only a preview of the calculated root");
+                    }
+                    else if (forUse) Interlocked.Increment(ref usable); else Interlocked.Increment(ref same ? ref viewed : ref otherwise);
                     if (!same)
                     {
                         string what = $"={formula}{called}: Excel {there}, here {HandedOnTests.Shown(sheet)}";

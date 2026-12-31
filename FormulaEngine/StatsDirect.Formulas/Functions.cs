@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 
 namespace StatsDirect.Formulas;
 
@@ -630,9 +631,16 @@ internal static partial class FunctionTable
     static Fn F1(Func<double, Value> f, bool toolPak = false) => OfSingleValues((ctx, call) =>
     {
         Value a = ctx.OneOf(call.Args[0]);
-        if (toolPak) return a.Kind < ValueKind.Range ? ctx.Shifted(call.Def, OnToolPak(a, f), a) : ctx.Map(a, v => ctx.Shifted(call.Def, OnToolPak(v, f), v));
-        return a.Kind < ValueKind.Range ? ctx.Shifted(call.Def, On(a, f), a) : ctx.Map(a, v => ctx.Shifted(call.Def, On(v, f), v));
+        return a.Kind < ValueKind.Range ? ctx.Shifted(call.Def, toolPak ? OnToolPak(a, f) : On(a, f), a)
+            : UnaryArray(ctx, call, f, toolPak, a);
     });
+
+    // Only the array paths need delegates that capture the arguments of this call.
+    static Value UnaryArray(EvalContext ctx, FuncNode call, Func<double, Value> f, bool toolPak, in Value a)
+    {
+        if (toolPak) return ctx.Map(a, v => ctx.Shifted(call.Def, OnToolPak(v, f), v));
+        return ctx.Map(a, v => ctx.Shifted(call.Def, On(v, f), v));
+    }
 
     /// <summary>A function of two numbers; the second may be left off where a default is given. Left empty between commas it is 0.</summary>
     static Fn F2(Func<double, double, Value> f, double? second = null, bool toolPak = false) => F2(_ => f, second, toolPak);
@@ -645,8 +653,11 @@ internal static partial class FunctionTable
         Value b = call.Args.Length < 2 ? Value.Num(second ?? 0) : call.Args[1] is MissingNode ? Value.Num(0) : ctx.OneOf(call.Args[1]);
         bool stated = call.Args.Length < 2 || call.Args[1] is not (CellRefNode or AreaRefNode);
         return a.Kind < ValueKind.Range && b.Kind < ValueKind.Range ? ctx.Shifted(call.Def, On(a, b, f, stated, toolPak), a, b)
-            : ctx.Map2(a, b, (x, y) => ctx.Shifted(call.Def, On(x, y, f, secondStated: false, toolPak), x, y));
+            : BinaryArray(ctx, call, f, toolPak, a, b);
     });
+
+    static Value BinaryArray(EvalContext ctx, FuncNode call, Func<double, double, Value> f, bool toolPak, in Value a, in Value b) =>
+        ctx.Map2(a, b, (x, y) => ctx.Shifted(call.Def, On(x, y, f, secondStated: false, toolPak), x, y));
 
     static Value Real(double x) => Value.Result(x);
 
@@ -1133,6 +1144,35 @@ internal static partial class FunctionTable
             return true;
         }
 
+        public bool NumericIf(EvalContext ctx, out Value result)
+        {
+            result = default;
+            if (parts[0].Array is not { Count: >= 64 } tests || tests.Rows != rows || tests.Cols != cols ||
+                parts[1].Array is not { AllNumbers: true } yes || yes.Rows != rows || yes.Cols != cols ||
+                !parts[2].Single.IsNumber || tests.Kinds.AsSpan().ContainsAnyExcept((byte)ValueKind.Boolean)) return false;
+            // A range was copied for this call alone in Add. Its private copy can hold
+            // the result in place; charge the same space as if the result were separate.
+            bool copied = parts[1].Single.Kind == ValueKind.Range;
+            var values = copied ? yes : new ArrayValue(rows, cols, true);
+            if (copied) ctx.Holding.Take(9L * values.Count);
+            double no = parts[2].Single.Number;
+            int i = 0;
+            var otherwise = new Vector<double>(no);
+            for (; i <= values.Count - Vector<double>.Count; i += Vector<double>.Count)
+            {
+                if ((i & 1023) == 0) EvalContext.Look();
+                var noHere = System.Numerics.Vector.Equals(new Vector<double>(tests.Numbers, i), Vector<double>.Zero);
+                System.Numerics.Vector.ConditionalSelect(noHere, otherwise, new Vector<double>(yes.Numbers, i)).CopyTo(values.Numbers, i);
+            }
+            for (; i < values.Count; i++)
+            {
+                if ((i & 1023) == 0) EvalContext.Look();
+                values.Numbers[i] = tests.Numbers[i] != 0 ? yes.Numbers[i] : no;
+            }
+            result = Value.Arr(values);
+            return true;
+        }
+
         public static Value Not(EvalContext ctx) => ctx.Blocked ? Value.Empty : ctx.Decline(EvalContext.FunctionAsValue);
 
         public Value At(int part, int row, int col) => Pick(parts[part].Array, parts[part].Single, row, col);
@@ -1177,9 +1217,16 @@ internal static partial class FunctionTable
             if (!Truth(test, out bool truth)) return VALUE;
             return Gave(ctx, asItIs: true, Taken(ctx, truth ? Chosen(ctx, args[1], use) : args.Length > 2 ? Chosen(ctx, args[2], use) : Value.Bool(false), ofList));
         }
+        return ConditionalArray(ctx, call, test);
+    }
+
+    static Value ConditionalArray(EvalContext ctx, FuncNode call, in Value test)
+    {
+        var args = call.Args;
         var parts = new Abreast();
         if (!parts.Add(ctx, test) || !parts.Add(ctx, Chosen(ctx, args[1], Use.Whole, nought: true)) ||
             !parts.Add(ctx, args.Length > 2 ? Chosen(ctx, args[2], Use.Whole, nought: true) : Value.Bool(false))) return Abreast.Not(ctx);
+        if (parts.NumericIf(ctx, out var numbers)) return Gave(ctx, asItIs: false, numbers);
         return Gave(ctx, asItIs: false, parts.Each(ctx, call, (i, j) =>
         {
             Value t = parts.At(0, i, j);

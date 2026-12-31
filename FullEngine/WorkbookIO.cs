@@ -47,7 +47,9 @@ public static partial class WorkbookIO {
     // Formula result regions are inclusive and zero-based. They stay separate from cell formula expressions, and from the
     // sparse snapshot cells, so a missing dependent needs no materialised cell to retain its formula origin.
     public sealed record FormulaRegion(int FirstRow, int LastRow, int FirstColumn, int LastColumn,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string ArrayKind = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string ArrayKind = null) {
+        internal bool RecalculatesChildren { get; init; }
+    }
     public sealed record Sheet(string Name, int Rows, int Columns, bool Hidden, List<Cell> Cells, int Count, int FormulaCount, string Snapshot,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> FormulaRegions = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<HiddenSpan> HiddenSpans = null,
@@ -1350,12 +1352,33 @@ public static partial class WorkbookIO {
     // on reopening, the page holds the results until the user has reviewed them again. Excel drops the comment when it saves,
     // and its new values are then compared afresh.
     const string HeldResult = "StatsDirect:held-result-v1";
+    // Excel can put <f ca="1"/> before the cached value of a spill child. Recognise this recalculation
+    // request only inside a verified dynamic range with both recalculation flags on the owner.
+    // On import defer the decision until all ranges are known. The writer checks the source independently.
+    static bool RecalculatesChildren(XmlReader f) =>
+        !f.IsEmptyElement && f.GetAttribute("aca") == "1" && f.GetAttribute("ca") == "1";
+
+    static bool PossibleRecalcChild(XmlReader cell, Package package) =>
+        cell.NamespaceURI == MainNs && cell.GetAttribute("r") != null &&
+        cell.GetAttribute("t") is null or "n" or "b" or "e" or "str" &&
+        (cell.GetAttribute("vm") == null || package.RichError(cell)) && cell.AttributeCount ==
+        1 + (cell.GetAttribute("t") == null ? 0 : 1) + (cell.GetAttribute("s") == null ? 0 : 1)
+          + (cell.GetAttribute("vm") == null ? 0 : 1);
+
+    static bool RecalcChildElement(XmlReader reader, int index) => index switch {
+        0 => reader.LocalName == "f" && reader.IsEmptyElement && ScalarRecalcFlag(reader),
+        1 => reader.LocalName == "v" && !reader.HasAttributes && reader.NamespaceURI == MainNs,
+        _ => false
+    };
+
     static void ReadSheet(ZipArchive zip, Package package, SheetInfo info, SheetData data, ref int count, ref int formulaCount, ref int rows, ref int cols, bool valuesOnly = false, FormulaRegion copied = null) {
         var entry = Entry(zip, info.Entry) ?? throw new Exception("The worksheet part " + info.Entry + " is missing.");
         using var stream = entry.Open();
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { IgnoreWhitespace = true });
         var shared = new Dictionary<string, (string formula, int row, int col)>();  // shared formula masters by si
         int rowNumber = 0, colNumber = 0;
+        List<(ColumnData column, int index)> recalcMarkers = null;
+        bool hasRecalcRange = false;
         // Excel also writes hidden="1" on rows excluded by an active filter.
         // Keep the metadata even when cell values are written to sparse snapshots.
         bool Set(string key) => reader.GetAttribute(key) is "1" or "true" or "on";
@@ -1428,6 +1451,8 @@ public static partial class WorkbookIO {
             bool dynamicCell = cm != null && package.DynamicCell(reader), dynamicFormula = false;
             bool special = !dynamicCell && (cm != null || vm != null && !(package.SingleNameError && MacNameErrorCell(reader)));
             bool recalc = false, priorError = false, priorDifference = false;
+            bool marker = hasRecalcRange && cm == null && PossibleRecalcChild(reader, package), recalcRange = false;
+            int elements = 0;
             if (!reader.IsEmptyElement) {
                 int cellDepth = reader.Depth;
                 reader.Read();
@@ -1435,6 +1460,7 @@ public static partial class WorkbookIO {
                     if (reader.NodeType == XmlNodeType.Comment && reader.Value == SpillRecheck) priorError = true;
                     if (reader.NodeType == XmlNodeType.Comment && reader.Value == HeldResult) priorDifference = true;
                     if (reader.NodeType != XmlNodeType.Element) { reader.Read(); continue; }
+                    if (marker) marker = RecalcChildElement(reader, elements++);
                     if (reader.LocalName == "v") {
                         if (vm != null && (!hasFormula || value != null || reader.HasAttributes || reader.NamespaceURI != MainNs)) special = true;
                         value = reader.ReadElementContentAsString(); continue;
@@ -1457,6 +1483,7 @@ public static partial class WorkbookIO {
                             };
                             if (region != null) {
                                 data.FormulaRegions.Add(region with { ArrayKind = arrayKind });
+                                recalcRange = dynamicFormula && RecalculatesChildren(reader);
                                 rows = Math.Max(rows, region.LastRow + 1); cols = Math.Max(cols, region.LastColumn + 1);
                             }
                             if (!aligned && rowNumber is > 0 and <= MaxRows && colNumber is > 0 and <= MaxCols)
@@ -1492,7 +1519,12 @@ public static partial class WorkbookIO {
             }
             if (priorDifference && hasFormula && string.IsNullOrEmpty(value) && formula.Length > 0)
                 data.PriorDifferences.Add(new[] { colNumber - 1, rowNumber - 1 });
-            if (hasFormula && (special || formula.Length == 0)) data.ProtectedFormulaCells.Add(new[] { colNumber - 1, rowNumber - 1 });
+            if (recalcRange && !special && !string.IsNullOrWhiteSpace(formula)) {
+                data.FormulaRegions[^1] = data.FormulaRegions[^1] with { RecalculatesChildren = true };
+                hasRecalcRange = true;
+            }
+            marker = marker && elements == 2 && (value?.Length > 0 || type == "str") && !priorError && !priorDifference;
+            if (hasFormula && !marker && (special || formula.Length == 0)) data.ProtectedFormulaCells.Add(new[] { colNumber - 1, rowNumber - 1 });
             if (hasFormula && formula.Length == 0) formula = "=";  // a formula without text still protects the cell
             // Empty saved text (t="str" with <v></v> or <v/>) is distinct from no saved result. Keep it even when the
             // formula belongs to an array/spill or data-table anchor elsewhere, whose result region names this cell.
@@ -1528,9 +1560,23 @@ public static partial class WorkbookIO {
             if (copied != null) extra = int.TryParse(style, NumberStyles.None, CultureInfo.InvariantCulture, out int xf) ? package.DisplayStyles.ElementAtOrDefault(xf)?.NumberFormat ?? "" : "";
             int row0 = rowNumber - 1, col0 = colNumber - 1;
             if (row0 < 0 || col0 < 0 || row0 >= MaxRows || col0 >= MaxCols) continue;
-            data.Column(col0).Add(row0, kind, num, cellText, formula, extra);
+            var column = data.Column(col0);
+            column.Add(row0, kind, num, cellText, formula, extra);
+            if (marker) (recalcMarkers ??= new()).Add((column, column.Formulas.Count - 1));
             count++; if (formula.Length > 0) formulaCount++;
             rows = Math.Max(rows, row0 + 1); cols = Math.Max(cols, col0 + 1);
+        }
+        if (recalcMarkers != null) {
+            var covered = RegionCoverage(AreApart(data.FormulaRegions)
+                ? data.FormulaRegions.Where(a => a.RecalculatesChildren).ToList() : new());
+            foreach (var (column, index) in recalcMarkers) {
+                int row = column.Rows[column.Formulas[index].Key];
+                // Remove only this occurrence. Everything else, including any other empty formula, stays protected.
+                if (covered(row, column.Col)) column.Formulas[index] = default;
+                else data.ProtectedFormulaCells.Add(new[] { column.Col, row });
+            }
+            foreach (var column in data.Columns.Values)
+                formulaCount -= column.Formulas.RemoveAll(f => f.Value == null);
         }
         HideUnwritten(MaxRows);
         if (!valuesOnly) ReadAfterData(reader, data);
@@ -2448,7 +2494,7 @@ public static partial class WorkbookIO {
             if (region != null) {
                 if (owner != null && DynamicFormula(reader, region.FirstRow, region.FirstColumn)
                     && ParseAddress(owner) == (region.FirstRow+1, region.FirstColumn+1)) {
-                    region = region with { ArrayKind = "dynamic" };
+                    region = region with { ArrayKind = "dynamic", RecalculatesChildren = RecalculatesChildren(reader) };
                     if (failedSpills != null && (region.LastRow > region.FirstRow || region.LastColumn > region.FirstColumn)) {
                         var span = (region.FirstColumn + 1, regions.Count);
                         active.Add(span);
@@ -2633,6 +2679,7 @@ public static partial class WorkbookIO {
         var spills = regions.Where(r => r.ArrayKind == "dynamic").ToList();
         var dynamicResult = spills.Count == regions.Count ? formulaResult : RegionCoverage(spills);
         var owners = spills.Select(r => (r.FirstRow,r.FirstColumn)).ToHashSet();
+        var recalculates = RegionCoverage(spills.Where(r => r.RecalculatesChildren).ToList());
         foreach (var (row, cells) in pending) foreach (var (col, data, i) in cells) {
             if (data.Kept?.Contains(i) == true && !owners.Contains((row, col))) throw InvalidArrayMetadata();
             if (readOnly(row, col))
@@ -2681,7 +2728,7 @@ public static partial class WorkbookIO {
                         bool result = formulaResult(rowNumber - 1, colNumber - 1);
                         bool spill = result && dynamicResult(rowNumber - 1, colNumber - 1);
                         CopyCell(reader, writer, rowNumber, colNumber, sheet, edit.data, edit.i, styleFor, date1904,
-                                 result, ref uncachedHere, sheetName, package, spill,
+                                 result, ref uncachedHere, sheetName, package, spill, recalculates,
                                  spill && owners.Remove((rowNumber - 1, colNumber - 1)),
                                  spill && failedSpills.Contains((rowNumber - 1, colNumber - 1)),
                                  held == null ? -1 : held.GetValueOrDefault((rowNumber - 1, colNumber - 1)));
@@ -2759,7 +2806,7 @@ public static partial class WorkbookIO {
     // in the source, independently of the formula inventory provided to the UI.
     static void CopyCell(XmlReader reader, XmlWriter writer, int rowNumber, int colNumber, SheetData sheet, ColumnData edit, int editIndex,
                          Func<ColumnData, int, string, string> styleFor, bool date1904, bool formulaResult, ref int uncached, string sheetName,
-                         Package package, bool dynamicResult, bool dynamicOwner, bool failedChild, int held = -1) {
+                         Package package, bool dynamicResult, Func<int,int,bool> recalculates, bool dynamicOwner, bool failedChild, int held = -1) {
         bool empty = reader.IsEmptyElement;
         var attributes = new List<(string prefix, string name, string ns, string value)>();
         if (reader.MoveToFirstAttribute()) { do attributes.Add((reader.Prefix, reader.LocalName, reader.NamespaceURI, reader.Value)); while (reader.MoveToNextAttribute()); reader.MoveToElement(); }
@@ -2767,6 +2814,7 @@ public static partial class WorkbookIO {
         bool nameError = package.SingleNameError && MacNameErrorCell(reader);
         bool richError = dynamicResult && package.RichError(reader);
         bool dynamicCell = dynamicOwner && package.DynamicCell(reader);
+        bool marker = dynamicResult && !dynamicOwner && PossibleRecalcChild(reader, package);
         bool special = replacing && attributes.Any(a => a.name == "cm" && (!dynamicCell || a.ns != "") ||
                                                       a.name == "vm" && (!(nameError || richError) || a.ns != ""));
         bool recalc = false, dynamicFormula = false, scalarFormula = false, recheck = false, disputed = false;
@@ -2782,6 +2830,7 @@ public static partial class WorkbookIO {
                 var attrs = new List<(string, string, string, string)>();
                 if (reader.MoveToFirstAttribute()) { do attrs.Add((reader.Prefix, reader.LocalName, reader.NamespaceURI, reader.Value)); while (reader.MoveToNextAttribute()); reader.MoveToElement(); }
                 string name = reader.LocalName;
+                if (marker) marker = RecalcChildElement(reader, children.Count);
                 if (name == "f") {
                     dynamicFormula = dynamicCell && DynamicFormula(reader, rowNumber-1, colNumber-1);
                     recalc = ScalarRecalcFlag(reader) || dynamicFormula && reader.GetAttribute("ca") is "1" or "true";
@@ -2795,6 +2844,11 @@ public static partial class WorkbookIO {
                 else children.Add((name, attrs, null, KeepReturns(reader.ReadOuterXml())));
             }
         }
+        if (marker && children.Count == 2 && !recheck && !disputed && recalculates(rowNumber-1, colNumber-1) &&
+            (children[1].text.Length > 0 || attributes.Any(a => a.name == "t" && a.value == "str"))) {
+            children.RemoveAt(0);  // discard the marker with the cache, even if the spill shrinks or is cleared
+            recalc = false;
+        }
         bool hasFormula = children.Any(c => c.name == "f");
         if (nameError) {
             nameError = recalc && children.Count == 2 && children[0].name == "f" && MacNameErrorFormula(children[0].text) &&
@@ -2804,7 +2858,8 @@ public static partial class WorkbookIO {
         bool invalidate = hasFormula || formulaResult;
         var address = ColumnName(colNumber) + rowNumber.ToString(CultureInfo.InvariantCulture);
         if (dynamicOwner && (!dynamicFormula || children.Count(c => c.name == "f") != 1 ||
-            children.Any(c => c.name == "is") || children.Count(c => c.name == "v") > 1)) throw InvalidArrayMetadata();
+            children.Any(c => c.name == "is" || c.name == "f" && string.IsNullOrWhiteSpace(c.text)) ||
+            children.Count(c => c.name == "v") > 1)) throw InvalidArrayMetadata();
         if (dynamicResult && !dynamicOwner && (hasFormula || attributes.Any(a => a.name == "cm" || a.name == "vm" && !richError)))
             throw InvalidArrayMetadata();
         if (edit != null && (special || hasFormula && (!replacing || children.Count(c => c.name == "f") != 1 ||

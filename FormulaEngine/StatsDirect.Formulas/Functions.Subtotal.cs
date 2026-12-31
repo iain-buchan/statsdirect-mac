@@ -185,8 +185,8 @@ internal static partial class FunctionTable
                 double mode = s.Count == 0 ? double.NaN : MostMet(ctx.Merged(s.Values));
                 return double.IsNaN(mode) ? NA : Value.Num(mode);
             }
-            case 14: return NthOf(s, k, largest: true);
-            case 15: return NthOf(s, k, largest: false);
+            case 14: return NthOf(ctx, s, k, largest: true);
+            case 15: return NthOf(ctx, s, k, largest: false);
             case 16: return PercentileOf(s, k, exclusive: false, quartile: false);
             case 17: return PercentileOf(s, k, exclusive: false, quartile: true);
             case 18: return PercentileOf(s, k, exclusive: true, quartile: false);

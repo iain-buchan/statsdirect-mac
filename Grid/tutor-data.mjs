@@ -25,12 +25,6 @@ function awaitedRow(store,c,from,axes,to=MAX_ROWS-1) {
   from=Math.max(from,store.headerRow?1:0);
   return from<=to && store.arraysAwaited([c],from,to) ? doubtInView(store,c,axes.rows,from,to) : -1;
 }
-// The title an AI read gives a column. A heading that is a formula result which may be out of date or was never saved is not
-// sent as the column's current title: the column is named by its letter, as a column without a heading is. The identifier
-// screen still reads the saved heading text (reliability audit A3).
-function aiTitle(store,c) {
-  return store.headerRow&&store.excelRows&&store.formulaUnavailable(c,0)?`Column ${columnName(c)}`:store.columnTitle(c);
-}
 // An area as a worksheet address, for the assistant: A1:B2, A1, A:C or 2:5.
 function areaName(area) {
   if (area.wholeColumns) return `${columnName(area.x)}:${columnName(area.x+area.width-1)}`;
@@ -248,8 +242,10 @@ function wholeWorksheet(sheet, index, highlighted) {
   return {columns, firstRow:first+1, lastRow:last+1, sheetIndex:index, whole:true, ...(highlighted ? {highlighted} : {})};
 }
 
-// The identifier screen reads a heading whether or not its row is hidden.
-const possibleIdentifier=(store,c)=>identifierHeading(store.columnTitle(c,hiddenAxes()));
+// A hidden heading still decides whether the column can be shared. An unavailable formula can make
+// columnTitle fall back to a letter, which says nothing about whether the heading identifies a person.
+const possibleIdentifier=(store,c)=>store.headerRow&&store.excelRows&&store.formulaUnavailable(c,0) ||
+  identifierHeading(store.columnTitle(c,hiddenAxes()));
 function visibleExtent(store,axes) {
   let {columns,lastRow}=axes.rows.any||axes.columns.any?{columns:[],lastRow:store.headerRow?1:0}:extent(store);
   if (axes.rows.any||axes.columns.any) for(let c=0;c<store.columns.length;c++){
@@ -257,7 +253,7 @@ function visibleExtent(store,axes) {
     if(end>0){ columns.push(c); lastRow=Math.max(lastRow,end); }
   }
   // As far down as a column's first cell that is awaited, so that a read of all its rows meets it.
-  if (store.localCalculation&&store.formulasStale) for (const c of columns) lastRow=Math.max(lastRow,awaitedRow(store,c,columnEnd(store,c,axes),axes)+1);
+  if (store.awaitingArrayRanges) for (const c of columns) lastRow=Math.max(lastRow,awaitedRow(store,c,columnEnd(store,c,axes),axes)+1);
   return {columns,lastRow};
 }
 // What an assistant is told of the open workbook. Hidden worksheets are not listed, and `hidden` names the rows and columns of a
@@ -270,7 +266,11 @@ export function tutorInfo(workbook,sheetIndex,selection={}) {
     const selected=index===sheetIndex?selectionFor(store,selection):{};
     if (selected.selection) selected.selection=selected.selection.filter(c=>!axes.columns.hidden(c));
     const names=hiddenSubject(axes.rows.gaps(0,used.lastRow-1),indexRuns(used.columns.filter(c=>axes.columns.hidden(c))));
-    return {index,name:sheet.name,...(names?{hidden:names+" hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do."}:{}),firstDataRow:store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:possibleIdentifier(store,c)?'[Withheld: possible identifier]':aiTitle(store,c),withheld:possibleIdentifier(store,c)})),columnsTruncated:bounds.columns.length>128,...selected};
+    const columns=bounds.columns.slice(0,128).map(c=>{
+      const withheld=possibleIdentifier(store,c);
+      return {index:c,letter:columnName(c),title:withheld?'[Withheld: possible identifier]':store.columnTitle(c),withheld};
+    });
+    return {index,name:sheet.name,...(names?{hidden:names+" hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do."}:{}),firstDataRow:store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns,columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
 // The host supplies the scope from the user's question, separately from the model's
@@ -345,7 +345,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error(separateAreas(selected.areaNames));
   const asked=options.columns??(selected.selection?.length?selected.selection:bounds.columns),chooseColumns='Choose 1–32 distinct column indexes from the worksheet metadata.';
   // A column beyond the last is one only where an array formula may bring it (everyColumn): the read then says what stands against it.
-  const axes=hiddenAxes(sheet),there=new Set(everyColumn(store,axes,!store.formulasStale));
+  const axes=hiddenAxes(sheet),there=new Set(everyColumn(store,axes,!store.awaitingArrayRanges));
   if(!Array.isArray(asked)||!asked.length||new Set(asked).size!==asked.length||asked.some(c=>!there.has(c)))throw Error(chooseColumns);
   const columns=asked.filter(c=>!axes.columns.hidden(c)),hiddenColumns=indexRuns(asked.filter(c=>axes.columns.hidden(c)).sort((a,b)=>a-b));
   const notRead=(names,what)=>Error(`${names} hidden, and hidden ${what} are not read. Ask the user to show the data if they are needed.`);
@@ -417,7 +417,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     if(value!==''&&kind!=='number')text=true;
     if(kind==='number'){numbers++;if(percentage(store,c,r))percentages++;}
     return value===''?null:value;
-  });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
+  });return {index:c,title:store.columnTitle(c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
   const columnLabel=columns.map(c=>columnName(c)).join(', '),without=hiddenRows.length?hiddenRowNames(hiddenRows):'';
   const usedLast=Math.min(requestedLast,bounds.lastRow),names=hiddenSubject(axes.rows.gaps(requestedFirst-1,usedLast-1),hiddenColumns);

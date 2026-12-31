@@ -456,6 +456,10 @@ void PredecessorFixture(string operation, string name, string option, string opt
                         && got == string.Join(",", Enumerable.Range(0, rows).Select(i => i < 6 && values[i] != "" ? values[i] : "."));
                     if (!taken && blank.Length > 0) refusedOnes++;
                     if (what == "one row out" ? taken : !inPlace && !(!taken && canStop)) failures.Add($"{operation.Name}/{name} ({first.SelectionMode})/{then.Name} ({then.SelectionMode}), {what}: {given} | {got}");
+                    // The rows that are recorded for it end with those that it goes with, and not with the selection. (A column of text that is selected
+                    // past its end does not say which rows it has.)
+                    else if (inPlace && first.SelectionMode != DataAcquisitionMode.Text && context[then.Name].AsDataFrame.Variables.Select(v => v.Origin).OfType<WorksheetOrigin>().Any(origin => origin.TopRow + origin.Rows != 1 + rows))
+                        failures.Add($"{operation.Name}/{name}/{then.Name}, {what}: {rows} rows used, recorded to row {string.Join(",", context[then.Name].AsDataFrame.Variables.Select(v => v.Origin).OfType<WorksheetOrigin>().Select(origin => origin.TopRow + origin.Rows))}");
                 }
             }
     }

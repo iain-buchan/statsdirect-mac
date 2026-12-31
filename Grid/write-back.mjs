@@ -176,8 +176,9 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
     }
     // Values go beside the analysis rows when the output has one value per input row, otherwise from
     // the first data row. A frame without titles (a rotated block) starts in the title row, as on Windows.
+    // `byRows`: one value for each row that the engine took, which are fewer when the selection goes on below the data.
     const length = Math.max(0, ...lengths);
-    const top = !titled ? 0 : !options.startAtTop && inputRows > 0 && inputRows === length && range.firstRow >= (header ? 2 : 1)
+    const top = !titled ? 0 : !options.startAtTop && (inputRows === length || frame.byRows === true && length < inputRows) && length > 0 && range.firstRow >= (header ? 2 : 1)
       ? range.firstRow - 1 : header ? 1 : 0;
     const bottom=hidden.end(top,length);
     if (bottom>=MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');

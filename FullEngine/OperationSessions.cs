@@ -69,6 +69,7 @@ public static class OperationSessions {
                     // it is suitable for interpolation, but cannot be transformed/refitted.
                     if (r.Operation == "LinearizedEstimatesWithModel") context?.Remove("context");
                     var job = new OperationJob(r.Id, operation, r.Preferences, context, r.Parent, parent?.HistorySnapshot(), r.InteractiveForms); jobs[r.Id] = job;
+                    if (parent != null) job.RowsTaken.UnionWith(parent.RowsTaken);
                     Task.Factory.StartNew(job.Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     result = job.Snapshot();
                 }
@@ -123,6 +124,10 @@ internal sealed class OperationJob {
     // Windows keeps the names of the operations run on a set of parameters under this key.
     public const string MemoryName = "statsdirect-operation-list";
     readonly ParameterBag startContext; readonly string parentId;
+    // How many rows this analysis, and those that it follows, took from the worksheet: the rows of each selection, and those down to the last with data in it
+    // or in the selections beside it. Results with as many values belong to these rows. Counted at the selection, since an analysis can take records out of
+    // its data and sort them (polynomial regression).
+    internal HashSet<int> RowsTaken { get; } = new();
     readonly HashSet<string> suggestionNames = new();
     // The inputs a follow-on starts from (set when the operation completes) and the operations suggested from the result.
     public ParameterBag FollowOnContext { get; private set; }
@@ -268,6 +273,11 @@ internal sealed partial class OperationHost : ITemplateHost {
     // The worksheet selections accepted so far in this operation, with the cells that each was read from: a later one that belongs to the same rows can
     // still end them (HostParameters.EndingWith).
     internal readonly List<(DataFrame frame, JsonElement input)> WorksheetSelections = new();
+    internal void Took(DataFrame frame, JsonElement input) {
+        WorksheetSelections.Add((frame, input));
+        var beside = WorksheetSelections.Where(s => s.frame.MaxRows == frame.MaxRows).SelectMany(s => s.frame.Variables).ToArray();
+        job.RowsTaken.UnionWith(new[] { frame.MaxRows, ParameterBag.RowsWithData(frame.Variables.ToArray()), ParameterBag.RowsWithData(beside) });
+    }
     public System.Text.StringBuilder Html { get; } = new();
     public OperationHost(OperationJob job) {
         this.job = job;
@@ -409,7 +419,8 @@ internal sealed partial class OperationHost : ITemplateHost {
         return null;
     }
     public void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition) {
-        job.Check(); Frames.Add(HostParameters.FrameOutput(frame, isFormulae, defaultPosition.ToString(), keepSelection, missingIndicator ?? Formatting.ASTERISK));
+        job.Check(); Frames.Add(HostParameters.FrameOutput(frame, isFormulae, defaultPosition.ToString(), keepSelection, missingIndicator ?? Formatting.ASTERISK,
+            job.RowsTaken.Contains(frame.MaxRows)));
     }
     public IScriptEngine GetScriptEngine(string language) => ScriptEngine.CanHandle(language) ? new ScriptEngine() : null;
     public string pval(double p) => Formatting.pval(p, Preferences.PDecimalPlaces, Preferences.UseScientificNotationForSmallPValues);

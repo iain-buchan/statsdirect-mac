@@ -11,15 +11,17 @@ export function connect(driver, library) {
   const engine = spawn(driver, [library], {stdio: ['pipe', 'pipe', 'inherit']}), answers = createInterface({input: engine.stdout})[Symbol.asyncIterator]();
   async function request(body) { engine.stdin.write(JSON.stringify(body) + '\n'); return JSON.parse((await answers.next()).value); }
   // The answers are given by the names of the questions, those of a form by the names of its fields; other questions take what they propose.
-  async function run(operation, given) {
+  // `after`: the finished analysis that this one goes on from.
+  async function run(operation, given = {}, after) {
     const id = crypto.randomUUID();
-    await request({action: 'start', id, operation});
+    await request({action: 'start', id, operation, ...(after ? {parent: after.id} : {})});
     for (;;) {
       const state = await request({action: 'poll', id}), prompt = state.prompt;
-      if (state.state === 'complete') return state;
+      if (state.state === 'complete') return {...state, id};
       if (state.state === 'running') { await new Promise(done => setTimeout(done, 3)); continue; }
       if (state.state !== 'input' || prompt.error) throw new Error(state.error ?? prompt.error);
       const value = prompt.name in given ? given[prompt.name] : prompt.fields ? Object.fromEntries(prompt.fields.map(f => [f.name, given[f.name] ?? f.defaultValue])) :
+        prompt.kind === 'options' ? Object.fromEntries(prompt.options.map(o => [o.value, given[o.value] ?? o.selected])) :
         prompt.options && !('defaultValue' in prompt) ? prompt.options[0].value : prompt.defaultValue ?? (prompt.skip ? {skip: true} : undefined);
       if (value === undefined) throw new Error('No answer to ' + prompt.name);
       await request({action: 'answer', id, token: state.token, value});

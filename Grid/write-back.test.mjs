@@ -118,6 +118,14 @@ test('values align to analysis rows that start lower down; an untitled frame sta
   apply(u, planWriteBack(u, [{name: 'Out', columns: 1, rows: 3, lengths: [2], cells: [{col: 0, row: 1, text: 'p'}, {col: 0, row: 2, text: 'q'}]}], 'LastColumn', null));
   assert.deepEqual([0, 1, 2].map(r => text(u, 3, r)), ['p', 'q', '']);
 });
+test('values that belong to the rows of a selection go beside them, also when it goes on below the data', () => {
+  const written = (values, extra, range) => { const s = sheet(); apply(s, planWriteBack(s, [frame('log', values, extra)], 'LastColumn', range)); return [0, 1, 2, 3, 4, 5].map(r => text(s, 3, r)); };
+  const range = {firstRow: 3, lastRow: 9, columns: [0]};
+  assert.deepEqual(written(['7', '8'], {byRows: true}, range), ['log', '', '7', '8', '', '']);
+  assert.deepEqual(written(['7', '8'], {}, range), ['log', '7', '8', '', '', '']);   // a list of its own
+  assert.deepEqual(written(['7', '8'], {byRows: true}, {...range, firstRow: 1}), ['log', '7', '8', '', '', '']);   // selected with the heading row
+  assert.deepEqual(written(['6', '7', '8'], {byRows: true}, {...range, lastRow: 4}), ['log', '6', '7', '8', '', '']);   // more values than rows
+});
 test('an insertion is recorded for the Excel save and leaves with undo', () => {
   const s = sheet();
   const plan = planWriteBack(s, [frame('log', ['0', '0.693', '1.386'])], 'AfterSelection', {firstRow: 2, lastRow: 4, columns: [0]});

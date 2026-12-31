@@ -298,31 +298,40 @@ test('a formula heading has to be verified before its column may be shared, incl
     store.headerRow = true;
     await p.settled();
     if (hidden) await p.run('hideRows', 0, 0, 1, 1);
-    const check = withheld => {
+    const check = (withheld, reason = null) => {
       const info = tutorInfo(p.w, 0).sheets[0].columns[0];
       assert.equal(info.withheld, withheld);
-      assert.equal(info.title, withheld ? '[Withheld: possible identifier]' : hidden ? 'Column A' : 'Result');
+      assert.equal(info.title, reason ? '[Withheld: heading formula unavailable]' :
+        withheld ? '[Withheld: possible identifier]' : hidden ? 'Column A' : 'Result');
       for (const read of [tutorData, worksheetAIData]) {
         const data = () => read(p.w, 0, {}, {columns: [0], firstRow: 2, lastRow: 5});
         if (withheld) {
-          assert.throws(data, /cannot be shared/);
-          assert.throws(() => read(p.w, 0, {columns: [0, 1]}), /cannot be shared/);
+          const refuses = error => {
+            assert.match(error.message, reason || /may identify a person/);
+            assert.doesNotMatch(error.message, /Patient ID|7002/);
+            if (reason) assert.doesNotMatch(error.message, /identify a person/);
+            return true;
+          };
+          assert.throws(data, refuses);
+          assert.throws(() => read(p.w, 0, {columns: [0, 1]}), refuses);
         } else assert.deepEqual(data().columns[0].values, ['7002', '7003', '7004', '7005']);
         assert.deepEqual(read(p.w, 0, {columns: [1]}).columns[0].values, ['10', '12']);
       }
     };
-    check(saved !== local || local === 'Patient ID');
+    const pending = /heading formula in A1 is still being calculated/;
+    const stopped = /heading formula in A1 has no verified result/;
+    check(saved !== local || local === 'Patient ID', saved !== local ? /heading formula in A1 is on hold.*Review results/ : null);
     if (saved !== local) {
       assert.ok(p.calc.accept(p.calc.state.generation));
-      check(true);
+      check(true, pending);
       await p.settled(); check(local === 'Patient ID');
     }
     p.broken = true;
     store.type([[3, 1, '9']]); p.changed();
-    assert.equal(p.calc.state.status, 'pending'); check(true);
+    assert.equal(p.calc.state.status, 'pending'); check(true, pending);
     await p.settled();
-    assert.equal(p.calc.state.status, 'blocked'); check(true);
-    await p.undo(); check(true);
+    assert.equal(p.calc.state.status, 'blocked'); check(true, stopped);
+    await p.undo(); check(true, stopped);
   }
 });
 

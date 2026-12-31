@@ -244,8 +244,21 @@ function wholeWorksheet(sheet, index, highlighted) {
 
 // A hidden heading still decides whether the column can be shared. An unavailable formula can make
 // columnTitle fall back to a letter, which says nothing about whether the heading identifies a person.
-const possibleIdentifier=(store,c)=>store.headerRow&&store.excelRows&&store.formulaUnavailable(c,0) ||
-  identifierHeading(store.columnTitle(c,hiddenAxes()));
+function withheldHeading(store,c) {
+  if (store.headerRow && store.excelRows && store.formulaUnavailable(c,0)) return 'formula';
+  return identifierHeading(store.columnTitle(c,hiddenAxes())) ? 'identifier' : null;
+}
+
+// Never repeat a hidden or disputed title in the explanation.
+function headingWarning(store,c) {
+  const column = columnName(c);
+  const prefix = `Column ${column} cannot be shared because the heading formula in ${column}1 `;
+  if (store.localCalculation && store.formulasStale && !store.formulaHold?.())
+    return prefix + 'is still being calculated. Wait for the calculation to finish.';
+  if (!store.formulasStale && store.calcWarnings?.get(c+',0') === 'held')
+    return prefix + 'is on hold. Choose Review results to compare the saved and calculated results.';
+  return prefix + 'has no verified result. Check the heading before sharing this column.';
+}
 function visibleExtent(store,axes) {
   let {columns,lastRow}=axes.rows.any||axes.columns.any?{columns:[],lastRow:store.headerRow?1:0}:extent(store);
   if (axes.rows.any||axes.columns.any) for(let c=0;c<store.columns.length;c++){
@@ -267,8 +280,10 @@ export function tutorInfo(workbook,sheetIndex,selection={}) {
     if (selected.selection) selected.selection=selected.selection.filter(c=>!axes.columns.hidden(c));
     const names=hiddenSubject(axes.rows.gaps(0,used.lastRow-1),indexRuns(used.columns.filter(c=>axes.columns.hidden(c))));
     const columns=bounds.columns.slice(0,128).map(c=>{
-      const withheld=possibleIdentifier(store,c);
-      return {index:c,letter:columnName(c),title:withheld?'[Withheld: possible identifier]':store.columnTitle(c),withheld};
+      const reason=withheldHeading(store,c);
+      const title=reason==='formula'?'[Withheld: heading formula unavailable]':
+        reason==='identifier'?'[Withheld: possible identifier]':store.columnTitle(c);
+      return {index:c,letter:columnName(c),title,withheld:!!reason};
     });
     return {index,name:sheet.name,...(names?{hidden:names+" hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do."}:{}),firstDataRow:store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns,columnsTruncated:bounds.columns.length>128,...selected};
   })};
@@ -351,7 +366,10 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const notRead=(names,what)=>Error(`${names} hidden, and hidden ${what} are not read. Ask the user to show the data if they are needed.`);
   if(!columns.length)throw notRead(hiddenSubject([],hiddenColumns),'columns');
   if(columns.length>32)throw Error(chooseColumns);
-  if(columns.some(c=>possibleIdentifier(store,c)))throw Error(identifierWarning);
+  for (const c of columns) {
+    const reason=withheldHeading(store,c);
+    if (reason) throw Error(reason==='formula' ? headingWarning(store,c) : identifierWarning);
+  }
   const firstDataRow=store.headerRow?2:1;
   const requestedFirst=options.firstRow??selected.range?.first??firstDataRow;
   // A mixed heading-and-data request returns row 1 as titles and starts values below it.

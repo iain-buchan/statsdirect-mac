@@ -105,11 +105,11 @@ test('A3 headings: an unavailable heading cannot clear its column for sharing', 
   if (store.apply([[1, 0, 'NewHeading']])) stale.changed();
   assert.equal(store.formulaUnavailable(0, 0), true);
   for (const read of [tutorData, worksheetAIData]) {
-    assert.throws(() => read(stale, 0, selectA2toA4), /cannot be shared/);
-    assert.throws(() => read(stale, 0, {}, {columns: [0], firstRow: 1, lastRow: 4}), /cannot be shared/);
+    assert.throws(() => read(stale, 0, selectA2toA4), /heading formula in A1 has no verified result/);
+    assert.throws(() => read(stale, 0, {}, {columns: [0], firstRow: 1, lastRow: 4}), /heading formula in A1 has no verified result/);
   }
   const info = tutorInfo(stale, 0, selectA2toA4).sheets[0];
-  assert.deepEqual(info.columns.map(c => c.title), ['[Withheld: possible identifier]', 'NewHeading']);
+  assert.deepEqual(info.columns.map(c => c.title), ['[Withheld: heading formula unavailable]', 'NewHeading']);
   assert.deepEqual(info.columns.map(c => c.withheld), [true, false]);
   assert.ok(!JSON.stringify(info).includes('OldHeading'));
   // The heading receipt lists only headings that travelled: B1's, not A1's.
@@ -117,7 +117,9 @@ test('A3 headings: an unavailable heading cannot clear its column for sharing', 
   // A formerly identifying heading stays protected while its replacement cannot be verified.
   const named = withHeading({col: 0, row: 0, text: 'Patient name', kind: 'text', formula: 'B1'}, 'Patient name');
   if (named.sheets[0].store.apply([[1, 0, 'Score']])) named.changed();
-  assert.throws(() => tutorData(named, 0, selectA2toA4), /may identify a person/);
+  assert.throws(() => tutorData(named, 0, selectA2toA4), /heading formula in A1 has no verified result/);
+  const verified = withHeading({col: 0, row: 0, text: 'Patient name', kind: 'text', formula: 'B1'}, 'Patient name');
+  assert.throws(() => tutorData(verified, 0, selectA2toA4), /may identify a person/);
   assert.equal(tutorInfo(named, 0, {}).sheets[0].columns[0].withheld, true);
 
   // Controls: a valid saved heading result, a saved empty result, no heading, and an out-of-date formula in another column.

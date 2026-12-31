@@ -393,7 +393,6 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         // Two numbers that differ in their last figures alone may be one in Excel, and their difference 0.
         bool together = ctx.Turn == EvalContext.Together && op is '+' or '-' && ctx.Loose != loose;
         if (op is '+' or '-' && ctx.Slight) ctx.NoteDifference();
-        if (op is '*' or '/' && ctx.Slight) ctx.Scaled = true;
         if (l.Kind == ValueKind.Number && r.Kind == ValueKind.Number)
         {
             double x = l.Number, y = r.Number;
@@ -1339,7 +1338,6 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         ArrayValue? a = l.Kind >= ValueKind.Range ? ToArray(l) : null, b = r.Kind >= ValueKind.Range ? ToArray(r) : null;
         int rows = Math.Max(a?.Rows ?? 1, b?.Rows ?? 1), cols = Math.Max(a?.Cols ?? 1, b?.Cols ?? 1);
         if (op is '+' or '-' or 'p' or 'm' && Slight) NoteDifference();
-        if (op is '*' or '/' && Slight) Scaled = true;
         var result = new ArrayValue(rows, cols);
         bool sameShape = (a == null || (a.Rows == rows && a.Cols == cols)) && (b == null || (b.Rows == rows && b.Cols == cols));
         Tick();

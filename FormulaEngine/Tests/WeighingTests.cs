@@ -996,6 +996,22 @@ static class WeighingTests
         b.W.VerifySaved();
         b.W.ReleaseHolds();
         foreach (var c in "EFGHIJKL") T.True(!b.Usable($"{c}1"), $"after acceptance {c}1");
+        b.F("P2", "=INT((2^51+1)/2)").F("Q2", "=INT(-(2^51+1)/2)").Calc();
+        T.True(b.Usable("P2") && b.V("P2").Number == 1125899906842624 &&
+            b.Usable("Q2") && b.V("Q2").Number == -1125899906842625, "large signed fractions");
+        b.Set("D3", 288230376151711744.0).Set("D4", 1.5);
+        string[] factors = [
+            "PRODUCT(D1,D3)", "SUMPRODUCT(D1,D3)", "INDEX(MMULT(D1,D3),1,1)",
+            "PRODUCT(1,D1,D3)", "SUMPRODUCT(D1,1,D3)", "PRODUCT(D1,D3)+0.5",
+            "SUMPRODUCT(SUMPRODUCT(A1:A2,B1:B2),D3)", "IF(TRUE,PRODUCT(D1,D3),-7)",
+            "SUMPRODUCT(D1:D4,{1E16;0;0;1})"
+        ];
+        for (int j = 1; j <= factors.Length; j++)
+            b.F($"U{j}", "=" + factors[j-1]).F($"V{j}", $"=IFERROR(N(U{j}),-7)");
+        b.F("S1", "=SUMPRODUCT(D1,1)").F("S2", "=PRODUCT(D1,1)").Calc();
+        T.True(b.Usable("S1") && b.Usable("S2"), "a copy of the accurate zero");
+        for (int j = 1; j <= factors.Length; j++)
+            T.True(!b.Usable($"U{j}") && !b.Usable($"V{j}"), factors[j-1]);
         b.Set("A1", 0.5).Set("B1", 0.5).Set("A2", -0.25).Calc();
         foreach (var c in "EFGHIJK") T.True(b.Usable($"{c}2"), $"stable product {c}2");
         foreach (var c in "EFGHIJKL") T.True(b.Usable($"{c}1"), $"exact control {c}1");

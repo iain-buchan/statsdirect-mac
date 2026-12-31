@@ -1028,9 +1028,9 @@ internal static partial class FunctionTable
         Reg("LOG", 1, 2, F2((x, b) => x <= 0 || b <= 0 ? NUM : b == 1 ? DIV0 : b == 10 ? Value.Num(Math.Log10(x)) : Real(Math.Log(x) / Math.Log(b)), 10));
         Reg("POWER", 2, 2, F2(BinaryNode.Power));
         Reg("MOD", 2, 2, F2(Mod));
-        // Do not round an integer to fifteen figures: that can change its
-        // parity. For fractional inputs keep Excel's INT(4.1*100) = 410.
-        Reg("INT", 1, 1, F1(x => Value.Num(x == Math.Truncate(x) ? x : Math.Floor(Value.To15(x)))));
+        // Beyond fifteen digits, converting to decimal can change even
+        // the units digit. Keep Excel's INT(4.1*100) = 410 below it.
+        Reg("INT", 1, 1, F1(x => Value.Num(Math.Floor(Math.Abs(x) >= 1E15 ? x : Value.To15(x)))));
         Reg("SIGN", 1, 1, F1(x => Value.Num(Math.Sign(x))));
         Reg("PI", 0, 0, (_, _) => Value.Num(Math.PI));
         // Beyond 32,767 places Excel counts them wrong: ROUND(1234.5,1E+10) is 0 there.

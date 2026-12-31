@@ -202,6 +202,10 @@ extension AnalysisWorkflowTests {
         guard let text = entry.record, var record = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
               let inputs = record["inputs"] as? [[String: Any]] else { return try check(false, "the result has a record of its run") }
         let selected = inputs.compactMap { ($0["columns"] as? [[String: Any]])?.first?["rows"] as? [Int] }
+        // The first selection keeps its extent. The two matched inputs end with the four observations,
+        // even when the last row for the labels was typed as 299. See selection_end_checks in test_shared_engine_update.py.
+        try check(selected == [[1, 299], [1, 5], [1, 5]],
+                  "the matched probabilities and group names end at row 5 in the saved record (\(selected))")
         record["data"] = nil   // the record of a large selection holds no values: the script reads them from the worksheet again
         let pointers = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
         let frames = try await viewer.recordFrames(pointers)
@@ -212,7 +216,7 @@ extension AnalysisWorkflowTests {
             let script = answer["text"] as? String ?? ""
             let vectors = ["observed <- c(67, 83, 29, 8) ", "expected <- c(0.44, 0.45, 0.08, 0.03) ", "names <- c(\"O\", \"A\", \"B\", \"AB\") "]
             if !vectors.allSatisfy(script.contains) { print("SCRIPT:", script.prefix(1500)) }
-            try check(selected == [[1, 299], [1, 5], [1, 299]] && vectors.allSatisfy(script.contains) && !script.contains("# NOTE:"),
+            try check(vectors.allSatisfy(script.contains) && !script.contains("# NOTE:"),
                       "the R script of that result has the 4 values of each column and no blank rows (values \(name))")
         }
     }

@@ -392,6 +392,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         if (compares && ctx.Turn == EvalContext.Together && ctx.Slight) r = l.Kind < ValueKind.Range && r.Kind < ValueKind.Range ? ctx.AsFirst(l, r) : ctx.Map2(l, r, ctx.AsFirst);
         // Two numbers that differ in their last figures alone may be one in Excel, and their difference 0.
         bool together = ctx.Turn == EvalContext.Together && op is '+' or '-' && ctx.Loose != loose;
+        if (op is '+' or '-' && ctx.Slight) ctx.NoteDifference();
         if (l.Kind == ValueKind.Number && r.Kind == ValueKind.Number)
         {
             double x = l.Number, y = r.Number;
@@ -399,18 +400,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             {
                 case '+': return Value.Result(together ? ctx.AsOne(x, x + y) : Last ? ctx.LastSum(x, x + y) : x + y);
                 case '-': return Value.Result(together ? ctx.AsOne(x, x - y) : Last ? ctx.LastSum(x, x - y) : x - y);
-                case '*':
-                {
-                    Value answer = Value.Product(x, y);
-                    if (!answer.IsNumber) return answer;
-                    double other = Value.OtherProduct(x, y, answer.Number);
-                    if (other != answer.Number)
-                    {
-                        ctx.Slight = true;
-                        if (ctx.Turn == EvalContext.Totals) return Value.Result(other);
-                    }
-                    return answer;
-                }
+                case '*': return Value.Result(ctx.WorksheetProduct(x, y));
+
                 case '/': return ctx.Bordered(Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y), '/', divisor && EvalContext.NextToNothing(y));
             }
         }
@@ -431,7 +422,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             ctx.Holding.Keep(held, each);
             return each;
         }
-        Value result = Apply(o, l, r);
+        Value result = Apply(ctx, o, l, r);
         // A power comes from the system's mathematics library, whose last digit differs between machines.
         if (op == '^' && ctx.Nudge != 0 && result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, ResultScale.Own));
         if (op == '^') result = ctx.Raised(l, r, result);
@@ -443,17 +434,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         return result;
     }
 
-    // Outside the scalar path there may be no separate look at the
-    // alternate product. Do not promote an unchecked array or conversion.
-    static Value WorksheetProduct(double x, double y)
-    {
-        Value v = Value.Product(x, y);
-        if (v.IsNumber && Value.OtherProduct(x, y, v.Number) != v.Number) Value.Unsure++;
-        return v;
-    }
-
     /// <summary>One operator on two single values. L, G and N stand for &lt;=, &gt;= and &lt;&gt;; p and m for a formula's last + and -.</summary>
-    public static Value Apply(char op, in Value l, in Value r)
+    public static Value Apply(EvalContext ctx, char op, in Value l, in Value r)
     {
         switch (op)
         {
@@ -471,7 +453,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
                     'm' => Value.Result(Value.NearZero(x, x - y)),
                     'P' => Value.Result(Value.Further(x, x + y)),
                     'M' => Value.Result(Value.Further(x, x - y)),
-                    '*' => WorksheetProduct(x, y),
+                    '*' => Value.Result(ctx.WorksheetProduct(x, y)),
                     '/' => Math.Abs(y) < Value.SmallestKept ? Value.Err(ErrorCode.Div0) : Value.Quotient(x, y),
                     _ => Power(x, y),
                 };
@@ -1295,6 +1277,26 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         return Value.Arr(result);
     }
 
+    // Apply the same arithmetic replay to scalars, aligned numeric arrays
+    // and the mixed/broadcast path. A possible last-bit change is not by
+    // itself grounds to withhold every other measurement in a spill.
+    public double WorksheetProduct(double x, double y)
+    {
+        double product = x * y;
+        if (product == 0 && x != 0 && y != 0) Value.Unsure++;
+        return ProductView(x, y, product);
+    }
+
+    // SUMPRODUCT accounts for underflow in its own accurate accumulator.
+    public double ProductView(double x, double y, double product)
+    {
+        double other = Value.OtherProduct(x, y, product);
+        if (other == product) return product;
+
+        ProductDiffers = Slight = true;
+        return Turn == Totals ? other : product;
+    }
+
     /// <summary>A function of two values applied element by element; a single value, row or column is repeated to fit.</summary>
     public Value Map2(in Value l, in Value r, Func<Value, Value, Value> f)
     {
@@ -1332,6 +1334,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         if (Blocked) return Value.Empty;
         ArrayValue? a = l.Kind >= ValueKind.Range ? ToArray(l) : null, b = r.Kind >= ValueKind.Range ? ToArray(r) : null;
         int rows = Math.Max(a?.Rows ?? 1, b?.Rows ?? 1), cols = Math.Max(a?.Cols ?? 1, b?.Cols ?? 1);
+        if (op is '+' or '-' or 'p' or 'm' && Slight) NoteDifference();
         var result = new ArrayValue(rows, cols);
         bool sameShape = (a == null || (a.Rows == rows && a.Cols == cols)) && (b == null || (b.Rows == rows && b.Cols == cols));
         Tick();
@@ -1356,10 +1359,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
                     case 'm': v = Value.NearZero(p, p - q); break;
                     case 'P': v = Value.Further(p, p + q); break;
                     case 'M': v = Value.Further(p, p - q); break;
-                    case '*':
-                        v = p * q;
-                        if ((v == 0 && p != 0 && q != 0) || (double.IsFinite(v) && Value.OtherProduct(p, q, v) != v)) Value.Unsure++;
-                        break;
+                    case '*': v = WorksheetProduct(p, q); break;
                     case '/':
                         if (Math.Abs(q) < Value.SmallestKept) { kinds[k] = (byte)ValueKind.Error; to[k] = (double)ErrorCode.Div0; clean = false; continue; }
                         v = p / q; if (v == 0 && p != 0) Value.Unsure++; break;
@@ -1384,7 +1384,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
             Tick();
             for (int j = 0; j < cols; j++, k++)
             {
-                Value x = Element(a, l, i, j), y = Element(b, r, i, j), item = Reaches(a, i, j) && Reaches(b, i, j) ? BinaryNode.Apply(op, x, y) : Value.Err(ErrorCode.NA);
+                Value x = Element(a, l, i, j), y = Element(b, r, i, j), item = Reaches(a, i, j) && Reaches(b, i, j) ? BinaryNode.Apply(this, op, x, y) : Value.Err(ErrorCode.NA);
                 if (op == '^') item = Raised(x, y, item);
                 if (item.Kind == ValueKind.Text) Holding.Take(Holding.Of(item.Text!));
                 result.Set(k, item);

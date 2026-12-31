@@ -30,6 +30,10 @@ static class WeighingTests
         T.Run("short standard deviation rows preserve precision and holds", ShortRowKeys);
         T.Run("nearby conditional measures and their readers", CloseGroups);
         T.Run("close winners remain protected through readers", CloseWinners);
+        T.Run("products in arrays preserve measurements and check selections", ProductArrays);
+        T.Run("amplified product rounding is held through linked cells and arrays", CloseProducts);
+        T.Run("separate product arguments protect criterion boundaries", SumProductChoices);
+        T.Run("criterion helpers retain sensitivity through text and dependent reads", CriterionHelper);
         T.Run("threshold midpoints protect readers and preserve coarse rounding", ThresholdMidpoints);
         T.Run("numeric comparisons retain Excel text at the decimal boundaries", NumericCriteriaText);
         T.Run("overlapping MAXIFS and MINIFS keep bounded row positions across edits", OverlappingExtremes);
@@ -854,6 +858,124 @@ static class WeighingTests
         T.True(!c.Usable("B1") && !c.Usable("C1") && !c.Usable("D1"), "product used as a threshold");
         c.Set("A1", 0.65).Calc();
         T.True(c.Usable("D1") && c.V("D1").Number == 1, "ordinary product threshold");
+    }
+
+    static void ProductArrays()
+    {
+        // A possible extra rounding step in one product changes the first
+        // criterion at 15 figures. Keep numeric cells, check the selection.
+        var b = new Book();
+        b.Set("A1", 1).Set("A2", 0.7).Set("B1", 1).F("B2", "=1-5/1E15");
+        b.F("C1", "=A1:A2*B1:B2").F("D1", "=COUNTIF(C1:C2,\"<=0.699999999999996\")");
+        b.F("D2", "=IFERROR(D1,-1)").F("D3", "=C2<=0.699999999999996");
+        b.F("E1", "=A1:A2*B2").F("F1", "=COUNTIF(E1:E2,\"<=0.699999999999996\")");
+        b.F("G1", "=A1:A2*{1,0.999999999999995}").F("I1", "=H2<=0.699999999999996");
+        b.F("I2", "=COUNTIF(C1:C2,\"<=0.8\")");
+        b.Calc();
+        foreach (string cell in new[] { "C1", "C2", "E1", "E2", "G1", "G2", "H1", "H2" })
+            T.True(b.Usable(cell) && b.V(cell).IsNumber, $"numeric product {cell}");
+        foreach (string cell in new[] { "D1", "D2", "D3", "F1", "I1" })
+            T.True(!b.Usable(cell), $"uncertain product decision {cell}");
+        T.True(b.Usable("I2") && b.V("I2").Number == 1, "stable product selection");
+        b.Set("A2", 0.6).Calc();
+        T.True(b.Usable("D2") && b.V("D2").Number == 1 && b.Usable("I1"), "product after edit");
+        // Centring the entire sample precedes any rounding in the product.
+        var centred = new Book();
+        var rng = new Random(134);
+        for (int i = 1; i <= 3000; i++)
+            centred.Set($"A{i}", rng.Next(400,1200) / 10.0).Set($"B{i}", rng.Next(140,211) / 100.0);
+        centred.F("C1", "=(A1:A3000-AVERAGE(A1:A3000))*B1:B3000").Calc();
+        for (int i = 1; i <= 3000; i++)
+            T.True(centred.Usable($"C{i}"), $"centred product {i}");
+        var a = new Book();
+        for (int i = 0; i < 3000; i++)
+            a.Set($"A{i+1}", (410 + (i * 811 + 101) % 940) / 10.0).Set($"B{i+1}", (140 + (i * 37 + 7) % 61) / 100.0);
+        a.F("C1", "=0.007184*A1:A3000^0.425*(100*B1:B3000)^0.725").F("D1", "=A1:A3000/B1:B3000^2*1.3").Calc();
+        for (int i = 1; i <= 3000; i++)
+            T.True(a.Usable($"C{i}") && a.Usable($"D{i}") && a.V($"C{i}").Number > 0 && a.V($"D{i}").Number > 0, $"numeric spill {i}");
+    }
+
+    static void CloseProducts()
+    {
+        // Excel on Windows gives 1. Excel on the Mac gives 0. A product
+        // by itself is still useful, its amplified rounding error is not.
+        foreach (string term in new[] { "166.03*37.9", "A1", "SUMPRODUCT(166.03,37.9)" })
+        {
+            var b = new Book().F("A1", "=166.03*37.9");
+            string residual = $"(({term}-103096926*2^-14)-13958643*2^-40)*2^40";
+            b.F("B1", "=" + residual).F("B2", "=IFERROR(N(B1),-7)");
+            b.F("C1", "=" + residual + "+SEQUENCE(1,2,0)");
+            var next = b.W.AddSheet("Read");
+            b.F("A1", "=SUM(Sheet1!C1:D1)", next);
+            void Check()
+            {
+                T.True(b.Usable("A1") && b.V("A1").Number == 166.03 * 37.9, $"ordinary product {term}");
+                foreach (string c in new[] { "B1", "B2", "C1", "D1" }) T.True(!b.Usable(c), $"residual {term} {c}");
+                T.True(!b.Usable("A1", next), $"residual reader {term}");
+            }
+            b.Calc();
+            Check();
+            b.W.VerifySaved();
+            b.W.ReleaseHolds();
+            Check();
+        }
+    }
+
+    static void SumProductChoices()
+    {
+        // The two desktops differ by a single binary step in the product,
+        // enough to include the second observation only on the Mac.
+        foreach (string term in new[] { "SUMPRODUCT(A1:A2,B1:B2)", "SUMPRODUCT(A1:A2*B1:B2)",
+            "SUMPRODUCT(A1:A2,B1:B2,{1;1})", "SUM(A1:A2*B1:B2)", "A2*B2" })
+        {
+            var b = new Book().Set("A1", 0).Set("A2", 0.7).Set("B1", 1).F("B2", "=1-5/1E15");
+            b.Set("A5", 0.2).Set("A6", 0.699999999999997).Set("B5", 3).Set("B6", 8);
+            b.F("C1", "=" + term).F("D1", "=\"<=\"&C1");
+            b.F("E1", $"=MAXIFS(B5:B6,A5:A6,\"<=\"&{term})");
+            b.F("F1", $"=COUNTIF(A5:A6,\"<=\"&{term})");
+            b.F("G1", "=MAXIFS(B5:B6,A5:A6,D1)").F("H1", "=IFERROR(F1,-1)");
+            b.F("I1", "=COUNTIF(A5:A6,\"<=\"&ROUND(C1,6))");
+            b.Calc();
+            T.True(b.Usable("C1") && b.V("C1").Number == 0.7 * (1 - 5 / 1E15), $"numeric {term}");
+            foreach (string cell in new[] { "D1", "E1", "F1", "G1", "H1" })
+                T.True(!b.Usable(cell), $"uncertain {term} in {cell}");
+            T.True(b.Usable("I1") && b.V("I1").Number == 2, $"rounded {term}");
+            b.Set("A2", 0.4).Calc();
+            T.True(b.Usable("H1") && b.V("H1").Number == 1 && b.Usable("G1") && b.V("G1").Number == 3, $"stable {term}");
+        }
+    }
+
+    static void CriterionHelper()
+    {
+        // Excel on both desktops produces 0.2220446049250313 here, while
+        // the local cube root is exact. Totals alone cannot reveal that.
+        foreach (string root in new[] { "8^(1/3)", "POWER(8,1/3)" })
+        foreach (double extra in new[] { 0, 0.5 })
+        {
+            string x = $"(2-{root})*1E15" + (extra == 0 ? "" : "+0.5");
+            var b = new Book().Set("A1", 0).Set("A2", 0.1).Set("A3", 0.6);
+            var next = b.W.AddSheet("Read");
+            b.F("H1", "=" + x).F("B1", "=\"<=\"&(" + x + ")").F("B2", "=\"<=\"&H1");
+            b.F("C1", "=COUNTIF(A1:A3,B1)").F("C2", "=COUNTIF(A1:A3,B2)");
+            b.F("C3", "=COUNTIF(A1:A3,\"<=\"&H1)").F("C4", "=COUNTIF(A1:A3,\"<=\"&(" + x + "))");
+            for (int r = 1; r <= 4; r++)
+                b.F($"D{r}", $"=IFERROR(N(Sheet1!C{r}),-7)", next);
+            void Check()
+            {
+                T.True(!b.Usable("B1") && !b.Usable("B2"), $"disputed group label {x}");
+                for (int r = 1; r <= 4; r++)
+                    T.True(!b.Usable($"C{r}") && !b.Usable($"D{r}", next), $"uncertain threshold {x}, row {r}");
+            }
+            b.Calc();
+            Check();
+            b.W.VerifySaved();
+            b.W.ReleaseHolds();
+            Check();
+            b.Set("H1", 1).Calc();
+            T.True(b.Usable("C2") && b.Usable("D2", next) && b.V("C2").Number == 3, "stable helper");
+            b.F("H1", "=" + x).Calc();
+            Check();
+        }
     }
 
     static void ThresholdMidpoints()

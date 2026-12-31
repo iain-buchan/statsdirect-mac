@@ -1242,8 +1242,14 @@ internal static partial class FunctionTable
             Running r = default;
             for (int i = 0; i < have; i++)
                 if (ca.Kinds[a.Row0 + i] == (byte)ValueKind.Number && cb.Kinds[b.Row0 + i] == (byte)ValueKind.Number)
-                    r.AddProduct(ca.Numbers[a.Row0 + i], cb.Numbers[b.Row0 + i]);
-            if (!ctx.Looking && Added.Quick(r, out double sure)) return Real(ctx.Met(sure, r.Sum, r.Size));
+                {
+                    double x = ca.Numbers[a.Row0 + i], y = cb.Numbers[b.Row0 + i];
+                    r.AddProduct(x, y);
+                    // The ordinary result uses the full accumulator. Record
+                    // whether the worksheet replay may round differently.
+                    if (!ctx.Slight) ctx.ProductView(x, y, x * y);
+                }
+            if (ctx.Turn != EvalContext.Totals && !ctx.Looking && Added.Quick(r, out double sure)) return Real(ctx.Met(sure, r.Sum, r.Size));
             if (have <= 0) return Value.Num(0);
             ArrayValue Column(in RangeArea of) => ctx.RangeToArray(new RangeArea(of.Sheet, of.Row0, of.Col0, of.Row0 + have - 1, of.Col0));
             return ProductsInFull(ctx, [Column(a), Column(b)]);
@@ -1298,14 +1304,18 @@ internal static partial class FunctionTable
             if (!Factors(i)) continue;
             double plain = factors[0];
             if (factors.Length == 1) r.Add(plain);
-            else if (factors.Length == 2) { r.AddProduct(plain, factors[1]); plain *= factors[1]; }
+            else if (factors.Length == 2)
+            {
+                r.AddProduct(plain, factors[1]);
+                plain = ctx.ProductView(plain, factors[1], plain * factors[1]);
+            }
             else
             {
                 Wide product = plain;
                 bool small = false;
                 for (int k = 1; k < factors.Length; k++)
                 {
-                    plain *= factors[k];
+                    plain = ctx.ProductView(plain, factors[k], plain * factors[k]);
                     product *= factors[k];
                     small |= Math.Abs(product.Hi) < Running.Vanishing;
                 }

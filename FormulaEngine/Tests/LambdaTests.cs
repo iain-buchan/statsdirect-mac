@@ -15,6 +15,7 @@ static class LambdaTests
 {
     public static void All()
     {
+        T.Run("Lookup index lists inside LAMBDA stay out of analysis", LookupLists);
         T.Run("LET and LAMBDA: the examples of Microsoft's documentation", Documented);
         T.Run("LET and LAMBDA as a file writes them", FileForms);
         T.Run("LET and LAMBDA: names of the workbook that are functions", Names);
@@ -182,6 +183,46 @@ static class LambdaTests
         b.Number("K16", 13, "whole columns beside a marked name of the same letter");
         foreach (string at in (string[])["E1", "E2", "E3", "E4", "E10", "G1", "G4", "G5", "G8", "K1", "K7", "K11", "K14"])
             T.True(b.Usable(at), at + ": may be used");
+    }
+
+    static void LookupLists()
+    {
+        // The same saved formula returns two columns on Windows and only one on Mac.
+        // Both answers can be ordinary numbers, even when the disagreement is in the shape.
+        foreach (var kind in new[] { FormulaKind.Ordinary, FormulaKind.Dynamic })
+        foreach (int cached in new[] { 2, 3 })
+        {
+            var b = new Book();
+            var reader = b.W.AddSheet("Read");
+            b.W.AgreementCountsAsChecked = true;
+            b.W.BeginLoad();
+            b.Set("A1", 2).Set("B1", 40).Set("C1", 8).Set("A2", 5).Set("A3", 9);
+            b.W.DefineName("V_v", "=LAMBDA(v,VLOOKUP(2,Sheet1!$A$1:$C$1,v,FALSE))");
+            b.W.DefineName("H_v", "=LAMBDA(v,HLOOKUP(2,Sheet1!$A$1:$A$3,v,FALSE))");
+            b.S.LoadFormula(0, 3, "=COUNTA(V_v({2,3}),1)", Value.Num(cached), true, kind: kind);
+            b.S.SetFormula(1, 3, "=SUM(TAKE(H_v({2,3}),1))", kind);
+            b.F("F1", "=V_v({2,3})").F("F2", "=LAMBDA(v,VLOOKUP(v,A1:C1,{2,3},FALSE))(2)")
+                .F("F3", "=LET(pair,V_v({2,3}),SUM(pair))")
+                .F("A1", "=IFERROR(N(Sheet1!D1),-7)", reader)
+                .F("A2", "=IFERROR(N(Sheet1!G2),-7)", reader)
+                .F("J1", "=V_v(2)").F("J2", "=LAMBDA(v,v+1)(3)")
+                .F("J3", "=LAMBDA(v,@VLOOKUP(2,A1:C1,v,FALSE))({2,3})");
+            b.W.EndLoad();
+            b.W.VerifySaved();
+            void Check(int price)
+            {
+                foreach (var at in new[] { "D1", "D2", "F1", "G1", "F2", "G2", "F3" })
+                    T.True(!b.Usable(at), $"{kind} {at} cache {cached} {Book.Show(b.V(at))}");
+                T.True(!b.Usable("A1", reader) && !b.Usable("A2", reader), "cross-sheet readers");
+                b.Number("F1", price); b.Number("G1", 8); b.Number("F3", price + 8);
+                b.Number("J1", price); b.Number("J2", 4); b.Number("J3", price);
+                T.True(b.Usable("J1") && b.Usable("J2") && b.Usable("J3"), "scalar index, arithmetic and explicit intersection");
+            }
+            Check(40);
+            b.W.ReleaseHolds(); b.Calc(); Check(40);
+            b.Set("B1", 41).Calc(); Check(41);
+            b.Set("B1", 40).Calc(); Check(40);
+        }
     }
 
     static Book WithNames()

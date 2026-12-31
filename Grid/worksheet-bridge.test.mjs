@@ -591,23 +591,25 @@ test('a toolbar paste token cannot approve a hidden destination',()=>{
   assert.ok(dialog);assert.equal(w.text()[1][1],'');
   dialog.finish(true);w.render();assert.equal(w.text()[1][1],'B');
 });
-test('a paste of formulas says that it brought the values, from the menu, the toolbar and a right-click, and after the question about hidden cells',()=>{
-  const w=worksheet({hiddenRow:false}), status=()=>w.textOf(({props})=>props.role==='status');
-  w.api().applyWorkbook({name:'Example',sheets:[{name:'Data',rows:100,columns:4,headerRow:true,hiddenSpans:[{columns:true,first:1,last:1}],
-    cells:[{row:0,col:0,kind:'number',text:'4'},{row:0,col:2,kind:'number',text:'12',formula:'A1*3'},{row:1,col:2,kind:'number',text:'24',formula:'A1*6'}]}]});
-  w.render();w.select(2,0,1,2);w.api().editCommand('copy');
+test('a paste of formulas says that it brought the values, from the menu, the toolbar and a right-click, and after the question about hidden cells',async()=>{
+  const sheets=[{name:'Data',rows:100,columns:4,headerRow:true,hiddenSpans:[{columns:true,first:1,last:1}],
+    cells:[{row:0,col:0,kind:'number',text:'4'},{row:0,col:2,kind:'number',text:'12',formula:'A1*3'},{row:1,col:2,kind:'number',text:'24',formula:'A1*6'}]}];
+  const w=calculatedWorksheet(sheets,{hiddenRow:false}), status=()=>w.textOf(({props})=>props.role==='status');
+  const settled=async()=>{await globalThis.statsDirectFormulaSession.queue; w.render();};
+  w.api().applyWorkbook({name:'Example',sheets,formulaSession:{engine:'csharp',cells:3,formulas:2,held:0}});
+  await settled();w.select(2,0,1,2);w.api().editCommand('copy');
   const copy=w.messages.at(-1), said=/^Pasted the values, not the formulas\./;
   assert.equal(copy.action,'copy');assert.equal(copy.text,'12\n24');assert.deepEqual(copy.textCells,{formulas:true});
-  w.select(3,9);w.api().editCommand('paste',copy.text,copy.textCells);w.render();
+  w.select(3,9);w.api().editCommand('paste',copy.text,copy.textCells);await settled();
   assert.equal(w.text()[10][3],'24');assert.match(status(),said);
   const token=clipboardRequest(w,'paste');
-  w.api().gridContextCommand(token,'paste',copy.text,copy.textCells);w.render();assert.match(status(),said);
+  w.api().gridContextCommand(token,'paste',copy.text,copy.textCells);await settled();assert.match(status(),said);
   // The page itself knows the last copy of its workbook.
-  w.select(3,14);w.api().editCommand('paste',copy.text);w.render();assert.match(status(),said);
+  w.select(3,14);w.api().editCommand('paste',copy.text);await settled();assert.match(status(),said);
   // Column B is hidden: the answer to the question must not lose what is known.
-  w.select(0,19);w.api().editCommand('paste','12\t24',{formulas:true});w.render();
+  w.select(0,19);w.api().editCommand('paste','12\t24',{formulas:true});await settled();
   const question=w.find(({type})=>type?.name==='HiddenPasteDialog');
-  assert.ok(question);question.finish(true);w.render();assert.equal(w.text()[19][0],'12');assert.match(status(),said);
+  assert.ok(question);question.finish(true);await settled();assert.equal(w.text()[19][0],'12');assert.match(status(),said);
   // Cells without a formula are pasted as before.
   w.select(0,0);w.api().editCommand('copy');const plain=w.messages.at(-1);assert.equal(plain.textCells,undefined);
   w.select(3,29);w.api().editCommand('paste',plain.text);w.render();assert.match(status(),/^Pasted data · Undo/);
@@ -906,6 +908,12 @@ test('Undo followed immediately by Enter retains the new editor until it is fini
 // Exercise the app's real grid provider and bar callbacks on a synthetic
 // worksheet. The input, pointer coordinates and DOM focus are simulated,
 // and a stand-in answers for the app's formula engine.
+function calculatedWorksheet(sheets,options){
+  const engine=standIn(sheets);
+  globalThis.webkit={messageHandlers:{statsDirectFormula:{postMessage:async({request})=>request?engine.send(request):null}}};
+  try { return worksheet(options); }
+  finally { delete globalThis.webkit; }   // the page looks for its engine once, as it starts
+}
 function formulaPage(){
   const sheets=[
     {name:'Study',rows:100,columns:5,headerRow:false,cells:[{col:0,row:0,kind:'number',text:'11'}],
@@ -913,10 +921,7 @@ function formulaPage(){
     {name:"O'Brien (data)",rows:200,columns:7,headerRow:false,locked:true,
      hiddenSpans:[{first:1,last:1},{columns:true,first:1,last:1}],cells:[{col:2,row:2,kind:'number',text:'123'}]},
   ];
-  const engine=standIn(sheets);
-  globalThis.webkit={messageHandlers:{statsDirectFormula:{postMessage:async({request})=>request?engine.send(request):null}}};
-  const w=worksheet();
-  delete globalThis.webkit;       // the page looks for its engine once, as it starts
+  const w=calculatedWorksheet(sheets);
   w.api().applyWorkbook({name:'Point.xlsx',id:'scratch',sheets,formulaSession:{engine:'csharp',cells:2,formulas:0,held:0}});
   w.render();w.select(0,0);w.render();
   const bar=()=>w.find(n=>n.props.id==='cellValue');
@@ -970,6 +975,57 @@ test('Without an engine what looks like a formula is text',()=>{
   w.api().setCellText({col:0,row:1,text:'=1+1'});w.render();
   assert.equal(w.text()[1][0],'=1+1');
   assert.equal(w.find(n=>n.props.className==='fx'),undefined,'and no button offers a function');
+});
+test('Without a formula channel, saved results stay unavailable to every reader, including after Undo',()=>{
+  const w=worksheet({hiddenRow:false}),api=()=>w.api();
+  const cells=[0,1].flatMap(row=>[
+    {col:0,row,kind:'number',text:String(5+row)},
+    {col:1,row,kind:'number',text:String(901+row),formula:'A'+(row+1)+'*2'},
+    {col:2,row,kind:'number',text:String(903+row),formula:'IFERROR(B'+(row+1)+',0)+1'}
+  ]);
+  function verify(first){
+    const msg=/on hold/;
+    for (const col of [1,2,0]){
+      w.select(col,0,1,2);
+      const values=api().columnValues({columns:[col],first:1,last:2});
+      const tutor=api().tutorData(), assist=api().worksheetAIData({columns:[col],firstRow:1,lastRow:2});
+      const summary=api().localSummaryData(), r=list=>api().worksheetRImport('selected',{headings:false,list});
+      if(col){
+        assert.deepEqual(values.columns[0].values,['',''],'do not expose the saved numbers');
+        assert.equal(api().calculationStatus().status,'blocked');
+        assert.match(values.refusal,msg);
+        for(const data of [tutor,assist]) assert.match(data.unavailableReason,msg);
+        assert.equal(summary.hasStaleFormulas,true);
+        for(const data of [values,tutor,assist,summary]) assert.ok(data.columns[0].values.every(v=>v==null||v===''));
+        for(const list of [false,true]) assert.throws(()=>r(list),msg);
+        assert.equal(w.grid().getCellContent([col,0]).displayData,'Unavailable');
+        const count=w.messages.length;
+        api().editCommand('copy');
+        assert.ok(!w.messages.slice(count).some(m=>m.action==='copy'));
+      }else{
+        for(const data of [values,tutor,assist,summary,r(false),r(true)])
+          assert.deepEqual(data.columns[0].values,[first,'6']);
+      }
+    }
+  }
+  for(const date1904 of [false,true]) for(const formulaSession of [undefined,{engine:'csharp',declined:'unavailable'},{engine:'csharp',held:2}]){
+    const data={name:'Example.xlsx',id:'scratch',formulaSession,formulaCount:formulaSession?4:undefined,sheets:[{name:'Data',date1904,columns:3,rows:2,headerRow:false,cells}]};
+    api().applyWorkbook(data);w.render();verify('5');
+    api().setCellText({col:0,row:0,text:'9'});w.render();verify('9');
+    api().undo();w.render();verify('5');
+    api().redo();w.render();verify('9');
+    api().applyWorkbook(data);w.render();verify('5');
+  }
+  // No count or anchor text: the imported array rectangle alone still protects a saved child.
+  api().applyWorkbook({name:'Array',sheets:[{name:'Data',columns:3,rows:2,headerRow:false,
+    formulaRegions:[{firstRow:0,lastRow:1,firstColumn:1,lastColumn:1,arrayKind:'dynamic'}],
+    cells:cells.filter(c=>c.col<2).map(c=>({...c,formula:undefined}))}]});
+  w.render();
+  assert.match(api().columnValues({columns:[1],first:2,last:2}).refusal,/on hold/);
+  api().applyWorkbook({name:'Data',formulaCount:0,sheets:[{name:'Data',columns:2,rows:2,cells:cells.filter(c=>!c.col)}]});
+  w.render();
+  assert.equal(api().calculationStatus().status,'idle');
+  assert.equal(w.text()[0][0],'5');
 });
 for(const via of ['grid','bar']) {
   test(via+' keeps refused formulas pending through Return, blur, save and read. Retry is one undoable edit',()=>{

@@ -146,15 +146,16 @@ function takeRooms(sheets, reply) {
   sheets.forEach(({store}, s) => {
     store.calculationRooms = rooms[s].length ? rooms[s] : null;
     store.severalRates = s === rated ? at : null;
-    // A hidden array on hold can acquire visible cells when the user accepts the calculation.
+    // An array on hold can extend a selected column or row when the user accepts the calculation,
+    // even if its anchor is visible in another column or row outside the selection.
     // Keep the uncertain ranges of those formulas for readers that infer the extent of the data.
     // The session may combine several ranges in a column, or give -1 for more than one source.
     store.reviewRooms = null;
-    if (!store.calculationRooms || !store.hiddenSpans?.length || !store.calcErrors?.size) return;
+    if (!store.calculationRooms || !store.calcErrors?.size) return;
     // The hold can be on an input of the array, and an error saved by Excel has no preview warning.
     const axes = hiddenAxes(store), held = new Set();
     for (const {firstColumn: c, firstRow: r, arrayKind} of store.formulaRegions)
-      if (arrayKind === 'dynamic' && (axes.columns.hidden(c) || axes.rows.hidden(r)) && store.calcErrors.has(c + ',' + r))
+      if (arrayKind === 'dynamic' && store.calcErrors.has(c + ',' + r))
         held.add(c);
     if (held.size) {
       const review = rooms[s].filter(a => !a.known && (a.column === -1 || held.has(a.column)));
@@ -430,7 +431,11 @@ export class EngineCalculation {
     this.state = {status: 'pending', generation: this.document, message: this.shown && this.state.message ? this.state.message : 'Calculating…'};
   }
   hold(reason = this.problem) {
-    for (const {store} of this.w.sheets) { store.localCalculation = true; store.formulasStale = true; }
+    for (const {store} of this.w.sheets) {
+      store.localCalculation = true; store.formulasStale = true;
+      // Without authoring there is no callback to tell readers that waiting will not help.
+      if (this.off !== null) store.formulaHold ??= () => this.state.message;
+    }
     textsNotFetched(this.w);
     this.state = {status: 'blocked', generation: this.document, message: 'Formula results are on hold. ' + reason};
   }

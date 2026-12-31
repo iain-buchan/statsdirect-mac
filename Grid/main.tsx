@@ -151,14 +151,17 @@ function App() {
     [message, setMessage] = useState('Ready'),
     [value, setValue] = useState('');
   useEffect(() => {
-    // The formulas are worked out by the app's formula engine (formula-session.mjs, engine-calculation.mjs). Where there
-    // is no app to ask, the file's results stand until something changes.
     const session = hostFormulaSession(workbook, postSnapshot);
     if (session) {
       // A formula can be typed only where there is an engine to work it out.
       workbook.enableFormulaAuthoring();
       (workbook as any).session=session;
-      (workbook as any).calculator=new EngineCalculation(workbook, () => refresh(n=>n+1), session);
+    }
+    // An absent channel grants no more trust than a declined session. Give only the calculator
+    // a refusal: the file may name a session this page cannot reach. Keep a live calculator on re-render.
+    if (session || !(workbook as any).calculator) {
+      const access = session ?? {info: null, declined: 'The formula engine is unavailable.'};
+      (workbook as any).calculator=new EngineCalculation(workbook, () => refresh(n=>n+1), access);
       (workbook as any).calculator.load({});
     }
     const release=()=>{cancelLoad();prepared=null;};

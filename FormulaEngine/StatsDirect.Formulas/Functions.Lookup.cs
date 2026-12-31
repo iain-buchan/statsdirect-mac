@@ -302,6 +302,14 @@ internal static partial class FunctionTable
             if (list.Kind >= ValueKind.Range && !ctx.Blocked)
             {
                 columns = ctx.ToArray(list);
+                // Excel for Mac can take just the first row or column index inside
+                // a LAMBDA where Excel for Windows returns the whole list. A saved
+                // match cannot establish the shape, even for a scalar consumer.
+                if (ctx.CallDepth > 0 && columns.Count > 1 && ctx.UnderAt != call)
+                {
+                    ctx.TaintedByInput = true;
+                    Value.Unsure++;
+                }
                 if (firstAlone)
                 {
                     list = columns.Get(0);

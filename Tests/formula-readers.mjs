@@ -54,6 +54,7 @@ function selection(next) {
 
 // Small worksheets, each of which some readers once took otherwise than the rest. `view` makes an array one for viewing only once its results are
 // taken. After the cells: what is done, the selection, and the data that every reader gives, or null where all refuse it.
+// Where an unselected array on hold could extend the selection, the final item gives the data after review.
 const view = '*CODE("A")/65', sequence = size => `_xlfn.SEQUENCE(${size})`, held = p => p.calc.accept(p.calc.state.generation), hide = (command, ...where) => p => p.run(command, ...where);
 const stop = p => p.run('insertCells', 9, 25, 1, 1, {direction: 'down'});
 const smaller = {H2: 1, D3: [sequence('2,H2,6') + view, 6, 'D3:D4'], D4: 7, D5: [sequence('2,H2,4') + view, 4, 'D5:F8'], E2: 42};
@@ -66,15 +67,15 @@ const SMALL = [
   ['two columns of which one is empty now', {H2: 1, E5: [sequence('H1,1,6'), 6, 'E5:G6'], E3: [sequence('2,H2,3') + view, 3, 'E3:E4'], E4: 4}, [held], {columns: [6, 7]}, [[''], ['1']]],
   ['whole rows beside an array that is smaller now', {H2: 3, H3: 3, B8: [sequence('H2,2,8'), 8, 'B8:D9'], D3: [sequence('H2,H3,3') + view, 3, 'D3:F5'], E3: 4, F3: 5, D4: 6, E4: 7, F4: 8, D5: 9, E5: 10, F5: 11}, [held], {rows: [7, 8]}, [['8', '10'], ['9', '11']]],
   ['a column whose top an array may fill', {E10: 6, D1: [sequence('H1,1,2') + view, 7, 'D1:F1']}, [held], {columns: [4]}, null],
-  ['a column that ends above the array beside it', {D6: [sequence('3,H3,4'), 4, 'D6:D8'], E3: 13}, [], {columns: [4]}, [['13']]],
-  ['a column that ends above the hidden rows', {B4: [sequence('H1,1,6'), 11, 'B4:B7'], C8: 7, C3: 68}, [hide('hideRows', 0, 6, 1, 2)], {columns: [2]}, [['68']]],
+  ['a column that ends above the array beside it', {D6: [sequence('3,H3,4'), 4, 'D6:D8'], E3: 13}, [], {columns: [4]}, null, [['13']]],
+  ['a column that ends above the hidden rows', {B4: [sequence('H1,1,6'), 11, 'B4:B7'], C8: 7, C3: 68}, [hide('hideRows', 0, 6, 1, 2)], {columns: [2]}, null, [['68']]],
   ['a column that ends above a cell that its array has given up', {H3: 2, E2: [sequence('1,H3,8'), 8, 'E2:G4'], F2: 9, G2: 10, E3: 10, F3: 11, G3: 12, E4: 12, F4: 13, G4: 14, A4: [sequence('3,2,1') + view, 1, 'A4:B6'], B4: 2, A5: 3, B5: 4, A6: 5, B6: 6, E7: 8},
     [hide('hideRows', 0, 5, 1, 2), held], {columns: [4]}, [['8']]],
-  ['two columns that end above a hidden row', {A3: [sequence('1,3,6'), 11, 'A3:A6'], B7: 65, C2: 3}, [hide('hideRows', 0, 6, 1, 1)], {columns: [1, 2]}, [[''], ['3']]],
+  ['two columns that end above a hidden row', {A3: [sequence('1,3,6'), 11, 'A3:A6'], B7: 65, C2: 3}, [hide('hideRows', 0, 6, 1, 1)], {columns: [1, 2]}, null, [['', '7'], ['3', '8']]],
   ['a column while the calculation has stopped', across, [stop], {columns: [2]}, null],
   ['two columns while it has stopped', {H1: 4, D1: [sequence('4,3,5'), 5, 'D1:D1'], A1: 30, B7: 80}, [stop], {columns: [3, 4]}, null],
   ['whole rows to the right of an array', corner, [], {rows: [6, 7]}, null],
-  ['whole rows beside an array', {D4: [sequence('2,1,7'), 7, 'D4:D4'], C12: 29}, [], {rows: [11, 12]}, [['29']]],
+  ['whole rows beside an array', {D4: [sequence('2,1,7'), 7, 'D4:D4'], C12: 29}, [], {rows: [11, 12]}, null, [['29']]],
   ['whole rows with an empty column before the last', {B1: [sequence('H1,1,7') + view, 7, 'B1:B3'], D5: 56}, [hide('hideColumns', 1, 0, 1, 1)], {rows: [4]}, null],
   ['selected cells below the last value', below, [], {range: {x: 5, y: 2, width: 2, height: 5}}, null],
   ['the same cells without those below it', below, [], {range: {x: 5, y: 2, width: 2, height: 1}}, [['22'], ['']]],
@@ -83,7 +84,7 @@ const SMALL = [
   ['selected cells with their heading', {E1: 'Item E', C6: [sequence('2,2,3'), 3, 'C6:D7'], E3: 28}, [stop], {range: {x: 4, y: 0, width: 1, height: 3}}, [['28']]],
 ];
 test('small worksheets on which readers once disagreed', async () => {
-  for (const [what, cells, steps, choice, expected] of SMALL) {
+  for (const [what, cells, steps, choice, expected, accepted] of SMALL) {
     const p = page(await excelWithResults([{name: 'Data', cells}]));
     p.w.sheets[0].store.headerRow = !!cells.E1; await p.settled();
     for (const step of steps) { await step(p); await p.settled(); }
@@ -91,6 +92,56 @@ test('small worksheets on which readers once disagreed', async () => {
     assert.equal(disagreement(found, choice), '', what);
     assert.deepEqual(typeof found.cells === 'string' ? null : found.cells, expected, what + ': ' + found.cells);
     assert.ok(Object.keys(found).length > 3, what);
+    if (accepted) {
+      assert.equal(p.calc.state.status, 'review', what);
+      assert.ok(held(p));
+      await p.settled();
+      const after = readings(p, choice);
+      assert.equal(disagreement(after, choice), '', what);
+      assert.deepEqual(after.cells, accepted, what);
+    }
+  }
+});
+
+// An unselected, visible array can change the end of an entire measurement column. The cached cells
+// stop at row 4. The local array would give the pair another three or four observations.
+test('whole columns wait for review of a neighbouring array, explicit rows above it remain usable', async () => {
+  const columns = [1, 2], whole = {columns}, start = [['3', '4', '5'], ['6', '8', '10']];
+  const fixed = {range: {x: 1, y: 1, width: 2, height: 3}}, extended = {range: {...fixed.range, height: 7}};
+  const groups = p => pickedGroupRanges(p.w, 0, {columns, revision: readRevision(p.w, p.w.sheets[0])});
+  function check(p, choice, expected) {
+    const found = readings(p, choice);
+    assert.equal(disagreement(found, choice), '');
+    for (const route of ['analysis', 'two samples', 'plot', 'R data frame', 'R list', 'summary', 'Tutor', 'AI Assist'])
+      assert.equal(typeof found[route], expected ? 'object' : 'string', route);
+    if (expected) assert.deepEqual(found.cells, expected);
+  }
+  for (const [anchor, added] of [
+    [[sequence('4,3,1,1'), 901, 'A5:A5'], [['2','5','8','11'], ['3','6','9','12']]],
+    [[sequence('F5,F5,F5,1'), 1, 'A5:A5'], [['4','7','10'], ['5','8','11']]],
+  ]) {
+    const cells = {B1:'Before', C1:'After', B2:3, B3:4, B4:5, C2:6, C3:8, C4:10, A5:anchor, F5:3, G1:'Other', G2:13, G3:9};
+    const initial = page(await excelWithResults([{name: 'Data', cells}]));
+    await initial.settled();
+    for (const p of [initial, page((await initial.save()).opened)]) {
+      await p.settled();
+      p.w.sheets[0].store.headerRow = true;
+      assert.equal(p.calc.state.status, 'review');
+      check(p, whole); check(p, extended); check(p, fixed, start);
+      assert.throws(() => groups(p), /on hold/);
+      // F5 is a literal between the array and column G.
+      assert.deepEqual(readings(p, {columns: [6]}).analysis, [['13', '9']]);
+      const source = analysisMetadata(p.w, 0, whole), {first,last} = worksheetRows(source, source.selection);
+      const {request} = worksheetInput(source, source.selection, first, last);
+      const old = () => checkColumnData(columnValues(p.w, 0, request));
+      assert.throws(old);
+      assert.ok(held(p));
+      check(p, whole); check(p, fixed, start);
+      await p.settled();
+      check(p, whole, start.map((col,i) => col.concat(added[i])));
+      assert.deepEqual(groups(p).map(g => g.lastRow), columns.map(() => 4 + added[0].length));
+      assert.throws(old);
+    }
   }
 });
 

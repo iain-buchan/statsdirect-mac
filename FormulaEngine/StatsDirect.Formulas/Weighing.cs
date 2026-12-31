@@ -528,6 +528,7 @@ internal sealed partial class EvalContext
         Raw = 0;
         Hairs = 0;
         Level = Loose = choices = next = 0;
+        LastShift = default;
         read = default;
         Around = default;
         Scale = 0;
@@ -1238,26 +1239,45 @@ internal sealed partial class EvalContext
         if (Turn < CoarseUp || Turn == DirectProducts)
         {
             Hairs = Calc.Sets.With(Hairs, HairSets.One(key));
+            if (Turn == Totals) LastShift = (x, outward, inward);
             Around = Around.With(new(most, far));
             return x;
         }
+        double moved = Project(Turn, x, key, outward, inward);
+        Around = Around.With(new(most, Math.Abs(moved - x)));
+        return moved;
+    }
+
+    // The level has a ceiling. Never infer a bound merely from that
+    // level: an ill-conditioned spread can move much further. In the
+    // positive normal range below even a coarse shift cannot reach zero.
+    internal bool BoundedShift(double x) =>
+        Loose == 1 && HairSets.IsOne(Hairs) && LastShift.Number == x && x is > 1E-30 and < 1E30 &&
+        LastShift.Outward > 0 && Math.Max(LastShift.Outward, LastShift.Inward) <= x * MovedByLevel[Level];
+
+    internal static double Gap(int level) => 16 * MovedCoarsely[level];
+    internal (double Number, double Outward, double Inward) LastShift;
+
+    // Use exactly the same perturbations when replaying a terminal calculation.
+    internal static double Project(int turn, double x, ulong key, double outward, double inward)
+    {
+        double far = Math.Max(outward, inward), size = Math.Abs(x);
         double moved, up = x < 0 ? inward : outward, down = x < 0 ? outward : inward;
-        switch (Turn)
+        switch (turn)
         {
             case CoarseUp or CoarseDown:
                 ulong way = Patterns(key);
                 far = (4 * far + CoarseShare * size) * (0.3 + 0.7 * ((way >> 11) * (1.0 / (1UL << 53))));
-                moved = (way & 1) == 0 == (Turn == CoarseUp) ? x + far : x - far;
+                moved = (way & 1) == 0 == (turn == CoarseUp) ? x + far : x - far;
                 break;
             case FarUp: moved = x + up; break;
             case FarDown: moved = x - down; break;
             // What may be a short number is that number. Others stay, and whoever compares two numbers takes those that lie side by side for one (Nearby).
             case Together: moved = Shortest(x, far) is var plain && double.IsNaN(plain) ? x : plain; break;
             case Beside: moved = (Math.Floor(x / (2 * far)) + 0.5) * (2 * far); break;
-            default: moved = ((Patterns(key) >> ((Turn - Parted) >> 1)) & 1) == 0 == ((Turn & 1) == 0) ? x + up : x - down; break;
+            default: moved = ((Patterns(key) >> ((turn - Parted) >> 1)) & 1) == 0 == ((turn & 1) == 0) ? x + up : x - down; break;
         }
         if (!double.IsFinite(moved)) return x;
-        Around = Around.With(new(most, Math.Abs(moved - x)));
         return moved;
     }
 
@@ -1470,6 +1490,9 @@ internal sealed class ColumnView(int rows)
     public const ulong DifferenceBit = 1UL << (LevelAt - 1), ProductBit = 1UL << (LevelAt - 2), ResidualBit = 1UL << (LevelAt - 3);
     /// <summary>By row: the numbers behind the cell of which nobody knows the last figure in Excel (HairSets).</summary>
     public readonly ulong[] Hairs = new ulong[rows];
+    public (double Outward, double Inward)[]? Shifts;
+    public int CheckedFrom, CheckedTo = -1;
+    public bool Separate;
     public readonly Cells?[] Looks = new Cells?[EvalContext.LastLook + 1];
     /// <summary>The column's own cells while those of a look stand in their place, and which look that is.</summary>
     public double[] Numbers = [];
@@ -1524,6 +1547,8 @@ internal sealed class ColumnView(int rows)
         row1 = Math.Min(row1, Known.Length - 1);
         if (row0 > row1) return;
         Array.Clear(Known, row0, row1 - row0 + 1);
+        CheckedTo = -1;
+        if (Shifts != null) Array.Clear(Shifts, row0, row1 - row0 + 1);
         foreach (var cells in Looks) if (cells != null && cells.From <= row1 && cells.To >= row0) (cells.From, cells.To, cells.AskedTo) = (0, -1, -1);
     }
 
@@ -1624,7 +1649,8 @@ internal sealed partial class Calculator
     bool slight;
     readonly List<Column> viewed = [];
     readonly List<(Column Column, ColumnView View)> shown = [];
-    long viewBytes;
+    const long MaxShiftBytes = 4L << 20;
+    long viewBytes, shiftBytes;
     /// <summary>More than this is not spent on the looks of one formula: what would need it is for viewing only. What was kept for others goes before that.</summary>
     const long MostViewBytes = 1L << 29, ManyViewBytes = 1L << 27;
     RangeCache?[]? lookCaches;
@@ -1638,7 +1664,7 @@ internal sealed partial class Calculator
     {
         foreach (var column in viewed) column.View = null;
         viewed.Clear();
-        viewBytes = 0;
+        viewBytes = shiftBytes = 0;
         lookCaches = null;
         Sets.Clear();
     }
@@ -1678,6 +1704,13 @@ internal sealed partial class Calculator
             Look(EvalContext.Totals);
             ulong hairs = ctx.Hairs;
             bool fromDifference = ctx.CheckDifference;
+            if (!apart && choicesToCheck && hairs != 0 && !ctx.ProductDiffers &&
+                FixedPlace(definition, sheet, row, col, result, out bool moves))
+            {
+                same &= !moves;
+                hairs = 0;
+                if (book.FormulaTimeLimit > 0 && Stopwatch.GetElapsedTime(since).TotalMilliseconds > book.FormulaTimeLimit) apart = true;
+            }
             if (ctx.ProductDiffers) Look(EvalContext.DirectProducts);
             // Probe the wider arithmetic uncertainty for a label made
             // from a difference. Ordinary formatting of a statistical
@@ -1890,6 +1923,116 @@ internal sealed partial class Calculator
         return at.Sheet.SpillAt(at.Row, at.Col) is { } spill ? (at.Sheet, spill.Row, spill.Col) : at;
     }
 
+    // Exact search for a member of its own column. When the values with
+    // different keys cannot meet, and all ties move as one, no look can
+    // change the first matching position. The key itself can still move.
+    bool FixedPlace(FormulaDefinition def, Sheet sheet, int row, int col, in Value answer, out bool moves)
+    {
+        moves = false;
+        if (!answer.IsNumber || ctx.Theirs || ctx.Looking || RangeCache.Nothing ||
+            ctx.CheckDifference || ctx.Residual || ctx.Apart || def.Kind == FormulaKind.Fixed ||
+            def.Root is not FuncNode call || call.Args is not [CellRefNode cell, AreaRefNode table, ..] ||
+            !table.Ref.Resolve(sheet, row, col, out var keys) || keys.Cols != 1 || keys.Rows is < 256 or > 100000 ||
+            !cell.Ref.Resolve(sheet, row, col, out var member) || member.Sheet != keys.Sheet ||
+            member.Col0 != keys.Col0 || member.Row0 < keys.Row0 || member.Row0 > keys.Row1) return false;
+        var args = call.Args;
+        switch (call.Def.Name)
+        {
+            case "XLOOKUP" when args is [_, _, AreaRefNode results]:
+                if (!results.Ref.Resolve(sheet, row, col, out var amounts) || amounts.Cols != 1 || amounts.Rows != keys.Rows ||
+                    amounts.Sheet.ColOrNull(amounts.Col0) is not { Formulas: null, Flags: null, AnyDoubt: false }) return false;
+                break;
+            case "VLOOKUP" when args is [_, _, ConstNode one, ConstNode exact] &&
+                one.Value.IsNumber && one.Value.Number == 1 && exact.Value.Kind is ValueKind.Number or ValueKind.Boolean && exact.Value.Number == 0:
+                moves = true;
+                break;
+            case "MATCH" when args is [_, _, ConstNode zero] && zero.Value.IsNumber && zero.Value.Number == 0:
+            case "XMATCH" when args.Length == 2:
+                break;
+            default: return false;
+        }
+        if (keys.Sheet.ColOrNull(keys.Col0) is not { View: { Shifts: not null } view, AnyDoubt: false,
+            DirtyCount: 0, CircularCount: 0, NotCalculatedCount: 0 } column || keys.Row1 >= column.Capacity) return false;
+        // Only one range per view. Sliding ranges should not repeatedly sort.
+        if (view.CheckedTo == -1)
+        {
+            view.CheckedFrom = keys.Row0;
+            view.CheckedTo = keys.Row1;
+            view.Separate = false;
+            try { view.Separate = Separated(keys, column, view); }
+            catch (OutOfMemoryException) { return false; }
+        }
+        if (!view.Separate || view.CheckedFrom != keys.Row0 || view.CheckedTo != keys.Row1) return false;
+        moves &= view.Shifts[member.Row0].Outward != 0;
+        return true;
+    }
+
+    bool Separated(in RangeArea keys, Column column, ColumnView view)
+    {
+        if (view.Looks[EvalContext.Totals] is not { } totals || !ctx.Cache.Fits(keys.Rows * 2L)) return false;
+        int level = 0;
+        for (int r = keys.Row0; r <= keys.Row1; r++)
+        {
+            if ((r & 1023) == 0 && book.StopAsked) throw new CalculationStopped();
+            if (column.Kinds[r] != (byte)ValueKind.Number || column.Numbers[r] is not (> 1E-30 and < 1E30)) return false;
+            var known = view.Known[r];
+            if ((known & ColumnView.Bit(EvalContext.Totals)) == 0 || totals.Kinds[r] != (byte)ValueKind.Number ||
+                column.Numbers[r] != totals.Numbers[r] ||
+                (known & (ColumnView.ProductBit | ColumnView.DifferenceBit | ColumnView.ResidualBit)) != 0) return false;
+            if (column.Flags == null || (column.Flags[r] & (byte)CellFlags.Slight) == 0) continue;
+            var shift = view.Shifts![r];
+            if (shift.Outward < Math.BitIncrement(column.Numbers[r]) - column.Numbers[r]) return false;
+            level = Math.Max(level, (int)(known >> ColumnView.LevelAt));
+        }
+        // BoundedShift checked both directions against the recorded level.
+        // Allow two coarse moves plus the 4.1-unit Nearby test and rounding.
+        // Equal keys must move identically, including the Parted patterns.
+        double gap = EvalContext.Gap(level);
+        var numbers = column.Numbers.AsSpan(keys.Row0, keys.Rows).ToArray();
+        var rows = new int[keys.Rows];
+        for (int i = 0; i < rows.Length; i++) rows[i] = keys.Row0 + i;
+        Array.Sort(numbers, rows);
+        for (int i = 1; i < rows.Length; i++)
+        {
+            if ((i & 1023) == 0 && book.StopAsked) throw new CalculationStopped();
+            if (numbers[i] != numbers[i-1])
+            {
+                if (numbers[i] - numbers[i-1] <= gap * numbers[i]) return false;
+            }
+            else if (view.Hairs[rows[i]] != view.Hairs[rows[i-1]] ||
+                view.Shifts![rows[i]] != view.Shifts[rows[i-1]]) return false;
+        }
+        return true;
+    }
+
+    // Totals has already visited these cells in dependency order. For a
+    // single terminal shift of literal inputs each uncertainty look has the
+    // same starting value, key and distances. Reuse those three facts,
+    // never the selected row or its eligibility.
+    static bool Terminal(Node node, Sheet sheet, int row, int col)
+    {
+        static bool Literal(Sheet s, int r, int c) =>
+            s.ColOrNull(c) is { Formulas: null, Flags: null, AnyDoubt: false } input &&
+            r < input.Capacity && input.Kinds[r] == (byte)ValueKind.Number;
+
+        if (node is FuncNode { Def.Name: "STDEV.S" or "STDEV", Args: [AreaRefNode data] })
+        {
+            if (!data.Ref.Resolve(sheet, row, col, out var area) || area.Rows != 1 || area.Cols is < 2 or > 16) return false;
+            for (int c = area.Col0; c <= area.Col1; c++)
+                if (!Literal(area.Sheet, area.Row0, c)) return false;
+            return true;
+        }
+        CellRefNode? arg = node switch
+        {
+            FuncNode { Def.Name: "LN", Args: [CellRefNode a] } => a,
+            FuncNode { Def.Name: "LN", Args: [BinaryNode { Op: '+', Left: CellRefNode a, Right: ConstNode { Value.IsNumber: true } }] } => a,
+            BinaryNode { Op: '^', Left: CellRefNode a, Right: ConstNode { Value.IsNumber: true } } => a,
+            BinaryNode { Op: '^', Left: CellRefNode a, Right: BinaryNode { Op: '/', Left: ConstNode { Value.IsNumber: true }, Right: ConstNode { Value.IsNumber: true } } } => a,
+            _ => null
+        };
+        return arg != null && arg.Ref.Resolve(sheet, row, col, out var cell) && Literal(cell.Sheet, cell.Row0, cell.Col0);
+    }
+
     /// <summary>What a cell's own formula gave in a look stands in the cell for that look, and in the cells it fills. False where the array has another size.</summary>
     bool Keep(int look, FormulaDefinition definition, (Sheet Sheet, int Row, int Col) at, Value v)
     {
@@ -1914,6 +2057,21 @@ internal sealed partial class Calculator
             var column = at.Sheet.Columns[at.Col + j]!;
             if (at.Row + rows > column.Capacity || ViewOf(column, look) is not { } view) return false;
             var cells = view.Looks[look]!;
+            if (first && column.FormulaCount >= 256 && !RangeCache.Nothing && v.IsNumber &&
+                definition.Kind != FormulaKind.Fixed && !ctx.Looking && !ctx.Theirs &&
+                !ctx.TaintedByInput && !ctx.TaintedByFunction && !ctx.Apart && !ctx.ProductDiffers &&
+                !ctx.Residual && !ctx.CheckDifference && ctx.BoundedShift(v.Number) &&
+                Terminal(definition.Root, at.Sheet, at.Row, at.Col))
+            {
+                long bytes = 16L * view.Known.Length;
+                if (view.Shifts == null && shiftBytes + bytes <= MaxShiftBytes && viewBytes + bytes <= ManyViewBytes)
+                {
+                    view.Shifts = new (double, double)[view.Known.Length];
+                    viewBytes += bytes;
+                    shiftBytes += bytes;
+                }
+                if (view.Shifts != null) view.Shifts[at.Row] = (ctx.LastShift.Outward, ctx.LastShift.Inward);
+            }
             for (int i = 0; i < rows; i++)
             {
                 Value item = array == null ? v : array.Get(i * cols + j);
@@ -2032,14 +2190,30 @@ internal sealed partial class Calculator
             bool isSlight = flags != null && (flags[r] & (byte)CellFlags.Slight) != 0;
             if ((known[r] & bit) == 0)
             {
-                if (isSlight) { asked.Add((sheet, r, col)); ready = false; return; }
-                byte kind = view.Kinds[r];
-                cells.Kinds[r] = kind;
-                cells.Numbers[r] = view.Numbers[r];
-                if (kind == (byte)ValueKind.Text)
+                if (isSlight)
                 {
-                    if (cells.Texts == null) column.Texts = cells.Texts = new string?[known.Length];
-                    cells.Texts[r] = view.Texts![r];
+                    if (ctx.Turn is EvalContext.Totals or EvalContext.DirectProducts ||
+                        view.Shifts == null || view.Shifts[r].Outward == 0 || ctx.Looking || ctx.Theirs)
+                    {
+                        asked.Add((sheet, r, col));
+                        ready = false;
+                        return;
+                    }
+                    var shift = view.Shifts[r];
+                    cells.Kinds[r] = (byte)ValueKind.Number;
+                    cells.Numbers[r] = EvalContext.Project(ctx.Turn, view.Looks[EvalContext.Totals]!.Numbers[r],
+                        view.Hairs[r], shift.Outward, shift.Inward);
+                }
+                else
+                {
+                    byte kind = view.Kinds[r];
+                    cells.Kinds[r] = kind;
+                    cells.Numbers[r] = view.Numbers[r];
+                    if (kind == (byte)ValueKind.Text)
+                    {
+                        if (cells.Texts == null) column.Texts = cells.Texts = new string?[known.Length];
+                        cells.Texts[r] = view.Texts![r];
+                    }
                 }
                 known[r] |= bit;
             }

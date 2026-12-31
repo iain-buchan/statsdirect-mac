@@ -15,6 +15,7 @@ static class FunctionTests
     public static void All()
     {
         T.Run("statistics against R", Statistics);
+        T.Run("exact members and uncertain neighbours keep their rows", ExactMembers);
         T.Run("saved rank and match positions need review when they move", SavedPositions);
         T.Run("distinct cutoffs need the same rows on every check", DistinctSelections);
         T.Run("conditional sums reuse the same rows only while their inputs agree", ConditionalColumns);
@@ -204,6 +205,84 @@ static class FunctionTests
         for (int i = 1; i <= cases.Length; i++)
             T.True(b.Usable($"B{i}") && b.Usable($"D{i}") && b.V($"D{i}").Number == (i <= 5 ? 51 : 0.5),
                 cases[i-1]);
+    }
+
+    static void ExactMembers()
+    {
+        T.Covers("MATCH XMATCH VLOOKUP XLOOKUP LN STDEV.S");
+        const int n = 320;
+        var expected = new List<(ValueKind, long, CellState)>();
+        try
+        {
+            foreach (bool scan in new[] { true, false })
+            {
+                if (scan) RangeCache.KeepNothing();
+                else RangeCache.KeepAlways(false);
+                int seen = 0;
+                var b = new Book();
+                for (int i = 1; i <= n; i++)
+                {
+                    b.Set($"A{i}", i).Set($"B{i}", i + 3).Set($"C{i}", i * 2);
+                    b.F($"D{i}", $"=LN(A{i}+1)").F($"E{i}", $"=A{i}^(1/3)").F($"F{i}", $"=STDEV.S(A{i}:C{i})");
+                }
+                b.Set("A321", 1E12).Set("B321", 1E12 + 300000);
+                b.F("F321", "=STDEV.S(A321:B321)");
+                for (int i = 1; i <= 12; i++)
+                {
+                    b.F($"G{i}", $"=XLOOKUP(E{i},E$1:E$320,B$1:B$320)")
+                        .F($"H{i}", $"=VLOOKUP(D{i},D$1:D$320,1,FALSE)")
+                        .F($"I{i}", $"=MATCH(D{i},D$1:D$320,0)")
+                        .F($"J{i}", $"=XMATCH(F{i},F$1:F$321)")
+                        .F($"K{i}", $"=IFERROR(N(G{i}),-711)")
+                        .F($"L{i}", $"=IF(H{i}=D{i},3,8)");
+                }
+                b.F("M1", "=MATCH(F321,F1:F321,0)").F("M2", "=IFERROR(N(M1),-711)");
+                void Check()
+                {
+                    b.Calc();
+                    for (int j = 6; j <= 12; j++)
+                        for (int r = 0; r < (j == 12 ? 2 : 12); r++)
+                        {
+                            var v = b.S.GetValue(r, j);
+                            var item = (v.Kind, BitConverter.DoubleToInt64Bits(v.Number), b.S.GetState(r, j));
+                            if (scan) expected.Add(item);
+                            else T.True(item == expected[seen++], $"same value and flags in {r+1},{j+1}");
+                        }
+                }
+                Check();
+                T.True(b.Usable("G3") && b.V("G3").Number == 6 && b.Usable("I3") && b.V("I3").Number == 3, "distinct keys");
+                b.Set("A3", 1);
+                Check();
+                T.True(b.Usable("G3") && b.V("G3").Number == 4 && b.V("I3").Number == 1, "duplicate uses first row");
+                b.Set("A3", 1.00000000000001);
+                Check();
+                T.True(!b.Usable("G3") && !b.Usable("K3"), "near neighbours and the IFERROR reader");
+                b.Set("B3", 4);
+                Check();
+                T.True(!b.Usable("G3") && !b.Usable("K3"), "equal values do not prove the same observation");
+                b.F("A3", "=1+1E-14");
+                Check();
+                b.Set("A3", 3).Set("B3", 6);
+                Check();
+                T.True(b.Usable("G3") && b.Usable("K3") && b.V("K3").Number == 6, "restored key");
+                // A spread on a large offset can exceed the largest tracked
+                // relative allowance. Make the first row an actual alternative
+                // value of the second. The lookup must notice its change of row.
+                var c = new Book();
+                c.Set("A2", 1E12).Set("B2", 1E12 + 300000).F("D2", "=STDEV.S(A2:B2)");
+                c.Calc();
+                var up = c.W.Calc.InLook(EvalContext.CoarseUp, c.S, 1, 3).Number;
+                var down = c.W.Calc.InLook(EvalContext.CoarseDown, c.S, 1, 3).Number;
+                double original = c.V("D2").Number;
+                double earlier = Math.Abs(up - original) > Math.Abs(down - original) ? up : down;
+                c.Set("D1", earlier).Set("C1", 10).Set("C2", 20);
+                for (int i = 3; i <= n; i++) c.F($"D{i}", "=LN(C2)");
+                c.F("E1", "=XLOOKUP(D2,D1:D320,C1:C320)").F("F1", "=IFERROR(N(E1),-7)").Calc();
+                T.True(c.V("E1").Number == 20 && !c.Usable("E1") && !c.Usable("F1"), $"uncertain offset {up:R} {original:R} {down:R} {c.V("E1").Number} {c.Usable("E1")}");
+                if (!scan) T.True(seen == expected.Count, "all positions compared");
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
     }
 
     static void DistinctSelections()

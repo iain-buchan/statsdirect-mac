@@ -14,7 +14,9 @@ treatment <- factor(unlist(lapply(data2d, function(block) rep(seq_along(block), 
 # R's standard analysis: subject * treatment fits both main effects and their
 # interaction, and each F ratio uses the residual mean square
 fit <- aov(y ~ subject * treatment)
-print(summary(fit))
+sd_table <- summary(fit)[[1L]]
+printCoefmat(sd_table, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+             has.Pvalue = "Pr(>F)" %in% names(sd_table), na.print = "")
 
 # The corrected total is not a separate row in R's ANOVA table.
 cat("Corrected total sum of squares =", sum(anova(fit)$"Sum Sq"),

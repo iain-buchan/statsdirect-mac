@@ -22,7 +22,9 @@ if (all(flow == flow[1])) {
   cat("Analysis of variance not made because all readings are equal.\n")
 } else {
   a <- anova(lm(reading ~ child, data = long))
-  print(a)
+  cat(attr(a, "heading"), sep = "\n")
+  printCoefmat(a, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+               has.Pvalue = "Pr(>F)" %in% names(a), na.print = "")
   msb <- a["child", "Mean Sq"]
   msw <- a["Residuals", "Mean Sq"]
 }

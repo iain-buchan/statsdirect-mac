@@ -21,6 +21,11 @@ y <- y - y[1L]
 # mean for each dose: R's anova of the two fits gives the deviation from linearity
 # (its "Residuals" line is the within dose residual) and the regression line is
 # the straight line's own analysis of variance
+sd_print_anova <- function(tab) {
+  cat(attr(tab, "heading"), sep = "\n")
+  printCoefmat(tab, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+               has.Pvalue = "Pr(>F)" %in% names(tab), na.print = "")
+}
 linear <- lm(y ~ x)
 means <- lm(y ~ level)
 sswithin <- sum(vapply(split(y, level), function(group) {
@@ -28,8 +33,8 @@ sswithin <- sum(vapply(split(y, level), function(group) {
   sum((d - mean(d))^2)
 }, numeric(1)))
 if (sswithin > 0) {
-  print(anova(linear, means))
-  print(anova(linear))
+  sd_print_anova(anova(linear, means))
+  sd_print_anova(anova(linear))
 }
 
 # The report's table to 6 places

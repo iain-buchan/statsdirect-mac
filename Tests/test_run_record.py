@@ -864,6 +864,24 @@ check(len(operations) >= 28 and all((EXAMPLES / (op + '.json')).is_file() and (E
       'every operation of the manifest (%d) has the help\'s script and its example to check against' % len(operations))
 examples = {op: json.loads((EXAMPLES / (op + '.json')).read_text()) for op in operations}
 help_scripts = {op: (EXAMPLES / (op + '.R')).read_text().replace('\r', '') for op in operations}
+# R's default ANOVA printer can turn a nonzero mean square into a displayed zero.
+# Use the same display precision for the independent Help fit as for Continue in R.
+# The fit, data, final report lines and the exact comparison of printed figures stay the same.
+ANOVA_PRINT = r"""
+print <- function(x, ...) {
+    if (inherits(x, "summary.aov") && length(x) == 1L) x <- x[[1L]]
+    if (!inherits(x, "anova")) return(base::print(x, ...))
+    cat(attr(x, "heading"), sep = "\n")
+    printCoefmat(x, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+                 has.Pvalue = "Pr(>F)" %in% names(x), na.print = "")
+    invisible(x)
+}
+"""
+table_files = {'agreement.R', 'grouped-covariance.R', 'latin-square.R', 'one-way-anova.R',
+               'two-way.R', 'two-way-nested.R', 'replicate-two-way.R'}
+for op in operations:
+    if manifest[op]['file'] in table_files:
+        help_scripts[op] = ANOVA_PRINT + help_scripts[op]
 # A shared recipe can now print different follow-on results or fit different
 # parent models. Deduplicate only identical reference text, not recipe filenames.
 unique_references = list(dict.fromkeys(help_scripts.values()))
@@ -1385,6 +1403,32 @@ def option_run(operation, inputs, settings):
 def built(example):
     """The script of a record built from an example, as Recipes.cs's RecordOf builds it, and what R printed for it."""
     text = rs.write(record_of(example), None, [])['text']; return text, run_r(text)
+def check_printed_anova():
+    # Use the unmodified script from the writer. A zero in either row can give a
+    # misleading impression even when the later, six-place summary is correct.
+    for first, gap, label, df, ss in [
+        ([1] * 4 + [0] * 60, 2_000_000, 'Residuals', 126, 7.5),
+        ([-2_000_000, 2_000_000] * 32, .0625, 'group', 1, .125),
+    ]:
+        pairs = columns_of(('First', first), ('Second', [v + gap for v in first]))
+        _, output = built({'operation': 'OneWay', 'inputs': [{'name': 'data', 'columns': pairs}]})
+        line = next((row.split() for row in output.splitlines() if row.split()[:1] == [label]), [])
+        check(len(line) >= 4 and int(line[1]) == df and abs(float(line[2]) - ss) <= 1e-6
+              and abs(float(line[3]) - ss/df) <= 5e-7,
+              'Continue in R prints the small sum and mean square for ' + label)
+check_printed_anova()
+
+# A constant axis has no correlation. Numerical noise in the slope test once
+# produced a power of 31.32% for x = 1 to 8 and y = 7 throughout.
+for predictor, response in [(range(1, 9), [7] * 8), ([7] * 8, range(1, 9))]:
+    _, plain = built({'operation': 'SimpleLinearRegression', 'settings': {'gamma': .95}, 'inputs': [
+        {'name': 'y', 'columns': columns_of(('Response', response))},
+        {'name': 'x', 'columns': columns_of(('Predictor', predictor))}]})
+    check('One variable is constant.' in plain and 'R squared = *' in plain
+          and 'Power (for 5% significance) *' in plain and 'CI for population value of slope = * to *' in plain,
+          'Continue in R omits correlation, power and slope limits for a constant ' +
+          ('response' if response[0] == response[1] else 'predictor'))
+
 CONTINUOUS = 'Choose the reference category for %s'   # the dialog put for an integer predictor of 3 to 11 distinct values, as on Windows: -2 treats it as continuous
 
 # multiple linear regression without an intercept and with weights: lm gets the formula without the intercept and the weights

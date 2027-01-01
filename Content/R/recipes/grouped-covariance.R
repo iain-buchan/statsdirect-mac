@@ -32,10 +32,15 @@ if (any(tapply(d$x, d$group, function(x) length(unique(x)) < 2L)))
 # R's standard comparison of the regression lines: separate lines against a
 # common slope (the "group:x" line is the between slopes test) and the common
 # slope itself, each against the residual about the separate lines
+sd_print_anova <- function(tab) {
+  cat(attr(tab, "heading"), sep = "\n")
+  printCoefmat(tab, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+               has.Pvalue = "Pr(>F)" %in% names(tab), na.print = "")
+}
 separate <- lm(y ~ group * x, data = d)
 if (!all(residuals(separate) == 0)) {
-  print(anova(lm(y ~ group + x, data = d), separate))
-  print(anova(separate))
+  sd_print_anova(anova(lm(y ~ group + x, data = d), separate))
+  sd_print_anova(anova(separate))
 }
 
 # The report's table to 6 places: the common slope, the difference between the
@@ -104,7 +109,7 @@ cat("Uncorrected: Total", six(syy_t), six(sxy_t), six(sxx_t), nrow(d) - 1, "\n")
 common <- lm(y ~ x, data = d)
 parallel <- lm(y ~ x + group, data = d)
 cv <- anova(common, parallel)
-if (!all(residuals(parallel) == 0)) print(cv)
+if (!all(residuals(parallel) == 0)) sd_print_anova(cv)
 css_w <- cv$RSS[2]
 df_w <- cv$Res.Df[2]
 css_b <- cv$"Sum of Sq"[2]

@@ -6,7 +6,19 @@
 
 if (is.null(group)) group <- rep("All", length(time))
 d <- data.frame(Time = time, Zidovudine = zidovudine, Patient = patient, Group = group)
-if (isTRUE(zero_at_start) && !any(time == 0)) {
+# Ignore missing readings before finding the subjects who need a baseline.
+# As in the report, a recorded time of zero disables automatic baselines.
+if (anyNA(d$Zidovudine)) {
+  absent <- unique(d$Group)
+  d <- d[!is.na(d$Zidovudine), , drop = FALSE]
+  absent <- setdiff(absent, d$Group)
+  if (length(absent)) cat("Groups without observations left out:", paste(absent, collapse = ", "), "\n")
+}
+# Count a repeated observation only once, as the worksheet analysis does.
+d <- unique(d)
+if (anyDuplicated(d[c("Patient", "Time", "Group")]))
+  stop("A subject has different observations at the same time in the same group.")
+if (nrow(d) && isTRUE(zero_at_start) && !any(time == 0)) {
   # In a crossover each subject contributes one baseline to each group they enter.
   baseline <- unique(d[c("Patient", "Group")])
   d <- rbind(d, transform(baseline, Time = 0, Zidovudine = 0))
@@ -122,6 +134,8 @@ cat("AUC difference (", pct, "CI):", two(diff(rev(r$estimate))),
 }
 
 # The normal plot of the areas that ends the report (all subjects)
-qqnorm(unlist(aucs), main = "Normal Plot for AUC",
-       ylab = "Area Under Curve")
-qqline(unlist(aucs))
+if (length(aucs)) {
+  qqnorm(unlist(aucs), main = "Normal Plot for AUC",
+         ylab = "Area Under Curve")
+  if (length(unlist(aucs)) > 1) qqline(unlist(aucs))
+} else cat("No observations available for a time series summary.\n")

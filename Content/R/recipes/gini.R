@@ -53,15 +53,20 @@ for (column in seq_along(samples)) {
   if (all(imr == imr[1])) {
     cat("All observations are equal. Percentile limits are zero. The BCa interval is undefined.\n")
   } else {
-    ci <- boot.ci(b, conf = confidence, type = c("perc", "bca"), L = empinf(b, type = "jack"))
-    print(ci)
+    # With few re-samples the BCa adjustment may be infinite. Retain any
+    # percentile interval and continue processing the remaining columns.
+    ci <- tryCatch(boot.ci(b, conf = confidence, type = c("perc", "bca"), L = empinf(b, type = "jack")),
+                   error = function(e) boot.ci(b, conf = confidence, type = "perc"))
+    if (!is.null(ci)) print(ci)
 
     # StatsDirect multiplies the limits, like the coefficient, by n / (n - 1) for the
     # unbiased estimator
-    cat("Unbiased percentile", pct, "CI =", six(ci$percent[4] * n / (n - 1)), "to",
-        six(ci$percent[5] * n / (n - 1)), "\n")
-    cat("Unbiased BCa", pct, "CI =", six(ci$bca[4] * n / (n - 1)), "to",
-        six(ci$bca[5] * n / (n - 1)), "\n")
+    if (is.null(ci$percent)) cat("Percentile interval unavailable from these re-samples.\n") else
+      cat("Unbiased percentile", pct, "CI =", six(ci$percent[4] * n / (n - 1)), "to",
+          six(ci$percent[5] * n / (n - 1)), "\n")
+    if (is.null(ci$bca)) cat("BCa interval unavailable from these re-samples.\n") else
+      cat("Unbiased BCa", pct, "CI =", six(ci$bca[4] * n / (n - 1)), "to",
+          six(ci$bca[5] * n / (n - 1)), "\n")
   }
 
   # The Lorenz plot at the end of the report: the cumulative share of the variable

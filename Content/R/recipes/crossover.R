@@ -59,6 +59,15 @@ tline(r)
 
 # Treatment-period interaction: each subject's total over the two periods,
 # compared between the groups
-r <- t.test(drug1 + placebo1, drug2 + placebo2, var.equal = TRUE, conf.level = confidence)
+# Subtract a large common level before adding the two periods. This leaves
+# their contrast and its confidence interval unchanged.
+limits <- range(drug1, placebo1, drug2, placebo2)
+# Subtraction is exact for same-sign readings within a factor of two.
+# The gap between groups can dwarf the variation within either group.
+origin <- if (diff(limits) <= min(abs(limits))) limits[1] else 0
+r <- t.test((drug1 - origin) + (placebo1 - origin), (drug2 - origin) + (placebo2 - origin),
+            var.equal = TRUE, conf.level = confidence)
 est("sum 1 - sum 2", r$estimate[1] - r$estimate[2], r)
+r$estimate <- r$estimate + 2 * origin
+r$data.name <- "drug1 + placebo1 and drug2 + placebo2"
 tline(r)

@@ -13,7 +13,9 @@ subgroup <- factor(unlist(lapply(data2d, function(g) rep(seq_along(g), lengths(g
 # R's standard analysis: leaves are nested within plants, written group/subgroup.
 # The F ratios that summary() prints all use the residual mean square
 fit <- aov(y ~ group/subgroup)
-print(summary(fit))
+sd_table <- summary(fit)[[1L]]
+printCoefmat(sd_table, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+             has.Pvalue = "Pr(>F)" %in% names(sd_table), na.print = "")
 
 # The report's table to 6 places, and its three F ratios: StatsDirect also
 # tests the groups (plants) against the subgroups within groups (leaves within

@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/iain-buchan/statsdirect",
-  "commit": "4bd89a1015341705b03fbad4c38904c1903b8247",
+  "commit": "cdae9a7ce0a680f6e2c910f900f3071f34b381a1",
   "path": "StatsDirectUI/UI/WebReports/ReportNotebook.cs",
   "sha256": "cbebdc22918c01abc51e135f362c3f4e39113f8f7261c5d72db13a1cfba36d31"
 }

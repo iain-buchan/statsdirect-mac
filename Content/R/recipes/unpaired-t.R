@@ -15,18 +15,30 @@ low <- low[!is.na(low)]
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 alpha <- 1 - confidence
-both_constant <- var(high) == 0 && var(low) == 0
+# A large common level can make t.test reject two varying samples. Subtract
+# it before calculating the tests, then report both means on the input scale.
+limits <- range(high, low)
+# Subtraction is exact for same-sign readings within a factor of two.
+# The gap between groups can dwarf the variation within either group.
+origin <- if (diff(limits) <= min(abs(limits))) limits[1] else 0
+high_diff <- high - origin
+low_diff <- low - origin
+both_constant <- var(high_diff) == 0 && var(low_diff) == 0
 if (!both_constant) {
-  equal <- t.test(high, low, var.equal = TRUE, conf.level = confidence)
+  equal <- t.test(high_diff, low_diff, var.equal = TRUE, conf.level = confidence)
+  unequal <- t.test(high_diff, low_diff, conf.level = confidence)
+  equal$data.name <- unequal$data.name <- "high and low"
+  equal$estimate <- equal$estimate + origin
+  unequal$estimate <- unequal$estimate + origin
   print(equal)
-  unequal <- t.test(high, low, conf.level = confidence)
   print(unequal)
 }
 
 # The F test that StatsDirect uses to compare the variances
-compare_variances <- var(high) > 0 && var(low) > 0
+compare_variances <- var(high_diff) > 0 && var(low_diff) > 0
 if (compare_variances) {
-  f <- var.test(high, low, conf.level = confidence)
+  f <- var.test(high_diff, low_diff, conf.level = confidence)
+  f$data.name <- "high and low"
   print(f)
 }
 
@@ -36,7 +48,7 @@ if (!exists("high_title")) high_title <- "high"
 if (!exists("low_title")) low_title <- "low"
 cat(sprintf("Mean of %s = %s  (n = %d)\n", high_title, six(mean(high)), length(high)))
 cat(sprintf("Mean of %s = %s  (n = %d)\n", low_title, six(mean(low)), length(low)))
-delta <- mean(high) - mean(low)
+delta <- mean(high_diff) - mean(low_diff)
 report <- function(r, label) {
   cat(label, "\n")
   cat("Combined standard error =", six(r$stderr), "\n")

@@ -16,7 +16,9 @@ treatment <- factor(rep(colnames(blocks), times = nrow(blocks)), levels = colnam
 # squares is the one StatsDirect prints (the design is balanced, so the order
 # makes no difference here)
 fit <- aov(clotting ~ subject + treatment)
-print(summary(fit))
+sd_table <- summary(fit)[[1L]]
+printCoefmat(sd_table, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+             has.Pvalue = "Pr(>F)" %in% names(sd_table), na.print = "")
 
 # The corrected total is not a separate row in R's ANOVA table.
 cat("Corrected total sum of squares =", sum(anova(fit)$"Sum Sq"),

@@ -3,7 +3,8 @@ import WebKit
 
 extension AnalysisWorkflowTests {
     // The hospital example in the same columns as the Regression sheet.
-    @MainActor static func poissonWorksheet(_ viewer: Viewer, changeAfterResponse: Bool = false, refreshOnForm: Bool = false) async throws {
+    enum ResponseChange { case edit, hide, filter }
+    @MainActor static func poissonWorksheet(_ viewer: Viewer, changeAfterResponse: ResponseChange? = nil, refreshOnForm: Bool = false) async throws {
         let grid = viewer.newDocument(kind:"grid",title:"Hospital example",url:viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(grid) }
         let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/RScriptExamples/PoissonRegressionFunnelPlot.json")
@@ -35,8 +36,23 @@ extension AnalysisWorkflowTests {
                 guard viewer.active === grid else { return false }
                 return try await yes(grid,"document.querySelector('.range-picker strong')?.textContent.includes('\(title)') && document.querySelector('.range-picker button').disabled")
             }
-            if changeAfterResponse && title == "EXPOSURE" {
-                _ = try await js(grid,"statsDirectGrid.setCellText({col:97,row:2,text:'25'});true")
+            if title == "EVENTS" && changeAfterResponse == nil {
+                _ = try await js(grid,"statsDirectGrid.selectColumns([[0,1]]);true")
+                try await wait { try await yes(grid,"document.querySelector('.range-picker button')?.disabled === false") }
+                _ = try await js(grid,"document.querySelector('.range-picker button').click();true")
+                try await wait { try await yes(grid,"document.querySelector('.range-picker [role=alert]')?.innerText.includes('Column A has no visible data')") }
+                try check(viewer.active === grid && form.completedJobID == nil, "An empty answer leaves the worksheet question open for correction")
+            }
+            if let changeAfterResponse, title == "EXPOSURE" {
+                switch changeAfterResponse {
+                case .edit: _ = try await js(grid,"statsDirectGrid.setCellText({col:97,row:2,text:'25'});true")
+                case .hide:
+                    let changed = try await yes(grid,"(()=>{statsDirectGrid.selectRows([[2,3]]);return statsDirectGrid.worksheetCommand('hideRows').changed})()")
+                    try check(changed,"Hide a selected hospital after choosing the response")
+                case .filter:
+                    let changed = try await yes(grid,"(()=>{statsDirectGrid.selectColumns([[97,98]]);return statsDirectGrid.worksheetCommand('autoFilter',{column:97,mode:'equals',query:'11',header:true}).changed})()")
+                    try check(changed,"Filter hospitals after choosing the response")
+                }
             }
             _ = try await js(grid,"statsDirectGrid.selectColumns([[\(x),\(x+width)]]);true")
             try await wait { try await yes(grid,"document.querySelector('.range-picker button')?.disabled === false") }
@@ -63,7 +79,7 @@ extension AnalysisWorkflowTests {
             } else {
                 _ = try await js(grid,"document.querySelector('.range-picker button').click();true")
             }
-            if changeAfterResponse && title == "EXPOSURE" {
+            if changeAfterResponse != nil && title == "EXPOSURE" {
                 try await wait {
                     guard viewer.active === form else { return false }
                     return try await yes(form,"document.body.innerText.includes('worksheet changed after an earlier selection')")
@@ -351,8 +367,8 @@ extension AnalysisWorkflowTests {
 
     @MainActor static func worksheetRangePicking(_ viewer: Viewer) async throws {
         try await poissonWorksheet(viewer)
-        try await poissonWorksheet(viewer, changeAfterResponse: true)
-        try await poissonWorksheet(viewer, changeAfterResponse: true, refreshOnForm: true)
+        for change in [ResponseChange.edit, .hide, .filter] { try await poissonWorksheet(viewer, changeAfterResponse: change) }
+        try await poissonWorksheet(viewer, changeAfterResponse: .edit, refreshOnForm: true)
         try await optionalWorksheetInput(viewer)
         let grid = viewer.newDocument(kind:"grid",title:"Picker fixture",url:viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(grid) }

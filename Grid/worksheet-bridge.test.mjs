@@ -127,6 +127,31 @@ test('a secondary click takes the physical column or selected range only for the
   assert.deepEqual(replies()[1].source.range,{first:2,last:3});
 });
 
+test('a repeated secondary click cannot answer two successive analysis questions', () => {
+  const w=worksheet({hiddenRow:false}), event={preventDefault(){}};
+  const picks=()=>w.messages.filter(m=>m.action==='worksheetRangesPicked').map(m=>m.source.selection);
+  function ask(token,continuing) {
+    w.api().startWorksheetRangePick({token,steps:[{key:token,label:token,max:1}],selectionOnly:true,
+      advanceOnPick:true,continuing,doubleClickMS:10000});
+    w.render();
+    const picker=w.find(n=>n.props.request?.token===token && n.props.confirm);
+    picker.confirm.current=()=>picker.finish({source:picker.readSource()});
+  }
+  ask('response',false);
+  w.grid().onHeaderContextMenu(0,event);
+  w.render();
+  w.grid().onHeaderContextMenu(0,event);
+  ask('exposure',true);
+  w.grid().onHeaderContextMenu(0,event);
+  assert.deepEqual(picks(),[[0]]);
+  w.grid().onHeaderContextMenu(1,event);
+  assert.deepEqual(picks(),[[0],[2]]);
+  w.render();
+  ask('another analysis',false);
+  w.grid().onHeaderContextMenu(1,event);
+  assert.deepEqual(picks(),[[0],[2],[2]]);
+});
+
 for (const method of ['analysisSource','startWorksheetRangePick']) {
   test('an unchanged editor closes before '+method+' without a dirty edit',()=>{
     const w=worksheet();

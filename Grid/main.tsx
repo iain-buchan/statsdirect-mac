@@ -28,7 +28,7 @@ import { tutorInfo, tutorData, worksheetAIData, copilotSelection, localSummaryDa
 import { aiWorksheetState, selectionAddress, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer, pairedDifferencePlot, selectedMeasurementColumns } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
-import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
+import {analysisMetadata, emptyPickedColumn, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
 import { hostFormulaSession } from './formula-session.mjs';
 import { EngineCalculation } from './engine-calculation.mjs';
@@ -163,6 +163,7 @@ function App() {
   const resize = useRef<{store:typeof store, version:number, widths:Map<number,number>}>();
   const [rangePick,setRangePick]=useState<RangePickRequest|null>(null);
   const confirmRange = useRef<(()=>void)|null>(null);
+  const lastPickedHeading = useRef<{sheet:number,column:number,until:number}>();
   const [revision, refresh] = useState(0),
     [selection, setSelection] = useState<GridSelection>(empty),
     [message, setMessage] = useState('Ready'),
@@ -784,6 +785,11 @@ function App() {
   const showContextMenu = (column: number, row: number, event: WorksheetContextEvent) => {
     event.preventDefault();
     if (column < -1 || column >= store.columns.length || row < -1 || row >= store.rows || (column === -1 && row === -1)) return;
+    // One double-click can straddle two questions, or land in the gap
+    // while the next question is being prepared. Accept its first click only.
+    const previous = lastPickedHeading.current, now = performance.now();
+    if (row === -1 && previous?.sheet === sheetIndex && previous.column === column && now < previous.until) return;
+    lastPickedHeading.current = undefined;
     const original = selectionRef.current;
     const current = rangePick ? dataSelection(original) : original;
     const inside = current.rows.hasIndex(row) || current.columns.hasIndex(column) || worksheetAreas(current).some(area =>
@@ -810,6 +816,8 @@ function App() {
       // an invalid choice is described beside the right column.
       if (!inside) flushSync(()=>{selectionRef.current=note(next);setSelection(next);});
       confirmRange.current?.();
+      if (row === -1 && !pickOrigin.current && rangePick.doubleClickMS)
+        lastPickedHeading.current = {sheet:sheetIndex,column,until:now+rangePick.doubleClickMS};
       return;
     }
     // Glide can replace the selection after its callback, using a selection
@@ -926,6 +934,7 @@ function App() {
       aiPairedDifferencePlot: () => pairedDifferencePlot(workbook, sheetIndex, readSelection()),
       startWorksheetRangePick: (request:RangePickRequest) => {
         commitForRead();
+        if (!request.continuing) lastPickedHeading.current=undefined;
         pickOrigin.current={token:request.token, sheet:sheetIndex, store, version:store.version, selection:selectionRef.current};
         if (request.advanceOnPick) {selectionRef.current=note(empty);setSelection(empty);}
         setRangePick(request);
@@ -1051,6 +1060,7 @@ function App() {
         prepared=null;
         pendingCut.current=null;
         pickOrigin.current=undefined;
+        lastPickedHeading.current=undefined;
         setRangePick(null);
         pointing.current=extending.current=inlineOrigin.current=undefined;
         setReferenceSheet(undefined);
@@ -1451,7 +1461,15 @@ function App() {
   {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick} confirm={confirmRange}
     selectionLabel={selectionAddress(dataSelection(selection),{columns:store.columns.length,rows:store.rows}).label}
     read={()=>{commitForRead();return pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis());}}
-    readSource={()=>{commitForRead();return analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true);}}
+    readSource={()=>{
+      commitForRead();
+      const source=analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true);
+      if (rangePick.advanceOnPick) {
+        const blank=emptyPickedColumn(store,source,rangePick.minimum);
+        if (blank!==undefined) throw new Error('Column '+columnName(blank)+' has no visible data in this selection. Select another column or range.');
+      }
+      return source;
+    }}
     readColumns={columns=>{commitForRead();return selectedColumns(workbook,sheetIndex,readSelection(),columns);}}
     advance={()=>{selectionRef.current=note(empty);setSelection(empty);grid.current?.focus();}}
     finish={result=>{

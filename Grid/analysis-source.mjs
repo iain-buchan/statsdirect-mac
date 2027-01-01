@@ -115,6 +115,37 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
   return source;
 }
 
+// Stop a blank answer in the worksheet before moving on to another variable.
+// The ends already include held results. For a shorter rectangle, inspect only
+// populated chunks and leave the ordinary formula checks to the column reader.
+export function emptyPickedColumn(store, source, minimum = 1) {
+  if (source.selectionError || source.cursorOnly || source.slices || source.range?.last < source.firstRow) return;
+  const first = Math.max(source.firstRow, source.range?.first ?? 1) - 1;
+  const last = (source.range?.last ?? MAX_ROWS) - 1;
+  if (store.arraysAwaited(source.selection,first,last)) throw new Error(store.whyAwaited);
+  const {rows} = hiddenAxes(store);
+  function empty(c) {
+    const end = source.columnEnds[c] - 1;
+    if (end < first) return true;
+    if (end <= last) return false;
+    for (const [index, {kind}] of store.cols[c]?.chunks ?? []) {
+      const base = index * kind.length;
+      if (base > last || base + kind.length <= first) continue;
+      for (const [a,b] of rows.visible(Math.max(first,base),Math.min(last,base+kind.length-1)))
+        if (kind.subarray(a-base,b-base+1).some(Boolean)) return false;
+    }
+    return unavailableRow(store,c,rows,first,last) < 0;
+  }
+  // The analysis can leave out blank columns when enough others have data.
+  // Pass the original selection through so the engine retains its row checks.
+  let blank, filled = 0;
+  for (const c of source.selection) {
+    if (empty(c)) blank ??= c;
+    else if (++filled >= minimum) return;
+  }
+  return blank;
+}
+
 // One rectangle can contribute several variables. Repeat columns and overlaps have
 // independent identities by position in this ordered list.
 // An area of cells as a worksheet address: A1, or A1:B12.

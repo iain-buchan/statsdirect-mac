@@ -396,6 +396,8 @@ extension Viewer {
         var request: [String: Any] = ["token": token, "steps": steps, "selectionOnly": selectionOnly,
                                       "advanceOnPick": advance,
                                       "allowsAreas": body["allowsAreas"] as? Bool == true, "minimum": body["minimum"] as? Int ?? 1]
+        if advance { request["doubleClickMS"] = NSEvent.doubleClickInterval * 1000 }
+        if continuing { request["continuing"] = true }
         if advance, let skip = body["skipLabel"] as? String { request["skipLabel"] = skip }
         grid.worksheetRangePick = (form.id, job, token, selectionOnly && body["fieldOnly"] as? Bool != true)
         grid.web.callAsyncJavaScript("return window.statsDirectGrid.startWorksheetRangePick(request)",
@@ -437,7 +439,13 @@ extension Viewer {
         }
         if let ranges = body["ranges"] as? [[String: Any]] { reply["ranges"] = ranges }
         if let source = body["source"] as? [String: Any] {
-            if pick.updatesFormSource {
+            // A filter can make the required rows run past the end of the sheet.
+            // Explain the change before the form tries to validate those bounds.
+            // The grid still checks every revision again when it reads the values.
+            if let first = form.firstWorksheetRead, let revision = source["pickedRevision"] as? [String: Any],
+               first["document"] as? String != grid.id || first["workbook"] as? Int != revision["workbook"] as? Int {
+                reply["error"] = "The worksheet changed after an earlier selection. Cancel and restart the analysis to use the updated data."
+            } else if pick.updatesFormSource {
                 form.operationSourceSnapshot = source
                 operationScript(form, "setSource", source)
                 if body["advance"] as? Bool == true,

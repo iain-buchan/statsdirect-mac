@@ -5,7 +5,7 @@ import {headingsOnly} from './operation-data.mjs';
 export type RangePickStep={key:string,label:string,max:number};
 // `columns` asks for the letters of the columns alone, on the worksheet it names (Propensity Scores and Regression).
 export type ColumnPick={sheet:string,book:string,multiple:boolean};
-export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean,columns?:ColumnPick,advanceOnPick?:boolean,skipLabel?:string};
+export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean,columns?:ColumnPick,advanceOnPick?:boolean,skipLabel?:string,continuing?:boolean,doubleClickMS?:number};
 export type RangePickResult={ranges:any[]}|{source:any}|{letters:string[]}|{skip:true};
 
 export function WorksheetRangePicker({request,selectionLabel,read,readSource,readColumns,advance,finish,confirm}:{

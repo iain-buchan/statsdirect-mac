@@ -40,6 +40,8 @@ footer span:last-child { flex-shrink: 0; }
   --analysis-left: clamp(0px, calc(var(--analysis-anchor) - 40px), max(0px, calc(var(--analysis-toolbar-width) - 390px)));
   position:absolute; top:calc(100% + 7px); left:var(--analysis-left); z-index:55;
   width:390px; max-width:100%; padding:9px; background:white;
+  /* The toolbar, its top inset and popup gap, and space at the bottom. */
+  display:flex; flex-direction:column; max-height:calc(100vh - 100% - 28px);
   border:1px solid #c7d4db; border-radius:6px; box-shadow:0 4px 16px #0002;
 }
 .worksheet-analysis-chooser::before {
@@ -52,7 +54,16 @@ footer span:last-child { flex-shrink: 0; }
   width:100%; min-width:0; font:inherit; padding:7px 8px; margin-bottom:6px;
   border:1px solid #bacbd0; border-radius:4px; background:#fff; color:#24353d;
 }
-#worksheet-analysis-results { max-height:min(285px,45vh); overflow:auto; overscroll-behavior:contain; }
+.worksheet-analysis-chooser > input, .worksheet-analysis-footer { flex:none; }
+.worksheet-analysis-list { display:flex; flex-direction:column; min-height:0; }
+#worksheet-analysis-results { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.worksheet-analysis-paging {
+  flex:none; display:flex; justify-content:space-between; align-items:center;
+  padding-top:3px; border-top:1px solid #d5dfe1; color:#185a50;
+}
+.worksheet-analysis-paging button { font-weight:600; }
+.worksheet-analysis-paging button:disabled { visibility:hidden; }
+.worksheet-analysis-paging span { font-size:16px; }
 #worksheet-analysis-results [role=group] { padding-left:15px; }
 #worksheet-analysis-results [role=treeitem]:focus { outline:none; }
 .worksheet-tree-row {

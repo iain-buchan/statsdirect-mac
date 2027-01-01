@@ -1,7 +1,8 @@
 # The C# formula engine: status, limits and differences from Excel
 
-As of 30 December 2026. Excel is the reference (Excel for Mac 16.118, and Excel for Windows 16 where this page says so); for the
-numbers of statistical functions R is, or exact arithmetic. Where this engine is stricter or more accurate than Excel, this page says so.
+Updated 1 January 2027. The worksheet comparisons use Excel for Mac 16.118 (including 16.118.1) and, where stated, Excel for Windows 16.
+The numerical checks of statistical functions use R or exact arithmetic. The [Mac test record](../Tests/verification.md)
+also covers what happens when a statistical command reads the worksheet.
 
 ## What may enter an analysis
 
@@ -20,6 +21,15 @@ results that may be used. Everything else is shown for viewing only (≈), and s
 - an array that fills cells which another array formula, whose size is not known here, could need.
 
 An error value is never used either.
+
+**Review results…** compares a saved answer with the result calculated here. A missing answer elsewhere in the
+workbook does not cancel the comparison. For example, if A1 is `=1+1` with no saved answer and B1 is `=A1*2`
+saved as 901, B1 still needs review. Taking the local answer settles the disagreement with the file. It cannot
+make an uncertain calculation fit for analysis. Wrapping a formula in IFERROR does not remove that restriction.
+
+If a formula in A5 may fill B and C below their last entries, an analysis of those whole columns must wait.
+Otherwise it could leave observations out of the analysis. This applies even when column A is visible and the
+selection starts in B. A reply from the calculation of a previous workbook cannot settle the new one.
 
 An empty cell is a missing value only where no array formula may still fill it. The cells that an array without room wants,
 and those that one without a result to rely on could fill, are refused by name. How far such an array could reach turns only
@@ -50,12 +60,14 @@ or looked up again.
 
 ## Where the last figure of a calculated number decides
 
-The slope of a line through whole numbers is 1 here. Excel's steps round to 0.99999999999999989, and `=OFFSET(A1,C1,0)` with this slope in
-C1 is A1 there and A2 here. Nothing tells the reader that another cell was read. So a formula that makes a choice by such a number is for
-viewing only, with all that reads it and with every cell that either choice would fill, whatever the file says and whatever is taken from
-hold. That goes for some 260 functions which cut a number to a whole one, look for it or compare it (OFFSET, CHOOSE, MID, MATCH, RANK, MOD, IF,
-COUNTIF, ROUND at half way), for comparisons, and for differences made large afterwards: `=IF(SUM(A1:A3)-1=0,1,2)` for 0.7, 0.2 and
-0.1. The number itself is right and for use. ROUND before the choice settles it, in Excel too: `=OFFSET(A1,ROUND(C1,8),0)` is for use.
+Put 10, 20, 30, 40 and 50 in B1:B5. Put `=INDEX(LINEST(B1:B5,B1:B5),1,1)` in C1. The exact slope
+is 1 and can be used. Excel calculated just below 1, so `=OFFSET(A1,C1,0)` chose A1 in Excel and A2 here.
+The selection, any cells that either result could fill and the formulas that read them are for viewing only.
+In this example `=OFFSET(A1,ROUND(C1,8),0)` selects A2 in both. Rounding the answer after a choice
+cannot undo the choice.
+
+Other examples include IF, CHOOSE, MID, MATCH, RANK, MOD, COUNTIF and ROUND at a halfway point.
+Even `=IF(SUM(A1:A3)-1=0,1,2)` can depend on the order of addition with 0.7, 0.2 and 0.1 in A1:A3.
 
 Whether something is a number or an error is such a choice as well. A list that holds 0.1 three times has no correlation with another one, and
 `=IFERROR(CORREL(A1:A3,B1:B3),"none")` is "none" here. Excel's mean of the list is 0.10000000000000002, by which the list has a spread, and its
@@ -66,6 +78,8 @@ steps have them, which are known to the last figure, and with the answers of the
 every two of them apart, and together, on the short number too that is typed beside them. Where a choice comes out otherwise, and the
 result with it, nobody can tell which of them is Excel's. How far away they may lie is told for each function by what it is given: a
 constant of a line by the size and the spread of its numbers, a payment by its rate. Of 59,499 answers of Excel all but 13 lie within that.
+
+The following counts are from the checks recorded on 30 December 2026.
 
 - Of 1,424 formulas with totals, roots and slopes that chose otherwise in Excel all are for viewing only but eight, such as
   `=MOD(SUM(1.1,1.3,0.6),1)`: 0 here, and a rest of 1E-15 in Excel. 1,837 formulas of the same kinds, whose choice is the same in both, are
@@ -79,29 +93,60 @@ constant of a line by the size and the spread of its numbers, a payment by its r
 - A search outside these tests put the recorded answers to all kinds of use, 3.4 million with one of them and 18.2 million with two. In nine
   of the last a choice was for use that is another in Excel: the same rest of two covariances by chance, mostly.
 - Of 10,000 ranks of averages 4,183 are marked, as many as Excel ranks otherwise.
-- None of the formulas in the table below is out of use for it.
 
-A comparison for exactly the same number is what it mostly meets, and there it says so more often than Excel's answer needs: whether a slope,
-a rate or a deviation is exactly 0, whether two numbers worked out in two ways are equal, the ranks of such numbers, COUNTIF with one of
-them as the limit for the others, and what IFERROR makes of the statistics of a list that is one decimal again and again. A number that is
-looked for among those it was taken from (`=MATCH(MAX(E:E),E:E,0)`) is no such case.
-Left out are the last figures of a number within a text. And a number is shown as it is here where nothing but a rest is left of larger ones,
-which may be 0 here and 1E-15 in Excel, or the other way round.
+The engine checks the address chosen by OFFSET even when two answers look alike. For times a fraction of a second apart,
+`=(OFFSET(A1,C1,0)-A1)*86400` can make the difference visible. Similar checks cover small remainders
+magnified after products cancel, including through SUMPRODUCT, MMULT and helper cells. A small difference
+can still matter. On `3f7267ab`, `=(2-8^(1/3))*1E14` gave 0 here and about 0.0222 in Excel.
+The comparison with 0.1 agreed. The decision at 0.02 was for viewing only.
 
-All of this takes time. Worksheets whose numbers are typed, or come from totals and operators alone, hardly notice it; one of 100,000 rows with
-LN, IF and ROUND takes 0.7 seconds in place of 0.3. It takes most where every number of a column is one whose last figure may differ, as after LN or
-STDEV.S, and a formula in every row asks about the whole column. In seconds, 5,000 such formulas beside 5,000 such numbers:
+A condition such as `">="&D1` turns a number into text. The last digit can change which rows qualify, even
+when the sum or mean stays the same. The engine checks that conversion in a formula or a separate cell.
+A subtraction may leave a nonzero residue a few binary steps from zero on the scale of the
+operands. If that residue can supply a sign to a signed-rank test, it remains visible but cannot
+enter an analysis. This can also exclude a genuine tiny calculated difference. The rule concerns
+the calculation. It does not change the input cells or exclude a directly entered measurement
+because it is small. A direct ROUND that removes the uncertainty can still be used.
 
-| In every row | without this | with it |
-|---|---|---|
+The engine also checks the first matching row in a lookup and the size of a UNIQUE result. Where the size is in doubt,
+the cells that the longer result could fill stay unavailable.
+
+On a 20,000-row sheet with `=STDEV.S(A1:C1)` filled down D, many standard deviations tied. On the earlier Mac build
+`3f7267ab`, 1,562 results of `=MATCH(D1,D$1:D$20000,0)` qualified for analysis. With distinct inputs 19,996 qualified.
+In a separate control, explicitly rounding the standard deviations to eight places gave 20,000 usable positions.
+That precision separated all distinct standard deviations in the test data. Other data may need a different
+precision. Rounding can itself create ties.
+
+Worksheet RANK and the statistical Rank command run at different stages. On the earlier Mac build
+`3f7267ab` with shared code from 5.4.36, RANK ordered six times correctly but the statistical input
+step combined two of them. The [Mac checks](../Tests/verification.md) record the separate results
+of a private rehearsal with shared revision `c465b17e`.
+
+### Earlier measurements of time and memory
+
+In the earlier tests recorded on 30 December, checking choices took 0.7 seconds instead of 0.3 for a
+100,000-row sheet with LN, IF and ROUND. Costs were greatest when each row tested the full column
+of calculated numbers. The table shows those earlier timings for 5,000 formulas beside 5,000 such numbers.
+
+| In every row | Without checks (s) | With checks (s) |
+|---|---:|---:|
 | RANK, PERCENTRANK, COUNTIF, MATCH, XLOOKUP, LARGE | 0.04 | 0.3 to 0.4 |
 | SUMIF, COUNTIFS, AVERAGEIFS, MAXIFS of another column | 0.1 to 0.5 | 0.4 to 1.0 |
 | `=SUM(IF(D$1:D$5000>D1,B$1:B$5000,0))`, SUMPRODUCT with such a test | 0.6 to 0.8 | 2.3 to 2.5 |
 | `=AVERAGEIF(D:D,">"&D1)`, the mean of the column itself | 0.5 to 0.6 | 2.8 to 5.2 |
 
-That is so because a formula is not worked out in full in every look. How a column compares with one number is told by the place of the number in
-the order of the column, and what the rows that pass a test add up to is kept by which rows they are. A test holds these short ways against
-going through every cell in every look: the same answers and the same marks in 40,800 random worksheets with many equal numbers.
+In a comparison with checking every cell each time, results and marks agreed in 40,800 random worksheets
+with many equal numbers.
+
+Searches and filters can reuse positions in the original data. An offset in a range of up to 65,536 rows
+fits in two bytes. A complete first-match index can be reused for the same comparison. A changed range or
+comparison requires a fresh check. Growing sums can resume from a checked partial sum.
+
+On that earlier build (`3f7267ab`), the MATCH sheets above also had ten summaries. Over 32 changes to A10001 the
+median time to read D10001 and E10001 after starting the edit was 62 ms with repeated keys and 67 ms with
+distinct keys. The first changes took 200 and 207 ms. The measurements included the worksheet and packaged engine.
+They excluded opening the workbook, checking saved values and drawing the screen. In a separate test with six
+workbooks, none of 114 tracked objects remained live after clearing and garbage collection.
 
 ## How it agrees with Excel
 
@@ -455,15 +500,17 @@ engine was also run on Windows and compared with Excel 16 for Windows (build 206
   closed at two, which hold an IRR over a list of ranges that it cannot work out itself, and repaired the one with two worksheets called S
   and ſ. Where it gave another answer than Excel for Windows to a result for use, names and LAMBDAs in which IFERROR or IFNA hands on
   cells were the cause. Such results are not for use now.
-- **Texts that are compared or put in order.** For some characters the two Excels have rules of their own, and this engine has those of
-  Excel for Mac, on both platforms. The micro sign (µ, U+00B5) matters most, because it stands in units such as µmol/L: Excel for Windows
-  puts it before the digits and letters and does not take it for the Greek letter μ (U+03BC), as Excel for Mac does. The no-break space is a
-  character of its own there too, and not a space. Asked 121 formulas about the two, Excel for Windows had 50 otherwise; those are for
-  viewing only here, and 36 that both have alike are for use. Others are wide letters and digits, ² beside 2, and æ, œ and þ beside ae, oe
-  and th.
+- **Texts that are compared or put in order.** Excel for Mac and Excel for Windows can group the same labels
+  differently. A separate check for alternative groups can make a result available for viewing only. It leaves
+  the displayed answer and the lookup order unchanged. Excel for Mac treats the micro sign (µ, U+00B5)
+  in units such as µmol/L as Greek μ (U+03BC), and a no-break space as an ordinary space. Excel for
+  Windows distinguishes both pairs. In the earlier 121-formula comparison, 50 results differed and were
+  for viewing only. Of the results that agreed, 36 were available for analysis. The Mac review also
+  checked full-width letters, circled digits, superscripts and long ſ. A simple change of case from
+  a to A remained usable.
 - In the Example workbook, with some 200,000 formulas, rows or columns were put in or taken out 70 times. The text of every formula was
   Excel's each time.
 
 ## Not done yet
 
-- The reader and the writer of workbooks and the page have not been run on Windows.
+- The Windows checks of calculations, workbook files and worksheet readers cover only part of a Windows application.

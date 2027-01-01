@@ -4381,3 +4381,152 @@ Iain's words, typed on 29 December 2026: "I just want to release the new Mac ver
 - **By hand in the built app** (`c0b7c739`, 23:09 to 23:15 UTC): an array formula typed, cleared, its cells typed over at once, Undo and Redo; two arrays that want the same cell, saved and opened; a worksheet deleted, one formula that read it edited and the other cleared; 78 typed over a formula; Save As with an entry still open; an array on hold: the reason why it cannot be changed, its results accepted, edited, the worksheet locked, saved and opened. No fault.
 - **GitHub's run** of `18aad201` (`52583096414`) passed in every group.
 - **GitHub's run** of the last commit and Codex's third look are in the record of the release, after its publication.
+
+## Mac 1.4.0 review · 1 January 2027
+
+The earlier Mac package `3f7267ab` used Windows 5.4.36 (`4bd89a10`). The private build below
+combined the revised Mac worksheet with Windows review revision `c465b17e`. The checks used
+synthetic workbooks and included both favourable examples and cases that must stay out of analysis.
+
+### Statistical operations and Continue in R
+
+All 25 selected integration programs passed in the private build. The numerical comparisons used
+synthetic data, R 4.6.1 and, for residual sums of squares, exact fractions.
+
+- **Times and ranks.** Fill from `=46000+A1/86400000` with 1419 to 1424 milliseconds in A,
+  then with 31544 to 33044 in steps of 300. The earlier worksheet RANK gave 1 to 6. The statistical
+  Rank command tied the middle pair and Spearman's correlation with row order was 0.98561076.
+  For 1, 11, 21, 31, 37.98 and 51 ms it put the fifth time first. The private build kept the order
+  and gave a correlation of 1 in each example.
+- **Mann–Whitney.** Use `46000.375 + milliseconds/86400000` for two groups of four starting
+  at 31244 and 32444 ms respectively, in steps of 300 ms. The earlier package gave U = 0.5 and
+  exact two-sided P = 4/70. The private build gave U = 0 and P = 2/70, as for the original counts.
+  Across the time examples, including genuine ties, 18 of 36 checks passed on the earlier package
+  and all 36 on the private build. These include checks after saving and reopening. The 29 checks
+  in the separate date column run also passed.
+- **Resolution.** In 4,000 sets of 200 distinct day numbers near 45000, the earlier statistical input
+  step introduced 29 ties, the widest 3.094 seconds apart. The new step introduced one tie at
+  0.63 microseconds. No ties appeared in 100,000 readings spaced 20 microseconds apart.
+  The separate direct test of numerical inputs passed 54,473 checks.
+- **Group comparisons.** The 31 examples included ordinary and Welch ANOVA, Levene's test, unpaired
+  t tests and crossover designs, with offsets of ±10¹⁴, missing observations and unequal group sizes.
+  The earlier package differed from the centred R references in 78 of 555 fields. All 555 agreed
+  within tolerance in the private build. For four ones and 60 zeros against their negatives, adding
+  10¹⁴ to both groups now gave F = 8.4 and P ≈ 0.004427. The translated two-sequence
+  crossover example retained its treatment magnitude of 0.0625. All 31 generated scripts ran in R.
+  The Equality of Variance script replays the parent one-way analysis. Welch and Levene were
+  checked separately against R.
+- **Regression and other scripts.** All 32 additional scripts ran, including two-predictor models,
+  Begg's test, Gini and time series with missing or repeated observations. In all 16 linear and
+  quadratic fits the native and R residual sums of squares agreed with exact arithmetic within
+  1E−10 relative error, including exact zero for perfect fits. With x = 1 to 10, add d to the fifth
+  value of y = 10¹⁴ x. For d = 0.5, 1 and 2, the sums were d² × 148/165 for the line and
+  d² × 128/165 for the quadratic. The earlier private rehearsal at `ed894719` gave zero in the
+  native reports. In a two-subject time-series example the bootstrap-t interval in R was unbounded.
+
+- **Scale of the predictors.** The solver and the menu can receive different numbers. For example,
+  forming 1 to 10 times 0.000001 in binary arithmetic gave a slightly different number from the
+  nearest decimal reading in rows 5 and 10. With the trend and 0.5 change above, the straight
+  line's residual sum of squares was about 0.261861 for the original products and 0.198357
+  after the statistical input step. The native fit and R agreed with exact arithmetic for their
+  respective inputs. Comparisons must use the same input values.
+
+- **Tables printed by R.** In eleven generated scripts a large sum of squares could make the
+  preliminary R table show a smaller mean square as zero. All eleven underlying values were
+  correct. After the change all eleven tables printed the expected residual degrees of freedom,
+  sum of squares and mean square. Four more checks included the converse, a small group effect
+  beside a large residual. In the one-way example comparing four ones and 60 zeros with
+  the same values plus 2,000,000, the preliminary residual line now shows 126, 7.50 and
+  about 0.059524. Adding or subtracting 10¹⁴ from both groups kept these figures.
+
+- **Translated and rescaled regression.** Moving the origin of either variable had made
+  some fitted lines appear exact. With x = 1 through 10, subtract 5 from x or add 4 to it.
+  For y use 10¹⁴ times the original index, adding 0.5 at the fifth observation. The residual
+  sum of squares is 37/165. On Mac all 166 checks of straight lines and quadratics agreed
+  to a relative tolerance of 10⁻⁹ with exact calculations on the acquired inputs. Seven of
+  the 166 used the adjusted fifth and tenth predictor readings described above.
+  At the fifth observation all 90 worksheet fits and predictions were within one binary
+  step of the reference. The 48 controls for changes of row order, sign and origin also passed.
+- **R and plots.** All 224 checks of residual sums of squares and 96 more with translated
+  inputs passed in R 4.6.1. Four earlier changes of decision at P = 0.05 disappeared.
+  In six ordinary perfect fits, R still gave residual sums up to 2.05 × 10⁻¹⁸ and large
+  finite F values. No decision changed in these six cases. All 147 charts of fitted lines
+  and their intervals and all 108 residual panels for the non-exact direct cases were drawn.
+  At very large magnitudes, adjacent labels can overlap on the residuals against fitted values
+  plot. Distinct confidence limits near 5 × 10¹⁴ can print alike at the available precision.
+
+- **Constant variables in Continue in R.** With x = 1 through 8 and y = 7, an earlier
+  simple regression script reported 31.32% power for an undefined correlation. On shared
+  revision `cdae9a7c`, all 75 examples with a constant predictor, response or both marked
+  correlation, power and slope limits unavailable. For ten examples with variation on both
+  axes, correlations and slope limits agreed with R and power was finite. The 320 regression
+  checks above still passed. All 132 checks of the saved analysis record passed, including
+  both constant-variable cases.
+
+- **Saved worksheet times.** Reconstructing a serial number from its label had changed
+  45000.123456 to 45000.123455995374. The open and closed readers now give identical
+  times in six workbooks covering XLSX, XLS and XLSB in both Excel date systems. For
+  each system, a 2,600-pair report replayed in R with its original times, recognised
+  swapped values under unchanged labels and found the original column after it moved.
+  All six new checks passed, bringing the saved analysis record checks to 138.
+
+### Worksheet changes
+
+The worksheet passed 418 formula engine tests including coverage (3,670,384 comparisons), the workbook
+writer checks and the precision checks for R input, the two calculator locales and paired measurements.
+After the time correction, the private build passed all 89 typed-formula tests. These exercised Fill Down, Fill Right
+and Copy within a workbook, including mixed and fixed references, other worksheets, array
+anchors and spill references. Checks covered Undo and Redo, dates, recovery and reopening an
+`.xlsx` file. An invalid translation left the whole selection unchanged. Paste Values and external
+text stayed literal. A saved disagreement stayed out of analysis after filling and saving.
+This included formulas in which only the case of a column reference or the order of a
+range's endpoints changed. A change to the text inside quotes counted as an edit.
+
+**Time precision.** A fraction of a millisecond can distinguish two readings even when
+their labels are the same. On the Mac with shared revision `f50d49ad`, the statistical input
+matched all 80 stored dates and durations before and after saving, up from 20 of 80.
+The 932 worksheet tests included both date systems, repeated pastes, a derived worksheet,
+propensity scores and Undo. In a separate check with the native menus and a private
+clipboard, the two readings 46000 + 10⁻⁹ and 46000 + 4 × 10⁻⁹ days remained distinct after
+Copy and Paste. A plain text copy retains only the characters supplied.
+
+**Subtraction and ranks.** With 300000.2, 300000.4 and 600000.6 in A1 to C1, the formula
+`=(A1+B1-C1)` can leave a small positive number in place of zero. With five other
+differences of 1 to 5, counting that sign gives a two-sided Wilcoxon P of 0.03125 in place
+of 0.0625. Of 445 selections, 167 previously acquired an extra sign and 137 crossed 0.05.
+The private build withheld those 167 and 48 more with potentially ambiguous signs. All 230
+available analyses gave the expected counts and probabilities. There were 9,840 additional
+checks of worksheet readers. Controls included measurements entered directly, explicit
+rounding, linked cells and IFERROR. Against the original file and a copy recalculated in
+Excel for Mac, all 1,200 readings kept the expected displayed results. Of these, 620 stayed
+out of analysis, including after accepting the calculated values, editing and reopening.
+
+A 12-row worksheet combined label comparisons with mixed references, SEQUENCE and a total of each
+spilled range. The checks used the original workbook and a copy saved by Excel for Mac 16.118.1.
+Across opening, review, edits with Undo and reopening, all 770 usable readings agreed with Excel.
+The other 430 were withheld. None of 2,580 checks of dependent readers admitted a withheld result.
+The examples included full-width letters, long ſ, superscripts and ordinary changes of case.
+
+### Worksheet comparisons with Excel
+
+The earlier package passed 414 formula engine tests with 3,630,618 comparisons, 1,058 page tests
+and 61 statistical test programs. Its R checks covered 182 recipes for 231 worked examples.
+The following comparisons were repeated with the revised formula engine. They use Excel for Mac
+16.118.1 and count repeated readings of 20,000-row workbooks. Fresh readings include an edit and its reversal. The saved answers were checked before
+and after review. Text and types had to match. The numerical tolerance was 1E−12 relative or
+2E−14 absolute.
+
+| Workbooks | Fresh readings | Usable | Saved readings | Usable |
+| --- | ---: | ---: | ---: | ---: |
+| 35 general | 4,381,050 | 3,689,679 | 2,920,700 | 2,459,826 |
+| 7 with distinct keys | 840,210 | 839,940 | 560,140 | 559,960 |
+| 6 lookups | 720,270 | 720,204 | 480,180 | 480,134 |
+
+All 113,605 opening disputes stayed out of analysis while pending. One usable result exceeded
+tolerance in three fresh and two saved readings. The standard deviation of cube roots in J3 of
+the XLOOKUP sheet was 0.3851559181615947 here and 0.38515591816114775 in Excel. An 80-digit
+calculation gave about 0.38515591816159477.
+
+In nine more MATCH workbooks all 209,214 differences in 1,080,204 fresh readings were withheld.
+Five workbooks asked for review again after editing, saving and reopening. The disputed positions
+remained protected. In the earlier package, six UNIQUE workbooks gave 1,200,120 readings, with all 23,316 differences withheld.

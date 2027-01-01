@@ -479,7 +479,7 @@ function read(text,sheets,names,older,onReference) {
   const wholeRows=rows=>{
     const [,first,last]=rows;
     if(Number(first)>maxRows || Number(last)>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
-    onReference?.(rows);
+    onReference?.(rows.index,rows[0]);
     return {...area, size:{rows:Number(first)!==Number(last), columns:true}};
   };
 
@@ -489,14 +489,16 @@ function read(text,sheets,names,older,onReference) {
     if(at) {
       const col=columnNumber(at[2]), row=Number(at[4]);
       if(col>maxCols || row>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
-      onReference?.(at);
-      if(body[pos]!==':') return cell;
+      if(body[pos]!==':') {
+        onReference?.(at.index,at[0]);
+        return cell;
+      }
       pos++;
       const to=body[pos]===' ' ? null : take(/(\$?)([A-Za-z]{1,3})(\$?)0*([1-9]\d{0,6})(?![\p{L}\p{Nd}_.\\?(!])/uy);
       if(!to) fail('Write a range from one cell to another, such as A1:B5.');
       const lastCol=columnNumber(to[2]), lastRow=Number(to[4]);
       if(lastCol>maxCols || lastRow>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
-      onReference?.(to);
+      onReference?.(at.index,body.slice(at.index,pos));
       return {...area, size:{rows:row!==lastRow, columns:col!==lastCol}};
     }
     const rows=take(/\$?0*([1-9]\d{0,6}):\$?0*([1-9]\d{0,6})(?![\p{L}\p{Nd}_.\\?])/uy);
@@ -506,7 +508,7 @@ function read(text,sheets,names,older,onReference) {
       const first=columnNumber(columns[1]), last=columnNumber(columns[2]);
       if(first>maxCols || last>maxCols) fail('Use whole columns from A to XFD, such as B:B.');
       if(local(columns[1]) || local(columns[2])) fail('Write the range with cells: '+columns[0]+' may be columns or your names.');
-      onReference?.(columns);
+      onReference?.(columns.index,columns[0]);
       return {...area, size:{rows:true, columns:first!==last}};
     }
   }
@@ -699,11 +701,11 @@ export function formulaTranslator(body,sheets,names) {
   const moves=[];
   // Only split references identified by the entry reader. A1 in a sheet name, LOG10 in a call
   // and E10 in a number have no coordinates to move. Each end of a range has its own $ signs.
-  const source=read('='+body,sheets,names,false,ref=>{
-    for(const part of ref[0].matchAll(/\$?(?:[A-Za-z]+|\d+)/g)) {
+  const source=read('='+body,sheets,names,false,(start,ref)=>{
+    for(const part of ref.matchAll(/\$?(?:[A-Za-z]+|\d+)/g)) {
       const token=part[0];
       if(token[0]==='$') continue;
-      const at=ref.index+part.index, row=/^\d/.test(token);
+      const at=start+part.index, row=/^\d/.test(token);
       moves.push({at,end:at+token.length,row,n:row ? Number(token) : columnNumber(token)});
     }
   }).body;
@@ -723,6 +725,42 @@ export function formulaTranslator(body,sheets,names) {
     if(translated.length>8191) throw new Error('Copying the formula would exceed 8,192 characters including =.');
     return translated;
   };
+}
+
+// A horizontal move writes capitals and can carry one corner past the other.
+// Compare only the references the entry reader found. In particular, "a1" and
+// "A1" in quotes may identify two different observations.
+export function sameCopiedFormula(body,previous,sheets,names) {
+  if(body===previous) return true;
+  // read gives offsets after trimming outside spaces. Never compare those offsets
+  // against untrimmed input, or ignore a space supplied as an edit.
+  if(!body || !previous || /^ | $/.test(body) || /^ | $/.test(previous)) return false;
+  const padding=/(?:^|[^0-9])0\d/;
+  if(!padding.test(body) && !padding.test(previous)) {
+    if(body.length!==previous.length) return false;
+    if(!body.includes(':') && body.toUpperCase()!==previous.toUpperCase()) return false;
+  }
+  const edges=part=>part.match(/\$?(?:[A-Z]+|\d+)/g);
+  const position=edge=>{
+    const label=edge.replace('$','');
+    return /^\d/.test(label) ? Number(label) : columnNumber(label);
+  };
+  function key(text) {
+    let out='', from=0;
+    read('='+text,sheets,names,false,(at,ref)=>{
+      out+=text.slice(from,at);
+      from=at+ref.length;
+      const [first,last]=ref.toUpperCase().replace(/\d+/g,n=>String(Number(n))).split(':');
+      if(!last) { out+=first; return; }
+      // As in ReferenceReader, order rows and columns separately, each with its own $.
+      const a=edges(first), b=edges(last);
+      for(let i=0;i<a.length;i++) if(position(a[i])>position(b[i])) [a[i],b[i]]=[b[i],a[i]];
+      out+=a.join('')+':'+b.join('');
+    });
+    return out+text.slice(from);
+  }
+  try { return key(body)===key(previous); }
+  catch { return false; } // Ordinary entry checks still decide whether the replacement is allowed.
 }
 
 /**

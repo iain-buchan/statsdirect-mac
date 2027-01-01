@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {editableDynamic, editableFormula, formulaTranslator, namesOf, parseNewEntry} from './formula-entry.mjs';
+import {editableDynamic, editableFormula, formulaTranslator, namesOf, parseNewEntry, sameCopiedFormula} from './formula-entry.mjs';
 
 const sheets=['S1','Data',"O'Brien A1",'A1','Équipe','_xlfn.Data'];
 const known=namesOf([{name:'Rate',sheet:'Data',one:true},{name:'A1_label',one:true},{name:'Bump',call:true}]);
@@ -78,6 +78,22 @@ test('refuse unsupported source expressions, missing sheets and deleted workshee
     assert.throws(()=>translate(text),Error,String(text));
   for(const text of ["'[Book1.xlsx]Data'!A1","'S1:S3'!A1"]) assert.throws(()=>formulaTranslator(text),/this workbook/);
   for(const text of ['#REF!A1','SUM(#REF!$B3:B4,A1)','SUM(#REF!$5:6)']) assert.throws(()=>translate(text),/deleted worksheet/);
+});
+
+test('only the letters and order of the actual coordinates may differ in an unchanged copy',()=>{
+  const same=(a,b)=>sameCopiedFormula(a,b,sheets,names);
+  assert.ok(same('@aA1:bB2+SUM(b2#)', '@AA1:Bb2+SUM(B2#)'));
+  assert.ok(same('@b002:b$003+1','@B2:B$3+1'));
+  assert.ok(same('SUM(003:$05,ZZ101:ZZ100)','SUM(3:$5,zz100:zz101)'));
+  assert.ok(same('SUM($a5:B$3,AA:$z,5:$2)', 'SUM($A$3:b5,$Z:aa,$2:5)'));
+  assert.ok(same("SUM('O''Brien A1'!$b1:C$3)", "SUM('O''Brien A1'!c1:$B$3)"));
+  for(const [a,b] of [
+    ['@a1:b2','@b1:a3'], ['@a1:$b2','@$a1:b2'], ['A1#','A1%'],
+    ['A1_label+a1','a1_label+A1'], ['Data!Rate+a1','Data!rate+A1'],
+    ["'O''Brien A1'!a1","'O''Brien a1'!A1"], ['LET(a,b1,a)','LET(A,B1,A)'],
+    ['a1&"a1"','A1&"A1"'], ['a1&"x""A1"','A1&"x""a1"'], ['Table1[a1]','Table1[A1]'],
+    ['a1+1',' A1+1'], ['a1+1','A1+1 '], ['b002+1','B2 + 1'], ['a002+101','A2+1001'],
+  ]) assert.equal(same(a,b),false,a);
 });
 
 test('the name lookup is done once for a fill',()=>{

@@ -1,4 +1,4 @@
-import {parseNewEntry,editableDynamic,editableFormula} from './formula-entry.mjs';
+import {parseNewEntry,editableDynamic,editableFormula,sameCopiedFormula} from './formula-entry.mjs';
 import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin,formatOrigin} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 import {arrayRooms, everyColumn, meeting, roomAt, roomSpans} from './array-rooms.mjs';
@@ -1186,7 +1186,7 @@ export class GridStore {
       const key = c + ',' + r;
       // As in typeFormula, keep the original formula if it already reads this way.
       // Re-entering its displayed @ or # can lose a hold on the file's spelling.
-      if (copies?.has(key) && copies.get(key).body === this.editableExpression(c, r)) {
+      if (copies?.has(key) && sameCopiedFormula(copies.get(key).body, this.editableExpression(c, r), sheets, this.formulaNames)) {
         kept.add(key);
         if (styled?.has(key)) turns.push([c, r]);
         continue;

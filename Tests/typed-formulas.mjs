@@ -774,6 +774,7 @@ test('formula Copy rejects the entire block if the last reference would move abo
 test('Copy and Fill leave an unchanged formula on hold, including implicit intersections and spill references', async () => {
   for (const [source, target, spill, dynamic] of [
     ['A1:A2+1', 'A2:A3+1'],
+    ['a001:a002+1', 'a2:a3+1'],
     ['A1+1', 'A2+1'],
     ['SUM(_xlfn.ANCHORARRAY(A1))+1', 'SUM(_xlfn.ANCHORARRAY(A2))+1', true],
     ['_xlfn.SEQUENCE(1,1,A1+1)', '_xlfn.SEQUENCE(1,1,A2+1)', false, true],
@@ -814,6 +815,55 @@ test('Copy and Fill leave an unchanged formula on hold, including implicit inter
     assert.deepEqual([p.calc.state.status, p.get('C2')], ['ready', '108']);
     await p.undo(); held(p);
   }
+});
+
+test('Copy and Fill Right retain a review when only the spelling of the references changes', async () => {
+  for (const [source, target] of [
+    ['a1:b1+1', 'b1:c1+1'],
+    ['A1:b1+1', 'b1:C1+1'],
+    ['A1:$C1+1', '$C1:B1+1'],
+    ['a1+1', 'b1+1'],
+  ]) {
+    const p = page(await excelWithResults([{name: 'Data', cells: {
+      A1: 3, B1: 8, C1: 1, A4: [source, 4], B4: [target, 901], B5: 3, B6: ['IFERROR(N(B4),-711)', 901],
+    }}]));
+    await p.settled();
+    const {store} = p.w.sheets[0], clip = new WorksheetClipboard(), text = clip.capture(store, [3], [0], 'copy');
+    clip.written('copy', 17);
+    const held = q => {
+      assert.equal(q.calc.state.status, 'review', target);
+      assert.deepEqual(q.calc.holds.held, [[0, 1, 3]]);
+      assert.equal(q.formula('B4'), target);
+      const seen = readings(q, {range: {x: 1, y: 4, width: 1, height: 2}});
+      for (const reader of ['analysis', 'R data frame', 'R list', 'Tutor', 'AI Assist', 'summary'])
+        assert.match(seen[reader], /viewing only|hold|saved|stale|unchecked/i, reader);
+    };
+    held(p);
+    for (const col of [0, 1]) {
+      const result = clip.paste(store, worksheetView(store).pasteAt(col, 3), {mode: 'formulas', text, changeCount: 17});
+      if (result.changed) { p.changed(); await p.settled(); }
+      held(p); assert.equal(result.changed, false);
+    }
+    await p.run('fillRight', 0, 3, 3, 1);
+    assert.equal(p.get('C4'), '2'); held(p);
+    await p.undo(); assert.equal(p.formula('C4'), ''); held(p);
+    await p.redo(); held(p);
+    const q = await reopenedOnce(p); held(q);
+    await q.act(() => q.calc.accept(q.calc.state.generation));
+    assert.equal(q.get('B6'), '9');
+  }
+});
+
+test('a change of case inside a quoted value is a real replacement on Fill Right', async () => {
+  const p = page(await excelWithResults([{name: 'Data', cells: {
+    A1: 3, B1: 8, A4: ['a1+EXACT("a1","a1")', 4], B4: ['B1+EXACT("A1","a1")', 8],
+  }}]));
+  await p.settled();
+  assert.equal(p.get('B4'), '8');
+  await p.run('fillRight', 0, 3, 2, 1);
+  assert.equal(p.get('B4'), '9');
+  await p.undo(); assert.equal(p.get('B4'), '8');
+  await p.redo(); assert.equal((await reopenedOnce(p)).get('B4'), '9');
 });
 
 test('Copy and Fill leave an existing array in place while its number format changes', async () => {

@@ -4561,3 +4561,16 @@ refused to mix observations. A separate multiple regression test returned
 to the form and checked refused and corrected row ranges. The page suite
 passed 1,078 tests. Detached WebKit tests passed 134 grid and 98 form and
 combined checks. They used synthetic events at several window sizes.
+
+### Streaming replies on 1 January 2027
+
+A reply can be saved while WebKit is still drawing the last part. The test
+now waits for the complete final line, or for the stop marker belonging to
+the current reply. It still checks the exact saved text, code boundaries,
+buttons and absence of private text. No sharing or application code changed.
+
+In the local Mac test application all 563 streaming checks passed with the
+mock services. They passed again with an extra 180 ms delay on the final
+render. The original check failed with the delay. A separate negative
+control inserted a private marker while the reply was incomplete and the
+revised check failed as expected.

@@ -1278,7 +1278,7 @@ function App() {
     previewSelected ? '≈ For viewing only: an analysis cannot use it. '+formulaDescription :
     current && formulaDescription && !store.formulasStale && store.calcErrors?.get(current.join(','))==='#UNSUPPORTED!'
     ? 'Not calculated. It may read text that is a date or a number in some regions only, such as 25/12/1979 or 1,234. '+formulaDescription : formulaDescription
-    ? (store.formulasStale ? (calc?.state.message ?? '')+' ' : '') + formulaDescription
+    ? (store.formulasStale ? (calc?.state.message ?? 'Recalculate and save in Excel, then reopen in StatsDirect.')+' ' : '') + formulaDescription
     : !current ? '' : valueEdit.current && percentTyped(value, store.entryFormat(...current))
     ? 'Stored as ' + value.trim() + '%' : 'Return moves down');
   // The paste event already carries its data. Glide's fallback reads the
@@ -1328,6 +1328,14 @@ function App() {
   const pointingElsewhere=referenceSheet!==undefined;
   const displaySelection=pointSelection ?? (pointingElsewhere ? empty : shown);
   const displayLocked=pointingElsewhere || store.locked;
+  // A file opens with its own columns only. The next one is a press away, right of the last heading, as "Add a row" is
+  // below the last row: its first cell is selected, ready for a name or a formula.
+  const nextColumn=view.columns.at(view.columns.count);
+  const addColumn=()=>attempt(()=>{
+    commitForRead();
+    if(store.apply([],store.rows,nextColumn+1))changed();
+    if(view.rows.count)worksheetCommand('goToCell',{address:columnName(nextColumn)+(view.rows.at(0)+1)});
+  });
   return <main onPointerDownCapture={captureFormulaPoint} onPointerMoveCapture={updateReference}
     onClickCapture={event=>{
       // Cancelling pointerdown alone does not suppress click on a button.
@@ -1354,7 +1362,7 @@ function App() {
     {id:'worksheetHelp',label:'Worksheet help',text:'Help',icon:'help',priority:25,group:true,run:()=>native('worksheetHelp')}
   ]} moreActions={[
     {id:'addRows',label:'Add 100 rows',icon:'addRows',priority:60,disabled:store.locked || store.rows>=MAX_ROWS,run:()=>attempt(()=>{if(store.apply([],Math.min(MAX_ROWS,store.rows+100)))changed();})},
-    {id:'addColumn',label:'Add column',icon:'addColumn',priority:60,disabled:store.locked || store.columns.length>=MAX_COLS,run:()=>attempt(()=>{if(store.apply([],store.rows,store.columns.length+1))changed();})}
+    {id:'addColumn',label:'Add column',icon:'addColumn',priority:60,disabled:store.locked || nextColumn>=MAX_COLS,run:addColumn}
   ]} commands={commandCatalogue} runAnalysis={(id, fromAssistant)=>native(fromAssistant ? 'worksheetAIMethod' : 'worksheetCommand',{id})}
     searchHelp={query=>native('worksheetSearchHelp',{query})}/>
   {dialog && <WorksheetDialog key={dialog.token} request={dialog} finish={options=>{
@@ -1529,6 +1537,10 @@ function App() {
     rowSelectionBlending="mixed"
     keybindings={clipboardKeys}
     trapFocus width={containerSize.width} height={containerSize.height}
+    rightElement={displayLocked || nextColumn>=MAX_COLS ? undefined :
+      <button className="add-column" title="Add a column" aria-label="Add a column"
+        style={{height:headerHeight || rowHeight}} onClick={addColumn}>+</button>}
+    rightElementProps={{fill:true}}
     columns={columns} rows={displayView.rows.count} getCellContent={getCell} getCellsForSelection={true}
     rowMarkers={settings.headings?'both':'none'} rowMarkerWidth={markerWidth}
     headerHeight={headerHeight} rowHeight={rowHeight} freezeColumns={freezeColumns}

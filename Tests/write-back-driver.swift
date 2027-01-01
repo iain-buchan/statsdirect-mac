@@ -104,7 +104,7 @@ struct WriteBackTests {
         catch let error as DriverCheckFailure {throw error}
         catch {try check(error.localizedDescription.contains("array formula"),"Unexpected refusal: \(error)")}
         let after=try await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
-        try check(after["csv"] as? String==moved["csv"] as? String,"Refusal changed the worksheet")
+        try check(after["csv"] as? String==moved["csv"] as? String,"Refusal changed the worksheet: before \(moved), after \(after)")
         _=try await v.learningJavaScript(formatted,"({ok:(statsDirectGrid.undo(),true)})")
         let restored=try await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
         try check((restored["csv"] as? String)?.hasPrefix("dose,double")==true,"Undo did not restore formatted workbook")

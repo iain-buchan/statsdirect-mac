@@ -185,6 +185,8 @@ import WebKit
         // A rectangle gesture selects A/B, rows 2–4. Searching for a command
         // must preserve this source range instead of analysing entire columns.
         _=try await grid.web.callAsyncJavaScript("""
+            // "Add column" above has scrolled this page to its new column.
+            document.querySelector('.dvn-scroller').scrollLeft=0;
             await new Promise(resolve=>setTimeout(resolve,100));
             const b=document.querySelector('canvas').getBoundingClientRect(),x=c=>b.x+48+c*178+89,y=r=>b.y+36+r*29+14;
             const send=(type,c,r,buttons,shiftKey=false)=>{

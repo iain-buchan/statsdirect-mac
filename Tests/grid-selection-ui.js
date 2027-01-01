@@ -49,6 +49,22 @@ mouse('mousemove',edge);mouse('mousedown',edge,1);await settle();mouse('mousemov
 exact([0],'resizing a column does not extend the selection');
 // The widened A header now contains the point that previously hit B.
 await click(1);exact([0],'dragging the header edge really resizes the column');
+// One more column is a press away, right of the last heading: a file opens with its own columns only.
+const narrow=(more={})=>({name:'Three columns',sheets:[{name:'Data',rows:100,columns:3,headerRow:false,cells:fixture().sheets[0].cells.slice(0,3),...more}]});
+statsDirectGrid.applyWorkbook(narrow());await settle();
+const plus=()=>document.querySelector('.add-column'),footer=()=>document.querySelector('footer').textContent;
+const inCanvas=()=>document.querySelector('.canvas').contains(document.activeElement);
+const at=plus().getBoundingClientRect(),middle=[at.left+at.width/2,at.top+at.height/2];
+check(Math.abs(at.left-(bounds().left+48+3*178))<=2 && at.height===36 && document.elementFromPoint(...middle)===plus(),'the button for one more column stands right of the last heading');
+plus().click();await settle();await settle();
+check(footer().includes('4 columns') && statsDirectGrid.aiWorksheetState().label==='D1' && inCanvas(),'it adds one column and selects its first cell, ready for typing');
+const beside=[plus().getBoundingClientRect().right+20,bounds().top+36+2*29+14];
+if(beside[0]<bounds().right-20){mouse('mousemove',beside);mouse('mousedown',beside,1);await settle();mouse('mouseup',beside);await settle();
+ check(!statsDirectGrid.aiWorksheetState().label.includes('D1'),'a click beside the last column still clears the selection');}
+document.querySelector('[data-command=undo]').click();await settle();
+check(footer().includes('3 columns'),'Undo removes the added column');
+statsDirectGrid.applyWorkbook(narrow({locked:true}));await settle();
+check(!plus(),'a locked worksheet offers no further column');
 // Reload restores widths; use a wide sheet to exercise native edge autoscrolling.
 statsDirectGrid.applyWorkbook(fixture(40));await settle();scroller().scrollLeft=0;await settle();
 mouse('mousemove',point(1));mouse('mousedown',point(1),1);await settle();

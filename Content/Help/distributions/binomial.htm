@@ -55,17 +55,9 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><u>Technical Validation</u>
         </p>
-        <p>StatsDirect calculates the probability for exactly r and the cumulative probabilities for (≥,≤) r successes in n trials. The gamma function is a generalised factorial function and it is used to calculate each binomial probability. The core algorithm evaluates the logarithm of the gamma function (<a href="../references/reference_list.htm#ref-cody-1967">Cody and Hillstrom, 1967</a>; <a href="../references/reference_list.htm#ref-abramowitz-1972">Abramowitz and Stegun 1972</a>; <a href="../references/reference_list.htm#ref-macleod-1989">Macleod, 1989</a>) to the limit of 64 bit precision.</p>
+        <p>StatsDirect calculates the probability for exactly r and the cumulative probabilities for (≥,≤) r successes in n trials. Each probability is worked out in proportion to that of the most probable number of successes, from the ratio of the probabilities of neighbouring numbers, and is then divided by the sum of them all. Each tail is added up as itself, so that a small one keeps its figures.</p>
         <p> </p>
-        <p>Γ(*) is the gamma function:</p>
-        <p>
-            <span class="help-equation help-equation-artwork help-math-ignore" data-equation-source-key="d53fb7fae09194c2920628f439cdc5e7aa7993b1723c3b069875e815255c1061"><span class="help-equation-accessible help-equation-live">$\begin{array}{l}
-\displaystyle \displaystyle \Gamma (x) = \int_0^{\infty} t^{x-1}e^{-t} \space dt, \space x&gt;0
-\end{array}$</span><img src="../resources/help-editor-runtime/equation-artwork/7a0898c8e04a982cb1c4cb9cf7eb7ccc7c7646243533c606944cc3d79d88022b.svg" alt="" aria-hidden="true" class="help-equation-original" /></span>
-        </p>
-        <p>Γ(1)=1</p>
-        <p>Γ(x+1)=xΓ(x)</p>
-        <p>Γ(n)=(n-1)!</p>
+        <p>The results are right to at least 14 significant figures: this was tested against an exact calculation, with up to 20,000 trials.</p>
         <p> </p>
         <p><u>Illustration</u>
         </p>

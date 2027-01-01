@@ -161,10 +161,7 @@ regression <- function(y, x, label, spread) {
   invisible(unname(figures))
 }
 if (k > 3) {
-  deviate <- (log(or) - log(pooled)) / sqrt(se^2 - 1 / sum_V)
-  tied <- anyDuplicated(deviate[included]) > 0 || anyDuplicated(se[included]^2) > 0
-  begg <- cor.test(deviate[included], se[included]^2, method = "kendall", exact = !tied,
-                   continuity = TRUE, conf.level = confidence)
+  begg <- sd_begg(log(or[included]), se[included]^2, log(pooled), 1 / sum_V, exact = TRUE)
   cat("Begg-Mazumdar: Kendall's tau =", six(begg$estimate), " ", pv(begg$p.value),
       if (k < 11 && !is.na(begg$estimate)) "(low power)\n" else "\n")
 

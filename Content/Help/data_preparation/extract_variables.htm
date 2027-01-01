@@ -69,7 +69,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             </tr>
         </table>
         <p> </p>
-        <p>Use the Data_Grouping_Extract menu item with Drug and Placebo as the data variables to create a new variable with the expression "X&lt;0" and a replace value of "":</p>
+        <p>Select Drug and Placebo as the data, then enter the expression "X&lt;0" and a replacement of "". All other values are kept:</p>
         <p> </p>
         <table>
             <col />
@@ -166,21 +166,23 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             </tr>
         </table>
         <p> </p>
-        <p>Use the Data_Grouping_Extract menu item with Score as the data variable and Sex and Age and the indicator variables to create a new variable with the expression "X1=1 and X2&gt;30":</p>
+        <p>Select Score as the data, then Sex and Age as the indicator variables, and enter the expression "X1=2 and X2&gt;30":</p>
         <p> </p>
-        <p>Score [Sex=2 AND Age&gt;30]</p>
+        <p>Score {Sex=2 and Age&gt;30}</p>
         <p>4.2</p>
         <p>5</p>
         <p> </p>
         <p>You can compose an expression using X1, X2 etc. and any of the functions, operators and logical expressions described under <a href="apply_function.htm">user-defined function</a>. Here are some examples of expressions for the example of the two indicators mentioned above:</p>
         <p> </p>
         <p>X1: Sex</p>
-        <p>X2 Age</p>
+        <p>X2: Age</p>
         <p> </p>
         <p>"X1=1" (not all of the selected/listed indicator variables have to be used)</p>
         <p>"X2&lt;&gt;21 and X2&gt;16"</p>
         <p>"X1=2 or X2&gt;25"</p>
         <p>"(X1=1 and X2&lt;=25) or (X1=2 and X2&lt;=30)"</p>
+        <p> </p>
+        <p>A row is left out if the result depends on an indicator that is blank in that row.</p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>
     </footer></div></article></main><button class="navigation-shade" type="button" aria-label="Close Navigation Panel" hidden></button><script>

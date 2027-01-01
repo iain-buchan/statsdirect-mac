@@ -2,6 +2,12 @@
 # From the help's R code (proportions/paired.htm); the data and settings above come from the run.
 # settings: n = n, r = r, s = s, t = t, confidence = cco
 
+# whole numbers, as in the report
+n <- round(n)
+r <- round(r)
+s <- round(s)
+t <- round(t)
+
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 
 # Paired proportions: the StatsDirect help example (Armitage and Berry 1994, p. 138,

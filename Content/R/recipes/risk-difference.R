@@ -230,10 +230,7 @@ bias_level <- 1 - 2 * (1 - confidence)
 if (!(bias_level > 0 && bias_level < 1)) bias_level <- 0.9
 if (k > 3) {
   rd_iv <- sum((w_iv * rd)[included]) / sum(w_iv)
-  t_std <- (rd - rd_iv) / sqrt(v_iv - 1 / sum(w_iv))
-  tied <- anyDuplicated(t_std[included]) > 0 || anyDuplicated(v_iv[included]) > 0
-  begg <- cor.test(t_std[included], v_iv[included], method = "kendall",
-                   exact = if (tied) FALSE else NULL, continuity = TRUE, conf.level = confidence)
+  begg <- sd_begg(rd[included], v_iv[included], rd_iv, 1 / sum(w_iv))
   cat("Begg-Mazumdar: Kendall's tau =", six(begg$estimate), " ", pv(begg$p.value),
       if (k < 11 && !is.na(begg$estimate)) "(low power)\n" else "\n")
   precision <- 1 / se_iv[included]

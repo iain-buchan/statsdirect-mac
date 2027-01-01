@@ -32,17 +32,24 @@ if (degree > 5 && length(unique(size)) > degree) {
   fit <- eval(bquote(lm(kwh ~ poly((size - .(middle)) / .(half), .(degree), raw = TRUE))))
   for (j in 0:degree) for (i in 0:j) to_size[i + 1, j + 1] <- choose(j, i) * (-middle)^(j - i) / half^j
 }
-print(summary(fit))
+# With a perfect fit the small residuals that are left are rounding, not an error to test anything against
+reach <- 8 * .Machine$double.eps * max(abs(kwh))
+perfect <- max(abs(residuals(fit))) <= reach
+constant <- min(kwh) == max(kwh)
+if (!perfect) print(summary(fit))
 
 # The report's lines to 6 places, as for multiple linear regression. With no
 # residual degrees of freedom (as many points as coefficients: a quadratic through
 # 3 points) R gives NaN for each test, which the report shows as *
-six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
-s <- summary(fit)$coefficients
+fit_summary <- suppressWarnings(summary(fit))
+if (perfect) fit_summary$r.squared <- if (constant) NA_real_ else 1
+if (perfect) fit_summary$adj.r.squared <- if (fit$df.residual > 0) fit_summary$r.squared else NA_real_
+s <- fit_summary$coefficients
 df <- fit$df.residual
 if (half != 1) {   # the coefficients of the powers of the size, with their standard errors, t and P
   b_size <- drop(to_size %*% coef(fit))
@@ -58,26 +65,33 @@ terms <- length(kept) - 1
 if (terms < degree) cat(paste(lab[-kept], collapse = ", "),
     "dropped from the model due to very high correlation with other variable(s) included.\n")
 lab <- lab[kept]
+if (perfect) {
+  s[abs(s[, 1]) * apply(abs(outer(size, 0:degree, "^")), 2, max)[kept] <= reach, 1] <- 0
+  s[, 3] <- NA_real_
+  s[, 4] <- ifelse(df > 0 & s[, 1] != 0, 0, NA_real_)
+}
 for (i in seq_len(nrow(s))) {
   cat(lab[i], " b", i - 1, "= ", six(s[i, 1]),
       if (i > 1) paste("  r =", six(s[i, 3] / sqrt(s[i, 3]^2 + df))) else "",
       "  t = ", six(s[i, 3]), "  ", pv(s[i, 4]), "\n", sep = "")
 }
 cat("y =", six(s[1, 1]), paste(paste0(ifelse(s[-1, 1] >= 0, "+", ""), six(s[-1, 1]), " ", lab[-1]), collapse = " "), "\n")
-a <- anova(fit)
+a <- suppressWarnings(anova(fit))
 ssreg <- sum(head(a$"Sum Sq", -1))
-ssres <- tail(a$"Sum Sq", 1)
+ssres <- if (perfect) 0 else tail(a$"Sum Sq", 1)
 cat("Regression", six(ssreg), terms, six(if (terms > 0) ssreg / terms else NA_real_), "\n")
 cat("Residual", six(ssres), df, six(ssres / df), "\n")
 cat("Total (corrected)", six(ssreg + ssres), df + terms, "\n")
 cat("Root MSE =", six(sqrt(ssres / df)), "\n")
-f <- summary(fit)$fstatistic
+f <- fit_summary$fstatistic
 if (is.null(f)) f <- rep(NA_real_, 3)
-cat("F =", six(f[1]), " ", pv(pf(f[1], f[2], f[3], lower.tail = FALSE)), "\n")
-cat("Multiple correlation coefficient (R) =", six(sqrt(summary(fit)$r.squared)), "\n")
-cat("R2 =", paste0(six(100 * summary(fit)$r.squared), "%"), "\n")
-cat("Ra2 =", paste0(six(100 * summary(fit)$adj.r.squared), "%"), "\n")
+if (perfect) f[1] <- if (!constant && df > 0) Inf else NA_real_
+cat("F =", if (is.infinite(f[1])) "Infinity" else six(f[1]), " ", pv(pf(f[1], f[2], f[3], lower.tail = FALSE)), "\n")
+cat("Multiple correlation coefficient (R) =", six(sqrt(fit_summary$r.squared)), "\n")
+cat("R2 =", paste0(six(100 * fit_summary$r.squared), "%"), "\n")
+cat("Ra2 =", paste0(six(100 * fit_summary$adj.r.squared), "%"), "\n")
 e <- residuals(fit)
+if (perfect) e[] <- 0
 cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")
 
 # Area under the fitted curve between the smallest and largest home size, by

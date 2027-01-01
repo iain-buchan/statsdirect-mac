@@ -186,8 +186,8 @@ importers:
   .:
     dependencies:
       docx:
-        specifier: 9.21.0
-        version: 9.21.0
+        specifier: 9.23.0
+        version: 9.23.0
       dompurify:
         specifier: 3.5.2
         version: 3.5.2
@@ -366,8 +366,8 @@ packages:
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
 
-  docx@9.21.0:
-    resolution: {integrity: sha512-JtueRJHtKQ8PIORSqrcpHvel8slhdkl3SNS2oG9yv7aD2wEVH26HjgmnA3ktDe5EguJwxjSr1YbFNJq9wDDfXQ==}
+  docx@9.23.0:
+    resolution: {integrity: sha512-QtIBKK1527c2rQH+WMNhfJCVzYZ8/7gTZpxq8f4y2ExiY+UUW9ei82DeMFi9b36g2G7fzToQJhTMNKB2WNHeyQ==}
     engines: {node: '>=16'}
 
   dompurify@3.5.2:
@@ -490,7 +490,7 @@ snapshots:
   '@types/trusted-types@2.0.7':
     optional: true
 
-  docx@9.21.0:
+  docx@9.23.0:
     dependencies:
       '@types/node': 26.6.11
       fflate: 0.8.3

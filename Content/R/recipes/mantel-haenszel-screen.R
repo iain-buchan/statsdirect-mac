@@ -253,17 +253,23 @@ cat("Chi2 (test odds ratio differs from 1) =", six(x2), " ", pv(pchisq(x2, 1, lo
 # probable is counted whatever its rounding); an observed total at an end of its
 # support gives an estimate of 0 or infinity
 if (isTRUE(exact_meta)) {
-  all <- conditional(a, b, c, d)
-  s <- sum(a)
-  cml <- if (s == max(all$support)) Inf else if (s == min(all$support)) 0 else cond_solve(all, 0, s)
-  fisher <- exact_limits(all, s, level = confidence)
-  midp <- exact_limits(all, s, level = confidence, half = TRUE)
-  p_upper <- cond_p(all, 1, all$support >= s)
-  p_lower <- cond_p(all, 1, all$support <= s)
-  p_at_s <- cond_p(all, 1, all$support == s)
-  w1 <- exp(all$logc - max(all$logc))
-  p2_fisher <- sum(w1[w1 <= w1[all$support == s] * (1 + 1e-7)]) / sum(w1)
-  p1_mid <- min(p_upper - p_at_s / 2, 1 - (p_upper - p_at_s / 2))
+  if (k == 0) {
+    # With no informative table the fixed margins provide no information on the odds ratio.
+    cml <- p_upper <- p_lower <- p2_fisher <- p1_mid <- NA_real_
+    fisher <- midp <- c(NA_real_, NA_real_)
+  } else {
+    all <- conditional(a, b, c, d)
+    s <- sum(a)
+    cml <- if (s == max(all$support)) Inf else if (s == min(all$support)) 0 else cond_solve(all, 0, s)
+    fisher <- exact_limits(all, s, level = confidence)
+    midp <- exact_limits(all, s, level = confidence, half = TRUE)
+    p_upper <- cond_p(all, 1, all$support >= s)
+    p_lower <- cond_p(all, 1, all$support <= s)
+    p_at_s <- cond_p(all, 1, all$support == s)
+    w1 <- exp(all$logc - max(all$logc))
+    p2_fisher <- sum(w1[w1 <= w1[all$support == s] * (1 + 1e-7)]) / sum(w1)
+    p1_mid <- min(p_upper - p_at_s / 2, 1 - (p_upper - p_at_s / 2))
+  }
   cat("Fixed effects (conditional maximum likelihood)\n")
   cat("Pooled odds ratio =", six(cml), "\n")
   cat("Exact Fisher", pct, "CI =", six(fisher[1]), "to", six(fisher[2]), "\n")
@@ -278,7 +284,7 @@ df <- k - 1
 one <- function(x) formatC(x, digits = 1, format = "f", drop0trailing = TRUE)
 cat("Non-combinability of studies\n")
 cat("Breslow-Day = ", six(bd), "  (df = ", df, ")  ",
-    pv(pchisq(bd, df, lower.tail = FALSE)), "\n", sep = "")
+    pv(if (df > 0) pchisq(bd, df, lower.tail = FALSE) else NA_real_), "\n", sep = "")
 cat("Cochran Q = ", six(q), "  (df = ", df, ")  ",
     pv(if (k > 1) pchisq(q, df, lower.tail = FALSE) else NA_real_), "\n", sep = "")
 cat("Moment-based estimate of between studies variance =", six(tau2), "\n")
@@ -350,10 +356,7 @@ regression <- function(y, x, label, spread) {
   invisible(unname(figures))
 }
 if (k > 3) {
-  dev <- (yi - sum((w * yi)[included]) / sum(w)) / sqrt(v_woolf - 1 / sum(w))
-  tied <- anyDuplicated(dev[included]) > 0 || anyDuplicated(v_woolf[included]) > 0
-  begg <- cor.test(dev[included], v_woolf[included], method = "kendall",
-                   exact = if (tied) FALSE else NULL, continuity = TRUE, conf.level = confidence)
+  begg <- sd_begg(yi[included], v_woolf[included], sum((w * yi)[included]) / sum(w), 1 / sum(w))
   cat("Begg-Mazumdar: Kendall's tau =", six(begg$estimate), " ", pv(begg$p.value),
       if (k < 11 && !is.na(begg$estimate)) "(low power)\n" else "\n")
   # Egger: the standardised effect regressed on precision, the intercept being the
@@ -381,14 +384,18 @@ if (k > 3) {
 # against its logit standard error, the axis reversed so that the 95% cone about the
 # pooled Mantel-Haenszel log odds ratio opens downwards (no cone when that estimate
 # is undefined)
-centre <- log(or_mh)
-se_top <- max(se, na.rm = TRUE) * 1.05
-plot(yi, se, ylim = c(se_top, 0), xlab = "Log(Odds ratio)", ylab = "Standard error",
-     main = "Bias assessment plot",
-     xlim = range(yi, centre + c(-1, 1) * z * se_top, na.rm = TRUE))
-if (!is.na(centre)) {
-  abline(v = centre)
-  lines(centre + c(-1, 0, 1) * z * se_top, c(se_top, 0, se_top))
+if (!any(is.finite(yi) & is.finite(se))) {
+  cat("Bias assessment plot not drawn because no study has a finite estimate and standard error.\n")
+} else {
+  centre <- log(or_mh)
+  se_top <- max(se, na.rm = TRUE) * 1.05
+  plot(yi, se, ylim = c(se_top, 0), xlab = "Log(Odds ratio)", ylab = "Standard error",
+       main = "Bias assessment plot",
+       xlim = range(yi, centre + c(-1, 1) * z * se_top, na.rm = TRUE))
+  if (is.finite(centre)) {
+    abline(v = centre)
+    lines(centre + c(-1, 0, 1) * z * se_top, c(se_top, 0, se_top))
+  }
 }
 
 # The L'Abbe plot: the percentage of each study's smokers who were lung cancer

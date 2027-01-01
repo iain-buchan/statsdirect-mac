@@ -111,7 +111,7 @@ def kappa(session, writer):
     try:
         run, form_count = run_form(form, 'KappaScreen', {
             'responsesCrosstab': sheet(titles, list(zip(*table))),
-            'ci': 95, 'method': '1', 'doExactP': True, 'iterations': 1000, 'seed': 1,
+            'ci': 95, 'method': '1', 'doExactP': True, 'iterations': 1000, 'seed': 1, 'ciExactP': 95,
         })
     finally:
         form.finish()

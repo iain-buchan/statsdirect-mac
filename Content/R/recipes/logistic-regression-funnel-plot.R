@@ -1,7 +1,7 @@
 # StatsDirect recipe: Funnel plot of units after a logistic regression, with Spiegelhalter's exact limits.
 # Written for the Funnel plot that follows a logistic regression; the data and settings above come from the run.
 # data: total = total, responders = response, predictors... = predictors, weight = weight, unit = unit
-# settings: intercept = intercept, plot = plot, target_kind = targetkind, target = target, overdispersion = overdispersion
+# settings: intercept = intercept, plot = plot, target_kind = targetkind, target = target, overdispersion = overdispersion, least_cases = leastcases
 # hand-edited: works from the rows of the model, each with its unit, not from merged covariate patterns
 
 # Funnel plot for comparing units (hospitals, surgeons) after risk adjustment by logistic regression.
@@ -98,20 +98,25 @@ for (i in seq_along(cases))
   cat(levels(units)[i], cases[i], observed[i], six(expected[i]), six(ratio[i]), six(adjusted[i]),
       six(inner[i, 1]), six(inner[i, 2]), six(outer[i, 1]), six(outer[i, 2]), flag[i], "\n")
 
-# The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units
+# The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units.
+# Units with fewer cases than least_cases are left off the plot alone: they are in everything above.
+if (is.null(least_cases)) least_cases <- 1
+shown <- cases >= least_cases
+if (!any(shown)) stop("The plot would be empty: no unit has ", least_cases, " cases or more.")
+left_out <- if (all(shown)) "" else paste0(" (units with fewer than ", least_cases, " cases not shown)")
 grid <- if (proportion_plot) seq(1, max(cases)) else seq(max(expected) / 2000, max(expected), length.out = 300)
 grid_inner <- limits(grid, 0.025)
 grid_outer <- limits(grid, 0.001)
-widest <- limits(min(x), 0.001)
+widest <- limits(min(x[shown]), 0.001)
 # The limits of observed / expected rise without end as the expected events go to none. Where those of the smallest unit would press the
 # units together at the bottom, the plot ends at its highest unit, or at the limit of the middle unit where that is higher.
-needed <- max(y, theta, limits(median(x), 0.001)[2])
+needed <- max(y[shown], theta, limits(median(x[shown]), 0.001)[2])
 if (!proportion_plot && widest[2] > 1.5 * needed) widest[2] <- needed
-plot(x, y, xlim = c(0, max(x)), ylim = range(y, widest, theta), pch = 16,
-     xlab = if (proportion_plot) "Number of cases" else "Expected events",
+plot(x[shown], y[shown], xlim = c(0, max(x[shown])), ylim = range(y[shown], widest, theta), pch = 16,
+     xlab = paste0(if (proportion_plot) "Number of cases" else "Expected events", left_out),
      ylab = if (proportion_plot) "Risk-adjusted proportion" else "Observed / expected", main = "Funnel plot")
 abline(h = theta)
 matlines(grid, grid_inner, lty = 2, col = "black")
 matlines(grid, grid_outer, lty = 1, col = "red")
-beyond <- above(0.001) | below(0.001)
+beyond <- shown & (above(0.001) | below(0.001))
 if (any(beyond)) text(x[beyond], y[beyond], levels(units)[beyond], pos = 4, cex = 0.8)

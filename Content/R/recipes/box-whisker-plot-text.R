@@ -31,6 +31,16 @@ five <- function(x, name) {
   iqr <- q[3] - q[1]
   inner <- q[c(1, 3)] + c(-1.5, 1.5) * iqr
   outer <- q[c(1, 3)] + c(-3, 3) * iqr
+  if (!tukey) {
+    # A value that only the rounding of the arithmetic sets apart from a fence
+    # lies on it, not beyond it.
+    on_value <- function(fence) {
+      near <- x[which.min(abs(x - fence))]
+      if (abs(near - fence) <= 1e-14 * max(abs(x))) near else fence
+    }
+    inner <- sapply(inner, on_value)
+    outer <- sapply(outer, on_value)
+  }
   if (tukey) {
     inner <- if (use_inner) pmax(min(x), pmin(max(x), inner)) else q[c(1, 3)]
     outer <- if (use_outer) pmax(min(x), pmin(max(x), outer)) else range(x)

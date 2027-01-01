@@ -15,7 +15,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <h1>
             Anthropometric Standardization (Growth Charts)</h1>
         <p> </p>
-        <p>Menu location: <b>Data_Transforming and Deriving_Anthropometric Standardization; Clinical Epidemiology_Growth Charts</b></p>
+        <p>Menu location: <b>Data_Transforming and Deriving_Anthropometric Standardization; Analysis_Clinical Epidemiology_Growth Charts</b></p>
         <p> </p>
         <p>This function provides standard deviation scores (z scores) for common anthropometric measures in children, such as height, weight, and BMI, with reference to British, US and WHO growth standards.</p>
         <p> </p>
@@ -33,11 +33,11 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>StatsDirect returns the z score for the measure, which is the number of standard deviations the child's measurement is from the average child of equivalent age (+ gestational age) and sex in the reference population.</p>
         <p> </p>
-        <p>The standard deviation score z ranges from -5 to +5 because StatsDirect considers more extreme values to be erroneous, so returns them as missing values.</p>
+        <p>Scores more than 3 standard deviations from the mean are corrected by the method of the World Health Organisation, unless you choose to show all z-values uncorrected or to censor (leave out) values more than 3 or 5 standard deviations from the mean.</p>
         <p> </p>
         <p>In terms of percentiles: z = 0 is the 50th percentile, or exactly average; z = 1 would be the 84th percentile and z = -1 would be the 16th percentile. The percentile is calculated using the standard normal distribution function (lower tail), which is the proportion of normal children expected to have that measurement or a lower measurement.</p>
         <p> </p>
-        <p>For BMI, in addition to a z score, StatsDirect returns a category [G3 Thin = grade 3 thinness; G2 Thin = grade 2 thinness; G1 Thin = grade 1 thinness; Normal = normal weight; Overweight = overweight; Obese = obese]. The adult equivalent BMI cut-off levels for these categories are: &lt;16 = G3 Thin; 16 to &lt;17 = G2 Thin; 17 to &lt;18.5 = G1 Thin; 18.5 to &lt;25 = Normal; 25 to &lt;30 = Overweight; &gt;30 = Obese.</p>
+        <p>For BMI, in addition to a z score, StatsDirect returns a category for children from 2 to 18 years old. The adult equivalent BMI cut-off levels for the categories are: under 16 = Grade 3 thinness; 16 to under 17 = Grade 2 thinness; 17 to under 18.5 = Grade 1 thinness; 18.5 to under 25 = Normal wt; 25 to under 30 = Overweight; 30 or more = Obese.</p>
         <p> </p>
         <p>The growth reference standards included are:</p>
         <p> </p>
@@ -91,7 +91,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         </p>
         <p>Test workbook (Other worksheet: BMI, Age (Years), Sex).</p>
         <p> </p>
-        <p>Selecting the British 1990 Growth Reference standard for the above gives:</p>
+        <p>Selecting the British 1990 Growth Reference standard for the above, and showing all z-values uncorrected, gives:</p>
         <p> </p>
         <table>
             <col />
@@ -112,35 +112,35 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
                     <td>13.23</td>
                     <td>M</td>
                     <td>-3.92786</td>
-                    <td>G3 Thin</td>
+                    <td>Grade 3 thinness</td>
                 </tr>
                 <tr>
                     <td>16.6044</td>
                     <td>13.45</td>
                     <td>M</td>
                     <td>-.9190669</td>
-                    <td>Normal</td>
+                    <td>Normal wt</td>
                 </tr>
                 <tr>
                     <td>16.3571</td>
                     <td>13.95</td>
                     <td>M</td>
                     <td>-1.251696</td>
-                    <td>G1 Thin</td>
+                    <td>Grade 1 thinness</td>
                 </tr>
                 <tr>
                     <td>19.3618</td>
                     <td>13.66</td>
                     <td>F</td>
                     <td>.0688321</td>
-                    <td>Normal</td>
+                    <td>Normal wt</td>
                 </tr>
                 <tr>
                     <td>19.9865</td>
                     <td>13.37</td>
                     <td>M</td>
                     <td>.7128484</td>
-                    <td>Normal</td>
+                    <td>Normal wt</td>
                 </tr>
                 <tr>
                     <td>23.9573</td>
@@ -161,14 +161,14 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
                     <td>13.39</td>
                     <td>M</td>
                     <td>-.0810537</td>
-                    <td>Normal</td>
+                    <td>Normal wt</td>
                 </tr>
                 <tr>
                     <td>18.5931</td>
                     <td>13.35</td>
                     <td>F</td>
                     <td>-.168254</td>
-                    <td>Normal</td>
+                    <td>Normal wt</td>
                 </tr>
                 <tr>
                     <td>31.8787</td>
@@ -182,14 +182,14 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
                     <td>13.95</td>
                     <td>F</td>
                     <td>-.3408737</td>
-                    <td>Normal</td>
+                    <td>Normal wt</td>
                 </tr>
                 <tr>
                     <td>21.7519</td>
                     <td>13.67</td>
                     <td>M</td>
                     <td>1.223346</td>
-                    <td>Normal</td>
+                    <td>Normal wt</td>
                 </tr>
             </tbody>
         </table>

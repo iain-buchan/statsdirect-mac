@@ -21,6 +21,11 @@ if (paired) {
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 n <- length(d)
+# Differences that are no further apart than rounding can make them, such as 0.4 - 0.3
+# and 0.3 - 0.2, are the same. The numbers behind a column of differences are not known.
+largest <- max(0, abs(if (paired) c(before, after) else d))
+reach <- if (paired) 2^(floor(log2(largest)) - 50) else 1e-10 * largest
+if (n >= 2 && sqrt(mean((d - mean(d))^2)) <= reach) d[] <- if (abs(mean(d)) <= reach) 0 else mean(d)
 se_d <- if (n >= 2) sd(d) / sqrt(n) else NA_real_
 if (n >= 2 && (se_d == 0 || se_d < 10 * .Machine$double.eps * abs(mean(d)))) {
   # R's t.test rejects differences that are constant to its working precision

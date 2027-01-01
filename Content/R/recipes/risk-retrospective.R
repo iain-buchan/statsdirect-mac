@@ -3,6 +3,9 @@
 # table: counts
 # settings: confidence = cco, px = pe
 
+# whole numbers, as in the report
+counts <- round(counts)
+
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 
 # Risk (retrospective): the StatsDirect help example (Sahai and Khurshid 1996, heavy

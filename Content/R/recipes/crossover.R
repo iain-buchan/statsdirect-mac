@@ -20,7 +20,7 @@ if (!is.null(baseline2)) { drug2 <- drug2 - baseline2; placebo2 <- placebo2 - ba
 # period 2
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE)
 pv <- function(p) {
   if (p < 0.0001) "P < 0.0001" else paste("P =", formatC(p, digits = 4, format = "f"))
 }

@@ -285,7 +285,9 @@ final class FollowOnStage: @unchecked Sendable {
     // The funnel plot that follows a logistic regression (Windows 5.4.16) or a Poisson regression (5.4.28), from a worksheet: the
     // invented hospitals of the Windows reference example. The regression is calculated from the worksheet's own values and its form
     // stands on that worksheet, as after a run from it. Funnel plot is pressed three times: as offered, observed/expected with an
-    // allowance for over-dispersion, and about a typed target. Each time the hospitals' column is ticked under Worksheet columns. The
+    // allowance for over-dispersion, and about a typed target. The second time the plot after a logistic regression leaves out the
+    // hospital of fewer than 100 cases, as in the Windows test (5.4.35), and the report says so and still lists it; the plot of rates
+    // has no such question. Each time the hospitals' column is ticked under Worksheet columns. The
     // numbers are those of the same runs with the column entered, which the engine and R suites check.
     @MainActor static func funnelFromWorksheet(_ v: Viewer, _ regression: [String: Any], _ operation: String, columns order: [String], titles expectedTitles: [String],
                                                units: Int, plot: String, target typed: Double, _ follow: Follow) async throws {
@@ -354,10 +356,12 @@ final class FollowOnStage: @unchecked Sendable {
         func option(_ name: String, _ value: String) -> [String: Any] { ["name": name, "kind": "option", "value": value] }
         func dispersion(_ value: Bool) -> [String: Any] { ["name": "overdispersion", "kind": "boolean", "value": value] }
         let target: [String: Any] = ["name": "target", "kind": "number", "value": typed]
+        let leavesOut = operation == "LogisticRegressionFunnelPlot"
+        func cases(_ least: Int) -> [[String: Any]] { leavesOut ? [["name": "leastcases", "kind": "integer", "value": least]] : [] }
         let runs: [(String, [[String: Any]])] = [
-            ("as offered", [unit, option("plot", plot), option("targetkind", "overall"), dispersion(false)]),
-            ("observed/expected with over-dispersion", [unit, option("plot", "ratio"), dispersion(true)]),
-            ("a typed target", [unit, option("plot", plot), option("targetkind", "typed"), target, dispersion(false)])]
+            ("as offered", [unit, option("plot", plot), option("targetkind", "overall"), dispersion(false)] + cases(1)),
+            ("observed/expected with over-dispersion", [unit, option("plot", "ratio"), dispersion(true)] + cases(100)),
+            ("a typed target", [unit, option("plot", plot), option("targetkind", "typed"), target, dispersion(false)] + cases(1))]
         for (run, answers) in runs {
             stage.set("\(label) from a worksheet, \(run)")
             let (child, result) = try await follow(parent, funnel, false, answers)
@@ -369,6 +373,9 @@ final class FollowOnStage: @unchecked Sendable {
             try check(values != nil && values == expected, "\(label), \(run), from the worksheet differs from the same run with the column entered: \(String(describing: values)) against \(String(describing: expected))")
             try check(values?["units"] as? Double == Double(units) && html.contains("Units (\(titles.last!)) = \(units)<"), "\(label), \(run), reads \(units) hospitals from the worksheet column: \(String(describing: values))")
             try check(listed && html.contains("<svg"), "\(label), \(run), lists the hospitals and draws its chart")
+            let note = "1 unit with fewer than 100 cases is not shown on the plot. It is in the table and in all the calculations."
+            let left = leavesOut && run == runs[1].0
+            try check(html.contains(note) == left && html.contains("not shown") == left, "\(label), \(run), \(left ? "says which units the plot leaves out" : "leaves no unit out")")
             try check(child.operationSnapshotSourceID == sheet.id, "\(label), \(run), stands on the regression's worksheet")
             _ = try await request(v, ["action": "release", "id": reference])
             v.remove(child)

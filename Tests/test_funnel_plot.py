@@ -1,4 +1,5 @@
-"""A funnel plot shows every unit of its table and leaves the units room, and its names and numbers stay clear of one another (Windows 5.4.30 to 5.4.32).
+"""A funnel plot shows every unit of its table, or those with the cases asked for, and leaves the units room, and its names and numbers stay
+clear of one another (Windows 5.4.30 to 5.4.32, and 5.4.35 for the number of cases).
 
 A user found that the funnel plot after a logistic regression left a unit out. The table named the unit, but the vertical axis stopped at 1.
 A risk-adjusted proportion is observed / expected times the overall proportion, so in a small unit it can lie above 1. The data here are the
@@ -6,13 +7,16 @@ help's worked example with a ninth hospital, where both of two operations ended 
 
 The limits of observed / expected, and of a rate, rise without end as the expected events go to none. Up to 5.4.30 the upper limit of a very
 small unit set the height of the plot, which pressed every unit into a line at the bottom. The plot now ends at the units' own height.
+
+Units with few cases can be left off the plot since 5.4.35. They stay in the table and in every calculation, and both the plot and the report
+say what is not shown.
 """
 import json
 import re
 import sys
 
 from test_menu import ROOT, Session
-from test_models_539 import FAILED, PASSED, ask, check, select
+from test_models_539 import FAILED, PASSED, Refused, ask, check, select
 from test_shared_engine_update import ReportText
 
 NUMBER = r'(-?[\d.]+)'
@@ -65,13 +69,23 @@ def picked(columns, *titles):
     return select(list(columns.items()), *(list(columns).index(title) for title in titles))
 
 
-def after_logistic(session, columns, settings):
+def least(cases):
+    """An answer to the question of how many cases a unit must have to be shown, which is asked with 1: every unit."""
+    def answer(prompt):
+        asked = {key: prompt.get(key) for key in ('prompt', 'defaultValue')}
+        check(asked == {'prompt': 'Show units with at least this many cases', 'defaultValue': 1}, 'the form asks which units to show and offers all of them', asked)
+        return cases
+    return answer
+
+
+def after_logistic(session, columns, settings, cases=1):
     run = ask(session, 'LogisticRegression', {
         'grouping': 'grouped', 'total': picked(columns, 'operations'), 'response': picked(columns, 'deaths'),
         'predictors': picked(columns, 'older', 'urgent'), 'intercept': True, 'weights': False}, keep=True)
     try:
         return ask(session, 'LogisticRegressionFunnelPlot', {
-            'unit': picked(columns, 'hospital'), **{key: settings[key] for key in ('plot', 'targetkind', 'overdispersion')}}, parent=run['id'])
+            'unit': picked(columns, 'hospital'), **{key: settings[key] for key in ('plot', 'targetkind', 'overdispersion')},
+            'leastcases': least(cases)}, parent=run['id'])
     finally:
         session.close(run['id'])
 
@@ -102,6 +116,18 @@ def funnels(session):
     check(picture.highest >= 2.477 and picture.top <= picture.names['Ninth'][1] <= picture.bottom, 'the axis reaches it, and it is named there',
           (picture.highest, picture.names['Ninth']))
 
+    # the same without the units of fewer than ten cases: the picture is that of the other eight, and no figure of the report changes
+    few = after_logistic(session, {title: values + [ninth.get(title, 0)] for title, values in columns.items()}, settings, cases=10)
+    fewer, eight = ReportText(few['html']), Picture(few)
+    eight.shown('without the units of fewer than ten cases', 8)
+    check('Ninth' in picture.names and 'Ninth' not in eight.names and eight.highest < picture.highest, 'a unit that is left off is not named there, and the axis ends lower',
+          (sorted(eight.names), eight.highest, picture.highest))
+    check(fewer.rows == text.rows, 'it stays in the table, and every figure there is the same', [row for row in fewer.rows if row not in text.rows])
+    note = '1 unit with fewer than 10 cases is not shown on the plot. It is in the table and in all the calculations. It lies outside the 95% limits.'
+    check(note in fewer.text and 'not shown' not in text.text, 'the report says what is left off, and that it lies outside the limits')
+    aside = '(units with fewer than 10 cases not shown)'
+    check(any(aside in name for name in eight.names) and not any('not shown' in name for name in picture.names), 'so does the plot itself', sorted(eight.names))
+
     # when both lived, observed / expected has a limit far above every unit there, for next to no death was expected of so few
     ninth['deaths'] = 0
     ratio = Picture(after_logistic(session, {title: values + [ninth.get(title, 0)] for title, values in columns.items()}, {**settings, 'plot': 'ratio'}))
@@ -121,10 +147,26 @@ def funnels(session):
     # Graphics, Funnel: few cases in every unit, so that both lower limits end at 0, and a unit where everybody had the event
     hospitals = [('Ashby', 12, 2), ('Birch', 9, 1), ('Calder', 11, 3), ('Dale', 8, 1), ('Eden', 10, 2), ('Firth', 3, 3)]
     columns = {title: [unit[i] for unit in hospitals] for i, title in enumerate(('hospital', 'operations', 'deaths'))}
-    plain = Picture(ask(session, 'FunnelPlot', {'grouping': 'grouped', 'unit': picked(columns, 'hospital'), 'events': picked(columns, 'deaths'),
-                                                'total': picked(columns, 'operations'), 'targetkind': 'overall', 'overdispersion': False}))
+    def graphics(cases):
+        return ask(session, 'FunnelPlot', {'grouping': 'grouped', 'unit': picked(columns, 'hospital'), 'events': picked(columns, 'deaths'),
+                                           'total': picked(columns, 'operations'), 'targetkind': 'overall', 'overdispersion': False, 'leastcases': least(cases)})
+
+    every = graphics(1)
+    plain = Picture(every)
     plain.shown('plain proportions of small units', 6)
     check(plain.highest == 1, 'plain proportions still end at 1', plain.highest)
+
+    # "at least": Eden has ten cases and is shown when ten are asked for; no unit has thirteen
+    ten = graphics(10)
+    check(len(Picture(ten).units) == 3 and ReportText(ten['html']).rows == ReportText(every['html']).rows, 'units with as many cases as are asked for are shown',
+          len(Picture(ten).units))
+    check('3 units with fewer than 10 cases are not shown on the plot. They are in the table and in all the calculations.' in ReportText(ten['html']).text,
+          'the report says how many are left off')
+    try:
+        refusal = f'nothing refused, {len(graphics(13)["html"])} characters'
+    except Refused as refused:
+        refusal = str(refused)
+    check('The plot would be empty: no unit has 13 cases or more. The largest has 12. Enter a smaller number of cases.' in refusal, 'a number of cases that no unit has is refused', refusal)
 
 
 if __name__ == '__main__':

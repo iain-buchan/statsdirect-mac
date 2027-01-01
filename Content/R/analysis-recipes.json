@@ -1031,7 +1031,7 @@
   },
   "WeightedUnivariateSummary": {
     "file": "weighted-univariate-summary.R",
-    "detail": "Weighted descriptive statistics of a column, as the help shows them in R."
+    "detail": "Weighted descriptive statistics of every selected column, as the help shows them in R."
   },
   "Wilcoxon": {
     "file": "wilcoxon-signed-ranks.R",

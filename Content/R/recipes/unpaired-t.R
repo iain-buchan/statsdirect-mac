@@ -15,14 +15,20 @@ low <- low[!is.na(low)]
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 alpha <- 1 - confidence
-equal <- t.test(high, low, var.equal = TRUE, conf.level = confidence)
-print(equal)
-unequal <- t.test(high, low, conf.level = confidence)
-print(unequal)
+both_constant <- var(high) == 0 && var(low) == 0
+if (!both_constant) {
+  equal <- t.test(high, low, var.equal = TRUE, conf.level = confidence)
+  print(equal)
+  unequal <- t.test(high, low, conf.level = confidence)
+  print(unequal)
+}
 
 # The F test that StatsDirect uses to compare the variances
-f <- var.test(high, low, conf.level = confidence)
-print(f)
+compare_variances <- var(high) > 0 && var(low) > 0
+if (compare_variances) {
+  f <- var.test(high, low, conf.level = confidence)
+  print(f)
+}
 
 # The report's other lines, to 6 decimal places
 six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
@@ -42,7 +48,18 @@ report <- function(r, label) {
         pt(tc, r$parameter, ncp = r$statistic, lower.tail = FALSE)
   cat(sprintf("Power (for %g%% significance) = %.2f%%\n", 100 * alpha, 100 * pw))
 }
-report(equal, "Assuming equal variances")
-report(unequal, "Assuming unequal variances")
-cat("Two sided F test is", if (f$p.value < 0.05) "significant" else "not significant",
-    "\n")
+if (both_constant) {
+  cat("The t tests cannot be made because neither sample varies.\n")
+  cat("Assuming equal variances\nCombined standard error = 0\ndf =", length(high) + length(low) - 2L, "\n")
+  cat("t = *  One sided P = *  Two sided P = *\n")
+  cat(pct, "confidence interval for difference between means =", six(delta), "to", six(delta), "\n")
+  cat("Power = *\nAssuming unequal variances\nCombined standard error = 0\ndf = *\n")
+  cat("t(d) = *  One sided P = *  Two sided P = *\n")
+  cat(pct, "confidence interval for difference between means = * to *\nPower = *\n")
+} else {
+  report(equal, "Assuming equal variances")
+  report(unequal, "Assuming unequal variances")
+}
+if (compare_variances) {
+  cat("Two sided F test is", if (f$p.value < 0.05) "significant" else "not significant", "\n")
+} else cat("F test not calculated because a sample variance is zero.\n")

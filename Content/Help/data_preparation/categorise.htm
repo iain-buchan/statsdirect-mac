@@ -19,13 +19,14 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>This function enables you to categorise any set of data into groups that you specify, for example ages into age groups.</p>
         <p> </p>
-        <p>Typically, a <a href="../basics/measurement_scales.htm">continuous </a>variable might be divided into categories or groups. Take the IgM variable in the parametric sheet of the test workbook for example; this has 298 observations which you might want to summarise in ranges of values. In order to do this, simply select the Data_Grouping_Categorise menu item then select the IgM column of data. You are presented with different ways to group your data into bins (intervals) of counts:</p>
+        <p>Typically, a <a href="../basics/measurement_scales.htm">continuous </a>variable might be divided into categories or groups. Take the IgM variable in the parametric sheet of the test workbook for example; this has 298 observations which you might want to summarise in ranges of values. In order to do this, simply select Categorise from the menu, then the IgM column of data. You are presented with different ways to group your data into bins (intervals) of counts:</p>
         <ul>
-            <li>Quartiles: 4 bins (&lt; lower quartile, lower quartile to median, median to upper quartile, &gt;= upper quartile)</li>
-            <li>Quintiles: 5 bins (&lt; first quintile… &gt;=	fourth quintile)</li>
-            <li>Deciles: 10 bins (&lt;first decile… &gt;=ninth decile)</li>
-            <li>Age groups: one of four common groupings (&lt;15, 15-19… five yearly bands to 85+; &lt;15, 15-24… ten yearly bands to 85+; &lt;1, 1-4… five yearly bands to 85+; &lt;1, 1-4… ten yearly bands to 75+)</li>
-            <li>User-defined: from minimum min, in k intervals of equal size = step (&lt;min + 1 * step, &gt;= min + 1 * step to &lt; min + 2 * step… in k intervals to &gt;= min + k * step)</li>
+            <li>Tertiles: 3 bins (&lt;= first tertile, &gt; first to &lt;= second tertile, &gt; second tertile)</li>
+            <li>Quartiles: 4 bins (&lt;= lower quartile, &gt; lower quartile to &lt;= median, &gt; median to &lt;= upper quartile, &gt; upper quartile)</li>
+            <li>Quintiles: 5 bins (&lt;= first quintile… &gt; fourth quintile)</li>
+            <li>Deciles: 10 bins (&lt;= first decile… &gt; ninth decile)</li>
+            <li>Age groups: one of four common groupings (&lt;15, 15-19… five yearly bands to 85+; &lt;15, 15-24… ten yearly bands to 85+; &lt;1, 1-4… five yearly bands to 85+; &lt;1, 1-4, 5-14, 15-34, 35-64, 65-74, 75+). An age of exactly 15 belongs to the group that starts at 15.</li>
+            <li>User-defined: from minimum min, in k intervals of equal size = step (&lt;= min + 1 * step, &gt; min + 1 * step to &lt;= min + 2 * step… &gt; min + (k - 1) * step)</li>
         </ul>
         <p> </p>
         <p>Using the IgM example in quartiles:</p>
@@ -37,24 +38,24 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
                 <td style="text-decoration: underline;text-align: right;">count</td>
             </tr>
             <tr>
-                <td>&lt; 0.5</td>
-                <td style="text-align: right;">56</td>
+                <td>&lt;= 0.5</td>
+                <td style="text-align: right;">88</td>
             </tr>
             <tr>
-                <td>&gt;= 0.5; &lt; 0.7</td>
-                <td style="text-align: right;">67</td>
+                <td>&gt; 0.5; &lt;= 0.7</td>
+                <td style="text-align: right;">73</td>
             </tr>
             <tr>
-                <td>&gt;= 0.7; &lt; 1</td>
-                <td style="text-align: right;">98</td>
+                <td>&gt; 0.7; &lt;= 1</td>
+                <td style="text-align: right;">76</td>
             </tr>
             <tr>
-                <td>&gt;= 1</td>
-                <td style="text-align: right;">77</td>
+                <td>&gt; 1</td>
+                <td style="text-align: right;">61</td>
             </tr>
         </table>
         <p> </p>
-        <p>Using the IgM example in 10 intervals of 0.5 from:</p>
+        <p>Using the IgM example in 10 intervals of 0.5 from 0:</p>
         <table style="caption-side: top;">
             <col />
             <col />
@@ -63,44 +64,44 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
                 <td style="text-decoration: underline;text-align: right;">count</td>
             </tr>
             <tr>
-                <td>&lt; 0.5</td>
-                <td style="text-align: right;">56</td>
+                <td>&lt;= 0.5</td>
+                <td style="text-align: right;">88</td>
             </tr>
             <tr>
-                <td>&gt;= 0.5; &lt; 1</td>
-                <td style="text-align: right;">165</td>
+                <td>&gt; 0.5; &lt;= 1</td>
+                <td style="text-align: right;">149</td>
             </tr>
             <tr>
-                <td>&gt;= 1; &lt; 1.5</td>
-                <td style="text-align: right;">54</td>
+                <td>&gt; 1; &lt;= 1.5</td>
+                <td style="text-align: right;">44</td>
             </tr>
             <tr>
-                <td>&gt;= 1.5; &lt; 2</td>
-                <td style="text-align: right;">14</td>
+                <td>&gt; 1.5; &lt;= 2</td>
+                <td style="text-align: right;">11</td>
             </tr>
             <tr>
-                <td>&gt;= 2; &lt; 2.5</td>
-                <td style="text-align: right;">6</td>
+                <td>&gt; 2; &lt;= 2.5</td>
+                <td style="text-align: right;">4</td>
             </tr>
             <tr>
-                <td>&gt;= 2.5; &lt; 3</td>
-                <td style="text-align: right;">2</td>
-            </tr>
-            <tr>
-                <td>&gt;= 3; &lt; 3.5</td>
-                <td style="text-align: right;">0</td>
-            </tr>
-            <tr>
-                <td>&gt;= 3.5; &lt; 4</td>
-                <td style="text-align: right;">0</td>
-            </tr>
-            <tr>
-                <td>&gt;= 4; &lt; 4.5</td>
-                <td style="text-align: right;">0</td>
-            </tr>
-            <tr>
-                <td>&gt;= 4.5</td>
+                <td>&gt; 2.5; &lt;= 3</td>
                 <td style="text-align: right;">1</td>
+            </tr>
+            <tr>
+                <td>&gt; 3; &lt;= 3.5</td>
+                <td style="text-align: right;">0</td>
+            </tr>
+            <tr>
+                <td>&gt; 3.5; &lt;= 4</td>
+                <td style="text-align: right;">0</td>
+            </tr>
+            <tr>
+                <td>&gt; 4; &lt;= 4.5</td>
+                <td style="text-align: right;">1</td>
+            </tr>
+            <tr>
+                <td>&gt; 4.5</td>
+                <td style="text-align: right;">0</td>
             </tr>
         </table>
         <p> </p>

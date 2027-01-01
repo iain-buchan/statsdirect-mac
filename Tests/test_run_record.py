@@ -88,7 +88,7 @@ differing = [f.name for f in sorted((upstream / 'recipes').glob('*.R')) if not (
 check(not differing and all(manifest.get(op) == entry for op, entry in pinned.items()) and (ROOT / 'Content/R/session.R').is_file() and (ROOT / 'Content/R/data-files.R').is_file(),
       'Content/R holds the pinned engine\'s %d recipes and %d manifest entries unchanged (the Mac manifest has %d) beside session.R and data-files.R' % (len(list((upstream / 'recipes').glob('*.R'))), len(pinned), len(manifest)))
 missing = [op for op in manifest if not (ROOT / 'FullEngine/publish/Operations' / (op + '.xml')).is_file()]
-helpers = {'chart-common.R', 'dose-response-common.R', 'kappa-common.R'}
+helpers = {'begg-common.R', 'chart-common.R', 'dose-response-common.R', 'kappa-common.R'}
 # the first line is one that RScriptWriter.Parse takes for a line about the recipe itself, and leaves out of the script
 headed = [f.name for f in (ROOT / 'Content/R/recipes').glob('*.R') if f.name not in helpers and not re.match('# (StatsDirect recipe|From the help|hand-edited)', f.read_text())]
 check(len(manifest) >= 28 and not missing and not headed and all((ROOT / 'Content/R/recipes' / e['file']).is_file() for e in manifest.values()),

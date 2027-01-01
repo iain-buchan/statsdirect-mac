@@ -31,7 +31,17 @@ library(survival)
 # R's standard test: the log-rank test. Its Observed and Expected are the report's
 # observed deaths and extents of exposure to risk of death, and its chi-square is the
 # report's, both using the hypergeometric variance at each death time
-if (any(dead == 1)) print(survdiff(Surv(time, dead) ~ stage))
+# An optional comparison from survival may be singular even when the
+# individual groups and observed and expected deaths can be reported.
+show_survdiff <- function(test) {
+  tryCatch({
+    if (sum(test$exp > 0) < 2) cat("No comparison by survdiff. Fewer than two groups have expected deaths.\n")
+    else print(test)
+  }, error = function(e) {
+    cat("Survival comparison not made by survdiff. Check the groups at risk and the variance matrix.\n")
+  })
+}
+if (any(dead == 1)) show_survdiff(survdiff(Surv(time, dead) ~ stage))
 
 six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
@@ -114,7 +124,7 @@ hazard_ratios(lr$O, lr$E, level = confidence)
 # ratio across the tables. R's estimate, interval and two sided P agree with the
 # report's Fisher figures to five decimal places
 death_tables <- function(time, dead, group) {
-  cells <- NULL
+  cells <- numeric(0)
   for (t in sort(unique(time[dead == 1]))) {
     atrisk <- time >= t
     ni <- tabulate(group[atrisk], 2)
@@ -194,7 +204,7 @@ cat("Exact mid-P one sided ", pv(min(upper_mid, 1 - upper_mid)), ", two sided ",
 # Generalised Wilcoxon test. R's nearest is the Peto and Peto modification, with the
 # Kaplan-Meier estimate as the weight (rho = 1): chi-square 5.45, against the report's
 # 5.488 with the Peto-Prentice weight described above
-if (any(dead == 1)) print(survdiff(Surv(time, dead) ~ stage, rho = 1))
+if (any(dead == 1)) show_survdiff(survdiff(Surv(time, dead) ~ stage, rho = 1))
 wilcoxon_name <- c("Peto-Prentice", "Gehan-Breslow", "Tarone-Ware")[as.integer(wt_method)]
 cat("Generalised Wilcoxon (", wilcoxon_name, "):\n", sep = "")
 show_test(rank_test(time, dead, stage, wilcoxon = TRUE), groups = FALSE)
@@ -202,7 +212,7 @@ show_test(rank_test(time, dead, stage, wilcoxon = TRUE), groups = FALSE)
 # A stratified run: the test within each stratum, then the scores and variance matrices summed over the strata for the combined test
 if (!is.null(stratum)) {
   strata <- sort(unique(stratum))
-  if (any(dead == 1)) print(survdiff(Surv(time, dead) ~ stage + strata(stratum)))
+  if (any(dead == 1)) show_survdiff(survdiff(Surv(time, dead) ~ stage + strata(stratum)))
   combined <- function(wilcoxon) {
     total <- NULL
     for (s in strata) {

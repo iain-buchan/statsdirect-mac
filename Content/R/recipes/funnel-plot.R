@@ -1,7 +1,7 @@
 # StatsDirect recipe: Funnel plot of the units' proportions of events, with Spiegelhalter's exact limits.
 # Written for Funnel in the Graphics menu; the data and settings above come from the run.
 # data: unit = unit, events = events, total = total, outcome = outcome
-# settings: target_kind = targetkind, target = target, overdispersion = overdispersion
+# settings: target_kind = targetkind, target = target, overdispersion = overdispersion, least_cases = leastcases
 # hand-edited: grouped or individual data, whichever the run used
 
 # Funnel plot for comparing the proportions of units (hospitals, surgeons), without adjustment for risk.
@@ -82,12 +82,17 @@ for (i in seq_along(cases))
   cat(labels[i], cases[i], observed[i], six(proportion[i]),
       six(inner[i, 1]), six(inner[i, 2]), six(outer[i, 1]), six(outer[i, 2]), flag[i], "\n")
 
-# The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units
+# The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units.
+# Units with fewer cases than least_cases are left off the plot alone: they are in everything above.
+if (is.null(least_cases)) least_cases <- 1
+shown <- cases >= least_cases
+if (!any(shown)) stop("The plot would be empty: no unit has ", least_cases, " cases or more.")
+left_out <- if (all(shown)) "" else paste0(" (units with fewer than ", least_cases, " cases not shown)")
 grid <- unique(round(seq(1, max(cases), length.out = min(max(cases), 2000))))
-plot(cases, proportion, xlim = c(0, max(cases)), ylim = range(proportion, limits(min(cases), 0.001), theta), pch = 16,
-     xlab = "Number of cases", ylab = "Proportion", main = "Funnel plot")
+plot(cases[shown], proportion[shown], xlim = c(0, max(cases)), ylim = range(proportion[shown], limits(min(cases[shown]), 0.001), theta), pch = 16,
+     xlab = paste0("Number of cases", left_out), ylab = "Proportion", main = "Funnel plot")
 abline(h = theta)
 matlines(grid, limits(grid, 0.025), lty = 2, col = "black")
 matlines(grid, limits(grid, 0.001), lty = 1, col = "red")
-beyond <- above(0.001) | below(0.001)
+beyond <- shown & (above(0.001) | below(0.001))
 if (any(beyond)) text(cases[beyond], proportion[beyond], labels[beyond], pos = 4, cex = 0.8)

@@ -237,6 +237,7 @@ internal static class ReportNotebook
         if (!record.TryGetProperty("inputs", out JsonElement inputs) || inputs.ValueKind != JsonValueKind.Array || inputs.GetArrayLength() > MaximumInputs)
             throw Failure("the inputs array of \"" + title + "\" is missing, malformed or too large", "Rerun the analysis and export the new report.");
         var heldKeys = new HashSet<string>(StringComparer.Ordinal);
+        var earlier = new List<object[]>();   // the columns of the inputs before the one in work
         int index = 0;
         foreach (JsonElement input in inputs.EnumerateArray())
         {
@@ -264,7 +265,9 @@ internal static class ReportNotebook
                     for (int i = 0; i < stored.Length; i++)
                     {
                         ValidateValues(stored[i].Value, context, budget);
-                        VerifyHash(pointer.Columns[i], JsonValues(stored[i].Value), context);
+                        object[] kept = JsonValues(stored[i].Value);
+                        VerifyHash(pointer.Columns[i], kept, context);
+                        earlier.Add(kept);
                         columns.Add(new JsonObject { ["title"] = stored[i].Name, ["values"] = Copy(stored[i].Value) });
                     }
                 }
@@ -279,6 +282,7 @@ internal static class ReportNotebook
                         if (values == null || !string.IsNullOrEmpty(values.Unavailable))
                             throw Failure(context + " could not be read" + (string.IsNullOrWhiteSpace(values?.Unavailable) ? "" : " (" + values.Unavailable + ")"), "Open the unchanged original workbook, or rerun the analysis and export its new report.");
                         if (values.Columns.Count != pointer.Columns.Count) throw Failure(context + " returned incomplete columns", "Open the unchanged original workbook, or rerun the analysis.");
+                        if (values.Columns.All(column => column?.Values != null)) values.SettleAgain(pointer, earlier);
                         var copied = new FrameValues();
                         for (int i = 0; i < values.Columns.Count; i++)
                         {
@@ -295,6 +299,7 @@ internal static class ReportNotebook
                     }
                     dataset["storedData"] = "Workbook values captured for this export; saved verification hashes were checked where present";
                     dataset["resolvedPointer"] = JsonSerializer.SerializeToNode(frame.Pointer);
+                    earlier.AddRange(frame.Values.Columns.Select(column => column.Values));
                     for (int i = 0; i < frame.Values.Columns.Count; i++)
                     {
                         ColumnValues column = frame.Values.Columns[i];

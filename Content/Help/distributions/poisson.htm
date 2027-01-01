@@ -37,17 +37,9 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><u>Technical Validation</u>
         </p>
-        <p>StatsDirect calculates cumulative probabilities that (≤,≥,=) r random events are contained in an interval when the average number of such events per interval is μ. The gamma function is a generalised factorial function and it is used to calculate each Poisson probability (<a href="../references/reference_list.htm#ref-knusel-1986">Knusel, 1986</a>). The core algorithm evaluates the logarithm of the gamma function (<a href="../references/reference_list.htm#ref-cody-1967">Cody and Hillstrom, 1967</a>; <a href="../references/reference_list.htm#ref-abramowitz-1972">Abramowitz and Stegun 1972</a>; <a href="../references/reference_list.htm#ref-macleod-1989">Macleod, 1989</a>) to the limit of 64-bit precision. The inverse is found using a bisection algorithm to one order of magnitude larger than the limit of 64-bit precision.</p>
+        <p>StatsDirect calculates cumulative probabilities that (≤,≥,=) r random events are contained in an interval when the average number of such events per interval is μ. Each probability is calculated with the exact factorial for up to 22 events and with Stirling's series for more, so that it keeps its figures when μ is large. The smaller tail is added up directly, and the larger is its complement. The inverse is found using a bisection algorithm to one order of magnitude larger than the limit of 64-bit precision.</p>
         <p> </p>
-        <p>Γ(*) is the gamma function:</p>
-        <p>
-            <span class="help-equation help-equation-artwork help-math-ignore" data-equation-source-key="d53fb7fae09194c2920628f439cdc5e7aa7993b1723c3b069875e815255c1061"><span class="help-equation-accessible help-equation-live">$\begin{array}{l}
-\displaystyle \displaystyle \Gamma (x) = \int_0^{\infty} t^{x-1}e^{-t} \space dt, \space x&gt;0
-\end{array}$</span><img src="../resources/help-editor-runtime/equation-artwork/7a0898c8e04a982cb1c4cb9cf7eb7ccc7c7646243533c606944cc3d79d88022b.svg" alt="" aria-hidden="true" class="help-equation-original" /></span>
-        </p>
-        <p>Γ(1)=1</p>
-        <p>Γ(x+1)=xΓ(x)</p>
-        <p>Γ(n)=(n-1)!</p>
+        <p>The probabilities are right to at least 11 significant figures: this was tested against an exact calculation, with means of up to 10,000.</p>
         <p> </p>
         <p><u>Example</u>
         </p>

@@ -17,8 +17,15 @@ m <- ncol(flow)
 # children and residual (within children) mean squares give the one way random
 # effects intra-class correlation and the within-subjects standard deviation
 long <- data.frame(reading = as.vector(flow), child = factor(rep(1:n, m)))
-a <- anova(lm(reading ~ child, data = long))
-print(a)
+if (all(flow == flow[1])) {
+  msb <- msw <- 0
+  cat("Analysis of variance not made because all readings are equal.\n")
+} else {
+  a <- anova(lm(reading ~ child, data = long))
+  print(a)
+  msb <- a["child", "Mean Sq"]
+  msw <- a["Residuals", "Mean Sq"]
+}
 
 # The report's lines to 6 places. The interval for the coefficient comes from the F
 # distribution of MSB/MSW on n - 1 and n(m - 1) degrees of freedom
@@ -29,8 +36,6 @@ pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
-msb <- a["child", "Mean Sq"]
-msw <- a["Residuals", "Mean Sq"]
 icc <- (msb - msw) / (msb + (m - 1) * msw)
 f <- msb / msw
 fu <- qf((1 + confidence) / 2, n - 1, n * (m - 1))
@@ -57,7 +62,9 @@ same <- function(v, tolerance = 0) {
 ksd <- same(child_sd, 4e-15 * max(abs(flow)))
 kmean <- same(child_mean)
 tied <- anyDuplicated(ksd) > 0 || anyDuplicated(kmean) > 0
-kt <- cor.test(ksd, kmean, method = "kendall", exact = FALSE, continuity = TRUE)
+kt <- if (all(ksd == ksd[1]) || all(kmean == kmean[1]))
+  list(estimate = NA_real_, p.value = NA_real_) else
+  cor.test(ksd, kmean, method = "kendall", exact = FALSE, continuity = TRUE)
 if (!tied && n <= 170) {
   # The distribution is symmetric. Use its small tail directly rather than
   # subtracting an almost-one CDF, which can lose a tiny positive-association P.

@@ -2,6 +2,12 @@
 # From the help's R code (clinical_epidemiology/diagnostic.htm); the data and settings above come from the run.
 # settings: tp = a, fp = b, fn = c, tn = d, confidence = cco
 
+# whole numbers, as in the report
+tp <- round(tp)
+fp <- round(fp)
+fn <- round(fn)
+tn <- round(tn)
+
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 
 # Diagnostic test 2 by 2 table: the StatsDirect help example (a hypothetical serum

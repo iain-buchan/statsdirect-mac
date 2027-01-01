@@ -138,10 +138,7 @@ bias_indicators <- function(y, v) {
     return(invisible(NULL))
   }
   w <- 1 / v
-  dev <- (y - sum(w * y) / sum(w)) / sqrt(v - 1 / sum(w))
-  tied <- anyDuplicated(dev) > 0 || anyDuplicated(v) > 0
-  begg <- cor.test(dev, v, method = "kendall", exact = if (tied) FALSE else NULL,
-                   continuity = TRUE)
+  begg <- sd_begg(y, v, sum(w * y) / sum(w), 1 / sum(w))
   cat("Begg-Mazumdar: Kendall's tau = ", six(begg$estimate), "  ", pv(begg$p.value),
       if (k < 11 && !is.na(begg$estimate)) " (low power)", "\n", sep = "")
   bias_level <- 1 - 2 * (1 - confidence)

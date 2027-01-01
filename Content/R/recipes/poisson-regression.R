@@ -42,6 +42,15 @@ if (fit$converged && !fit$boundary) {
   refined <- update(fit, start = refit_start, control = glm.control(epsilon = refit_epsilon, maxit = 100))
   if (refined$converged && !refined$boundary && refined$rank == fit$rank) fit <- refined
 }
+# A fitted count passes through both log and exp. Check the counts themselves
+# before dividing by the residual scale, which is zero for a perfect fit.
+perfect <- fit$converged && all(response > 0 &
+  abs(fitted(fit) - response) <= 8 * .Machine$double.eps * response)
+if (perfect) {
+  fit$deviance <- 0
+  if (intercept && length(unique(if (is.null(exposure)) response else response / exposure)) == 1L)
+    fit$null.deviance <- 0
+}
 print(summary(fit))
 
 # The report's lines to 6 places
@@ -141,7 +150,7 @@ r2i <- if (intercept && ll0 != 0) 1 - ll / ll0 else NA_real_
 cat("Deviance with no covariates =", six(null_deviance), "\n")
 cat("Pseudo (deviance based) R-square =", six(r2), "\n")
 cat("Pseudo (McFadden, likelihood ratio index) R-square =", six(r2i), "\n")
-pearson <- sum(residuals(fit, type = "pearson")^2)
+pearson <- if (perfect) 0 else sum(residuals(fit, type = "pearson")^2)
 cat("Pearson goodness of fit =", six(pearson), " df =", fit$df.residual, " ",
     pv(if (fit$df.residual > 0) pchisq(pearson, fit$df.residual, lower.tail = FALSE) else NA_real_), "\n")
 scale <- if (fit$df.residual > 0 && pearson > 0) pearson / fit$df.residual else NA_real_

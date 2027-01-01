@@ -148,10 +148,7 @@ regression <- function(y, x, label, spread) {
 }
 if (k > 3) {
   wx <- 1 / se^2
-  ts <- (p - sum(p * wx) / sum(wx)) / sqrt(se^2 - 1 / sum(wx))
-  tied <- anyDuplicated(ts) > 0 || anyDuplicated(se^2) > 0
-  begg <- cor.test(ts, se^2, method = "kendall", exact = if (tied) FALSE else NULL,
-                   continuity = TRUE, conf.level = confidence)
+  begg <- sd_begg(p, se^2, sum(p * wx) / sum(wx), 1 / sum(wx))
   cat("Begg-Mazumdar: Kendall's tau =", six(begg$estimate), " ", pv(begg$p.value),
       if (k < 11 && !is.na(begg$estimate)) "(low power)\n" else "\n")
   egger_figures <- regression(p / se, 1 / se, "Egger", diff(range(1 / se)) > 1e-12 * max(1 / se))

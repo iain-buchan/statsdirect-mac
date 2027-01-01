@@ -16,8 +16,9 @@ cat(names(samples)[1], ": n =", length(x), " mean =", six(mean(x)), " sd =", six
 cat(names(samples)[2], ": n =", length(y), " mean =", six(mean(y)), " sd =", six(sd(y)), "\n")
 d <- mean(x) - mean(y)
 se <- sqrt(var(x) / length(x) + var(y) / length(y))
-z <- d / se
+z <- if (se > 0) d / se else NA_real_
 cat("Difference between means =", six(d), "  standard error =", six(se), "\n")
-cat("z =", six(z), "  Two sided", pv(2 * pnorm(-abs(z))), "\n")
+if (is.na(z)) cat("z = *  One sided P = *  Two sided P = *  The standard error is zero.\n") else
+  cat("z =", six(z), "  Two sided", pv(2 * pnorm(-abs(z))), "\n")
 cat(pct, "confidence interval for the difference =", six(d - qnorm((1 + confidence) / 2) * se),
     "to", six(d + qnorm((1 + confidence) / 2) * se), "\n")

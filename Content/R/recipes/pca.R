@@ -12,13 +12,19 @@ q <- q[complete.cases(q), , drop = FALSE]
 # Agreement worksheet columns Question 1 to 4.
 if (is.null(names(q)) || any(names(q) == "")) names(q) <- paste("Item", seq_along(q))
 
-# Items that load on the first component with the opposite sign to the first item
+# Items that load on the first component with the opposite sign to most of the items
 # are reversed, as the report did for questions 3 and 4, so that all the items
-# point the same way (a component's sign is arbitrary, so the first item fixes
-# it); then R's standard principal components analysis of the correlation matrix
+# point the same way (a component's sign is arbitrary; if the items are divided
+# equally the first item fixes it); then R's standard principal components analysis
+# of the correlation matrix
 if (isTRUE(correct)) {   # items whose first loading has the other sign are reversed, when the run asked
-  loading1 <- prcomp(q, scale. = TRUE)$rotation[, 1]
-  reverse <- which(sign(loading1) != sign(loading1[1]))
+  first <- prcomp(q, scale. = TRUE)
+  loading1 <- first$rotation[, 1]
+  # none for an item that does not vary, nor when the first two components have the same variance
+  loading1[abs(loading1) < 1e-12 | first$sdev[1]^2 - first$sdev[2]^2 <= 1e-12 * first$sdev[1]^2] <- 0
+  way <- sign(loading1)
+  if (sum(way) < 0 || (sum(way) == 0 && isTRUE(way[way != 0][1] < 0))) loading1 <- -loading1
+  reverse <- which(loading1 < 0)
   reversed <- names(q)[reverse]
   cat("Sign was reversed for:", paste(reversed, collapse = "; "), "\n")
   for (j in reverse) q[[j]] <- max(q[[j]]) + min(q[[j]]) - q[[j]]
@@ -53,7 +59,7 @@ for (kind in c("raw", "standardized")) {
   x <- if (kind == "raw") q else as.data.frame(scale(q))
   a <- alpha(x)
   lower <- 1 - (1 - a) * qf(confidence, n - 1, (n - 1) * (k - 1))
-  if (lower < 0 || lower > a) lower <- 0
+  if (is.finite(lower) && (lower < 0 || lower > a)) lower <- 0
   cat("With", kind, "variables: Scale reliability alpha =", six(a),
       paste0("(", 100 * confidence, "% lower confidence limit ="), six(lower), ")\n")
   for (j in 1:k) {

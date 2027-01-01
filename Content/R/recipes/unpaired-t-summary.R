@@ -48,7 +48,7 @@ cat(sprintf("Mean of the first sample = %s  (n = %d)\n", six(xbar1), n1))
 cat(sprintf("Mean of the second sample = %s  (n = %d)\n", six(xbar2), n2))
 report <- function(r, label, t) {
   cat(label, "\n")
-  cat("Combined standard error =", six(delta / r$statistic), "  df =",
+  cat("Combined standard error =", six(r$stderr), "  df =",
       six(r$parameter), " ", t, "=", six(r$statistic), "\n")
   cat(sprintf("One sided P = %.4f   Two sided P = %.4f\n", r$p.value / 2, r$p.value))
   cat(pct, "confidence interval for difference between means =", six(r$conf.int[1]),

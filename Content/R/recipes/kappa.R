@@ -56,16 +56,17 @@ w <- if (method == "2") 1 - (outer(1:g, 1:g, "-") / (g - 1))^2 else if (method =
 print(w)
 pow <- sum(w * p)
 pew <- sum(w * outer(row_p, col_p))
-kappaw <- (pow - pew) / (1 - pew)
+fixed <- method == "3" && is.finite(pew) && pew != 1 && kappa_fixed_by_margin(w, counts)
+kappaw <- if (fixed) 0 else (pow - pew) / (1 - pew)
 wi <- as.vector(w %*% col_p)     # the mean weight of each row grade
 wj <- as.vector(t(w) %*% row_p)  # and of each column grade
-se0w <- sqrt(sum(outer(row_p, col_p) * (w - outer(wi, wj, "+"))^2) - pew^2) /
+se0w <- if (fixed) NA_real_ else sqrt(sum(outer(row_p, col_p) * (w - outer(wi, wj, "+"))^2) - pew^2) /
   ((1 - pew) * sqrt(n))
 s <- 0
 for (i in 1:g) for (j in 1:g) {
   s <- s + p[i, j] * (w[i, j] * (1 - pew) - (wi[i] + wj[j]) * (1 - pow))^2
 }
-sew <- sqrt((s - (pow * pew - 2 * pew + pow)^2) / (n * (1 - pew)^4))
+sew <- if (fixed) 0 else sqrt((s - (pow * pew - 2 * pew + pow)^2) / (n * (1 - pew)^4))
 cat("Cohen's kappa (weighted by ", c("1" = "1-abs(i-j)/(k-1)", "2" = "1-[(i-j)/(k-1)]^2", "3" = "the table of weights")[as.character(method)], ")\n", sep = "")
 if (is.null(text_grades) || !setequal(grades, unlist(saved_grades, use.names = FALSE)))
   text_grades <- any(!is.finite(kappa_numeric_labels(grades)))

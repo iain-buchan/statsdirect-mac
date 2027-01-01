@@ -1498,6 +1498,8 @@ internal sealed class ColumnView(int rows)
     public bool SearchReady;
     public const ulong UncertainKey = 1UL << (LevelAt - 4), CheckTogether = 1UL << (LevelAt - 5);
     public const ulong SearchBits = UncertainKey | CheckTogether;
+    public int CutFrom, CutTo = -1;
+    public double CutGap;
     public readonly Cells?[] Looks = new Cells?[EvalContext.LastLook + 1];
     /// <summary>The column's own cells while those of a look stand in their place, and which look that is.</summary>
     public double[] Numbers = [];
@@ -1552,7 +1554,7 @@ internal sealed class ColumnView(int rows)
         row1 = Math.Min(row1, Known.Length - 1);
         if (row0 > row1) return;
         Array.Clear(Known, row0, row1 - row0 + 1);
-        CheckedTo = -1;
+        CheckedTo = CutTo = -1;
         if (Shifts != null) Array.Clear(Shifts, row0, row1 - row0 + 1);
         foreach (var cells in Looks) if (cells != null && cells.From <= row1 && cells.To >= row0) (cells.From, cells.To, cells.AskedTo) = (0, -1, -1);
     }
@@ -1715,6 +1717,12 @@ internal sealed partial class Calculator
                 if (together) Look(EvalContext.Together);
                 same &= !moves;
                 hairs = 0;
+                if (book.FormulaTimeLimit > 0 && Stopwatch.GetElapsedTime(since).TotalMilliseconds > book.FormulaTimeLimit) apart = true;
+            }
+            if (!apart && choicesToCheck && hairs != 0 && !ctx.ProductDiffers &&
+                definition.Root is FuncNode { Def.Name: "COUNTIFS" or "SUMIFS" } filter)
+            {
+                if (FixedCut(filter, definition.Kind, sheet, row, col, result)) hairs = 0;
                 if (book.FormulaTimeLimit > 0 && Stopwatch.GetElapsedTime(since).TotalMilliseconds > book.FormulaTimeLimit) apart = true;
             }
             if (ctx.ProductDiffers) Look(EvalContext.DirectProducts);
@@ -2039,6 +2047,106 @@ internal sealed partial class Calculator
             }
         }
         return true;
+    }
+
+    // A one-sided test against a member of its own range always ties the
+    // member itself, including its 15-figure text conversion. Only an
+    // isolated member surrounded by sufficiently large gaps qualifies.
+    bool FixedCut(FuncNode call, FormulaKind kind, Sheet sheet, int row, int col, in Value result)
+    {
+        if (!result.IsNumber || ctx.Theirs || ctx.Looking || RangeCache.Nothing ||
+            ctx.CheckDifference || ctx.Residual || ctx.Apart || ctx.TaintedByInput ||
+            ctx.TaintedByFunction || kind == FormulaKind.Fixed) return false;
+
+        var args = call.Args;
+        int first = call.Def.Name == "COUNTIFS" ? 0 : 1;
+        if (args.Length != first + 4 ||
+            args[first] is not AreaRefNode a ||
+            args[first + 1] is not BinaryNode { Op: '&', Left: ConstNode prefix, Right: CellRefNode p } ||
+            !prefix.Value.IsText || prefix.Value.Text is not ("<" or "<=" or ">" or ">=") ||
+            !a.Ref.Resolve(sheet, row, col, out var keys) || keys.Cols != 1 || keys.Rows is < 256 or > 100000 ||
+            !p.Ref.Resolve(sheet, row, col, out var pivot) ||
+            keys.Sheet != pivot.Sheet || keys.Col0 != pivot.Col0 || pivot.Row0 < keys.Row0 || pivot.Row0 > keys.Row1 ||
+            keys.Sheet.ColOrNull(keys.Col0) is not { View: { Shifts: not null } view, AnyDoubt: false,
+                DirtyCount: 0, CircularCount: 0, NotCalculatedCount: 0 } column ||
+            keys.Row1 >= column.Capacity) return false;
+
+        // One bound per column, discarded as soon as any of its rows change.
+        if (view.CutTo == -1)
+        {
+            view.CutGap = CutAllowance(keys, column, view);
+            view.CutFrom = keys.Row0;
+            view.CutTo = keys.Row1;
+        }
+        // Gap allows sixteen coarse displacements. Double it here because
+        // a neighbour can have a larger scale than the member itself.
+        double gap = view.CutGap;
+        if (gap <= 0 || view.CutFrom != keys.Row0 || view.CutTo != keys.Row1) return false;
+        gap = Math.Max(gap, EvalContext.Gap(ctx.Level));
+        if (ctx.Cache.Prepared(keys, ordered: true) is not { } stats) return false;
+        double key = column.Numbers[pivot.Row0];
+        var (from, to) = stats.Position(key, 2 * gap * key);
+        if (to - from != 1) return false;
+
+        // A joined numeric criterion can itself be disputed at a decimal
+        // midpoint. Check every distinct projection of the pivot directly.
+        // The Parted looks use either FarUp or FarDown for a single number.
+        var shift = view.Shifts[pivot.Row0];
+        if (shift.Outward <= 0 || !HairSets.IsOne(view.Hairs[pivot.Row0])) return false;
+        for (int look = EvalContext.CoarseUp; look <= EvalContext.Beside; look++)
+        {
+            double x = EvalContext.Project(look, key, view.Hairs[pivot.Row0], shift.Outward, shift.Inward, out bool finite);
+            if (!finite || x is not (> 1E-5 and < 1E14)) return false;
+            double joined = Value.To15(x, out double alternative);
+            if (alternative != 0 || Value.Order15(x, joined) != 0) return false;
+        }
+
+        // A fixed measure cannot change with the keys. Exclude cancellation:
+        // Together may turn even an unchanged small total into zero.
+        if (first == 1)
+        {
+            if (!LiteralRange(args[0], out var amounts) ||
+                ctx.Cache.Prepared(amounts, ordered: false) is not { } measure) return false;
+            ref readonly var m = ref measure.A;
+            if (m.Count != keys.Rows || m.Min < 0 || m.Max > 1E100) return false;
+        }
+        // A literal gate is compared with the same literal on each pass,
+        // except that Nearby can merge two close numbers in Together.
+        if (!LiteralRange(args[first + 2], out var gate) || args[first + 3] is not ConstNode literal ||
+            !literal.Value.IsText) return false;
+        var test = Criterion.Parse(literal.Value);
+        if (!test.IsNumberTest || test.Op is not ('G' or 'L' or '>' or '<') ||
+            !double.IsFinite(test.Number) || Math.Abs(test.Number) > 1E100) return false;
+        if (ctx.Cache.Prepared(gate, ordered: true) is not { } g || g.Count != keys.Rows ||
+            g.Position(test.Number, gap * Math.Abs(test.Number)) != g.Position(test.Number)) return false;
+        return true;
+
+        bool LiteralRange(Node node, out RangeArea range)
+        {
+            range = default;
+            return node is AreaRefNode area && area.Ref.Resolve(sheet, row, col, out range) &&
+                range.Cols == 1 && range.Rows == keys.Rows &&
+                range.Sheet.ColOrNull(range.Col0) is { Formulas: null, Flags: null, AnyDoubt: false, DirtyCount: 0 };
+        }
+    }
+
+    double CutAllowance(in RangeArea keys, Column column, ColumnView view)
+    {
+        if (view.Looks[EvalContext.Totals] is not { } totals) return 0;
+        int level = 0;
+        for (int r = keys.Row0; r <= keys.Row1; r++)
+        {
+            if ((r & 1023) == 0 && book.StopAsked) throw new CalculationStopped();
+            if (column.Kinds[r] != (byte)ValueKind.Number || column.Numbers[r] is not (> 1E-30 and < 1E30)) return 0;
+            var known = view.Known[r];
+            if ((known & ColumnView.Bit(EvalContext.Totals)) == 0 || totals.Kinds[r] != (byte)ValueKind.Number ||
+                column.Numbers[r] != totals.Numbers[r] ||
+                (known & (ColumnView.ProductBit | ColumnView.DifferenceBit | ColumnView.ResidualBit)) != 0) return 0;
+            if (column.Flags == null || (column.Flags[r] & (byte)CellFlags.Slight) == 0) return 0;
+            if (view.Shifts![r].Outward < Math.BitIncrement(column.Numbers[r]) - column.Numbers[r]) return 0;
+            level = Math.Max(level, (int)(known >> ColumnView.LevelAt));
+        }
+        return EvalContext.Gap(level);
     }
 
     // Totals has already visited these cells in dependency order. For a

@@ -20,6 +20,7 @@ static class FunctionTests
         T.Run("exact members and uncertain neighbours keep their rows", ExactMembers);
         T.Run("exact searches keep the full uncertainty of distant keys", CloseMembers);
         T.Run("saved rank and match positions need review when they move", SavedPositions);
+        T.Run("isolated cuts preserve the membership of both tests", IsolatedCuts);
         T.Run("distinct cutoffs need the same rows on every check", DistinctSelections);
         T.Run("conditional sums reuse the same rows only while their inputs agree", ConditionalColumns);
         T.Run("a disputed filter blocks the result and its readers until corrected", DisputedFilter);
@@ -415,6 +416,62 @@ static class FunctionTests
                 c.F("E1", "=XLOOKUP(D2,D1:D320,C1:C320)").F("F1", "=IFERROR(N(E1),-7)").Calc();
                 T.True(c.V("E1").Number == 20 && !c.Usable("E1") && !c.Usable("F1"), $"uncertain offset {up:R} {original:R} {down:R} {c.V("E1").Number} {c.Usable("E1")}");
                 if (!scan) T.True(seen == expected.Count, "all positions compared");
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
+    }
+
+    // A joined cut on a calculated column with an independent literal gate.
+    // Exercise the normal cache and compare all states with a full scan.
+    static void IsolatedCuts()
+    {
+        var expected = new List<(ValueKind, long, CellState, byte)>();
+        try
+        {
+            foreach (bool scan in new[] { true, false })
+            {
+                if (scan) RangeCache.KeepNothing();
+                else RangeCache.KeepAlways(false);
+                var b = new Book();
+                for (int i = 1; i <= 320; i++)
+                    b.Set($"A{i}", i).Set($"B{i}", i % 5).Set($"C{i}", i % 7)
+                        .F($"D{i}", $"=LN(A{i}+1)");
+                for (int i = 1; i <= 32; i++)
+                {
+                    string op = new[] { ">=", ">", "<=", "<" }[(i - 1) % 4];
+                    string args = $"D1:D320,\"{op}\"&D{i},C1:C320,\"<5\"";
+                    b.F($"E{i}", $"=SUMIFS(B1:B320,{args})")
+                        .F($"F{i}", $"=COUNTIFS({args})")
+                        .F($"G{i}", $"=IFERROR(N(E{i}),-7)")
+                        .F($"H{i}", $"=IFERROR(N(F{i}),-7)");
+                }
+                int seen = 0;
+                void Check()
+                {
+                    b.Calc();
+                    for (int c = 4; c < 8; c++)
+                        for (int i = 0; i < 32; i++)
+                        {
+                            var v = b.S.GetValue(i, c);
+                            var read = (v.Kind, BitConverter.DoubleToInt64Bits(v.Number), b.S.GetState(i, c), b.S.ColOrNull(c)!.Flags![i]);
+                            if (scan) expected.Add(read);
+                            else T.True(read == expected[seen++], $"calculated cut, row {i+1} column {c+1}");
+                        }
+                }
+                Check();
+                T.True(b.Usable("E1") && b.Usable("H1"), "isolated threshold");
+                b.Set("A30", 1.00000000000001);
+                Check();
+                T.True(!b.Usable("E1") && !b.Usable("G1"), "moving threshold and zero weight");
+                b.Set("A30", 30).Set("C30", Math.BitDecrement(5d));
+                Check();
+                b.Set("C30", 2).Set("B30", -10);
+                Check();
+                b.Set("B30", 0).Set("A30", 1);
+                Check();
+                b.Set("A30", 30);
+                Check();
+                T.True(b.Usable("E1") && b.Usable("H1"), "restored threshold");
             }
         }
         finally { RangeCache.KeepAlways(false); }

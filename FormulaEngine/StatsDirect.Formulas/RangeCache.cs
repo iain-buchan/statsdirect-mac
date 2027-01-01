@@ -368,6 +368,7 @@ internal sealed partial class RangeStats
     public long Stamp;
     Agg a;
     bool scanned;
+    internal bool Prepared(bool ordered) => scanned && (!ordered || sorted != null);
     double[]? values, sorted;
     bool hasMiddle;
     Middle middle;
@@ -1008,6 +1009,11 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
             if (columns[c] is { SlightCount: not 0 } column && column.AnySlight(area.Row0, area.Row1)) return true;
         return false;
     }
+
+    // A proof during verification should neither enlist a new range nor
+    // advance its index threshold. Consult only a current, ready result.
+    internal RangeStats? Prepared(in RangeArea area, bool ordered) =>
+        kept.TryGetValue(new AreaKey(area), out var s) && s.Prepared(ordered) && StillTrue(s) ? s : null;
 
     public RangeStats Get(in RangeArea area)
     {

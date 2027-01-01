@@ -283,14 +283,14 @@ import WebKit
         // Keep Analysis open while the document gets shorter and taller. Test the
         // actual hit targets, even when macOS is set to hide scroll bars.
         do {
-            let originalFrame = v.window.frame
-            defer {
-                v.window.setFrame(originalFrame, display: true)
-                v.window.contentView!.layoutSubtreeIfNeeded()
-            }
+            // A window may be constrained to the runner's screen. Exercise both
+            // worksheet viewport sizes even when the display is shorter.
+            let originalSize = grid.web.frame.size
+            defer { grid.web.setFrameSize(originalSize) }
+            var viewportHeight = 0
             func resize(_ height: CGFloat) {
-                v.window.setContentSize(NSSize(width: originalFrame.width, height: height))
-                v.window.contentView!.layoutSubtreeIfNeeded()
+                viewportHeight = Int(height)
+                grid.web.setFrameSize(NSSize(width: originalSize.width, height: height))
             }
             func analysePage(_ reason: String, above: Bool, below: Bool) async throws {
                 try await wait(reason) {
@@ -305,7 +305,7 @@ import WebKit
                                 return r.top >= 0 && r.bottom <= innerHeight &&
                                     node.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
                             };
-                            if (rows.length <= 3 || bounds.top < 0 || bounds.bottom > innerHeight) return false;
+                            if (innerHeight !== \(viewportHeight) || rows.length <= 3 || bounds.top < 0 || bounds.bottom > innerHeight) return false;
                             if (!\(above) && !\(below)) return !buttons.length && tree.scrollHeight <= tree.clientHeight && rows.every(hit);
                             const row = \(above) ? rows.at(-1) : rows[0], r = row.getBoundingClientRect();
                             return tree.scrollHeight > tree.clientHeight && r.top >= bounds.top && r.bottom <= bounds.bottom &&
@@ -315,9 +315,9 @@ import WebKit
                         """) as? Bool == true
                 }
             }
-            resize(850)
+            resize(800)
             try await analysePage("Expanded Analyse did not use the available height", above: false, below: false)
-            resize(650)
+            resize(550)
             try await analysePage("Short Analyse did not show More below", above: false, below: true)
             _ = try await js(grid,"document.querySelector('.worksheet-analysis-paging button:enabled').click()")
             try await analysePage("More below did not reveal the last item and More above", above: true, below: false)
@@ -327,7 +327,7 @@ import WebKit
             try await analysePage("End did not bring the last item into view", above: true, below: false)
             try check(try await js(grid,activeBranch) as? String == "Graphics","End focuses Graphics in the short Analyse list")
             try await key("Home")
-            resize(850)
+            resize(800)
             try await analysePage("Analyse kept paging controls after the list fitted", above: false, below: false)
             try check(try await js(grid,activeBranch) as? String == "Analysis","Analyse paging and resizing preserve keyboard navigation")
         }

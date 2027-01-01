@@ -57,24 +57,33 @@ extension AnalysisWorkflowTests {
             _ = try await js(grid,"statsDirectGrid.selectColumns([[\(x),\(x+width)]]);true")
             try await wait { try await yes(grid,"document.querySelector('.range-picker button')?.disabled === false") }
             if refreshOnForm && title == "EXPOSURE" {
+                _ = try await js(grid,"statsDirectGrid.setCellText({col:98,row:0,text:'Bed-days after refresh'});true")
                 _ = try await js(grid,"document.querySelector('.range-picker button:last-of-type').click();true")
                 try await wait {
                     guard viewer.active === form else { return false }
                     return try await yes(form,"!!document.querySelector('form .column-chooser')")
                 }
+                // Take the first click as soon as the refreshed worksheet arrives. The
+                // new heading distinguishes the rendered source from the previous one.
                 _ = try await js(form,"""
                 (()=>{const op=statsDirectOperation, set=op.setSource;
-                  op.setSource=s=>{set(s);op.setSource=set;window.refreshedColumns=!!s && !s.pickedRevision};
+                  op.setSource=s=>{
+                    op.setSource=set;
+                    set(s);
+                    if(!s || s.pickedRevision)return;
+                    const label=[...document.querySelectorAll('form .column-chooser label')].find(
+                      l=>l.querySelector('span')?.textContent==='CU · Bed-days after refresh');
+                    label?.querySelector('input').click();
+                  };
                   [...document.querySelectorAll('form button')].find(b=>b.textContent==='Refresh worksheet').click();return true})()
                 """)
-                try await wait { try await yes(form,"window.refreshedColumns===true && !!\(submit)") }
-                _ = try await js(form,"""
-                (()=>{for (const label of document.querySelectorAll('form .column-chooser label')) {
-                  const box=label.querySelector('input');
-                  if(box.checked!==label.innerText.startsWith('CU ·'))box.click();
-                }return true})()
-                """)
-                try await wait { try await yes(form,"document.querySelectorAll('form .column-chooser input:checked').length===1") }
+                try await wait { try await yes(form,"""
+                document.querySelectorAll('form .column-chooser input:checked').length===1 &&
+                  document.querySelector('form .column-chooser input:checked + span')?.textContent==='CU · Bed-days after refresh' &&
+                  !!\(submit)
+                """) }
+                try check(try await yes(form,"document.querySelector('form .selection')?.textContent==='Selected order: Bed-days after refresh'"),
+                          "The first click on CU after Refresh worksheet selects the updated exposure column")
                 _ = try await js(form,submit+".click();true")
             } else {
                 _ = try await js(grid,"document.querySelector('.range-picker button').click();true")

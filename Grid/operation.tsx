@@ -1,5 +1,6 @@
 import React,{useState,useEffect,useLayoutEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
+import {flushSync} from 'react-dom';
 import DataEditor,{GridCellKind,CompactSelection,type GridSelection,type DataEditorRef} from '@glideapps/glide-data-grid';
 import '@glideapps/glide-data-grid/dist/index.css';
 import './operation.css';
@@ -478,7 +479,11 @@ function App(){
   const [result,setResult]=useState<any>(null),[steps,setSteps]=useState<any[]>([]);
   // Where output frames go: the definition's placement in a live worksheet, as on Windows, else a new document.
   const [placement,setPlacement]=useState<string|undefined>(undefined),[includeSource,setIncludeSource]=useState(true);
-  useEffect(()=>{window.statsDirectOperation={prepareRepeat:()=>{answers.current=new InstantAnswers();autoSelection.current.clear();setResult(null);setBusy(true);},tutorSnapshot:()=>({inputs:Array.from(tutorInputs.values()).map(read=>{try{const input=read();return JSON.stringify(input).length<=50000?input:{error:'Input too large for the tutor; choose a smaller worksheet range.'};}catch(e){return {error:(e as Error).message};}})}),configure:(c:any)=>setConfig(c),setSource:(s:any)=>setSource(s),worksheetRangesPicked:(result:any)=>window.dispatchEvent(new CustomEvent('worksheetRangesPicked',{detail:result})),columnData:(r:any)=>{const p=pendingColumns.get(r?.token);if(!p)return;pendingColumns.delete(r.token);if(r.error)p.reject(new Error(r.error));else p.resolve(r);},update:(s:any)=>{setState(previous=>s.state==='running'&&previous.prompt?.kind==='form'?{...s,state:'input',prompt:previous.prompt}:s);setBusy(s.state==='running');setError('');if(s.state==='input'){
+  useEffect(()=>{window.statsDirectOperation={prepareRepeat:()=>{answers.current=new InstantAnswers();autoSelection.current.clear();setResult(null);setBusy(true);},tutorSnapshot:()=>({inputs:Array.from(tutorInputs.values()).map(read=>{try{const input=read();return JSON.stringify(input).length<=50000?input:{error:'Input too large for the tutor; choose a smaller worksheet range.'};}catch(e){return {error:(e as Error).message};}})}),configure:(c:any)=>setConfig(c),setSource:(s:any)=>{
+    // Finish replacing the columns and resetting the old selection before the
+    // bridge returns. Otherwise the reset can erase the first click after Refresh.
+    flushSync(()=>setSource(s));
+  },worksheetRangesPicked:(result:any)=>window.dispatchEvent(new CustomEvent('worksheetRangesPicked',{detail:result})),columnData:(r:any)=>{const p=pendingColumns.get(r?.token);if(!p)return;pendingColumns.delete(r.token);if(r.error)p.reject(new Error(r.error));else p.resolve(r);},update:(s:any)=>{setState(previous=>s.state==='running'&&previous.prompt?.kind==='form'?{...s,state:'input',prompt:previous.prompt}:s);setBusy(s.state==='running');setError('');if(s.state==='input'){
       if(s.prompt.kind==='boolean'&&s.prompt.name==='doAgreement'&&pendingAgreement.current!==undefined&&!s.prompt.error){
         const value=pendingAgreement.current;pendingAgreement.current=undefined;answers.current.record(s.prompt,value);
         setState({...s,state:'running',progress:'Calculating…'});setBusy(true);native('answer',{token:s.token,value});return;

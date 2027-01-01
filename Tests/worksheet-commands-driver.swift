@@ -412,7 +412,7 @@ extension AnalysisWorkflowTests {
         let other = viewer.newDocument(kind:"grid",title:"Another workbook",url:viewer.root.appendingPathComponent("Grid/index.html"))
         defer { if viewer.documents.contains(where:{$0 === other}) { viewer.remove(other) } }
         try await wait { try await yes(other,"!!window.statsDirectGrid") }
-        _ = try await other.web.callAsyncJavaScript("await statsDirectGrid.loadWorkbook({name:'Another', sheets:[{name:'Study',rows:20,columns:5,headerRow:false,cells:[]}]}); return true",arguments:[:],in:nil,contentWorld:.page)
+        _ = try await other.web.callAsyncJavaScript("await statsDirectGrid.loadWorkbook({name:'Another', sheets:[{name:'Study',rows:20,columns:5,headerRow:false,cells:[{row:17,col:2,kind:'datetime',number:46000+1e-9,text:'2025-12-09 00:00:00'},{row:17,col:3,kind:'datetime',number:46000+4e-9,text:'2025-12-09 00:00:00'}]}]}); return true",arguments:[:],in:nil,contentWorld:.page)
         try await wait { try await yes(other,"!!document.querySelector('.canvas canvas')") }
         func paste(row: Int, _ kinds: String) async throws {
             try await pick(other,0,row - 1,1)
@@ -496,6 +496,15 @@ extension AnalysisWorkflowTests {
         edit("paste")
         try await wait { try await yes(other,"(()=>{const b=statsDirectGrid.columnValues({columns:[1],first:16,last:16}).columns[0];return b.kinds[0]==='text' && b.values[0]==='=A15*2'})()") }
         try check(true,"Paste leaves a formula from plain text unevaluated")
+        // Equal clipboard text, two different times in the same workbook.
+        try await pick(other,2,17,2)
+        privateBoard.clearContents()
+        edit("copy")
+        try await wait { privateBoard.string(forType:.string)?.contains("2025-12-09") == true }
+        try await pick(other,2,18,1)
+        edit("paste")
+        try await wait { try await yes(other,"(()=>{const c=statsDirectGrid.columnValues({columns:[2,3],first:19,last:19}).columns;return c[0].serials?.[0]===46000+1e-9 && c[1].serials?.[0]===46000+4e-9})()") }
+        try check(true,"Copy preserves two submillisecond readings even with the same date label")
         // The table of a form, with the keyboard and with its button.
         viewer.openAnalysisOperation("UnivariateSummary",label:"Summary",sourceID:nil)
         guard let form = viewer.active, form.kind == "operation" else { throw NSError(domain:"No analysis form",code:1) }

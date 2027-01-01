@@ -254,7 +254,7 @@ import Cocoa
         let six:[String:Any]=["firstRow":2,"lastRow":7],doubt=await refusal {_=try await heldPairs(six)}
         precondition(doubt.hasPrefix("Cell B5 is empty, but the array formula in A5 may fill it. Cell A5 is on hold"),doubt)
         let whole=await refusal {_=try await heldPairs([:])}
-        precondition(whole.hasPrefix("An array on hold may fill more cells."),whole)
+        precondition(whole.hasPrefix("Cell B5 is empty, but the array formula in A5 may fill it. Cell A5 is on hold"),whole)
         let known=try await heldPairs(["firstRow":2,"lastRow":4])
         precondition(staleValues(known)==["20","40","60"],"the explicit three pairs above the possible spill are available")
         _=try await reviewed.call("statsdirect_run_analysis",["operation":"TPaired","datasetId":known["datasetId"]!])

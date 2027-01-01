@@ -307,8 +307,11 @@ internal sealed class FirstIndex
     /// <summary>Every text that way: made when a text beyond ASCII is first looked for, which may be the same as one of ASCII (a wide Ａ is A).</summary>
     Dictionary<int, List<(string Text, int Place)>>? all;
 
+    public bool MayJoin { get; private set; }
+
     public void Add(string text, int place)
     {
+        MayJoin |= TextOrder.MayJoinOnWindows(text);
         if (TextOrder.IsPlain(text)) plain.TryAdd(text, place);
         else Add(others ??= [], text, place);
     }

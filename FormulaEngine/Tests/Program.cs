@@ -87,6 +87,7 @@ NameTests.All();
 GroupingTests.All();
 TextOrderTests.All();
 WindowsTextTests.All();
+JoinedTextTests.All();
 RegexTests.All();
 RegionTextTests.All();
 XmlTests.All();

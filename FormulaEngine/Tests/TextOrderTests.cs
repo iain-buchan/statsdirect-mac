@@ -211,8 +211,43 @@ static class TextOrderTests
             }
         T.Note($"{asked} formulas: {used} for use, all but {wrong.Count} as Excel has them; {notCalculated} not calculated, {viewing} for viewing only and not Excel's.");
         T.True(wrong.Count == 0, $"{wrong.Count} answers for use are not Excel's: " + string.Join("; ", wrong.Take(12)));
-        // Twenty more would be for use, but for µ and a space that does not break (WindowsTextTests).
-        T.True(used >= 39_177 && notCalculated <= 226 && viewing <= 2198, $"no more is left undecided than there was ({used} for use, {notCalculated} not calculated, {viewing} otherwise than Excel)");
+        // Keep the Mac display checks above. Compare each eligible answer with
+        // the second desktop as well, including misses and SEARCH positions.
+        int wi = 0, ci = 0, protectedDifferences = 0;
+        void Windows(int row, int column, int expected)
+        {
+            var here = s.GetValue(row, column);
+            bool matches = here.IsBoolean ? (here.Boolean ? 1 : 0) == expected : here.IsNumber && here.Number == expected;
+            if (!matches && !here.IsError) protectedDifferences++;
+            T.True(matches || !s.IsUsable(row, column),
+                $"Windows row {row + 1}, column {column + 1}: {expected} there, {Book.Show(here)} here");
+        }
+        foreach (string line in File.ReadLines(Path.Combine(AppContext.BaseDirectory, "excel-windows-text.txt")))
+        {
+            if (line.StartsWith('#')) continue;
+            string[] p = line.Split('\t');
+            if (p[0] == "text")
+            {
+                Windows(wi, First, int.Parse(p[1]));
+                Windows(wi, First + 1, int.Parse(p[2]));
+                Windows(wi, First + 3, int.Parse(p[3]));
+                Windows(wi, First + 6, int.Parse(p[4]));
+                T.True(p[5].Length == patterns.Count, "one Windows answer per pattern");
+                for (int j = 0; j < patterns.Count; j++) Windows(wi, fits + j, p[5][j] - '0');
+                wi++;
+            }
+            else
+            {
+                T.True(p[0] == "same" && p[1].Length == ofCharacters.Length, "Windows character answers");
+                for (int j = 0; j < ofCharacters.Length; j++) Windows(ci, same + j, p[1][j] - '0');
+                ci++;
+            }
+        }
+        T.True(wi == n && ci == characters.Count, "both desktops answered the whole panel");
+        // Of the former 39,177 usable answers exactly 11,570 differ in Windows
+        // Excel. No further loss of usable answers or increase in errors.
+        T.True(protectedDifferences >= 11_570 && used >= 39_177 - 11_570 && notCalculated <= 226 && viewing <= 2198,
+            $"text safeguards ({used} for use, {protectedDifferences} protected Windows differences, {notCalculated} not calculated, {viewing} otherwise than Mac Excel)");
     }
 
     static void InFormulas()

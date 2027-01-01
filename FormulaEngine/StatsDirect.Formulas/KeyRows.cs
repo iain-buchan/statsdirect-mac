@@ -35,6 +35,7 @@ internal sealed class KeyRows
     // Where the column holds µ or a space that does not break: which of a group's rows is the first with a text that Excel
     // for Windows tells from that of the group's first row (TextOrder.ApartOnWindows); 0 where none is.
     int[]? apartFrom;
+    bool mayJoin;
     readonly List<(int Group, RegionText Might)> doubtful = [];
     bool tooManyDoubtful;
 
@@ -49,6 +50,7 @@ internal sealed class KeyRows
         texts.Clear();
         passedOver = null;
         apartFrom = null;
+        mayJoin = false;
         doubtful.Clear();
         tooManyDoubtful = false;
         Held = Asked = 0;
@@ -79,6 +81,7 @@ internal sealed class KeyRows
                     group[r] = Join(ref known);
                     if (TextOrder.HoldsPassedOver(text)) (passedOver ??= new(TextOrder.Criteria)).Add(text);
                     apart = apart || TextOrder.HoldsApart(text);
+                    mayJoin |= TextOrder.MayJoinOnWindows(text);
                     if (Value.TryReadNumber(text, out double read))
                         (also ??= []).Add((r, Join(ref CollectionsMarshal.GetValueRefOrAddDefault(numbers, Value.To15(read), out _))));
                     else if ((!seen || !Ascii.IsValid(text)) && !tooManyDoubtful && RegionText.Read(text) is { } might)
@@ -145,6 +148,9 @@ internal sealed class KeyRows
         else
         {
             if (test.Region != null && !sure) return false;
+            // A row which Excel includes may not be in this bucket at all.
+            // Let the ordinary scan apply the other criteria to those rows.
+            if (TextOrder.CheckOtherRows(test.Text, mayJoin)) return false;
             if (!texts.TryGetValue(test.Text, out group)) return true;
             found = Within(group - 1, row0, row1);
             if ((passedOver != null && passedOver.Contains(test.Text)) || TextOrder.HoldsPassedOver(test.Text)) return true;

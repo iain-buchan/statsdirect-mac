@@ -193,7 +193,8 @@ internal readonly struct Criterion
                 if (op is '=' or 'N')
                 {
                     bool same = TextOrder.Criteria.Equals(cellText, text);
-                    if (same && TextOrder.SameInDoubt(cellText!, text)) Value.Unsure++;
+                    if (same ? TextOrder.SameInDoubt(cellText!, text) : TextOrder.JoinedOnWindows(cellText!, text))
+                        Value.Unsure++;
                     return same == (op == '=');
                 }
                 return Compare(TextOrder.Compare(cellText!, text));
@@ -206,15 +207,17 @@ internal readonly struct Criterion
     public static bool EndsInMark(ReadOnlySpan<char> pattern) => (pattern.Length - pattern.TrimEnd('~').Length) % 2 != 0;
 
     /// <summary>
-    /// Excel's wildcards: * for any run of characters, ? for one, ~ before a character that is meant literally. A text
-    /// that fits here and not in Excel for Windows, for µ or a space that does not break, is counted in Value.Unsure;
-    /// one that does not fit here fits nowhere.
+    /// Excel's wildcards: * for any run of characters, ? for one, ~ before a character that is meant literally.
+    /// Count uncertain matches and uncertain misses, including differences in the order of accents.
     /// </summary>
     public static bool Like(ReadOnlySpan<char> pattern, ReadOnlySpan<char> s)
     {
-        if (!Fits(pattern, s, onWindows: false)) return false;
-        if ((TextOrder.HoldsApart(pattern) || TextOrder.HoldsApart(s)) && !Fits(pattern, s, onWindows: true)) Value.Unsure++;
-        return true;
+        bool hit = Fits(pattern, s, onWindows: false);
+        string? alternatePattern = TextOrder.OrderedMarks(pattern), alternateText = TextOrder.OrderedMarks(s);
+        if ((alternatePattern != null || alternateText != null || TextOrder.HoldsApart(pattern) || TextOrder.HoldsApart(s))
+            && Fits(alternatePattern == null ? pattern : alternatePattern, alternateText == null ? s : alternateText, onWindows: true) != hit)
+            Value.Unsure++;
+        return hit;
     }
 
     /// <summary>Whether a text fits a pattern, here or as Excel for Windows has it (TextOrder.SameLetter).</summary>

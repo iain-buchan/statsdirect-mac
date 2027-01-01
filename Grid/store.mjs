@@ -1,5 +1,5 @@
 import {parseNewEntry,editableDynamic,editableFormula,sameCopiedFormula} from './formula-entry.mjs';
-import {projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin,formatOrigin} from './worksheet-shifts.mjs';
+import {checkSpillShift,projectedMerges,trackLegacy,retainedLayoutBytes,cellOrigin,formatOrigin} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 import {arrayRooms, everyColumn, meeting, roomAt, roomSpans} from './array-rooms.mjs';
 import {NUMERIC, keepsDigits, pastedNumber, readEntry} from './typed-entry.mjs';
@@ -535,7 +535,8 @@ export class GridStore {
     if (!this.calcErrors?.has(key)) return '';
     const contest = this.arrayContest(c, r), reason = {
       held: 'is on hold, because its result here differs from the one saved in the file. Choose Review results to compare them.',
-      saved: 'shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).',
+      saved: this.calcPreview?.has(key) ? 'shows the result saved in the file, which StatsDirect cannot check. It is for viewing only (≈).' :
+        `shows the error ${error} saved in the file, which StatsDirect cannot check.`,
       unchecked: contest ? 'is for viewing only (≈). ' + contest : this.arraysContested ?
         'is for viewing only (≈). It reads cells that two array formulas may want, or its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, needs more figures than a cell holds, ' + DIGIT :
         'is for viewing only (≈). Its formula, or a cell that it reads, uses a function whose results StatsDirect does not use in analyses, needs more figures than a cell holds, ' + DIGIT,
@@ -1117,8 +1118,12 @@ export class GridStore {
     if (isTime(kind) && this.numberFormatAt(c,r)===undefined)
       return {...this.formats.get(c+','+r),numberFormat:valueFormat(kind,this.get(c,r))};
   }
+  heldOrSaved(c,r) {
+    const reason=this.calcWarnings?.get(c+','+r);
+    return reason==='held' || reason==='saved';
+  }
   checkCopySource(c,r) {
-    if (this.localCalculation && !this.formulasStale && this.calcPreview?.has(c+','+r))
+    if (this.localCalculation && !this.formulasStale && (this.calcPreview?.has(c+','+r) || this.heldOrSaved(c,r)))
       throw new Error(this.whyUnusable(c,r)+' Copy other cells.');
   }
   plainText(c, r) {
@@ -1454,6 +1459,8 @@ export class GridStore {
       areas.some(a => col >= a.firstColumn && col <= a.lastColumn && r >= a.firstRow && r <= a.lastRow)));
   }
   replay(step, forward) {
+    // Check before clearing any spill cells, also on Undo and Redo. An earlier insertion can itself have grown the array.
+    if (step.metadata?.shift) checkSpillShift(this, step.metadata.shift.op, forward);
     const rewording = rewords(step);
     // How the formulas of the workbook read before the change, for its Undo (WorkbookStore.reworded).
     if (rewording && forward) step.texts = this.formulaTexts?.();

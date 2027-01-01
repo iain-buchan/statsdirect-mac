@@ -59,7 +59,11 @@ function put(store, col, c, r, value, preview, saved, held, tally) {
   if (error !== undefined) {
     if (typeof error !== 'string' || !error.startsWith('#')) throw new Error('a result that is not a value');
     // An error is shown as what it is: Excel's own, or the engine's word for a ring or for a formula it does not calculate.
-    store.calcPreview.delete(id); store.calcWarnings.delete(id);
+    // A hold carried through Save and reopen still applies to the formula when it now gives an error.
+    // Keep that restriction independently of the value shown, also for an unverified saved error.
+    store.calcPreview.delete(id);
+    if (held || saved) store.calcWarnings.set(id, held ? 'held' : 'saved');
+    else store.calcWarnings.delete(id);
     store.calcErrors.set(id, error);
     col.write(r, ERROR, NaN, error);
     tally.errors++;

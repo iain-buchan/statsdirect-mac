@@ -276,6 +276,26 @@ export function trackLegacy(store,ins,forward) {
 }
 // Where a range of the file's stands now, as merged cells do: [] once all of it has been deleted.
 export const rangeNow = (store,range) => store.shifts.reduce((ranges,op)=>shiftedRegions(ranges,dimensions(op),!!op.analysis,true),[range]);
+// Like Structure.SplitsArray in the formula session, do not cut through a dynamic array whose results
+// are on hold or only saved. It may have grown beyond the cells in the file since the last edit.
+export function checkSpillShift(store,op,forward=true) {
+  const {whole,vertical,add,at,n}=dimensions(forward?op:invert(op));
+  if(!whole || !store.localCalculation) return;
+  const start=vertical?'firstRow':'firstColumn', end=vertical?'lastRow':'lastColumn';
+  if(store.formulasStale && !store.formulaHold?.()) {
+    // The session calculates before moving rows or columns. Its new extent has not yet reached the page.
+    if(store.formulaRegions.some(a=>a.arrayKind==='dynamic' && a[start]<at+(add?0:n)))
+      throw new Error(store.whyAwaited);
+    return;
+  }
+  if(!store.calcWarnings?.size) return;
+  for(const a of store.calculationAreas??[]) {
+    if(a.arrayKind!=='dynamic' || a[end]<at) continue;
+    const split=add ? at>a[start] : at+n>a[start] && !(at<=a[start] && at+n>a[end]);
+    if(split && store.heldOrSaved(a.firstColumn,a.firstRow))
+      throw new Error('This would split the results of an array formula. '+store.whyUnusable(a.firstColumn,a.firstRow));
+  }
+}
 // A partial shift changes the cells but leaves the hidden axis in place.
 // Do not pull a previously hidden identifier or observation into view.
 export function checkShiftVisibility(store,op) {

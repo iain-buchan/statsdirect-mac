@@ -4,7 +4,7 @@ import {sortAction, replaceAction} from './worksheet-edits.mjs';
 import {appearanceAction} from './worksheet-appearance.mjs';
 import {MAX_ROWS, MAX_COLS, columnName,editHistory} from './store.mjs';
 import {WorkbookStore} from './workbook.mjs';
-import {shiftStep,checkShiftVisibility} from './worksheet-shifts.mjs';
+import {shiftStep,checkShiftVisibility,checkSpillShift} from './worksheet-shifts.mjs';
 import {layoutEdit} from './worksheet-layout.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
@@ -183,6 +183,7 @@ export function prepareShift(workbook,index,selection,command,options={}) {
   if(!change) {
     const op=shape(selection,command,options);
     checkShiftVisibility(sheet.store,op);
+    checkSpillShift(sheet.store,op);
     if(sheet.sourceName)worksheetEdits[index].shifts=[...sheet.store.shifts,op];
   }
   const inserts=sheets.map((s,i)=>({name:worksheetEdits[i].name,

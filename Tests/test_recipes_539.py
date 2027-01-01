@@ -683,8 +683,8 @@ def check_fallback():
             check(asked['report-centile-type'] == '1' and asked['report-udca'] == .05 and asked['report-udcb'] == .95 and asked['output-to-frame'] is False, label + ': the summary is run as asked')
             report = ReportText(run['html'])
             text = replay(record, used_95, label)
-            limits = printed(text, r'^Upper 95% CL of mean ' + FIGURE + r'\s+Lower 95% CL of mean ' + FIGURE)
-            check(len(limits) == 2 and abs(limits[0] - figure(report, 'Upper 95% CL of mean')) <= 5.1e-7 and abs(limits[1] - figure(report, 'Lower 95% CL of mean')) <= 5.1e-7,
+            limits = {name: printed(text, '^' + name + r'\s+' + FIGURE + '$') for name in ('Upper 95% CL of mean', 'Lower 95% CL of mean')}
+            check(all(len(one) == 1 and abs(one[0] - figure(report, name)) <= 5.1e-7 for name, one in limits.items()),
                   'WeightedUnivariateSummary at a recorded ' + level + ': the replay gives the report\'s 95% limits of the mean')
         case('fallback WeightedUnivariateSummary ' + level, weighted_summary)
 

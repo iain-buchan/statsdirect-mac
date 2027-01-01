@@ -685,6 +685,8 @@ def expected_script(record, recipe, detail, after=None):
         out.append((ROOT / 'Content/R/recipes/chart-common.R').read_text().rstrip('\n') + '\n')
     if binding and any(parameter == 'doseResponseModel' for _, parameter in binding['settings']):
         out.append((ROOT / 'Content/R/recipes/dose-response-common.R').read_text().rstrip('\n') + '\n')
+    if binding and any('sd_begg(' in part['body'] for part in (binding, plots) if part):
+        out.append((ROOT / 'Content/R/recipes/begg-common.R').read_text().rstrip('\n') + '\n')
     if binding and filename in {'kappa.R', 'kappa-screen.R', 'kappa-raters.R'}:
         out.append((ROOT / 'Content/R/recipes/kappa-common.R').read_text().rstrip('\n') + '\n')
     if repeat:
@@ -1486,7 +1488,7 @@ check('weights <- list(' in script and len(r_kappa) == 2 and near(r_kappa[1], en
 state, record, script, r, report = option_run('Gini', [('data', [('income', [1, 2, 3, 4, 10])]), ('weights', [('freq', [3, 1, 2, 1, 1])])], {'gamma': 0.95, 'boots': 200, 'seed': 7})
 r_gini = numbers(r, r'^Gini coefficient = (-?[0-9.]+)')[0]; engine_gini = numbers(report, r'^Gini coefficient = (-?[0-9.]+)')[0]
 print('      Gini with frequency weights: engine %.7g, R %.7g' % (engine_gini, r_gini), flush=True)
-check('rep(imr, floor(weights))' in script and 'births <-' not in script and near(r_gini, engine_gini), 'R\'s Gini coefficient of the values repeated by their frequency weights gives the engine\'s, without the help\'s own births and deaths')
+check('rep(imr, floor(weights[keep]))' in script and 'births <-' not in script and near(r_gini, engine_gini), 'R\'s Gini coefficient of the values repeated by their frequency weights gives the engine\'s, without the help\'s own births and deaths')
 
 # the effect size meta-analysis as a weighted mean difference, then from effect sizes given
 en = [20, 25, 30]; em = [5.1, 4.8, 5.5]; es = [1.2, 1.5, 1.1]; cn = [22, 24, 28]; cm = [4.2, 4.1, 4.9]; cs = [1.3, 1.4, 1.0]

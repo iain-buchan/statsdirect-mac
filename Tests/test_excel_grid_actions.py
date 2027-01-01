@@ -4,7 +4,7 @@ Run python3 Tests/test_excel_grid_actions.py <workbook-driver> <node> with openp
 Every workbook is created in a temporary directory. There is no UI or live data.
 """
 from pathlib import Path
-import subprocess
+import datetime, subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DRIVER, NODE = sys.argv[1:3]
 del sys.argv[1:3]
 
+
+# A date typed without its year is of the current one, as in Excel: 1/2 is 1 February.
+FEBRUARY_1 = (datetime.date.today().replace(month=2, day=1) - datetime.date(1899, 12, 30)).days
 
 class GridWorkbook(unittest.TestCase):
     def setUp(self):
@@ -47,7 +50,7 @@ class GridWorkbook(unittest.TestCase):
         ('6%',0.06,'0%'), ('6.555%',0.06555,'0.00%'), ('(6%)',-0.06,'0%'), ('£5',5,'"£"#,##0_);[Red]\\("£"#,##0\\)'),
         ('£1,234.50',1234.5,'"£"#,##0.00_);[Red]\\("£"#,##0.00\\)'), ('(£5)',-5,'"£"#,##0_);[Red]\\("£"#,##0\\)'), ('$5','$5','General'),
         ('(5)',-5,'General'), ('1,234',1234,'#,##0'), ('1,234.5',1234.5,'#,##0.00'), ('1e3',1000,'0.00E+00'), ('12,34','12,34','General'),
-        ('0 1/2',0.5,'# ?/?'), ('2 13/25',2.52,'# ??/??'), ('10/100','10/100','General'), ('1/2',46054,'d-mmm'), ('5/6/2020',43987,'mm-dd-yy'),
+        ('0 1/2',0.5,'# ?/?'), ('2 13/25',2.52,'# ??/??'), ('10/100','10/100','General'), ('1/2',FEBRUARY_1,'d-mmm'), ('5/6/2020',43987,'mm-dd-yy'),
         ('31/12/2020',44196,'mm-dd-yy'), ('12/31/2020','12/31/2020','General'), ('2020-06-05',43987,'mm-dd-yy'), ('5 June 2020',43987,'d-mmm-yy'),
         ('June 2020',43983,'mmm-yy'), ('29/2/2021','29/2/2021','General'), ('1/1/1900',1,'mm-dd-yy'), ('29/2/1900',60,'mm-dd-yy'), ('10:30',0.4375,'h:mm'),
         ('10:30:15',0.43767361111111114,'h:mm:ss'), ('10:30:15.5',0.43767939814814816,'mmss.0'), ('10:30 PM',0.9375,'h:mm AM/PM'),

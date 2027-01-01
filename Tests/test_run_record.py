@@ -398,6 +398,41 @@ script = rs.write(big_record, None, [{'name': 'data', 'columns': [{'title': 'x',
 check(script['dataUnavailable'] and 'sheet Big of test.xlsx no longer gives 2 columns at the recorded place' in script['text'], 'a frame with the wrong number of columns is reported as no longer at the recorded place')
 script = rs.write(big_record, None, [{'name': 'data', 'columns': [{'title': 'x', 'values': x}, {'title': 'y', 'values': y}]}])
 check('NOTE' not in script['text'] and not script['dataUnavailable'], 'typed JSON numbers hash as the texts they stand for')
+
+# A pointer run reads the serials again, even when two distinct times have the same
+# millisecond label. The 1904 workbook has the same calendar dates but different numbers.
+def check_clock_record(base):
+    numbers = [base + .123456 + (i % 2) * 1e-9 for i in range(2600)]
+    labels = ['2023-03-15 02:57:46.598'] * len(numbers)
+    reference = [base + i % 3 for i in range(len(numbers))]
+    frame = sheet_answer(0, 'Study', [3, 4], 2, 2601, ['Visit', 'Reference'], [labels, reference], workbook='Clock.xlsx', path=None)
+    frame['columns'][0].update(serials=numbers, date1904=base == 43538)
+    record = s.run('TPaired', {'data': frame, 'gamma': 90, 'doAgreement': False})['record']
+    visit = dict(frame['columns'][0], kinds=['datetime'] * len(numbers))
+    comparison = dict(frame['columns'][1], kinds=['number'] * len(numbers))
+    def replay(column, candidates=None):
+        supplied = {'index': 0, 'name': 'data', 'columns': [column, comparison]}
+        if candidates is not None:
+            supplied['candidateSets'] = [{'sheet': 'Study', 'firstRow': 1, 'lastRow': 2601, 'hasTitle': True, 'columns': candidates}]
+        return rs.write(record, None, [supplied])
+    def times(result):
+        vector = re.search(r'^before <- c\(([^)]*)\)', result['text'], re.M)
+        return [float.fromhex(v) if '0x' in v.lower() else float(v) for v in vector[1].split(',')] if vector else []
+    system = '1904' if base == 43538 else '1900'
+    original = replay(visit)
+    check(not original['dataUnavailable'] and not original['relocate'] and '# NOTE:' not in original['text'] and times(original) == numbers,
+          f'{system} dates keep the original submillisecond serials in the paired R script')
+    edited = dict(visit, serials=numbers[::-1])
+    changed = replay(edited)
+    check([r['place'] for r in changed['relocate']] == [4] and '# NOTE: "Visit" has changed' in changed['text'] and times(changed) == edited['serials'],
+          f'{system} dates with the same labels but different serials produce a change notice in the R script')
+    moved = replay(edited, [dict(edited, column=3), dict(visit, column=6)])
+    check(not moved['relocate'] and '# NOTE: "Visit" has moved' in moved['text'] and 'Visit, column 6, rows 1 to 2601' in moved['text'] and times(moved) == numbers,
+          f'{system} date column found by serials despite a nearer column with the same labels and heading')
+
+for clock_base in (45000, 43538):
+    check_clock_record(clock_base)
+
 # the 2 by 2 table's script: the matrix with its dimnames, run in R against the engine's chi-square
 script = rs.write(table_record, None, [])
 check(script['hasRecipe'] and 'counts <- matrix(c(10, 5, 3, 12), 2, byrow = TRUE,\n  dimnames = list("Outcome" = c("Present", "Absent"), "Characteristic" = c("Present", "Absent")))\n' in script['text'] and 'confidence <- 0.95\n' in script['text'],

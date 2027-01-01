@@ -168,9 +168,10 @@ extension Viewer {
                 catch { continue }
                 for (column, read) in zip(columns, texts) {
                     let values = read["values"] as? [String] ?? [], kinds = read["kinds"] as? [String] ?? [], serials = read["serials"] as? [Any]
+                    let date1904 = read["date1904"] as? Bool == true
                     var candidate = span.hasTitle
-                        ? RunRecordR.column(title: values.first ?? "", texts: Array(values.dropFirst()), kinds: Array(kinds.dropFirst()), serials: serials.map { Array($0.dropFirst()) })
-                        : RunRecordR.column(title: "", texts: values, kinds: kinds, serials: serials)
+                        ? RunRecordR.column(title: values.first ?? "", texts: Array(values.dropFirst()), kinds: Array(kinds.dropFirst()), serials: serials.map { Array($0.dropFirst()) }, date1904: date1904)
+                        : RunRecordR.column(title: "", texts: values, kinds: kinds, serials: serials, date1904: date1904)
                     candidate["column"] = column
                     bands[index, default: [:]][span, default: [:]][column] = candidate
                 }

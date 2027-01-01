@@ -119,7 +119,8 @@ extension Viewer {
                     for (pointer, frame) in zip(pointers, frames) {
                         let index = supplied.count
                         var indexed = frame; indexed["index"] = index
-                        supplied.append(["pointer": pointer, "frame": indexed]); global.append(index)
+                        supplied.append(["pointer": pointer, "frame": indexed, "operation": object["operation"] as? String ?? entry.operation])
+                        global.append(index)
                     }
                     groups.append((record, frames, global))
                 }

@@ -73,7 +73,11 @@ public static partial class RScriptIO {
             var taken = new Dictionary<string, int>();
             var lengths = new HashSet<int>();
             RScript script;
-            lock (EngineExecution.Gate) script = RScriptWriter.Write(record, title, pointer => Read(pointer, frames, asked, relocate, taken, lengths));
+            // Match the original acquisition in HostParameters. Only the control chart's X axis
+            // uses calendar labels in preference to the numeric values of date cells.
+            bool controlPlot = RScriptWriter.Text(record, "operation") == "ControlPlot";
+            lock (EngineExecution.Gate) script = RScriptWriter.Write(record, title,
+                pointer => Read(pointer, frames, asked, relocate, taken, lengths, controlPlot && pointer.Name == "X"));
             return JsonSerializer.Serialize(new { text = script.Text, hasRecipe = script.HasRecipe, detail = script.Detail, dataUnavailable = script.DataUnavailable, asked, relocate }, json);
         } catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }, json); }
     }
@@ -119,7 +123,7 @@ public static partial class RScriptIO {
 
     // The values of a pointer frame from what the host supplied, with the Windows FrameReader's wording when they cannot be read.
     // `lengths`: the numbers of rows of the columns that were read before, in the record's order.
-    static FrameValues Read(FramePointer pointer, Dictionary<string, Queue<JsonElement>> frames, List<string> asked, List<object> relocate, Dictionary<string, int> taken, HashSet<int> lengths) {
+    static FrameValues Read(FramePointer pointer, Dictionary<string, Queue<JsonElement>> frames, List<string> asked, List<object> relocate, Dictionary<string, int> taken, HashSet<int> lengths, bool sequenceDates) {
         asked.Add(pointer.Name ?? "");
         if (pointer.Columns.Count == 0) return new FrameValues { Unavailable = "the record names no columns" };
         string file = string.IsNullOrEmpty(pointer.Path) ? pointer.File : pointer.Path;
@@ -137,7 +141,7 @@ public static partial class RScriptIO {
         var input = new { preserveRows = true, source = pointer.File + " / " + pointer.Sheet,
             columns = columns.EnumerateArray().Select((c, i) => Column(c, RScriptWriter.Text(c, "title") ?? pointer.Columns[i].Title ?? "")).ToArray() };
         DataFrame read;
-        try { read = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(input), mode, null, true, true, endAtData: true); }
+        try { read = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(input), mode, null, sequenceDates, true, endAtData: true); }
         catch (Exception ex) { return new FrameValues { Unavailable = ex.Message }; }
         if (read == null || read.VariableCount != pointer.Columns.Count) return new FrameValues { Unavailable = mismatch };
         // A worksheet column can hold two inputs at different row spans. Looking it up by column alone
@@ -163,7 +167,7 @@ public static partial class RScriptIO {
         IVariable Alone(object column) {
             try {
                 var one = new { preserveRows = true, source = pointer.File + " / " + pointer.Sheet, columns = new[] { column } };
-                var alone = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(one), mode, null, true, true, endAtData: true);
+                var alone = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(one), mode, null, sequenceDates, true, endAtData: true);
                 return alone != null && alone.VariableCount > 0 ? alone.Variables[0] : null;
             } catch (Exception) { return null; }
         }
@@ -298,6 +302,7 @@ public static partial class RScriptIO {
                 _ => text
             }).ToArray();
         var column = new Dictionary<string, object> { ["title"] = title, ["values"] = values };
+        if (given.TryGetProperty("date1904", out var epoch) && epoch.ValueKind == JsonValueKind.True) column["date1904"] = true;
         if (given.TryGetProperty("serials", out var serials) && serials.ValueKind == JsonValueKind.Array) column["serials"] = serials;
         if (known && !stored) column["textRows"] = kinds.EnumerateArray().Select((kind, row) => (kind, row)).Where(cell => cell.kind.GetString() == "text").Select(cell => cell.row).ToArray();
         return column;

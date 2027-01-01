@@ -44,7 +44,8 @@ public static partial class RScriptIO {
                     var frames = new Dictionary<string, Queue<JsonElement>> {
                         [pointer.Name ?? "input"] = new Queue<JsonElement>(new[] { frame })
                     };
-                    FrameValues values = Read(pointer, frames, new List<string>(), relocate, new Dictionary<string, int>(), lengths);
+                    bool sequenceDates = pointer.Name == "X" && RScriptWriter.Text(item, "operation") == "ControlPlot";
+                    FrameValues values = Read(pointer, frames, new List<string>(), relocate, new Dictionary<string, int>(), lengths, sequenceDates);
                     resolved[key] = new NotebookFrame(pointer, values);
                 }
             // First return every relocation request together, before serializing

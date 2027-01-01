@@ -33,8 +33,7 @@ enum PropensityRecordReader {
     static func cell(kind: Int, number: Double, text: String, date1904: Bool) throws -> Any {
         switch kind {
         case 1 where number.isFinite: return number == 0 ? 0 : number
-        case 3: return dateSerial(text, date1904: date1904) ?? text
-        case 4: return durationDays(text) ?? text
+        case 3, 4: return timeSerial(kind: kind, number: number, text: text, date1904: date1904) ?? text
         case 5: return text.uppercased()
         case 6: throw RunRecordR.Failure(message: "the worksheet contains Excel errors")
         default: return text
@@ -43,6 +42,13 @@ enum PropensityRecordReader {
     static func heading(_ value: Any) -> String {
         if let number = value as? Double { return Snapshot.jsNumber(number).trimmingCharacters(in: .whitespacesAndNewlines) }
         return (value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // As in Grid/store.mjs, the label can hide part of a millisecond. Only reconstruct
+    // a date or duration from its text when the workbook supplied no serial number.
+    static func timeSerial(kind: Int, number: Double, text: String, date1904: Bool) -> Double? {
+        if number.isFinite { return number }
+        return kind == 3 ? dateSerial(text, date1904: date1904) : durationDays(text)
     }
 
     // The same conversions as Grid/serial.mjs, whose comments explain them; Tests/Propensity compares the two.

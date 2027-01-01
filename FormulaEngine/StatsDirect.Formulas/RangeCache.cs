@@ -1015,6 +1015,9 @@ internal sealed partial class RangeCache(Workbook book, RangeCache? under = null
     internal RangeStats? Prepared(in RangeArea area, bool ordered) =>
         kept.TryGetValue(new AreaKey(area), out var s) && s.Prepared(ordered) && StillTrue(s) ? s : null;
 
+    internal FirstIndex? PreparedIndex(in RangeArea area) =>
+        kept.TryGetValue(new AreaKey(area), out var s) && s.First != null && StillTrue(s) ? s.First : null;
+
     public RangeStats Get(in RangeArea area)
     {
         if (under != null && !AnySlight(area)) return under.Get(area);

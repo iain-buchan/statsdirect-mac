@@ -19,6 +19,7 @@ static class FunctionTests
         T.Run("discarded projection preserves the comparison tolerance", OverflowLook);
         T.Run("exact members and uncertain neighbours keep their rows", ExactMembers);
         T.Run("exact searches keep the full uncertainty of distant keys", CloseMembers);
+        T.Run("repeated MATCH checks keep the original first row and its uncertainty", RepeatedMembers);
         T.Run("saved rank and match positions need review when they move", SavedPositions);
         T.Run("isolated cuts preserve the membership of both tests", IsolatedCuts);
         T.Run("distinct cutoffs need the same rows on every check", DistinctSelections);
@@ -282,6 +283,66 @@ static class FunctionTests
         context = new EvalContext(b.W, b.W.Calc) { Turn = EvalContext.FarDown };
         y = context.Raised(Value.Num(2), Value.Num(exponent), Value.Num(x));
         T.True(y.IsNumber && y.Number < x && context.Around.Moved == x - y.Number, "finite probe still counted");
+    }
+
+    static void RepeatedMembers()
+    {
+        T.Covers("STDEV.S MATCH IFERROR N ROUND");
+        const int n = 320;
+        var baseline = new List<(ValueKind, long, CellState, byte)>();
+        try
+        {
+            // Check all flags against uncached calculation. A displayed
+            // first match can be usable for one zero and disputed for another.
+            foreach (bool scan in new[] { true, false })
+            {
+                if (scan) RangeCache.KeepNothing();
+                else RangeCache.KeepAlways(false);
+                var b = new Book();
+                int seen = 0;
+                for (int i = 1; i <= n; i++)
+                {
+                    double a = i % 23;
+                    b.Set($"A{i}", a).Set($"B{i}", a + i % 7 + 1).Set($"C{i}", a + 2)
+                        .F($"D{i}", $"=STDEV.S(A{i}:C{i})")
+                        .F($"E{i}", $"=MATCH(D{i},D$1:D$320,0)")
+                        .F($"F{i}", $"=IFERROR(N(E{i}),-711)")
+                        .F($"G{i}", $"=ROUND(D{i},8)");
+                }
+                void Flat(int i, double x) => b.Set($"A{i}", x).Set($"B{i}", x).Set($"C{i}", x);
+                Flat(1, 8.6); Flat(240, 7.1); Flat(320, 2.9);
+                b.F("H1", "=MATCH(G320,G1:G320,0)").F("H2", "=MATCH(D320,D2:D320,0)")
+                    .F("H3", "=MATCH(D240,D1:D320,0)").F("H4", "=IFERROR(N(H3),-712)");
+
+                void Check()
+                {
+                    b.Calc();
+                    for (int c = 3; c <= 7; c++)
+                        for (int r = 0; r < (c == 7 ? 4 : n); r++)
+                        {
+                            var v = b.S.GetValue(r, c);
+                            var item = (v.Kind, BitConverter.DoubleToInt64Bits(v.Number), b.S.GetState(r, c), b.S.ColOrNull(c)!.Flags![r]);
+                            if (scan) baseline.Add(item);
+                            else T.True(item == baseline[seen++], $"same first match and flags at {r+1},{c+1}");
+                        }
+                }
+                Check();
+                T.True(b.Usable("E1") && b.V("E1").Number == 1, "first zero is its own first match");
+                T.True(b.V("E320").Number == 1 && !b.Usable("E320") && !b.Usable("F320"), "unrounded zero can change rows");
+                T.True(b.Usable("H1") && b.V("H1").Number == 1, "explicitly rounded tie");
+                b.Set("B1", 8.4);
+                Check();
+                T.True(b.V("E320").Number == 240 && b.V("H2").Number == 239, "changed first hit and shifted range");
+                b.Set("B1", 8.6);
+                Check();
+                b.Set("A319", 1E12).Set("B319", 1E12 + 300000).Set("C319", 1E12 + 600000);
+                Check();
+                b.Set("A319", 319 % 23).Set("B319", 319 % 23 + 319 % 7 + 1).Set("C319", 319 % 23 + 2);
+                Check();
+                T.True(b.Usable("E1") && !b.Usable("F320") && b.Usable("H1"), "restored uncertainty after distant edit");
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
     }
 
     static void CloseMembers()

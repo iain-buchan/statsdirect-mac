@@ -1654,6 +1654,8 @@ internal sealed partial class Calculator
     internal readonly HairSets Sets = new();
     /// <summary>What Work has just found: the result holds a number whose last figure may be another in Excel (CellFlags.Slight).</summary>
     bool slight;
+    // Most columns have separated keys. Do not resolve references a second time for them.
+    bool recheckMatches;
     readonly List<Column> viewed = [];
     readonly List<(Column Column, ColumnView View)> shown = [];
     const long MaxShiftBytes = 4L << 20;
@@ -1671,6 +1673,7 @@ internal sealed partial class Calculator
     {
         foreach (var column in viewed) column.View = null;
         viewed.Clear();
+        recheckMatches = false;
         viewBytes = shiftBytes = 0;
         lookCaches = null;
         Sets.Clear();
@@ -1705,9 +1708,14 @@ internal sealed partial class Calculator
         bool byOrders = !checkText && ctx.OnlyOrders && !RangeCache.Nothing, raw = ctx.Raw != 0;
         int choices = ctx.Choices;
         long since = Stopwatch.GetTimestamp();
+        MatchProbe match = default;
+        if (recheckMatches && choicesToCheck && cuts && !byOrders && !RangeCache.Nothing &&
+            definition.Root is FuncNode { Def.Name: "MATCH" } call)
+            match = RepeatedMatch(call, definition.Kind, sheet, row, col, result);
         ctx.Weighing = true;
         try
         {
+            if (match.View != null && match.Separated((int)result.Number)) apart = true;
             Look(EvalContext.Totals);
             ulong hairs = ctx.Hairs;
             bool fromDifference = ctx.CheckDifference;
@@ -1762,6 +1770,14 @@ internal sealed partial class Calculator
             bool quick = byOrders && !(raw && same) && look is not (EvalContext.Totals or EvalContext.DirectProducts or EvalContext.Together);
             // In a coarse look they stand as they were made.
             if (quick && look is EvalContext.CoarseUp or EvalContext.CoarseDown) return;
+            if (!quick && match.View != null && look is not (EvalContext.Totals or EvalContext.Together or EvalContext.DirectProducts) &&
+                !book.StopAsked &&
+                match.TryReplay(look, lookCaches![look], out int position))
+            {
+                apart = position != result.Number;
+                if (book.FormulaTimeLimit > 0 && Stopwatch.GetElapsedTime(since).TotalMilliseconds > book.FormulaTimeLimit) apart = true;
+                return;
+            }
             apart = !LookAt(look, definition, sheet, row, col, result, out Value other, ref quick);
             if (quick && !apart) return;
             // A rendered label is categorical data when read directly.
@@ -1937,6 +1953,64 @@ internal sealed partial class Calculator
         return at.Sheet.SpillAt(at.Row, at.Col) is { } spill ? (at.Sheet, spill.Row, spill.Col) : at;
     }
 
+    // When the separation proof below cannot cover a column, many MATCH
+    // formulas ask the same question of each projected column. Only reuse
+    // complete looks at this exact range. A write invalidates both the
+    // column view and the corresponding range index.
+    MatchProbe RepeatedMatch(FuncNode call, FormulaKind kind, Sheet sheet, int row, int col, in Value answer)
+    {
+        if (!answer.IsNumber || ctx.Theirs || ctx.Looking || kind == FormulaKind.Fixed || book.StopAsked ||
+            call.Args is not [CellRefNode cell, AreaRefNode table, ConstNode zero] ||
+            !zero.Value.IsNumber || zero.Value.Number != 0 ||
+            !table.Ref.Resolve(sheet, row, col, out var keys) || keys.Cols != 1 ||
+            keys.Sheet.ColOrNull(keys.Col0) is not { View: { SearchReady: false, Shifts: not null } view,
+                AnyDoubt: false, DirtyCount: 0, CircularCount: 0, NotCalculatedCount: 0 } ||
+            view.CheckedTo != keys.Row1 || view.CheckedFrom != keys.Row0 ||
+            !cell.Ref.Resolve(sheet, row, col, out var member) || member.Sheet != keys.Sheet ||
+            member.Col0 != keys.Col0 || member.Row0 < keys.Row0 || member.Row0 > keys.Row1)
+            return default;
+        return new(view, keys, member.Row0);
+    }
+
+    readonly record struct MatchProbe(ColumnView? View, RangeArea Keys, int Member)
+    {
+        ColumnView.Cells? Complete(int look)
+        {
+            if (View!.Looks[look] is not { } cells ||
+                cells.AskedFrom != Keys.Row0 || cells.AskedTo != Keys.Row1 ||
+                cells.From > Keys.Row0 || cells.To < Keys.Row1 ||
+                (View.Known[Member] & ColumnView.Bit(look)) == 0 ||
+                cells.Kinds[Member] != (byte)ValueKind.Number ||
+                cells.Asked.Difference || cells.Asked.Product || cells.Asked.Residual ||
+                // Even the coarsest AsBefore allowance must be less than one row.
+                EvalContext.Gap(cells.Asked.Level) * Keys.Rows >= 1) return null;
+            return cells;
+        }
+
+        // A different projected number at the original hit proves that
+        // MATCH must choose another row. This can only withhold a result.
+        public bool Separated(int position)
+        {
+            int hit = Keys.Row0 + position - 1;
+            return hit >= Keys.Row0 && hit < Member &&
+                Complete(EvalContext.Totals) is { Asked.Hairs: not 0 } &&
+                Complete(EvalContext.CoarseUp) is { } cells &&
+                (View!.Known[hit] & ColumnView.Bit(EvalContext.CoarseUp)) != 0 &&
+                cells.Kinds[hit] == (byte)ValueKind.Number && cells.Numbers[hit] != cells.Numbers[Member];
+        }
+
+        // In an exact look the first position in the ordinary MATCH
+        // index is the whole result. Together needs a nearby search.
+        public bool TryReplay(int look, RangeCache? cache, out int position)
+        {
+            position = 0;
+            if (Complete(look) is not { } cells || cache?.PreparedIndex(Keys) is not { } index ||
+                !index.Numbers.TryGetValue(cells.Numbers[Member], out int i)) return false;
+            position = i + 1;
+            return true;
+        }
+    }
+
     // Exact search for a member of its own column. When distinct keys
     // cannot meet and all ties move as one, the first matching position
     // stays fixed. If only Together could change it, run that look in full.
@@ -1976,7 +2050,8 @@ internal sealed partial class Calculator
             try { view.SearchReady = CheckKeys(keys, column, view); }
             catch (OutOfMemoryException) { return false; }
         }
-        if (!view.SearchReady || view.CheckedFrom != keys.Row0 || view.CheckedTo != keys.Row1) return false;
+        if (!view.SearchReady) { recheckMatches = true; return false; }
+        if (view.CheckedFrom != keys.Row0 || view.CheckedTo != keys.Row1) return false;
         ulong flags = view.Known[member.Row0];
         if ((flags & ColumnView.UncertainKey) != 0) return false;
         together = (flags & ColumnView.CheckTogether) != 0;

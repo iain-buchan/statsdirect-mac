@@ -77,3 +77,23 @@ test('Date and Time Intervals gets what the worksheet shows in its table, and kn
   const request = sliceRequest({...analysisMetadata(w, 0, {columns: [0], range: null, revision}), revision}, [{column: 0, firstRow: 2, lastRow: 6, heading: 'sheet'}]);
   assert.equal(worksheetInputFrom({request, source: 'Study.xlsx', workbook: 'Study.xlsx'}, columnValues(w, 0, request)).columns[0].date1904, true);
 });
+test('numeric analyses keep distinct times even when their labels coincide to the millisecond', () => {
+  const when = [46000 + 1e-9, 46000 + 4e-9], duration = [1e-9, 4e-9];
+  for (const date1904 of [false, true]) {
+    const w = new WorkbookStore(), days = when.map(n => date1904 ? n - 1462 : n);
+    const cells = [{col: 0, row: 0, kind: 'text', text: 'Visit'}, {col: 1, row: 0, kind: 'text', text: 'Clock'}];
+    for (let i = 0; i < days.length; i++) {
+      cells.push({col: 0, row: i + 1, kind: 'datetime', text: '2025-12-09 00:00:00', number: days[i]});
+      cells.push({col: 1, row: i + 1, kind: 'timespan', text: '00:00:00', number: duration[i]});
+    }
+    w.load({name: 'Study.xlsx', sheets: [{name: 'Data', columns: 2, rows: 3, headerRow: true, date1904, cells}]});
+    const read = columnValues(w, 0, {columns: [0, 1], first: 2, last: 3});
+    assert.deepEqual(read.columns.map(c => c.serials), [days, duration]);
+    for (const c of read.columns) assert.equal(c.values[0], c.values[1]);
+    const source = analysisMetadata(w, 0, {columns: [], range: {x: 0, y: 1, width: 2, height: 2}});
+    assert.deepEqual(screenInput(source, {screen: true, minColumns: 1, maxColumns: 3}).columns.map(c => c.values.map(Number)), [days, duration]);
+    const tutor = tutorData(w, 0, {}, {columns: [0,1], firstRow: 2, lastRow: 3});
+    assert.deepEqual(tutor.columns.map(c => c.values), read.columns.map(c => c.values));
+    assert.ok(tutor.columns.every(c => !('serials' in c)));
+  }
+});

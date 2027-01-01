@@ -7,7 +7,7 @@ import {readdirSync, readFileSync} from 'node:fs';
 import {basename, dirname, join} from 'node:path';
 import test from 'node:test';
 import {analysisMetadata, checkColumnData, columnValues, pickedGroupRanges, requireReadSheet} from '../Grid/analysis-source.mjs';
-import {worksheetInput} from '../Grid/operation-data.mjs';
+import {worksheetInput, worksheetInputFrom} from '../Grid/operation-data.mjs';
 import {pairedDifferencePlot} from '../Grid/measurement-columns.mjs';
 import {selectionFingerprint} from '../Grid/ai-selection.mjs';
 import {propensitySheet} from '../Grid/propensity-sheet.mjs';
@@ -20,7 +20,7 @@ import {shownAsPercentage} from '../Grid/number-format.mjs';
 import {columnName} from '../Grid/store.mjs';
 import {canSaveTabularDocument} from '../Grid/graphical-book.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
-import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
+import {WorksheetClipboard, pasteBlock} from '../Grid/worksheet-clipboard.mjs';
 import {worksheetView} from '../Grid/worksheet-view.mjs';
 import {planWriteBack} from '../Grid/write-back.mjs';
 import {page, excel, excelWithResults, loose, fileFormulas, at, block, UK, US, Germany} from './formula-page.mjs';
@@ -2362,5 +2362,32 @@ test('the clock and random draws refresh without a question, while a saved refer
     await p.act(() => p.calc.accept(p.calc.state.generation));
     check();
     for (const at of ['H1', 'I1', 'J1', 'K1']) assert.equal(p.get(at), '5', changing);
+  }
+});
+
+test('numeric worksheet inputs retain submillisecond dates and durations after saving', async () => {
+  const cells = {}, dates = [], durations = [];
+  for (let i = 0; i < 10; i++) {
+    dates.push(46000 + i * 2 ** -28);
+    durations.push(i * 2 ** -28);
+    cells['A' + (i + 1)] = [undefined, dates[i], undefined, 'yyyy-mm-dd hh:mm:ss.000'];
+    cells['B' + (i + 1)] = [undefined, durations[i], undefined, '[h]:mm:ss.000'];
+  }
+  const p = page(await excelWithResults([{name: 'Study', cells}]));
+  await p.settled();
+  const store = p.w.sheets[0].store, clip = new WorksheetClipboard();
+  const text = clip.capture(store, dates.map((_, i) => i), [0, 1], 'time');
+  clip.written('time', 17);
+  const info = clip.ordinaryCells(store, text, {...clip.textCells(text), changeCount: 17});
+  assert.ok(pasteBlock(store, 2, 0, text, undefined, info));
+  p.changed(); await p.settled();
+  for (const q of [p, await reopenedOnce(p)]) {
+    const columns = [0, 1, 2, 3], source = analysisMetadata(q.w, 0, {columns});
+    const pending = worksheetInput(source, columns, 1, 10);
+    const data = columnValues(q.w, 0, pending.request);
+    checkColumnData(data);
+    const inputs = worksheetInputFrom(pending, data).columns;
+    assert.deepEqual(inputs.map(c => c.serials), [dates, durations, dates, durations]);
+    for (const c of inputs) assert.equal(c.values[0], c.values[1], 'one label for two distinct measurements');
   }
 });

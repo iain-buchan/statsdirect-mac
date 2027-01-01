@@ -777,8 +777,14 @@ export class GridStore {
       if (col) col.forEach((r, text, k) => {
         if (k === BLANK || axes.rows.hidden(r)) return;
         const i = rows.length; rows.push(r + rowOffset); kinds.push(k);
-        // A date's number is one of its own workbook: the copy may count its days from another year.
-        const n = k === NUMBER ? col.numAt(r) : k === DATE && this.date1904 ? NaN : this.serialAt(c, r);
+        // Derived worksheets count dates from 1900. Shift the stored 1904 serial
+        // directly, as the text may have rounded away a fraction of a millisecond.
+        // Leave dates with only text for the new sheet to read in its own epoch.
+        let n;
+        if (k === DATE && this.date1904) {
+          const day = col.numAt(r);
+          n = Number.isFinite(day) && day >= 0 ? day + 1462 : NaN;
+        } else n = k === NUMBER ? col.numAt(r) : this.serialAt(c, r);
         nums.push(n); if (k !== NUMBER || Number.isNaN(n)) texts.set(i, text);
       });
       return {col: c, rows, kinds, nums, texts, formulas: new Map()};
@@ -1569,7 +1575,7 @@ export class GridStore {
   // (`wasText`), and the table of a form keeps every field as it is (`literal`). A cell copied in Excel (`cell`, excel-clipboard.mjs) is the
   // value that Excel holds and takes its number format, also General, unless only values are pasted (`keepFormats`). A column's name is
   // what Excel shows.
-  pasting({wasText, cell, keepFormats = false, literal = false} = {}) {
+  pasting({wasText, cell, timeAt, keepFormats = false, literal = false} = {}) {
     const batches = new Map(), formats = [], plain = new Map();
     const setFormat = (col, row, numberFormat) => {
       const key = col + ',' + row, before = this.formats.get(key);
@@ -1592,6 +1598,10 @@ export class GridStore {
       else if (field && !literal && (Number.isNaN(n) || this.formats.size || this.fileFormats?.size)) {
         const read = this.read(col, row, field, true);
         if (read) ({text, kind, number = NaN} = read);
+        if (timeAt && (kind === 'datetime' || kind === 'timespan')) {
+          const serial = timeAt(x, y, kind);
+          if (Number.isFinite(serial)) number = serial;
+        }
         if (read?.format) setFormat(col, row, read.format);
       }
       if (kind) n = kind === 'number' ? canonical(text) : number;

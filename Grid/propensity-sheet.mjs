@@ -6,7 +6,6 @@
 import {columnName} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {everyColumn} from './array-rooms.mjs';
-import {dateSerial, durationDays} from './serial.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 const ROWS = 50_000, CELLS = 500_000, TEXT = 2_000_000;
@@ -37,11 +36,10 @@ function cell(sheet, c, r) {
   if (kind === 'blank') return null;
   const text = store.get(c, r);
   if (kind === 'boolean') return text.toUpperCase();
-  const value = kind === 'number' ? Number(text) : kind === 'datetime' ? dateSerial(text, sheet.date1904)
-    : kind === 'timespan' ? durationDays(text) : null;
+  const value = kind === 'number' ? Number(text) : store.serialAt(c, r);
   if (kind === 'error' || kind === 'number' && !Number.isFinite(value))
     throw new Error('Check the value in ' + columnName(c) + (r + 1) + ' before starting the analysis.');
-  return value === 0 ? 0 : value ?? text;
+  return value === 0 ? 0 : Number.isFinite(value) ? value : text;
 }
 const heading = (sheet, c) => String(cell(sheet, c, 0) ?? '').trim();
 

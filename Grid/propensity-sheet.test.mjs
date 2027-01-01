@@ -141,3 +141,9 @@ test('the columns of a record come back whole, and not while any of it is hidden
   assert.equal(refusal(() => propensityColumns(w, {sheet: 'Data', columns: [3], end: 9})), 'Column C is hidden.');
   for (const end of [1, 50002, 2.5]) assert.ok(refusal(() => propensityColumns(w, {sheet: 'Data', columns: [1], end})));
 });
+test('numeric propensity data keep the exact number underneath a date or time', () => {
+  const date = 46000 + 2 ** -24, time = 2 ** -24;
+  const data = [cell(0, 0, 'Visit'), cell(0, 1, '2025-12-09 00:00:00.005', 'datetime', {number: date}),
+    cell(0, 2, '00:00:00.0050000', 'timespan', {number: time})];
+  assert.deepEqual(read(book({cells: data})).columns[0].values, [date, time]);
+});

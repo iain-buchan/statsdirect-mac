@@ -1165,3 +1165,38 @@ test('Only the current in-workbook copy can paste formulas from the menu or a co
   w.select(2,3);w.api().editCommand('paste','=A4*3');await settle();
   assert.equal(w.grid().getCellContent([2,3]).displayData,'=A4*3');
 });
+
+test('ordinary paste carries the precise time only for this copy in the same workbook', async()=>{
+  const dates=[46000 + 1e-9,46000 + 4e-9], times=[1e-9,4e-9];
+  const sheets=[{name:'Study',rows:40,columns:8,headerRow:true,cells:dates.flatMap((number,i)=>[
+    {col:0,row:i+1,kind:'datetime',number,text:'2025-12-09 00:00:00'},
+    {col:1,row:i+1,kind:'timespan',number:times[i],text:'00:00:00'},
+    {col:2,row:i+1,kind:'text',text:'0012'}
+  ])}];
+  const w=calculatedWorksheet(sheets,{hiddenRow:false});
+  const settle=async()=>{await globalThis.statsDirectFormulaSession.queue; w.render();};
+  w.api().applyWorkbook({name:'Time.xlsx',sheets});await settle();
+  w.select(0,1,3,2);w.api().editCommand('copy');
+  const copy=w.messages.at(-1);
+  assert.equal(copy.action,'copy');
+  assert.deepEqual(copy.textCells,{times:true,columns:3,cells:'001001'});
+  w.api().clipboardWritten(copy.token,47);
+  const paste=async (count,at=1)=>{
+    w.select(3,at,3,4);
+    w.api().editCommand('paste',copy.text,{...copy.textCells,changeCount:count});await settle();
+  };
+  const read=(first=2)=>w.api().columnValues({columns:[3,4,5],first,last:first+3}).columns;
+  const expectTimes=()=>{
+    const [d,t,id]=read();
+    assert.deepEqual(d.serials,[...dates,...dates]);
+    assert.deepEqual(t.serials,[...times,...times]);
+    assert.deepEqual(id.values,Array(4).fill('0012'));
+    assert.deepEqual(id.kinds,Array(4).fill('text'));
+  };
+  await paste(47);expectTimes();
+  w.api().undo();await settle();assert.equal(read()[0].serials,undefined);
+  w.api().redo();await settle();expectTimes();
+  await paste(48,8);
+  assert.deepEqual(read(9)[0].serials,Array(4).fill(46000));
+  assert.deepEqual(read(9)[1].serials,Array(4).fill(0));
+});

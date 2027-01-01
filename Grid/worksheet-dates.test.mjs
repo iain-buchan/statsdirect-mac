@@ -10,6 +10,7 @@ import {worksheetView} from './worksheet-view.mjs';
 import {WorksheetClipboard, knownCells} from './worksheet-clipboard.mjs';
 import {WorksheetJournal} from './worksheet-recovery.mjs';
 import {encodeSnapshot, decodeSnapshot} from './snapshot.mjs';
+import {columnValues, snapshotColumns} from './analysis-source.mjs';
 
 const MOMENT=45000.123456789, PART=1/7, SPAN=10/7;
 const block=(x,y,width=1,height=1)=>({current:{cell:[x,y],range:{x,y,width,height},rangeStack:[]},columns:[],rows:[]});
@@ -152,7 +153,7 @@ test('cells copied in Excel bring the numbers of their dates and times',()=>{
   assert.deepEqual([1,2,3].map(c=>p.store.numberAt(c,5)),[MOMENT,PART,5]);
   assert.deepEqual([1,2,3].map(c=>p.store.kind(c,5)),['datetime','timespan','number']);
 });
-test('a workbook that counts its days from 1904 keeps its numbers, and gives its dates by their text where the days are counted from 1900',()=>{
+test('a workbook that counts from 1904 keeps its own numbers and rebases dates for a derived worksheet',()=>{
   const cells=[cell(0,0,MOMENT,'datetime',true),cell(0,1,PART,'timespan',true)], [day,time]=cells.map(c=>c.text);
   const p=opened({date1904:true,cells});
   p.change(()=>p.store.apply([[0,0,'1','number']])); p.change(()=>p.w.undo());
@@ -163,7 +164,42 @@ test('a workbook that counts its days from 1904 keeps its numbers, and gives its
   const old=opened({date1904:true,cells},{id:undefined}), file=saved(old.w);
   assert.deepEqual([file['0,0'],file['0,1']],[[kindIndex('datetime'),NaN,day],[kindIndex('timespan'),PART,time]]);
   const {nums}=old.store.columnRecords([0])[0];
-  assert.deepEqual(nums,[NaN,PART]);
+  assert.deepEqual(nums,[MOMENT+1462,PART]);
+});
+test('the source columns in a derived worksheet retain precise dates, signed durations and time-only values',()=>{
+  const days=[46000+1e-9,46000+4e-9,1462,1462.5], times=[1e-9,-1e-9,PART,-SPAN];
+  for(const date1904 of [false,true]) {
+    const original=days.map(n=>date1904?n-1462:n);
+    const cells=[...original.map((n,r)=>cell(0,r,n,'datetime',date1904)), ...times.map((n,r)=>cell(1,r,n,'timespan',date1904)),
+      cell(2,0,-3), {col:2,row:1,text:'2020-06-05 12:00:00',kind:'datetime'}, {col:2,row:2,text:'1850-01-01',kind:'datetime'}];
+    const p=opened({date1904,styles:[],cells});
+    assert.equal(p.store.get(0,0),p.store.get(0,1));
+    const columns=snapshotColumns(p.w,0,{columns:[0,1,2],rowOffset:1,header:true});
+    const columnar=decodeSnapshot(encodeSnapshot([{name:'Derived',columns}])).sheets[0].columns;
+    const q=opened({headerRow:true,styles:[],cells:[],columnar},{id:undefined});
+    assert.deepEqual(p.at(0,0,1,2,3),original);
+    assert.deepEqual(q.read(0,1,2,3,4),p.read(0,0,1,2,3));
+    const read=columnValues(q.w,0,{columns:[0,1],first:2,last:5});
+    assert.deepEqual(read.columns.map(c=>c.serials),[days,times]);
+    assert.deepEqual(q.at(2,1,2,3),[-3,43987.5,NaN]);
+    const file=saved(q.w);
+    for(let i=0;i<days.length;i++) {
+      assert.equal(file['0,'+(i+1)][1],days[i]);
+      assert.equal(file['1,'+(i+1)][1],times[i]);
+    }
+  }
+});
+test('a held or pending formula date cannot enter a derived worksheet as a number',()=>{
+  const p=opened({date1904:true,cells:[{...cell(0,0,MOMENT,'datetime',true),formula:'45000+0.123456789'}]});
+  const copy=()=>snapshotColumns(p.w,0,{columns:[0]});
+  p.store.localCalculation=true;
+  p.store.formulasStale=true;
+  assert.throws(copy,/A1/);
+  p.store.formulasStale=false;
+  p.store.calcErrors=new Map([['0,0','held']]);
+  p.store.calcWarnings=new Map([['0,0','held']]);
+  assert.throws(copy,/A1.*on hold/);
+  assert.equal(p.store.readOnly(0,0),true);
 });
 test('new rows show dates and times as the row above them, also where the page knows the formats of the file by their runs alone',()=>{
   const numberFormats={codes:['h:mm','yyyy-mm-dd'],cells:[0,0,9,0, 0,10,19,1]};

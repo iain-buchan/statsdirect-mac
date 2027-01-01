@@ -38,7 +38,7 @@ import { worksheetView, visibleCells, hiddenPasteAddress } from './worksheet-vie
 import { FrozenRows } from './FrozenRows';
 import { freezeLayout } from './worksheet-freeze.mjs';
 import { worksheetRenderers } from './worksheet-markers';
-import { WorksheetClipboard, clipboardCells, knownCells, pasteBlock, pastedMessage } from './worksheet-clipboard.mjs';
+import { WorksheetClipboard, clipboardCells, pasteBlock, pastedMessage } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
 import { hiddenBeside, sortBlock, sortBlocked } from './worksheet-edits.mjs';
 import { applyPageSetup, readPageSetup, cellAppearance, cellSide, columnLabel, columnPixels, fittedWidths, fontFamily, fontStyle,
@@ -537,7 +537,7 @@ function App() {
         setMessage(result.message);
         return;
       }
-      const copied=knownCells(text,textCells);
+      const copied=worksheetClipboard.ordinaryCells(store,text,textCells);
       if (pasteBlock(store,area.x,area.y,text,destination,copied)) {
         changed();
         setMessage(pastedMessage(store,area.x,area.y,text,copied));

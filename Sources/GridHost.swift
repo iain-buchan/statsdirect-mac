@@ -174,7 +174,7 @@ extension Viewer: WKScriptMessageHandler {
         guard let text = worksheetPasteboard.string(forType: .string) else { return nil }
         if let cells = excelCellsOnClipboard() { return jsString(text) + "," + cells }
         guard var cells = textCellsOnClipboard else { return jsString(text) }
-        if cells["formulas"] as? Bool == true { cells["changeCount"] = worksheetPasteboard.changeCount }
+        if cells["formulas"] as? Bool == true || cells["times"] as? Bool == true { cells["changeCount"] = worksheetPasteboard.changeCount }
         guard let data = try? JSONSerialization.data(withJSONObject: cells) else { return jsString(text) }
         return jsString(text) + "," + String(decoding: data, as: UTF8.self)
     }

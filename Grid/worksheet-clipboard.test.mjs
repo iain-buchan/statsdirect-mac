@@ -273,7 +273,7 @@ test('A label that was text where it was copied stays text in any workbook, and 
     const kinds=(store,r=0)=>[0,1,2,3,4,5].map(c=>[store.get(c,r),store.kind(c,r)]);
     const kept=[['1-2','text'],['2020-06-05','datetime'],['5','text'],['5','number'],['1.01:30:00','timespan'],['0012','text']];
     const clipboard=new WorksheetClipboard(), columns=[0,1,2,3,4,5], text=clipboard.capture(from,[0],columns,'copy'), textCells=clipboard.textCells(text);
-    assert.equal(text,'1-2\t2020-06-05\t5\t5\t25:30:00\t0012');assert.deepEqual(textCells,{columns:6,cells:'101001'});assert.equal(clipboard.textCells(text+' '),undefined);
+    assert.equal(text,'1-2\t2020-06-05\t5\t5\t25:30:00\t0012');assert.deepEqual(textCells,{columns:6,cells:'101001',times:true});assert.equal(clipboard.textCells(text+' '),undefined);
     const other=sheet();assert.ok(pasteBlock(other,0,0,text,undefined,knownCells(text,textCells)));assert.deepEqual(kinds(other),kept);assert.equal(pastedNote(other,0,0,text),'');
     // Repeated over a selection of whole multiples, and through Paste Special in another workbook.
     assert.ok(pasteBlock(other,0,4,text,{x:0,y:4,width:6,height:3},knownCells(text,textCells)));assert.deepEqual(kinds(other,6),kept);other.undo();assert.equal(other.get(0,6),'');
@@ -355,4 +355,33 @@ test('different sheet-local names do not silently change the referenced observat
   assert.equal(target.formula(2,1),'');
   assert.ok(paste('=Visit!Rate+A1').changed);
   assert.equal(target.formula(2,1),'Visit!Rate+B2');
+});
+
+test('copied time precision is local to one workbook, its epoch and the matching pasteboard',()=>{
+  for (const date1904 of [false,true]) {
+    const start=date1904?44538:46000;
+    const data=()=>({name:'Study.xlsx',sheets:[{name:'Data',rows:10,columns:5,headerRow:true,date1904,cells:[
+      {col:0,row:1,text:'2025-12-09 00:00:00',kind:'datetime',number:start+1e-9},
+      {col:0,row:2,text:'2025-12-09 00:00:00',kind:'datetime',number:start+4e-9}
+    ]}]});
+    const w=new WorkbookStore();w.load(data());w.enableFormulaAuthoring();
+    const clip=new WorksheetClipboard(), from=w.sheets[0].store;
+    const text=clip.capture(from,[1],[0],'instant');
+    const cells=(store,extra)=>clip.ordinaryCells(store,text,{...clip.textCells(text),...extra});
+    const meta={changeCount:4};
+    assert.equal(cells(from,meta).timeAt,undefined);
+    clip.written('instant',4);
+    assert.equal(cells(from).timeAt,undefined);
+    assert.equal(cells(from,{changeCount:5}).timeAt,undefined);
+    assert.equal(clip.ordinaryCells(from,text+' ',{times:true,...meta}).timeAt,undefined);
+    assert.equal(cells(from,meta).timeAt(0,0,'timespan'),undefined);
+    assert.ok(pasteBlock(from,0,2,text,undefined,cells(from,meta)));
+    assert.equal(from.serialAt(0,2),start+1e-9);
+    w.undo();assert.equal(from.serialAt(0,2),start+4e-9);
+    w.redo();assert.equal(from.serialAt(0,2),start+1e-9);
+    from.formats.set('1,2',{numberFormat:'@'});
+    pasteBlock(from,1,2,text,undefined,cells(from,meta));assert.equal(from.kind(1,2),'text');
+    w.load(data());w.enableFormulaAuthoring();
+    assert.equal(cells(w.sheets[0].store,meta).timeAt,undefined);
+  }
 });

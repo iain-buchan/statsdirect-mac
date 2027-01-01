@@ -28,14 +28,15 @@ export function pasteBlock(store,x,y,text,range,copied) {
 // Which of the copied cells are text, if a paste would read any of them as a value, such as 1-2 as a date, and whether any holds a formula.
 // The clipboard has text only, so the app keeps this and gives it back when it pastes the same copy, in this workbook or another.
 export function copiedTextCells(store,rows,columns) {
-  let cells='', matters=false, formulas=false;
+  let cells='', matters=false, formulas=false, times=false;
   for (const r of rows) for (const c of columns) {
-    const isText=store.kind(c,r)==='text';
+    const kind=store.kind(c,r), isText=kind==='text';
+    times ||= kind==='datetime' || kind==='timespan';
     cells+=isText?'1':'0';
     formulas||=!!store.formula(c,r);
     if (isText && !matters) { const text=store.get(c,r); matters=NUMERIC.test(text.trim()) || !!readEntry(text); }
   }
-  return matters || formulas ? {...(matters && {columns:columns.length,cells}),...(formulas && {formulas})} : undefined;
+  return matters || formulas || times ? {...(matters && {columns:columns.length,cells}),...(formulas && {formulas}),...(times && {times})} : undefined;
 }
 // An ordinary paste puts in what the copied cells show. Where that leaves formulas out, the worksheet says so, with the way to fill a column.
 export function pastedMessage(store,x,y,text,copied={}) {
@@ -99,7 +100,7 @@ export class WorksheetClipboard {
       }
     }
     const gaps=axis=>axis.some((n,i)=>n!==axis[0]+i);
-    this.#snapshot = {token, text, cells, scope, names:store.formulaNames, compacted:gaps(rows) || gaps(columns), layout:scope?.layout, cutting, stylesOmitted:!!store.stylesOmitted, textCells:copiedTextCells(store,rows,columns)};
+    this.#snapshot = {token, text, cells, scope, date1904:store.date1904, names:store.formulaNames, compacted:gaps(rows) || gaps(columns), layout:scope?.layout, cutting, stylesOmitted:!!store.stylesOmitted, textCells:copiedTextCells(store,rows,columns)};
     return text;
   }
   // For the text that was copied last in this workbook.
@@ -110,10 +111,26 @@ export class WorksheetClipboard {
   clear() { this.#snapshot = undefined; }
   // A matching string is insufficient. Only AppKit knows that the system still
   // holds this very copy, and only its own workbook has the expressions.
+  #sameCopy(store,text,changeCount) {
+    const s=this.#snapshot;
+    return !!(s?.scope && s.scope===store.formulaWorkbook && text===s.text &&
+      Number.isInteger(changeCount) && s.changeCount===changeCount);
+  }
   canPasteFormulas(store,text,changeCount) {
     const s=this.#snapshot;
-    return !!(s?.textCells?.formulas && s.scope && s.scope===store.formulaWorkbook &&
-      store.formulaAuthoring && !s.cutting && text===s.text && Number.isInteger(changeCount) && s.changeCount===changeCount);
+    return !!(s?.textCells?.formulas && store.formulaAuthoring && !s.cutting && this.#sameCopy(store,text,changeCount));
+  }
+  ordinaryCells(store,text,known) {
+    const copied=knownCells(text,known), s=this.#snapshot;
+    // A date or duration can carry more precision than the text on the pasteboard.
+    // Keep that precision locally, only if the destination reads the same kind.
+    if (known?.times && !copied.cell && this.#sameCopy(store,text,known.changeCount) && s.date1904===store.date1904) {
+      copied.timeAt=(x,y,kind)=>{
+        const cell=s.cells[y]?.[x];
+        if (cell?.kind===kind && !cell.unavailable && !cell.formula) return cell.number;
+      };
+    }
+    return copied;
   }
   paste(store, destination, {mode,text,changeCount,textCells}) {
     if (store.locked) throw new Error('This worksheet is locked.');

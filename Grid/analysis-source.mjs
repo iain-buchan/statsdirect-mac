@@ -5,7 +5,6 @@
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
 import { MAX_COLS, MAX_ROWS, columnName } from './store.mjs';
 import { hiddenAxes, physicalRows, unavailableRow } from './analysis-visibility.mjs';
-import { dateSerial, durationDays } from './serial.mjs';
 import { worksheetSelection } from './operation-data.mjs';
 
 // Inline small tables for instant forms. Larger selections are read by the entry form
@@ -315,13 +314,15 @@ export function columnValues(workbook, sheetIndex, request, axes) {
       const r = visibleRows ? visibleRows[i]-1 : first-1+i;
       const text = store.get(c, r), kind = store.kind(c, r);
       values[i] = text; kinds[i] = kind;
+      const unavailable = store.formulaUnavailable(c, r);
       if (kind === 'datetime' || kind === 'timespan') {
-        const serial = kind === 'datetime' ? dateSerial(text, store.date1904) : durationDays(text);
-        if (serial !== null) (serials ??= new Array(count).fill(null))[i] = serial;
+        // The label may only show milliseconds. Use the value retained for saving
+        // and calculation so a pair of distinct readings cannot become a tie here.
+        const serial = unavailable ? NaN : store.serialAt(c, r);
+        if (Number.isFinite(serial)) (serials ??= new Array(count).fill(null))[i] = serial;
         values[i] = store.label(c, r);
       } else if (kind === 'number') named ||= text.length > 16 || Number.isNaN(store.cols[c].numAt(r));
       else if (kind === 'text' && numericText.test(text.trim())) words.push(i);
-      const unavailable = store.formulaUnavailable(c, r);
       if (kind === 'error') errors++;
       if (unavailable) uncached++;
       if ((unavailable || kind === 'error') && !refusal) refusal = store.whyUnusable(c, r);

@@ -448,3 +448,20 @@ test('recovery before the first calculation discards the saved children of an ed
   }
   assert.equal(recovered.w.export().sheets[0].cells.length,1);
 });
+
+test('recovery rechecks a formula fill, its old contents and its undo history',()=>{
+  const a=harness({authoring:true});
+  a.change(()=>a.first.type([[1,1,'=A2*2']]));
+  a.change(()=>a.first.type([[1,2,'=42']]));
+  const selection={current:{cell:[1,1],range:{x:1,y:1,width:1,height:4},rangeStack:[]},columns:[],rows:[]};
+  a.change(()=>worksheetAction(a.w,0,selection,'fillDown'));
+  const again=()=>equivalence(a,harness({steps:a.log,authoring:true}));
+  assert.equal(a.first.formula(1,4),'A5*2');
+  again();
+  a.change(()=>assert.equal(a.w.undo(),0));assert.equal(a.first.formula(1,2),'42');
+  a.change(()=>assert.equal(a.w.redo(),0));assert.equal(a.first.formula(1,2),'A3*2');again();
+  const broken=a.log.slice(0,3), last=JSON.parse(broken[2]);
+  last.at(-1)[0][2]='bad()';
+  broken[2]=JSON.stringify(last);
+  assert.throws(()=>harness({steps:broken,authoring:true}));
+});

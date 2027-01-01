@@ -511,7 +511,7 @@ function App() {
   };
   // The app gives what it knows of the copied cells beyond their text: which were text or held a formula, for a copy made in StatsDirect, or Excel's own
   // cells (knownCells in worksheet-clipboard.mjs).
-  const paste = (text: string, confirmedToken?:string, textCells:any=worksheetClipboard.textCells(text)) => {
+  const paste = (text: string, confirmedToken?:string, textCells?:any) => {
     if (modalOpen && (!confirmedToken || pendingPaste?.token!==confirmedToken)) return;
     attempt(() => {
       if (store.locked) throw new Error('This worksheet is locked.');
@@ -529,6 +529,12 @@ function App() {
       const address=!confirmedToken && hiddenPasteAddress(view,area.x,area.y,text,destination);
       if (address) {
         setPendingPaste({address,token:captureContext(s),text,textCells});
+        return;
+      }
+      if (worksheetClipboard.canPasteFormulas(store,text,textCells?.changeCount)) {
+        const result=worksheetClipboard.paste(store,view.pasteAt(area.x,area.y,destination),{mode:'formulas',text,changeCount:textCells.changeCount});
+        if (result.changed) changed();
+        setMessage(result.message);
         return;
       }
       const copied=knownCells(text,textCells);
@@ -1091,7 +1097,11 @@ function App() {
       if (!data) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (data.types.includes('text/plain')) paste(data.getData('text/plain'));
+      if (data.types.includes('text/plain')) {
+        const text=data.getData('text/plain');
+        if (worksheetClipboard.textCells(text)) worksheetEdit('paste');
+        else paste(text);
+      }
       else setMessage('The clipboard does not contain text to paste.');
     };
     const guardCopyOrCut = (event: ClipboardEvent) => {
@@ -1151,7 +1161,7 @@ function App() {
       setPendingPaste({cut:true,address,token:captureContext(selection),text:''});
       return;
     }
-    const token=crypto.randomUUID(),text=worksheetClipboard.capture(store,rows,cols,token);
+    const token=crypto.randomUUID(),text=worksheetClipboard.capture(store,rows,cols,token,true);
     const edits=rows.flatMap(r=>cols.map(c=>[c,r,'']));
     pendingCut.current={token,edits,store,version:store.version,revision:workbook.revision};
     native('cut',{text,token,textCells:worksheetClipboard.textCells(text)});

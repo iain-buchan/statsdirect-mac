@@ -173,7 +173,9 @@ extension Viewer: WKScriptMessageHandler {
     func worksheetClipboardArguments() -> String? {
         guard let text = worksheetPasteboard.string(forType: .string) else { return nil }
         if let cells = excelCellsOnClipboard() { return jsString(text) + "," + cells }
-        guard let cells = textCellsOnClipboard, let data = try? JSONSerialization.data(withJSONObject: cells) else { return jsString(text) }
+        guard var cells = textCellsOnClipboard else { return jsString(text) }
+        if cells["formulas"] as? Bool == true { cells["changeCount"] = worksheetPasteboard.changeCount }
+        guard let data = try? JSONSerialization.data(withJSONObject: cells) else { return jsString(text) }
         return jsString(text) + "," + String(decoding: data, as: UTF8.self)
     }
     func jsString(_ text: String) -> String {

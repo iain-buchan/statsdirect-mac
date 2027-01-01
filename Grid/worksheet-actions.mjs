@@ -1,4 +1,4 @@
-import {capitals} from './formula-entry.mjs';
+import {capitals,formulaTranslator} from './formula-entry.mjs';
 import {requireFilterAccess} from './worksheet-filter.mjs';
 import {sortAction, replaceAction} from './worksheet-edits.mjs';
 import {appearanceAction} from './worksheet-appearance.mjs';
@@ -229,23 +229,43 @@ function fill(store,selection,down,options) {
   }
   if (down?axes.rows.hidden(y):axes.columns.hidden(x))
     throw new Error('The fill source is hidden. Select a visible starting cell.');
-  // (A formula that may fill cells and gives one value is a formula as any other.)
-  const one=m=>m.arrayKind==='dynamic' && m.firstRow===m.lastRow && m.firstColumn===m.lastColumn;
-  for (const regions of [store.mergedRegions,store.calculationRegions ?? store.formulaRegions])
-    if(regions.some(m=>m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x && !one(m)))
+  // A spill may extend away from the fill (for example, filling SEQUENCE down
+  // the next column by copying its anchor to the right). Never write into a child.
+  for (const m of store.mergedRegions)
+    if(m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x)
       throw new Error('This would change merged cells or formula results. Make the change in Excel.');
   if ((right-x)*(bottom-y)>4_000_000)throw new Error('Fill a smaller range at a time.');
-  const batches=[], formats=[];
-  let bytes=0;
+  const batches=[], formats=[], copies=new Map(), sources=new Map();
+  const sheets=store.formulaSheetNames?.();
+  let bytes=0, formulaBytes=0;
   for(let c=down?x:x+1;c<right;c++) {
     const batch={col:c,rows:[],nums:[],texts:new Map(),kinds:[]};
     for(let r=down?y+1:y;r<bottom;r++) {
       const from=down?[c,y]:[x,r], key=c+','+r;
-      if(store.readOnly(...from))throw new Error(store.formulaAuthoring ? 'Fill copies values, not formulas. For a whole column, type one formula for all its rows, such as =LN(A2:A101).' :
-        'Fill cannot adjust formulas. Use Excel to fill formulas.');
       if(store.readOnly(c,r) && !store.replaceable(c,r))throw new Error(store.protectedFormula(c,r));
-      batch.texts.set(batch.rows.length,store.get(...from));
-      batch.rows.push(r);batch.kinds.push(store.kind(...from));batch.nums.push(store.serialAt(...from));
+      if(store.readOnly(...from)) {
+        const index=down ? c : r;
+        let source=sources.get(index);
+        if(!source) {
+          store.checkCopySource(...from);
+          if (store.localCalculation && store.formulasStale) throw Error('Wait for recalculation before filling formulas.');
+          const body=store.editableExpression(...from);
+          if(body===null)throw new Error(store.protectedFormula(...from));
+          source={move:formulaTranslator(body,sheets,store.formulaNames),dynamic:!!store.dynamicAnchor(...from)};
+          sources.set(index,source);
+        }
+        if(copies.size>=100000)throw new Error('Fill a smaller range of formulas at a time.');
+        const body=source.move(r-from[1],c-from[0]);
+        formulaBytes+=2*body.length;
+        if(formulaBytes>256*1024*1024)throw new Error('Fill a smaller range at a time.');
+        copies.set(key,{body,dynamic:source.dynamic});
+        batch.kinds.push('blank');batch.nums.push(NaN);
+      } else {
+        if(store.formulaUnavailable(...from))throw Error(store.whyUnusable(...from) || 'A formula may fill the source cell.');
+        batch.texts.set(batch.rows.length,store.get(...from));
+        batch.kinds.push(store.kind(...from));batch.nums.push(store.serialAt(...from));
+      }
+      batch.rows.push(r);
       if (store.stylesOmitted) continue;
       const previous=store.formats.get(key), value=copiedFormat(store,key,store.formats.get(from.join(',')));
       if (previous===value) continue;
@@ -259,8 +279,8 @@ function fill(store,selection,down,options) {
     for (const f of formats) if (f[side]===undefined) store.formats.delete(f[0]); else store.formats.set(f[0],f[side]);
   };
   return {changed:store.applyBatches(batches,store.rows,store.columns.length,[],
-    formats.length?{redo:()=>replay(2),undo:()=>replay(1),bytes,formats}:undefined,false,true),
-    ...(store.stylesOmitted?{message:'Filled values only. Some cell formats of this worksheet are unavailable.'}:{})};
+    formats.length?{redo:()=>replay(2),undo:()=>replay(1),bytes,formats}:undefined,false,true,copies),
+    ...(store.stylesOmitted?{message:copies.size ? 'Filled cells without formats. Some cell formats of this worksheet are unavailable.' : 'Filled values only. Some cell formats of this worksheet are unavailable.'}:{})};
 }
 
 export function worksheetAction(workbook,sheetIndex,selection,command,options={}) {

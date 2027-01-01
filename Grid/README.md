@@ -34,9 +34,23 @@ The native bridge is `Sources/GridHost.swift`. Only the bundled grid's main fram
 
 References: [Glide's setup guide](https://docs.grid.glideapps.com/extended-quickstart-guide), [editing callbacks](https://docs.grid.glideapps.com/api/dataeditor/editing), [selection API](https://docs.grid.glideapps.com/api/dataeditor/selection-handling).
 
+## Copying and filling formulas
+
+Type `=A2*$F$1` in B2. Select B2:B10 and choose **Worksheet → Fill → Fill Down**. B3 now contains `=A3*$F$1`. Select B2:C10 and choose **Fill Right** to copy each formula one column across. C3 now contains `=B3*$F$1`. A dollar sign fixes the column or row that follows it. There is no drag handle.
+
+**Copy** (⌘C) and **Paste** (⌘V) also adjust references within the same open workbook. Select one continuous block. To copy an array formula, select the cell containing the formula and leave room for its results. If the worksheet layout changes before you paste, copy the cells again.
+
+Choose **Worksheet → Paste Special…** to control what you paste from that copy.
+
+- **Formulas** works like ordinary Paste. It copies editable formulas and constant values, keeping the destination formats and comments.
+- **All** also copies the supported formats and comments.
+- **Values** keeps the results as constants. **Formats** changes only the formatting.
+
+Use Copy to keep formulas. Ordinary Paste after Cut or from another workbook brings values. Cells copied from Excel can also bring their number formats. Plain text beginning with `=` stays text when pasted into the grid.
+
 ## Excel boundary
 
-`workbook.mjs` tracks worksheets, original cell types and changed cells. It sends changes for ordinary XLSX imports and all populated cells for new worksheets or compatibility imports. Header detection affects analysis, not physical cell coordinates. Existing text identifiers stay text. Formulas can be typed in every worksheet and are worked out by the C# engine (`FormulaEngine/README.md`): `formula-entry.mjs` reads what is typed, `formula-session.mjs` tells the engine of every change, and `engine-calculation.mjs` takes the results in. An analysis takes only results worked out here by checked functions; a cell that it cannot use is refused by its address, with the reason (`GridStore.whyUnusable`). Fill, Paste and drags carry values, not formulas.
+`workbook.mjs` tracks worksheets, original cell types and changed cells. It sends changes for ordinary XLSX imports and all populated cells for new worksheets or compatibility imports. Header detection affects analysis, not physical cell coordinates. Existing text identifiers stay text. Formulas can be typed in every worksheet and are worked out by the C# engine (`FormulaEngine/README.md`): `formula-entry.mjs` reads what is typed, `formula-session.mjs` tells the engine of every change, and `engine-calculation.mjs` takes the results in. An analysis takes only results worked out here by checked functions; a cell that it cannot use is refused by its address, with the reason (`GridStore.whyUnusable`).
 
 `Sources/ExcelHost.swift` owns native open/save dialogs and calls `WorkbookIO` through the existing in-process .NET bridge. Ordinary XLSX files use the streaming XML reader and an immutable source snapshot, released when the document closes. Existing workbooks are patched by streaming, which writes the formulas typed here, leaves out results that an edit may have changed so that Excel works them out when it opens the file, or, when they hold no formulas and are small, through ClosedXML 0.105.1; an unedited save copies the workbook as opened; new workbooks use a streaming writer. Saving is atomic and checks the document revision before clearing its dirty state.
 

@@ -1,5 +1,6 @@
+import {formulaTranslator} from './formula-entry.mjs';
 import {excelCells, shownOnly} from './excel-clipboard.mjs';
-import {MAX_COLS, MAX_ROWS, delimitedText, parseDelimited, scanDelimited, CSV_FILE_LIMIT, utf8Length} from './store.mjs';
+import {valueFormats, MAX_COLS, MAX_ROWS, delimitedText, parseDelimited, scanDelimited, CSV_FILE_LIMIT, utf8Length} from './store.mjs';
 import {NUMERIC, readEntry, readingNote} from './typed-entry.mjs';
 import {pasteFootprint} from './worksheet-view.mjs';
 export {clipboardCells} from './worksheet-view.mjs';
@@ -72,17 +73,33 @@ export function copiedFormat(store,key,source) {
 // general pasteboard changes.
 export class WorksheetClipboard {
   #snapshot;
-  capture(store, rows, columns, token) {
+  capture(store, rows, columns, token, cutting=false) {
     const text = delimitedText(store, rows, columns);
+    const scope=store.formulaWorkbook;
     const cells = rows.map(r => columns.map(c => {
-      const key = c + ',' + r;
+      const key = c + ',' + r, formula=store.formula(c,r);
+      if (!formula && store.blankInDoubt(c,r)) throw Error(store.whyUnusable(c,r) || 'A formula may fill the copied cell.');
       return {
-        text: store.get(c,r), kind: store.kind(c,r), number: store.serialAt(c,r), formula: store.formula(c,r),
+        c,r,expression:formula && store.typedExpression(c,r),dynamic:!!formula && !!store.dynamicAnchor(c,r),
+        text: store.get(c,r), kind: store.kind(c,r), number: store.serialAt(c,r), formula,
         unavailable: store.formulaUnavailable(c,r) && (store.whyUnusable(c,r) || 'Recalculate and save the workbook in Excel before copying formula results as values.'),
         format: store.formats.get(key), comment: store.comments.get(key)
       };
     }));
-    this.#snapshot = {token, text, cells, stylesOmitted:!!store.stylesOmitted, textCells:copiedTextCells(store,rows,columns)};
+    // Project a copied array once. A child without its anchor is still a value.
+    // Never put a cached child on top of the formula that must produce it.
+    if (scope && store.calculationAreas?.length) {
+      const col=new Map(columns.map((c,i)=>[c,i])), row=new Map(rows.map((r,i)=>[r,i]));
+      for (const area of store.calculationAreas) {
+        const x=col.get(area.firstColumn), y=row.get(area.firstRow);
+        if (!cells[y]?.[x]?.dynamic) continue;
+        for(let j=y;j<rows.length && rows[j]<=area.lastRow;j++)
+          for(let i=x;i<columns.length && columns[i]<=area.lastColumn;i++)
+            if(j!==y || i!==x) cells[j][i].child=true;
+      }
+    }
+    const gaps=axis=>axis.some((n,i)=>n!==axis[0]+i);
+    this.#snapshot = {token, text, cells, scope, names:store.formulaNames, compacted:gaps(rows) || gaps(columns), layout:scope?.layout, cutting, stylesOmitted:!!store.stylesOmitted, textCells:copiedTextCells(store,rows,columns)};
     return text;
   }
   // For the text that was copied last in this workbook.
@@ -91,6 +108,13 @@ export class WorksheetClipboard {
     if (this.#snapshot?.token === token && Number.isInteger(changeCount)) this.#snapshot.changeCount = changeCount;
   }
   clear() { this.#snapshot = undefined; }
+  // A matching string is insufficient. Only AppKit knows that the system still
+  // holds this very copy, and only its own workbook has the expressions.
+  canPasteFormulas(store,text,changeCount) {
+    const s=this.#snapshot;
+    return !!(s?.textCells?.formulas && s.scope && s.scope===store.formulaWorkbook &&
+      store.formulaAuthoring && !s.cutting && text===s.text && Number.isInteger(changeCount) && s.changeCount===changeCount);
+  }
   paste(store, destination, {mode,text,changeCount,textCells}) {
     if (store.locked) throw new Error('This worksheet is locked.');
     if (!['all','values','formulas','formats'].includes(mode)) throw new Error('Choose what to paste.');
@@ -106,9 +130,24 @@ export class WorksheetClipboard {
     }
     if ((mode==='formats' || mode==='all') && (snapshot.stylesOmitted || store.stylesOmitted))
       throw new Error('Some Excel cell formats are unavailable. Paste values or copy the formats in Excel.');
-    const source=snapshot.cells;
+    const source=snapshot.cells, copies=new Map();
+    const translate=(mode==='all' || mode==='formulas') && this.canPasteFormulas(store,text,changeCount);
+    if (translate && snapshot.compacted)
+      throw Error('Copy a continuous range of formulas. Show filtered rows first or choose Paste Special and Values.');
+    if (translate && snapshot.layout!==snapshot.scope.layout)
+      throw Error('The worksheet layout changed. Copy the cells again before pasting formulas.');
+    // Named references keep their identity. Never substitute an identically spelled
+    // local name on another worksheet without an explicit choice by the author.
+    const names=(name,on)=>{
+      const known=store.formulaNames?.(name,on);
+      if (on===undefined && snapshot.names?.(name)!==known)
+        throw Error('The name '+name+' refers to something different on this worksheet. Qualify it with the sheet name before copying.');
+      return known;
+    };
+    const translators=new Map();
+    const sheets=translate && store.formulaSheetNames?.();
     const {cols,rows,repeats}=pasteFootprint(destination.col(0),destination.row(0),text,destination.range);
-    if (repeats>1 && mode!=='values') {
+    if ((repeats>1 || translate) && mode!=='values') {
       // Formula text and local notes can dwarf the plain clipboard text.
       let total=utf8Length(text);
       for (const row of source) for (const cell of row) {
@@ -118,7 +157,7 @@ export class WorksheetClipboard {
       }
       if (total*repeats>CSV_FILE_LIMIT) throw new Error('The repeated paste is too large. Select a smaller range.');
     }
-    const edits = [], deltas = {formats:[],comments:[]};
+    const edits = [], dates = [], deltas = {formats:[],comments:[]};
     let height = store.rows, width = store.columns.length, bytes = 0, formulas = false;
     function replace(map, key, value) {
       const old = store[map].get(key);
@@ -134,7 +173,24 @@ export class WorksheetClipboard {
       width = Math.max(width,c+1);
       height = Math.max(height,r+1);
       if (mode !== 'formats') {
-        if (cell.formula && mode !== 'values') {
+        if (translate && (cell.formula || cell.child)) {
+          if (store.readOnly(c,r) && !store.replaceable(c,r)) throw Error(store.protectedFormula(c,r));
+          if (cell.formula) {
+            if (!cell.expression) throw Error('This formula cannot be copied here. Choose Paste Special and Values to copy the result.');
+            let move=translators.get(cell);
+            if (!move) {
+              move=formulaTranslator(cell.expression,sheets,names);
+              translators.set(cell,move);
+            }
+            const body=move(r-cell.r,c-cell.c);
+            copies.set(key,{body,dynamic:cell.dynamic});
+          }
+          if (mode==='formulas') {
+            const style=store.implicitTimeStyle(c,r);
+            if (style) dates.push([key,style]);
+          }
+          edits.push([c,r,'','blank']);
+        } else if (cell.formula && !snapshot.cutting && mode !== 'values') {
           formulas = true;
           const literal = cell.formula.startsWith('=') ? cell.formula : '=' + cell.formula;
           edits.push([c,r,literal,'text']);
@@ -153,10 +209,11 @@ export class WorksheetClipboard {
         else map.set(delta[0],value);
       }
     }
-    const metadata = deltas.formats.length || deltas.comments.length ? {bytes, undo:()=>restore(1), redo:()=>restore(2), formats:deltas.formats} : undefined;
+    const metadata = dates.length ? store.changeEntries('formats', dates, valueFormats) :
+      deltas.formats.length || deltas.comments.length ? {bytes, undo:()=>restore(1), redo:()=>restore(2), formats:deltas.formats} : undefined;
     // Formats alone say anew what the numbers beneath them are.
-    const changed = mode === 'formats' && metadata ? store.changeFormats(metadata, height, width) : store.apply(edits, height, width, [], metadata, false, true);
-    const message = formulas ? 'Pasted formulas as text. Type a formula to calculate it.' :
+    const changed = mode === 'formats' && metadata ? store.changeFormats(metadata, height, width) : store.apply(edits, height, width, [], metadata, false, true, copies);
+    const message = copies.size ? 'Pasted formulas with adjusted references · Undo restores the previous cells' : formulas ? 'Pasted formulas as text. Type a formula to calculate it.' :
       changed ? 'Pasted selection · Undo restores the previous cells' : 'No cells changed';
     return {changed, message};
   }

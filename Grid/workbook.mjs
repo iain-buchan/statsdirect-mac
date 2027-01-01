@@ -75,6 +75,7 @@ export class WorkbookStore {
   // A sheet carries either `cells` ({col,row,text,kind,formula,...}) or per-column `batches`
   // ({col, rows, nums, texts}) with a `kindOf(text)` function, as produced by the CSV loader.
   load(workbook) {
+    this.copyScope={};
     this.revision++;
     this.usedSheetRemoved = false;
     // The engine includes functions inside Excel defined names, which the page never receives.
@@ -169,6 +170,7 @@ export class WorkbookStore {
     for(const sheet of this.sheets){
       const store=sheet.store;
       store.formulaAuthoring=this.imported;
+      store.formulaWorkbook=this.copyScope;
       store.formulaSheetNames=()=>this.sheets.map(s=>s.name);
       // The names are those of the file, which knows a worksheet by the name it had there.
       store.formulaNames=(name,on)=>this.formulaNames?.(name,
@@ -235,6 +237,7 @@ export class WorkbookStore {
   // Such a change has been made (`texts` null) or taken back (what formulaTexts gave before it). Until the formula session has said how
   // the formulas read now (EngineCalculation.answered), the text of one of the file's is not known, and one typed here is still the old one.
   reworded(texts){
+    if(this.copyScope) this.copyScope.layout=(this.copyScope.layout??0)+1;
     for(const {store} of this.sheets){
       if(this.calculator){store.calcRewrites=new Map();store.formulaTextsUnknown=true;}
       store.formulaValidation.clear();

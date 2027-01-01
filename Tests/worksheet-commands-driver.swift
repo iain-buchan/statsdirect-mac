@@ -467,6 +467,35 @@ extension AnalysisWorkflowTests {
             _ = try await js(other,"statsDirectGrid.undo();true")
             try await pasted(row:12,#"[["",""],["",""]]"#)
         }
+        // The value goes on the private pasteboard. Only a paste of that same copy in this workbook carries the formula.
+        _ = try await js(other,"statsDirectGrid.setCellText({col:0,row:13,text:'3'});statsDirectGrid.setCellText({col:0,row:14,text:'7'});true")
+        try await pick(other,1,13,1)
+        _ = try await js(other,"""
+            (()=>{const field=document.querySelector('#cellValue');
+            field.focus();
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'=A14*2');
+            field.dispatchEvent(new InputEvent('input',{bubbles:true,data:'=A14*2'}));
+            field.blur();document.querySelector('.canvas canvas').focus();})();true
+            """)
+        try await pasted(row:14,#"[["3","7"],["6",""]]"#)
+        privateBoard.clearContents()
+        edit("copy")
+        try await wait { privateBoard.string(forType:.string) == "6" }
+        try await pick(other,1,14,1)
+        edit("paste")
+        try await pasted(row:14,#"[["3","7"],["6","14"]]"#)
+        try await wait { try await yes(other,"document.querySelector('#cellValue').value==='=A15*2'") }
+        _ = try await js(other,"statsDirectGrid.setCellText({col:0,row:14,text:'8'});true")
+        try await pasted(row:14,#"[["3","8"],["6","16"]]"#)
+        edit("undo")
+        try await pasted(row:14,#"[["3","7"],["6","14"]]"#)
+        try check(true,"Copy adjusts A14 to A15 and the pasted formula follows an edit and its Undo")
+        privateBoard.clearContents()
+        try check(privateBoard.setString("=A15*2",forType:.string), "the same expression supplied as external text")
+        try await pick(other,1,15,1)
+        edit("paste")
+        try await wait { try await yes(other,"(()=>{const b=statsDirectGrid.columnValues({columns:[1],first:16,last:16}).columns[0];return b.kinds[0]==='text' && b.values[0]==='=A15*2'})()") }
+        try check(true,"Paste leaves a formula from plain text unevaluated")
         // The table of a form, with the keyboard and with its button.
         viewer.openAnalysisOperation("UnivariateSummary",label:"Summary",sourceID:nil)
         guard let form = viewer.active, form.kind == "operation" else { throw NSError(domain:"No analysis form",code:1) }

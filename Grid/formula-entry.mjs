@@ -275,7 +275,7 @@ function bytes(body) {
  * it, whether it may fill more cells than its own (a dynamic array formula), and the formula as a part; or throws the
  * reason why it cannot be entered.
  */
-function read(text,sheets,names,older) {
+function read(text,sheets,names,older,onReference) {
   if(typeof text!=='string' || !text.startsWith('=')) throw new Error('Begin a formula with =.');
   if(text.length>8192) throw new Error('Shorten the formula to 8,192 characters including =.');
   if(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u.test(text)) throw new Error('Remove line breaks and invisible control characters.');
@@ -301,6 +301,7 @@ function read(text,sheets,names,older) {
     if(length>8191) throw new Error('Shorten the formula so its Excel function names fit in 8,192 characters.');
   }
   function sheetNamed(name) {
+    if(onReference && /[\[\]:]/.test(name)) throw new Error('Copy formulas that refer to one worksheet at a time in this workbook.');
     if(!sheets) return name;
     if(!sheetIndex) {
       sheetIndex=new Map();
@@ -437,7 +438,11 @@ function read(text,sheets,names,older) {
     if(lost) {
       if(lost[0].toUpperCase()!=='#REF!') return value;
       // Of a reference to a worksheet that was deleted the cells still stand right after it, or a second #REF! (#REF!A5, as Excel writes it).
-      if(body[pos]!==' ') reference() ?? take(/#REF!/iy);
+      if(body[pos]!==' ') {
+        const deleted=reference();
+        if(deleted && onReference) throw new Error('Correct the reference to the deleted worksheet before copying the formula.');
+        if(!deleted) take(/#REF!/iy);
+      }
       return lostReference();
     }
     const rows=take(/\$?0*([1-9]\d{0,6}):\$?0*([1-9]\d{0,6})(?![\p{L}\p{Nd}_.\\?])/uy);
@@ -471,8 +476,10 @@ function read(text,sheets,names,older) {
     if(plain.length>255) throw new Error('Limit each quoted text value to 255 characters.');
     return plain;
   };
-  const wholeRows=([,first,last])=>{
+  const wholeRows=rows=>{
+    const [,first,last]=rows;
     if(Number(first)>maxRows || Number(last)>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
+    onReference?.(rows);
     return {...area, size:{rows:Number(first)!==Number(last), columns:true}};
   };
 
@@ -482,12 +489,14 @@ function read(text,sheets,names,older) {
     if(at) {
       const col=columnNumber(at[2]), row=Number(at[4]);
       if(col>maxCols || row>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
+      onReference?.(at);
       if(body[pos]!==':') return cell;
       pos++;
       const to=body[pos]===' ' ? null : take(/(\$?)([A-Za-z]{1,3})(\$?)0*([1-9]\d{0,6})(?![\p{L}\p{Nd}_.\\?(!])/uy);
       if(!to) fail('Write a range from one cell to another, such as A1:B5.');
       const lastCol=columnNumber(to[2]), lastRow=Number(to[4]);
       if(lastCol>maxCols || lastRow>maxRows) throw new Error('Use a cell from A1 to XFD1048576.');
+      onReference?.(to);
       return {...area, size:{rows:row!==lastRow, columns:col!==lastCol}};
     }
     const rows=take(/\$?0*([1-9]\d{0,6}):\$?0*([1-9]\d{0,6})(?![\p{L}\p{Nd}_.\\?])/uy);
@@ -497,6 +506,7 @@ function read(text,sheets,names,older) {
       const first=columnNumber(columns[1]), last=columnNumber(columns[2]);
       if(first>maxCols || last>maxCols) fail('Use whole columns from A to XFD, such as B:B.');
       if(local(columns[1]) || local(columns[2])) fail('Write the range with cells: '+columns[0]+' may be columns or your names.');
+      onReference?.(columns);
       return {...area, size:{rows:true, columns:first!==last}};
     }
   }
@@ -670,6 +680,49 @@ function read(text,sheets,names,older) {
 export function parseNewEntry(text,sheets,names) {
   const {body,dynamic}=read(text,sheets,names);
   return {body,dynamic};
+}
+
+// One-based like columnNumber. The store uses the entry reader, so the reader cannot import the store.
+function columnLetters(n) {
+  let letters='';
+  for(;n>0;n=Math.floor((n-1)/26)) letters=String.fromCharCode(65+(n-1)%26)+letters;
+  return letters;
+}
+
+/**
+ * Read the editable formula once for a fill. Both the input and the result omit the leading =.
+ * Deltas are always from the original cell. Check each result with parseNewEntry at its destination
+ * before writing any cells: the new references can change the size of a range or clash with a name.
+ */
+export function formulaTranslator(body,sheets,names) {
+  if(typeof body!=='string') throw new Error('Choose a formula that can be edited.');
+  const moves=[];
+  // Only split references identified by the entry reader. A1 in a sheet name, LOG10 in a call
+  // and E10 in a number have no coordinates to move. Each end of a range has its own $ signs.
+  const source=read('='+body,sheets,names,false,ref=>{
+    for(const part of ref[0].matchAll(/\$?(?:[A-Za-z]+|\d+)/g)) {
+      const token=part[0];
+      if(token[0]==='$') continue;
+      const at=ref.index+part.index, row=/^\d/.test(token);
+      moves.push({at,end:at+token.length,row,n:row ? Number(token) : columnNumber(token)});
+    }
+  }).body;
+  return (deltaRow,deltaCol)=>{
+    if(!Number.isSafeInteger(deltaRow) || !Number.isSafeInteger(deltaCol)) throw new Error('Choose a destination cell on the worksheet.');
+    let out='', from=0;
+    for(const {at,end,row,n} of moves) {
+      const delta=row ? deltaRow : deltaCol;
+      if(!delta) continue;
+      const next=n+delta;
+      if(next<1 || next>(row ? maxRows : maxCols))
+        throw new Error('Copying the formula would move a reference outside A1 to XFD1048576.');
+      out+=source.slice(from,at)+(row ? next : columnLetters(next));
+      from=end;
+    }
+    const translated=out+source.slice(from);
+    if(translated.length>8191) throw new Error('Copying the formula would exceed 8,192 characters including =.');
+    return translated;
+  };
 }
 
 /**

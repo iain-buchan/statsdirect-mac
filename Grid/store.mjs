@@ -1099,9 +1099,19 @@ export class GridStore {
   }
   // The text of a cell in another program or a text file: a date without a time where the worksheet shows none, and a duration in hours.
   // (Until results are in, the marks ≈ stand where the cells were before the last change.)
-  plainText(c, r) {
+  // A date imported from text can have its format only in the cell's type.
+  // A pasted formula or spill replaces that type, so keep the format separately.
+  implicitTimeStyle(c,r) {
+    const kind=this.cols[c]?.kindAt(r);
+    if (isTime(kind) && this.numberFormatAt(c,r)===undefined)
+      return {...this.formats.get(c+','+r),numberFormat:valueFormat(kind,this.get(c,r))};
+  }
+  checkCopySource(c,r) {
     if (this.localCalculation && !this.formulasStale && this.calcPreview?.has(c+','+r))
       throw new Error(this.whyUnusable(c,r)+' Copy other cells.');
+  }
+  plainText(c, r) {
+    this.checkCopySource(c,r);
     const text = this.get(c, r), kind = this.kind(c, r);
     return kind === 'timespan' ? shownDuration(text) :
       kind === 'datetime' && numberFormat(this.formats.get(c + ',' + r)?.numberFormat).day ? text.replace(MIDNIGHT, '') : text;
@@ -1130,7 +1140,7 @@ export class GridStore {
   entryFormat(c, r) { return this.headerRow && r === 0 ? undefined : this.formats.get(c + ',' + r)?.numberFormat; }
   // Empties these cells, formulas included.
   clear(edits) { return this.apply(edits, this.rows, this.columns.length, [], null, false, true); }
-  apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed) {
+  apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed, copies) {
     const byColumn = new Map();
     for (const [c, r, value, kind, number = NaN] of edits) {
       let b = byColumn.get(c);
@@ -1139,13 +1149,13 @@ export class GridStore {
       b.rows.push(r); b.nums.push(n); b.kinds.push(typeof kind === 'string' && KIND_INDEX.has(kind) ? kind : undefined);
       if (Number.isNaN(n) || kind && kind !== 'number') b.texts.set(b.rows.length - 1, text);
     }
-    return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata, typed, taking);
+    return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata, typed, taking, copies);
   }
   // taking: whether the edit may take the place of formulas: what the user types, pastes or clears may, what an analysis writes may not.
   // The recovery of a worksheet names the cells (worksheet-recovery.mjs).
   // A value stays what it was given as: where the cell's number format would make a date of a number, or something else of a date or a time,
   // the cell takes a format of the value's own in the same step, as the workbook writer would give it (WorkbookCellStyles.cs).
-  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed) {
+  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false, taking = typed, copies) {
     if (this.locked) throw new Error('This worksheet is locked.');
     if (rows > MAX_ROWS || cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
     if (inserts.length && this.autoFilter) throw new Error('Remove AutoFilter before inserting results.');
@@ -1159,7 +1169,13 @@ export class GridStore {
     }
     const merges=projectedMerges(this.mergedRegions,inserts);
     const styled = metadata?.formats && new Map(metadata.formats.map(([key,, next]) => [key, next])), followed = [];
-    const patches = [], taken = new Map();
+    // Copies carry an expression separately from their blank placeholder. They must pass
+    // the same checks as a typed formula, before this step can change even one value.
+    const patches = [], taken = new Map(), written = [];
+    let copyBytes = 0;
+    const sheets = copies?.size ? this.formulaSheetNames?.() : undefined;
+    if (copies?.size && (!this.formulaAuthoring || inserts.length || !taking))
+      throw Error('Choose a worksheet where formulas can be entered.');
     if (taking && this.formulaAuthoring && !inserts.length) for (const {col: c, rows: edited} of batches) for (const r of edited) {
       if (!this.cols[c]?.formula.has(r) || taking !== true && !taking.has(c + ',' + r) || !this.replaceable(c, r)) continue;
       if (taken.size >= 100000 && !taken.has(c + ',' + r)) throw new Error('Edit a smaller range at a time.');
@@ -1197,6 +1213,25 @@ export class GridStore {
       for (const [r, i] of index) {
         let num = b.nums[i], text = b.texts.get(i) ?? (Number.isNaN(num) ? '' : String(num));
         const goes = taken.has(c + ',' + r), free = !goes && freed.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow);
+        const copy = copies?.get(c + ',' + r);
+        if (copy) {
+          if (text || !Number.isInteger(c) || !Number.isInteger(r) || free || (!goes && this.readOnly(c,r)))
+            throw Error(this.protectedFormula(c,r));
+          if (this.textAwaited(c,r) || this.formulaNow(c,r)===null)
+            throw Error('Wait for recalculation before copying formulas.');
+          if (merged?.some(m=>r>=m.firstRow && r<=m.lastRow))
+            throw Error('Choose a cell outside a merged range.');
+          const {body, dynamic} = parseNewEntry('='+copy.body,sheets,this.formulaNames);
+          if (!body || body!==copy.body || typeof copy.dynamic!=='boolean')
+            throw Error('Copy a formula that can be entered here.');
+          this.beforeFormula?.(body,c,r);
+          const key = c + ',' + r;
+          // Keep an array an array. Also allow a translated range to grow from one cell to several.
+          const array = dynamic || copy.dynamic;
+          written.push({c,r,key,body,array,previous:this.authoredFormulas.get(key)});
+          copyBytes += 320 + 4*body.length;
+          if (written.length>100000 || copyBytes>UNDO_BYTES) throw Error('Copy a smaller range of formulas at a time.');
+        }
         const current = free ? '' : col.get(r);
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
         const explicit = b.kinds?.[i], format = this.formats.size ? this.entryFormat(c, r) : undefined;
@@ -1230,7 +1265,7 @@ export class GridStore {
         }
         // What takes the place of a formula is part of the step also where it is what the formula gave: Redo and the recovery of the
         // worksheet write it into a cell that may show no result yet.
-        if (!goes && text === current && kind === oldKind && (!isTime(kind) || Number.isNaN(num) || num === this.numberAt(before, r))) continue;
+        if (!copy && !goes && text === current && kind === oldKind && (!isTime(kind) || Number.isNaN(num) || num === this.numberAt(before, r))) continue;
         if (text && merged?.some(m=>r>=m.firstRow && r<=m.lastRow && (c!==m.firstColumn || r!==m.firstRow)))
           throw new Error('Only the top left cell of a merged range can hold a value. Unmerge the cells in Excel first.');
         rowsOut[k] = r;
@@ -1264,6 +1299,7 @@ export class GridStore {
         for (const t of afterText.values()) bytes += t.length * 2;
       }
     }
+    if (written.length !== (copies?.size ?? 0)) throw Error('Check the range of formulas to copy.');
     if (followed.length) metadata = together(metadata, this.entriesStep('formats', followed, valueFormats));
     if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length && !metadata && !taken.size) return false;
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
@@ -1273,6 +1309,35 @@ export class GridStore {
       step.frees = freed.length > 0;
       metadata = {...others, valueEdits: others ? others.valueEdits : [], bytes: formulas.bytes + (others?.bytes ?? 0),
         redo: () => { others?.redo(); formulas.redo(); }, undo: () => { formulas.undo(); others?.undo(); }};
+    }
+    if (written.length) {
+      // Even cells that were already empty have a patch. The session therefore hears
+      // of the entire block on edit, Undo and Redo, including formerly empty anchors.
+      step.copies = written;
+      const arrays = new Set(written.filter(x=>x.array).map(x=>x.key));
+      if (arrays.size) step.frees = true;
+      const install = forward => {
+        if (arrays.size) {
+          this.formulaRegions = this.formulaRegions.filter(a=>!arrays.has(a.firstColumn+','+a.firstRow));
+          this.formulaIndex = null;
+        }
+        for (const {c,r,key,body,array,previous} of written) {
+          const formulas = this.col(c).formula;
+          for (const field of ['calcErrors','calcPreview','calcWarnings','calcRewrites']) this[field]?.delete(key);
+          this.staleTexts.delete(key);
+          if (forward) {
+            formulas.set(r,body);
+            this.authoredFormulas.set(key,array ? '~D~'+body : body);
+            if (array) this.formulaRegions.push({firstColumn:c,lastColumn:c,firstRow:r,lastRow:r,arrayKind:'dynamic'});
+          } else {
+            formulas.delete(r);
+            if (previous) this.authoredFormulas.set(key,previous);
+            else this.authoredFormulas.delete(key);
+          }
+        }
+        this.formulasStale = true;
+      };
+      metadata = together(metadata,{bytes:copyBytes,valueEdits:[],redo:()=>install(true),undo:()=>install(false)});
     }
     return this.commitStep(step, metadata);
   }
@@ -1372,8 +1437,23 @@ export class GridStore {
     // How the formulas of the workbook read before the change, for its Undo (WorkbookStore.reworded).
     if (rewording && forward) step.texts = this.formulaTexts?.();
     const frees = step.frees === true || step.frees === (forward ? 'redo' : 'undo');
-    this.clearSpills(!step.inserts?.length && !step.metadata?.movesCells && !frees && !this.writesIntoArray(step));
+    const clear = step.inserts?.length || step.metadata?.movesCells || frees || this.writesIntoArray(step);
+    // In a formula fill the store can roll back every patch if a write fails.
+    // Retire old spill children only after that succeeds. A patch can itself
+    // restore a blocker on Undo, so that cell must keep its restored value.
+    const retire = clear && step.copies && this.calculationSlots;
+    if (clear && !retire) this.clearSpills();
     this.replayStep(step, forward);
+    if (retire) {
+      if (retire.length) {
+        const touched=new Map(step.patches.map(p=>[p.col,new Set(p.rows)]));
+        const obsolete=function* () {
+          for (const [c,r] of retire) if (!touched.get(c)?.has(r)) yield [c,r];
+        };
+        this.dropEmptyPages(this.emptySlots(obsolete()));
+      }
+      this.calculationAreas=this.calculationSlots=this.formulaIndex=null;
+    }
     if (rewording) this.reworded?.(forward ? null : step.texts);
     // The formula session is told which cells the step touched (formula-session.mjs).
     this.onReplay?.(step, forward);

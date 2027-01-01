@@ -604,8 +604,9 @@ test('a paste of formulas says that it brought the values, from the menu, the to
   assert.equal(w.text()[10][3],'24');assert.match(status(),said);
   const token=clipboardRequest(w,'paste');
   w.api().gridContextCommand(token,'paste',copy.text,copy.textCells);await settled();assert.match(status(),said);
-  // The page itself knows the last copy of its workbook.
-  w.select(3,14);w.api().editCommand('paste',copy.text);await settled();assert.match(status(),said);
+  // Identical foreign text gives no information about the cells on the clipboard.
+  w.select(3,14);w.api().editCommand('paste',copy.text);await settled();assert.match(status(),/^Pasted data · Undo/);
+  assert.deepEqual([w.text()[14][3],w.text()[15][3]],['12','24']);
   // Column B is hidden: the answer to the question must not lose what is known.
   w.select(0,19);w.api().editCommand('paste','12\t24',{formulas:true});await settled();
   const question=w.find(({type})=>type?.name==='HiddenPasteDialog');
@@ -1142,4 +1143,25 @@ test('As in Excel, what is typed over a formula without a leading = takes its pl
   assert.equal(read(),'SUM(B2:B5)');
   w.api().undo();render();assert.equal(read(),'=SUM(B2:B5)');
   w.api().undo();render();assert.equal(read(),'11');
+});
+
+test('Only the current in-workbook copy can paste formulas from the menu or a context command',async()=>{
+  const {w,read,render,enter,key}=formulaPage();
+  const settle=async()=>{await globalThis.statsDirectFormulaSession.queue;render();};
+  await settle();
+  w.select(1,0);render();enter('=A1*3');assert.ok(key('Enter'));await settle();
+  w.select(1,0);w.api().editCommand('copy');
+  const copy=w.messages.at(-1),count=73;
+  assert.equal(copy.action,'copy');assert.equal(copy.text,'33');
+  assert.deepEqual(copy.textCells,{formulas:true});
+  w.api().clipboardWritten(copy.token,count);
+  w.select(2,0);w.api().editCommand('paste','33',{...copy.textCells,changeCount:count});await settle();
+  assert.equal(read(2,0),'=B1*3');
+  w.select(2,1);const token=clipboardRequest(w,'paste');
+  w.api().gridContextCommand(token,'paste','33',{...copy.textCells,changeCount:count});await settle();
+  assert.equal(read(2,1),'=B2*3');
+  w.select(2,2);w.api().editCommand('paste','33',{...copy.textCells,changeCount:count+1});await settle();
+  assert.equal(read(2,2),'33');
+  w.select(2,3);w.api().editCommand('paste','=A4*3');await settle();
+  assert.equal(w.grid().getCellContent([2,3]).displayData,'=A4*3');
 });

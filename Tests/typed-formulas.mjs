@@ -21,6 +21,7 @@ import {columnName} from '../Grid/store.mjs';
 import {canSaveTabularDocument} from '../Grid/graphical-book.mjs';
 import {worksheetAction} from '../Grid/worksheet-actions.mjs';
 import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
+import {worksheetView} from '../Grid/worksheet-view.mjs';
 import {planWriteBack} from '../Grid/write-back.mjs';
 import {page, excel, excelWithResults, loose, fileFormulas, at, block, UK, US, Germany} from './formula-page.mjs';
 import {disagreement, onScreen, readings} from './worksheet-readers.mjs';
@@ -105,7 +106,11 @@ test("a workbook's own formulas can be cleared and typed over, also many at once
   await again.settled();
   assert.deepEqual(reading(again), whole);
   // A fill and a paste over formulas; results of an analysis are not written over them.
-  await p.run('fillDown', 0, 1, 2, 1).catch(e => assert.match(e.message, /Fill copies values, not formulas/));
+  await p.type('B2', '=A2*100');
+  await p.run('fillDown', 0, 1, 2, 1);
+  assert.deepEqual([p.get('A2'), p.formula('B2'), p.get('B2'), p.get('C1')], ['1', 'A2*10', '10', '50'], 'one selected row takes the row above');
+  await p.undo();
+  assert.deepEqual([p.get('A2'), p.formula('B2'), p.get('B2'), p.get('C1')], ['2', 'A2*100', '200', '240'], 'one Undo restores both cells');
   await p.act(() => store.paste(1, 0, '5\n6'));
   assert.deepEqual(['B1', 'B2', 'C1'].map(x => p.get(x)), ['5', '6', '41']);
   assert.throws(() => store.apply([[1, 2, '9']]), {message: 'Cell B3 holds a formula. Clear the cell first.'});
@@ -538,7 +543,261 @@ test('IFS, SWITCH and INDEX with XMATCH go into the file as Excel keeps them, an
   assert.deepEqual([p.get('C3'), p.formula('C3')], ['5', '']);
   await p.undo();
   assert.equal(p.get('C3'), 'high');
-  assert.throws(() => worksheetAction(p.w, 0, block(2, 2, 1, 2), 'fillDown'), /Fill copies values, not formulas/);
+  await p.run('fillDown', 2, 2, 1, 2);
+  assert.deepEqual([store.editableExpression(2, 3), p.get('C4')], ['IFS(A4>1,"high",TRUE,"low")', 'high']);
+  assert.ok(store.dynamicAnchor(2, 3), 'the filled IFS keeps its single-cell array declaration');
+  await p.type('A4', '1');
+  assert.deepEqual([p.get('C3'), p.get('C4')], ['high', 'low']);
+  const again = await reopenedOnce(p);
+  assert.ok(again.w.sheets[0].store.dynamicAnchor(2, 3));
+  assert.equal(again.get('C4'), 'low');
+});
+
+test('formula Fill Down and Right move the two ends of a range, leaving fixed coordinates, worksheet names and quoted text alone', async () => {
+  const p = page(loose('Untitled', [
+    {name: 'Data', cells: {A1: 1, B1: 10, C1: 100, A2: 2, B2: 20, C2: 200, A3: 3, B3: 30, C3: 300}},
+    {name: "Run's A1", cells: {A2: 11, A3: 13, B2: 17, B3: 19}},
+  ]));
+  const formulas = {
+    D2: `SUM($A2:B2)+B$1+$A$1+'Run''s A1'!A2+LEN("A2")`,
+    D3: `SUM($A3:B3)+B$1+$A$1+'Run''s A1'!A3+LEN("A2")`,
+    E2: `SUM($A2:C2)+C$1+$A$1+'Run''s A1'!B2+LEN("A2")`,
+    E3: `SUM($A3:C3)+C$1+$A$1+'Run''s A1'!B3+LEN("A2")`,
+    F1: 'SUM(D2:E3)',
+  };
+  await p.type('D2', '=' + formulas.D2); await p.type('F1', '=' + formulas.F1);
+  const before = p.state();
+  await p.run('fillDown', 3, 1, 1, 2);
+  assert.deepEqual([p.formula('D3'), p.get('F1')], [formulas.D3, '105']);
+  const down = p.state();
+  await p.run('fillRight', 3, 1, 2, 2);
+  const check = q => {
+    for (const [cell, formula] of Object.entries(formulas)) assert.equal(q.formula(cell), formula, cell);
+    const choice = {range: {x: 3, y: 1, width: 2, height: 2}}, seen = readings(q, choice);
+    assert.deepEqual(seen.analysis, [['46', '59'], ['342', '455']]);
+    assert.equal(disagreement(seen, choice), '');
+    assert.equal(q.get('F1'), '902');
+  };
+  check(p);
+  await p.undo(); assert.deepEqual(p.state(), down);
+  await p.undo(); assert.deepEqual(p.state(), before);
+  await p.redo(); assert.deepEqual(p.state(), down);
+  await p.redo(); check(p);
+  const {opened} = await p.save();
+  assert.deepEqual(fileFormulas(opened), formulas);
+  const q = page(opened); await q.settled(); check(q);
+  await q.type('B3', '29', 1);
+  assert.deepEqual([q.get('D3'), q.get('E3'), q.get('F1')], ['59', '465', '912']);
+});
+
+test('formula Fill Right copies an array anchor and a scalar reference to its spill, without copying the children', async () => {
+  const p = page(loose('Study', [{name: 'Data', cells: {A1: 2, A2: 10, B1: 3, B2: 20, C2: 777}}]));
+  await p.type('D1', '=SEQUENCE(A1,1,A2)'); await p.type('D5', '=SUM(D1#)'); await p.type('F5', '=IFERROR(D5+E5,-1)');
+  const before = p.state();
+  await assert.rejects(p.run('fillRight', 2, 1, 2, 1), /array|spill|formula result/i, 'D2 belongs to D1');
+  assert.deepEqual(p.state(), before);
+  await p.run('fillRight', 3, 0, 2, 1);
+  assert.deepEqual(['E1', 'E2', 'E3'].map(cell => p.get(cell)), ['20', '21', '22']);
+  await p.undo(); assert.deepEqual(p.state(), before);
+  await p.redo();
+  await p.run('fillRight', 4, 4, 1, 1);
+  const check = q => {
+    const {store} = q.w.sheets[0];
+    assert.deepEqual([store.editableExpression(4, 0), store.editableExpression(4, 4)], ['SEQUENCE(B1,1,B2)', 'SUM(E1#)']);
+    assert.ok(store.dynamicAnchor(4, 0)); assert.ok(!store.dynamicAnchor(4, 4));
+    assert.deepEqual([q.get('D5'), q.get('E5'), q.get('F5')], ['21', '63', '84']);
+    assert.deepEqual(q.values(4, 1, 3).columns[0].values, ['20', '21', '22']);
+  };
+  check(p);
+  const {opened} = await p.save();
+  assert.deepEqual(fileFormulas(opened), {D1: '_xlfn.SEQUENCE(A1,1,A2)', E1: '_xlfn.SEQUENCE(B1,1,B2)',
+    D5: 'SUM(_xlfn.ANCHORARRAY(D1))', E5: 'SUM(_xlfn.ANCHORARRAY(E1))', F5: 'IFERROR(D5+E5,-1)'});
+  assert.deepEqual(opened.sheets[0].formulaRegions.map(a => [a.firstColumn, a.lastRow, a.arrayKind]).sort(), [[3, 1, 'dynamic'], [4, 2, 'dynamic']]);
+  const q = page(opened); await q.settled(); check(q);
+  await q.type('B1', '2');
+  assert.deepEqual([q.get('E3'), q.get('E5'), q.get('F5')], ['', '41', '62']);
+  await q.undo(); check(q);
+});
+
+test('a cell a blocked spill might fill is never used to clear an observation', async () => {
+  const p = page(loose('Study', [{name:'Data', cells:{A2:7, B3:999}}]));
+  await p.type('A1','=SEQUENCE(3)');
+  assert.throws(()=>p.command('fillRight',0,2,2,1),/A1|A3|array/);
+  assert.throws(()=>new WorksheetClipboard().capture(p.w.sheets[0].store,[2],[0],'copy'),/A1|A3|array/);
+  assert.equal(p.get('B3'),'999');
+  await p.undo();
+  assert.equal(p.formula('A1'),'');
+});
+
+test('copying across a filtered gap cannot associate the next record with a hidden observation', async () => {
+  const p = page(loose('Study', [{name:'Data', cells:{A1:10,A2:31337,A3:30,C1:1,C2:2,C3:3}}]));
+  await p.type('B1','=$A1');
+  await p.run('fillDown',1,0,1,3);
+  const {store} = p.w.sheets[0], clip = new WorksheetClipboard();
+  const text = clip.capture(store,[0,2],[1,2],'copy');
+  clip.written('copy',1);
+  const paste = mode=>clip.paste(store,worksheetView(store).pasteAt(3,0),{mode,text,changeCount:1});
+  for (const mode of ['all','formulas']) assert.throws(()=>paste(mode),/continuous/);
+  assert.equal(p.get('D2'),'');
+  await p.act(()=>paste('values'));
+  assert.deepEqual([p.get('D2'),p.formula('D2'),p.get('E2')],['30','','3']);
+});
+
+test('a failed fill leaves other arrays and the source spill in place', async () => {
+  const p = page(loose('Study', [{name:'Data',cells:{D1:900,E1:999}}]));
+  await p.type('A1','=SEQUENCE(3)'); await p.type('C1','=SEQUENCE(3)');
+  const {store}=p.w.sheets[0], col=store.col(4), before=p.state();
+  col.write=()=>{ throw Error('interrupted write'); };
+  try { assert.throws(()=>p.command('fillRight',2,0,3,1),/interrupted write/); }
+  finally { delete col.write; }
+  assert.deepEqual(p.state(),before);
+  for (const c of [0,2]) for (const r of [1,2]) assert.ok(store.readOnly(c,r));
+  await p.run('fillRight',2,0,3,1);
+  assert.equal(p.get('E3'),'3');
+  await p.undo(); assert.deepEqual(p.state(),before);
+});
+
+test('Fill cannot turn a formula awaiting review into a usable copy of the local result', async () => {
+  const p = page(await excelWithResults([{name:'Data', cells:{A1:5,B1:['$A$1*2',901],B2:30,C2:4}}]));
+  await p.settled();
+  const store=p.w.sheets[0].store;
+  assert.equal(p.calc.state.status,'review');
+  assert.throws(()=>p.command('fillDown',1,0,1,2),/saved|hold|viewing only|review/i);
+  assert.throws(()=>new WorksheetClipboard().capture(store,[0],[1],'copy'),/saved|hold|viewing only|review/i);
+  assert.equal(p.get('B2'),'30');
+  await p.act(()=>p.calc.accept(p.calc.state.generation));
+  await p.run('fillDown',1,0,1,2); assert.equal(p.get('B2'),'10');
+  await p.undo(); assert.equal(p.get('B2'),'30');
+  await p.type('C1','=1/0'); await p.run('fillDown',2,0,1,2);
+  assert.equal(p.formula('C2'),'1/0');
+});
+
+test('a Cut carries the result for Paste Special and never inserts literal formula text', async () => {
+  const p=page(loose('Study',[{name:'Data',cells:{A2:17}}]));
+  await p.type('A1','=40+2');
+  const store=p.w.sheets[0].store,clip=new WorksheetClipboard();
+  const text=clip.capture(store,[0],[0],'cut',true); clip.written('cut',31);
+  await p.type('A1','');
+  for (const mode of ['all','formulas','values']) {
+    await p.act(()=>clip.paste(store,worksheetView(store).pasteAt(0,1),{mode,text,changeCount:31}));
+    assert.deepEqual([p.formula('A2'),p.get('A2'),store.kind(0,1)],['','42','number']);
+    await p.undo(); assert.equal(p.get('A2'),'17');
+  }
+});
+
+test('a paste of array formulas preserves dates at the anchor and at each child through recovery', async () => {
+  const cells=[1,2,3].map(row=>({col:1,row,kind:'datetime',text:'2021-08-11'}));
+  const data={name:'Dates',formulaCount:0,sheets:[{name:'Data',rows:20,columns:5,headerRow:false,cells}]};
+  const p=page(data);
+  await p.type('A1','=SEQUENCE(3,1,45000)');
+  const {store}=p.w.sheets[0],clip=new WorksheetClipboard(),text=clip.capture(store,[0,1,2],[0],'copy');
+  clip.written('copy',17);
+  await p.act(()=>clip.paste(store,worksheetView(store).pasteAt(1,1),{mode:'formulas',text,changeCount:17}));
+  const dates=q=>[2,3,4].map(row=>q.get('B'+row));
+  const wanted=[15,16,17].map(d=>'2023-03-'+d+' 00:00:00');
+  assert.deepEqual(dates(p),wanted);
+  const restored=page(data,UK,p.steps); await restored.settled();
+  assert.deepEqual(dates(restored),wanted);
+  await p.undo(); assert.deepEqual(dates(p),Array(3).fill('2021-08-11'));
+  await p.redo(); assert.deepEqual(dates(p),wanted);
+});
+
+test('Copy into a column of dates with no explicit number format follows typed formula entry', async () => {
+  const value={col:1,row:1,kind:'datetime',text:'2021-08-11'};
+  const data={name:'Dates',formulaCount:0,sheets:[{name:'Data',rows:20,columns:5,headerRow:false,cells:[value]}]};
+  const p=page(data);
+  await p.type('A1','=45000');
+  const {store}=p.w.sheets[0],clip=new WorksheetClipboard();
+  const text=clip.capture(store,[0],[0],'copy');
+  clip.written('copy',17);
+  await p.act(()=>clip.paste(store,worksheetView(store).pasteAt(1,1),{mode:'formulas',text,changeCount:17}));
+  assert.deepEqual([p.get('B2'),store.kind(1,1)],['2023-03-15 00:00:00','datetime']);
+  const restored=page(data,UK,p.steps);
+  await restored.settled();
+  assert.equal(restored.get('B2'),'2023-03-15 00:00:00');
+  await p.undo(); assert.equal(p.get('B2'),'2021-08-11');
+});
+
+test('formula Copy takes an array and its spill reference together, leaving room for the new result', async () => {
+  const p = page(loose('Study', [{name: 'Data', cells: {A1: 3, B1: 2, D2: 777, D3: 888}}]));
+  await p.type('C1', '=SEQUENCE(A1,1,10)'); await p.type('C5', '=SUM(C1#)');
+  const {store} = p.w.sheets[0], clip = new WorksheetClipboard(), before = p.state();
+  const text = clip.capture(store, [0, 1, 2, 3, 4], [2], 'copy'); clip.written('copy', 1);
+  await p.act(() => clip.paste(store, worksheetView(store).pasteAt(3, 0), {mode: 'formulas', text, changeCount: 1}));
+  const check = q => assert.deepEqual(['D1', 'D2', 'D3', 'D5'].map(cell => q.get(cell)), ['10', '11', '', '21']);
+  check(p);
+  await p.undo(); assert.deepEqual(p.state(), before); await p.redo(); check(p);
+  const q = await reopenedOnce(p); check(q);
+  await q.type('B1', '4');
+  assert.deepEqual([q.get('D4'), q.get('D5'), q.get('C5')], ['13', '46', '33']);
+});
+
+test('formula Copy moves each reference from its own cell, while Paste Values and foreign text stay literal', async () => {
+  const p = page(loose('Study', [{name: 'Data', cells: {B1: 7, C1: 11, A2: 4, A4: 20, A5: 30, E4: -1, F4: -2}}]));
+  await p.type('D2', '=$A2+B$1'); await p.type('E2', '=D2*2');
+  const {store} = p.w.sheets[0], clip = new WorksheetClipboard();
+  const text = clip.capture(store, [1], [3, 4], 'copy');
+  clip.written('copy', 17);
+  const paste = (row, mode, options = {}, range) => p.act(() =>
+    clip.paste(store, worksheetView(store).pasteAt(4, row, range), {mode, text, changeCount: 17, ...options}));
+  const before = p.state();
+  await paste(3, 'formulas', {}, {x: 4, y: 3, width: 2, height: 2});
+  const check = q => {
+    assert.deepEqual(['E4', 'F4', 'E5', 'F5'].map(cell => q.formula(cell)), ['$A4+C$1', 'E4*2', '$A5+C$1', 'E5*2']);
+    assert.deepEqual(['E4', 'F4', 'E5', 'F5'].map(cell => q.get(cell)), ['31', '62', '41', '82']);
+  };
+  check(p);
+  await p.undo(); assert.deepEqual(p.state(), before, 'one Undo for the whole paste');
+  await p.redo(); check(p);
+  await paste(5, 'values');
+  await paste(6, 'formulas', {changeCount: 18});
+  await paste(7, 'formulas', {changeCount: 19, text: '=A2*100'});
+  const q = await reopenedOnce(p); check(q);
+  await q.type('A2', '100'); await q.type('A4', '50');
+  assert.deepEqual([q.get('E2'), q.get('E4'), q.get('F4')], ['214', '61', '122']);
+  for (const row of [6, 7]) assert.deepEqual(['E', 'F'].map(c => [q.get(c + row), q.formula(c + row)]), [['11', ''], ['22', '']]);
+  assert.deepEqual([q.get('E8'), q.formula('E8'), q.w.sheets[0].store.kind(4, 7)], ['=A2*100', '', 'text']);
+});
+
+test('formula Copy rejects the entire block if the last reference would move above row 1', async () => {
+  const p = page(loose('Study', [{name: 'Data', cells: {A1: 11, B1: 12, C1: 5}}]));
+  await p.type('D2', '=$C$1+1'); await p.type('E2', '=$C1+2');
+  const {store} = p.w.sheets[0], clip = new WorksheetClipboard(), before = p.state();
+  const text = clip.capture(store, [1], [3, 4], 'copy');
+  clip.written('copy', 1);
+  assert.throws(() => clip.paste(store, worksheetView(store).pasteAt(0, 0), {mode: 'formulas', text, changeCount: 1}),
+    /outside|reference|#REF!|worksheet dimensions/i);
+  assert.deepEqual(p.state(), before);
+  await p.undo(); assert.equal(p.formula('E2'), '', 'the rejected paste added no Undo step');
+});
+
+test('formula Fill Down keeps a saved disagreement out of a new formula and its readers even after saving', async () => {
+  const p = page(await excelWithResults([
+    {name: 'Data', cells: {A1: 2, A2: 3, B1: ['A1*2', 4], B2: ['A2*2', 901], C1: ['IFERROR(B1+1,0)', 5]}},
+    {name: 'Other', cells: {A1: ['IFERROR(N(Data!C2),-711)', 0], A2: 13}},
+  ]));
+  await p.settled();
+  const [d] = p.calc.reviewList().differences;
+  assert.deepEqual([d.cell, d.previous, d.local], ['Data!B2', '901', '6']);
+  const read = (q, first) => {
+    const values = readings(q, {range: {x: 0, y: 0, width: 1, height: 2}}, 1);
+    for (const reader of ['analysis', 'R data frame', 'R list', 'Tutor', 'AI Assist', 'summary'])
+      if (first === null) assert.match(values[reader], /viewing only|hold|saved|stale|unchecked/i, reader);
+      else assert.deepEqual(values[reader], [[first, '13']], reader);
+  };
+  const held = q => {
+    assert.equal(q.calc.state.status, 'review');
+    assert.equal(q.formula('C2'), 'IFERROR(B2+1,0)');
+    assert.equal(q.values(2, 2, 2).uncached, 1);
+    read(q, null);
+  };
+  read(p, '0');
+  await p.run('fillDown', 2, 0, 1, 2); held(p);
+  await p.undo(); read(p, '0');
+  await p.redo(); held(p);
+  const q = await reopenedOnce(p); held(q);
+  await q.act(() => q.calc.accept(q.calc.state.generation)); read(q, '7');
+  await q.type('A2', '9'); read(q, '19');
 });
 
 test('rows, columns and worksheets change after a formula was typed: it follows, and Undo and Redo bring back each reading', async () => {

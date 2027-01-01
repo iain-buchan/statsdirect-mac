@@ -337,3 +337,22 @@ test('A paste that leaves formulas out says so, in the workbook of the copy and 
   assert.equal(special('all').message,'Pasted plain text. The formulas are not copied.');
   assert.equal(special('formulas').message,'Pasted plain text. The formulas are not copied.');
 });
+
+test('different sheet-local names do not silently change the referenced observation',()=>{
+  const w=new WorkbookStore();
+  w.load({id:'visits',name:'Study',formulaCount:0,sheets:['Visit','Followup'].map(name=>({name,rows:20,columns:6,headerRow:false,cells:[]})),
+    formulaSession:{names:[{sheet:'Visit',name:'Rate',one:true},{sheet:'Followup',name:'Rate',one:true}]}});
+  w.enableFormulaAuthoring();
+  const [source,target]=w.sheets.map(s=>s.store);
+  const clip=new WorksheetClipboard(),dest=worksheetView(target).pasteAt(2,1);
+  const paste=formula=>{
+    source.type([[1,0,formula]]);
+    const text=clip.capture(source,[0],[1],'test');
+    clip.written('test',1);
+    return clip.paste(target,dest,{mode:'formulas',text,changeCount:1});
+  };
+  assert.throws(()=>paste('=Rate+A1'),/Rate refers to something different/);
+  assert.equal(target.formula(2,1),'');
+  assert.ok(paste('=Visit!Rate+A1').changed);
+  assert.equal(target.formula(2,1),'Visit!Rate+B2');
+});

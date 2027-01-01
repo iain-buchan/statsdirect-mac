@@ -173,6 +173,10 @@ kinds (SORTBY and AGGREGATE); none of them can be entered now.
   HYPERLINK, what CELL knows of the computer, numbers of more than fifteen figures and texts of more than 255 characters.
   A file that holds one of these keeps it. So it does with a formula written over several lines: it is worked out, and cannot be edited here.
 
+In the Mac 1.4.0 source build, Fill Down, Fill Right and Copy followed by Paste within one workbook can enter
+several editable formulas in one step. Each translated formula goes through the entry checks. The usual checks on
+results and their dependants still apply. See [Copying and filling formulas](../Grid/README.md#copying-and-filling-formulas).
+
 ## Functions
 
 503 functions can be typed. 40 of them are for viewing only (below); the others are on the checked list. ECMA.CEILING, which
@@ -463,5 +467,3 @@ engine was also run on Windows and compared with Excel 16 for Windows (build 206
 ## Not done yet
 
 - The reader and the writer of workbooks and the page have not been run on Windows.
-- **A formula goes into one cell at a time.** Fill and Paste carry values, not formulas. The engine is ready for it (a column
-  with one formula is one formula and a run of rows); the page and the writer are not.

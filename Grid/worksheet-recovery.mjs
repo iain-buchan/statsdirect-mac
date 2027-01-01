@@ -48,6 +48,10 @@ function encode(index, {name,store}, sequence) {
   });
   const formats = step.metadata?.valueEdits?.map(([key,,value]) => [key,value.numberFormat]) ?? [];
   // The formulas that went with the step (GridStore.formulasTaken), by their cells. What took their places is among the patches.
+  if (step.copies) {
+    const copies = step.copies.map(({c,r,body,array})=>[c,r,body,array]);
+    return pack(step.newRows,step.newCols,patches,formats,step.taken ?? null,copies);
+  }
   if (step.taken) {
     check(step.taken.length <= 10000);
     return pack(step.newRows,step.newCols,patches,formats,step.taken);
@@ -78,9 +82,9 @@ function replay(w, payload, sequence) {
     const draft=formula==='~C~'?'':formula.startsWith('~D~')?'='+formula.slice(3):'='+formula;
     check(store.type([[col,row,draft]]) && store.recoveryAction?.step.authoredFormula?.formula===formula);
   } else {
-    const [rows,cols,patches,formats,taken] = body;
+    const [rows,cols,patches,formats,taken,copies] = body;
     check(verb === 'edit' && position(rows-1,MAX_ROWS) && position(cols-1,MAX_COLS));
-    check(taken === undefined || Array.isArray(taken) && taken.length > 0 && taken.every(([c,r]) => store.formula(c,r)));
+    check(taken === undefined || taken === null && copies || Array.isArray(taken) && taken.length > 0 && taken.every(([c,r]) => store.formula(c,r)));
     let cells = 0;
     const batches = patches.map(([col,entries]) => {
       cells += entries.length;
@@ -104,7 +108,15 @@ function replay(w, payload, sequence) {
       check(key === col+','+row && position(col,cols) && position(row,rows) && typeof numberFormat === 'string');
       return [key,{...store.formats.get(key),numberFormat}];
     }), valueFormats);
-    check(store.applyBatches(batches,rows,cols,[],metadata,false,taken && new Set(taken.map(x => x.join(',')))));
+    let placed;
+    if (copies) {
+      check(store.formulaAuthoring && Array.isArray(copies) && copies.length>0 && copies.length<=cells);
+      placed = new Map(copies.map(([c,r,body,dynamic])=>{
+        check(position(c,cols) && position(r,rows) && typeof body==='string' && typeof dynamic==='boolean');
+        return [c+','+r,{body,dynamic}];
+      }));
+    }
+    check(store.applyBatches(batches,rows,cols,[],metadata,false,placed ? true : taken && new Set(taken.map(x => x.join(','))),placed));
   }
   // Verify the patches made by the normal store, including its protected-cell,
   // formula and history checks, before exposing the new document.

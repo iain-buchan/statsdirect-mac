@@ -771,6 +771,70 @@ test('formula Copy rejects the entire block if the last reference would move abo
   await p.undo(); assert.equal(p.formula('E2'), '', 'the rejected paste added no Undo step');
 });
 
+test('Copy and Fill leave an unchanged formula on hold, including implicit intersections and spill references', async () => {
+  for (const [source, target, spill, dynamic] of [
+    ['A1:A2+1', 'A2:A3+1'],
+    ['A1+1', 'A2+1'],
+    ['SUM(_xlfn.ANCHORARRAY(A1))+1', 'SUM(_xlfn.ANCHORARRAY(A2))+1', true],
+    ['_xlfn.SEQUENCE(1,1,A1+1)', '_xlfn.SEQUENCE(1,1,A2+1)', false, true],
+  ]) {
+    const input = (row, n) => spill ? ['_xlfn.SEQUENCE(1,1,' + n + ')', n, 'A' + row + ':A' + row] : n;
+    const p = page(await excelWithResults([{name: 'Data', cells: {
+      A1: input(1, 3), A2: input(2, 8), A3: input(3, 1),
+      B1: [source, 4, dynamic ? 'B1:B1' : undefined], B2: [target, 901, dynamic ? 'B2:B2' : undefined],
+      C1: 3, C2: ['IFERROR(N(B2),-711)', 901],
+    }}]));
+    await p.settled();
+    const {store} = p.w.sheets[0], clip = new WorksheetClipboard();
+    const held = q => {
+      assert.equal(q.calc.state.status, 'review', target);
+      assert.equal(q.formula('B2'), target);
+      assert.equal(!!q.w.sheets[0].store.dynamicAnchor(1, 1), !!dynamic);
+      assert.deepEqual(q.calc.holds.held, [[0, 1, 1]]);
+      const seen = readings(q, {range: {x: 2, y: 0, width: 1, height: 2}});
+      for (const reader of ['analysis', 'R data frame', 'R list', 'Tutor', 'AI Assist', 'summary'])
+        assert.match(seen[reader], /viewing only|hold|saved|stale|unchecked/i, reader);
+    };
+    held(p);
+    assert.equal(await p.type('B2', store.editorText(1, 1)), false); held(p);
+    const text = clip.capture(store, [0], [1], 'copy');
+    clip.written('copy', 17);
+    const paste = () => clip.paste(store, worksheetView(store).pasteAt(1, 1), {mode: 'formulas', text, changeCount: 17});
+    const result = paste();
+    if (result.changed) { p.changed(); await p.settled(); }
+    held(p); assert.deepEqual(result, {changed: false, message: 'No cells changed'});
+    await p.run('fillDown', 1, 0, 1, 3);
+    assert.equal(p.get('B3'), '2'); held(p);
+    await p.undo(); assert.equal(p.formula('B3'), ''); held(p);
+    await p.redo(); assert.equal(p.get('B3'), '2'); held(p);
+    const q = await reopenedOnce(p); held(q);
+    await q.act(() => q.calc.accept(q.calc.state.generation));
+    assert.deepEqual(q.values(2, 1, 2).columns[0].values, ['3', '9']);
+    await p.type('B1', '=A1+100'); await p.run('fillDown', 1, 0, 1, 2);
+    assert.deepEqual([p.calc.state.status, p.get('C2')], ['ready', '108']);
+    await p.undo(); held(p);
+  }
+});
+
+test('Copy and Fill leave an existing array in place while its number format changes', async () => {
+  const p = page(loose('Study', [{name: 'Data', cells: {}}]));
+  await p.run('formatCells', 1, 0, 1, 1, {format: {numberFormat: 'yyyy-mm-dd'}});
+  for (const cell of ['B1', 'B2']) await p.type(cell, '=SEQUENCE(1,1,45000)');
+  const {store} = p.w.sheets[0], clip = new WorksheetClipboard(), text = clip.capture(store, [0], [1], 'copy');
+  clip.written('copy', 17);
+  for (const change of [() => p.command('fillDown', 1, 0, 1, 2),
+    () => clip.paste(store, worksheetView(store).pasteAt(1, 1), {mode: 'all', text, changeCount: 17})]) {
+    assert.ok((await p.act(change)).changed);
+    assert.equal(p.get('B2'), '2023-03-15 00:00:00');
+    await p.undo(); assert.equal(p.get('B2'), '45000');
+    await p.redo(); assert.equal(p.get('B2'), '2023-03-15 00:00:00');
+    const q = await reopenedOnce(p);
+    assert.ok(q.w.sheets[0].store.dynamicAnchor(1, 1));
+    assert.equal(q.get('B2'), '2023-03-15 00:00:00');
+    await p.undo();
+  }
+});
+
 test('formula Fill Down keeps a saved disagreement out of a new formula and its readers even after saving', async () => {
   const p = page(await excelWithResults([
     {name: 'Data', cells: {A1: 2, A2: 3, B1: ['A1*2', 4], B2: ['A2*2', 901], C1: ['IFERROR(B1+1,0)', 5]}},

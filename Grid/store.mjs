@@ -1074,7 +1074,12 @@ export class GridStore {
       bytes += 22 * rows.length;
       return patch;
     });
-    // The results of formulas are no part of the step: each is read as its cell shows it at the time.
+    return this.commitStep({patches, looks: true, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: []},
+      this.withResultFormats(metadata, turns));
+  }
+  // The results of formulas are no part of the step: each is read as its cell shows it at the time.
+  withResultFormats(metadata, turns) {
+    if (!turns.length) return metadata;
     const results = () => {
       for (const [c, r] of turns) {
         const col = this.cols[c], kind = col?.kindAt(r) ?? BLANK;
@@ -1083,8 +1088,8 @@ export class GridStore {
         if (reads.kind !== kind && !Number.isNaN(number)) col.write(r, reads.kind, number, reads.text);
       }
     };
-    return this.commitStep({patches, looks: true, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes: bytes + 16 * turns.length, inserts: []},
-      {...metadata, redo: () => { metadata.redo(); results(); }, undo: () => { metadata.undo(); results(); }});
+    return {...metadata, bytes: (metadata.bytes ?? 0) + 16 * turns.length,
+      redo: () => { metadata.redo(); results(); }, undo: () => { metadata.undo(); results(); }};
   }
   // The text of a cell as a label in an analysis: a date without its midnight, so that 2020-06-05 is one group whether it was typed or
   // read from a file, and a duration in hours.
@@ -1171,15 +1176,23 @@ export class GridStore {
     const styled = metadata?.formats && new Map(metadata.formats.map(([key,, next]) => [key, next])), followed = [];
     // Copies carry an expression separately from their blank placeholder. They must pass
     // the same checks as a typed formula, before this step can change even one value.
-    const patches = [], taken = new Map(), written = [];
+    const patches = [], taken = new Map(), written = [], kept = new Set(), turns = [];
     let copyBytes = 0;
     const sheets = copies?.size ? this.formulaSheetNames?.() : undefined;
     if (copies?.size && (!this.formulaAuthoring || inserts.length || !taking))
       throw Error('Choose a worksheet where formulas can be entered.');
     if (taking && this.formulaAuthoring && !inserts.length) for (const {col: c, rows: edited} of batches) for (const r of edited) {
       if (!this.cols[c]?.formula.has(r) || taking !== true && !taking.has(c + ',' + r) || !this.replaceable(c, r)) continue;
-      if (taken.size >= 100000 && !taken.has(c + ',' + r)) throw new Error('Edit a smaller range at a time.');
-      taken.set(c + ',' + r, [c, r]);
+      const key = c + ',' + r;
+      // As in typeFormula, keep the original formula if it already reads this way.
+      // Re-entering its displayed @ or # can lose a hold on the file's spelling.
+      if (copies?.has(key) && copies.get(key).body === this.editableExpression(c, r)) {
+        kept.add(key);
+        if (styled?.has(key)) turns.push([c, r]);
+        continue;
+      }
+      if (taken.size >= 100000 && !taken.has(key)) throw new Error('Edit a smaller range at a time.');
+      taken.set(key, [c, r]);
     }
     // The cells that an array fills are nobody's once its formula goes: what they show is no part of the step.
     const freed = taken.size ? this.calculationRegions?.filter(a => a.arrayKind === 'dynamic' && taken.has(a.firstColumn + ',' + a.firstRow) &&
@@ -1215,7 +1228,8 @@ export class GridStore {
         const goes = taken.has(c + ',' + r), free = !goes && freed.some(a => c >= a.firstColumn && c <= a.lastColumn && r >= a.firstRow && r <= a.lastRow);
         const copy = copies?.get(c + ',' + r);
         if (copy) {
-          if (text || !Number.isInteger(c) || !Number.isInteger(r) || free || (!goes && this.readOnly(c,r)))
+          const key = c + ',' + r, same = kept.has(key);
+          if (text || !Number.isInteger(c) || !Number.isInteger(r) || free || (!goes && !same && this.readOnly(c,r)))
             throw Error(this.protectedFormula(c,r));
           if (this.textAwaited(c,r) || this.formulaNow(c,r)===null)
             throw Error('Wait for recalculation before copying formulas.');
@@ -1225,7 +1239,7 @@ export class GridStore {
           if (!body || body!==copy.body || typeof copy.dynamic!=='boolean')
             throw Error('Copy a formula that can be entered here.');
           this.beforeFormula?.(body,c,r);
-          const key = c + ',' + r;
+          if (same) continue;
           // Keep an array an array. Also allow a translated range to grow from one cell to several.
           const array = dynamic || copy.dynamic;
           written.push({c,r,key,body,array,previous:this.authoredFormulas.get(key)});
@@ -1299,7 +1313,8 @@ export class GridStore {
         for (const t of afterText.values()) bytes += t.length * 2;
       }
     }
-    if (written.length !== (copies?.size ?? 0)) throw Error('Check the range of formulas to copy.');
+    if (written.length + kept.size !== (copies?.size ?? 0)) throw Error('Check the range of formulas to copy.');
+    if (turns.length) metadata = this.withResultFormats(metadata, turns);
     if (followed.length) metadata = together(metadata, this.entriesStep('formats', followed, valueFormats));
     if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length && !metadata && !taken.size) return false;
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};

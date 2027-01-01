@@ -213,7 +213,7 @@ export class WorksheetClipboard {
       deltas.formats.length || deltas.comments.length ? {bytes, undo:()=>restore(1), redo:()=>restore(2), formats:deltas.formats} : undefined;
     // Formats alone say anew what the numbers beneath them are.
     const changed = mode === 'formats' && metadata ? store.changeFormats(metadata, height, width) : store.apply(edits, height, width, [], metadata, false, true, copies);
-    const message = copies.size ? 'Pasted formulas with adjusted references · Undo restores the previous cells' : formulas ? 'Pasted formulas as text. Type a formula to calculate it.' :
+    const message = changed && copies.size ? 'Pasted formulas with adjusted references · Undo restores the previous cells' : formulas ? 'Pasted formulas as text. Type a formula to calculate it.' :
       changed ? 'Pasted selection · Undo restores the previous cells' : 'No cells changed';
     return {changed, message};
   }

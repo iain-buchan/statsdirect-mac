@@ -198,7 +198,11 @@ internal static partial class FunctionTable
             switch (lookup.Kind)
             {
                 case ValueKind.Number: return near > 0 ? index.PlaceNear(lookup.Number, near) : index.Numbers.TryGetValue(lookup.Number, out int n) ? n : -1;
-                case ValueKind.Text: return index.PlaceOf(lookup.Text, wildcards);
+                case ValueKind.Text:
+                    // A possible earlier Windows match outside the local bucket
+                    // must be considered in row order, up to the first local hit.
+                    if (TextOrder.CheckOtherRows(lookup.Text, index.MayJoin)) break;
+                    return index.PlaceOf(lookup.Text, wildcards);
                 case ValueKind.Boolean: return lookup.Boolean ? index.True : index.False;
                 default: return -1;
             }
@@ -832,6 +836,7 @@ internal static partial class FunctionTable
         var seen = new Dictionary<string, (int First, int Count)>(StringComparer.Ordinal);
         var keys = new string[work.Rows];
         var key = new System.Text.StringBuilder();
+        bool checkWindows = false;
         int taken = 0;
         for (int i = 0; i < work.Rows; i++)
         {
@@ -840,12 +845,33 @@ internal static partial class FunctionTable
             for (int j = 0; j < cols; j++)
             {
                 Value v = work.Get(i * cols + j);
+                if (!checkWindows && v.IsText) checkWindows = TextOrder.MayJoinOnWindows(v.Text);
                 key.Append((char)('0' + (int)v.Kind)).Append(v.IsText ? KeyOfText(v.Text) : v.IsEmpty ? "" : Value.RoundTrip(alike.Numbers[i * cols + j])).Append('\u0001');
             }
             string k = keys[i] = key.ToString();
             if (!seen.TryGetValue(k, out var had)) { seen[k] = (i, 1); continue; }
             seen[k] = (had.First, had.Count + 1);
             for (int j = 0; j < cols; j++) SameKeyInDoubt(work.Get(i * cols + j), work.Get(had.First * cols + j));
+        }
+        // Windows can also join two rows that are distinct here. Include the earlier
+        // ordinary spelling and check the entire row before applying exactly_once.
+        if (checkWindows && seen.Count > 1)
+        {
+            var windows = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in seen.Values)
+            {
+                EvalContext.Steps(ref taken, cols);
+                key.Clear();
+                for (int j = 0; j < cols; j++)
+                {
+                    int at = row.First * cols + j;
+                    Value v = work.Get(at);
+                    string part = v.IsText ? TextOrder.WindowsKey(v.Text) : v.IsEmpty ? "" : Value.RoundTrip(alike.Numbers[at]);
+                    // Sort keys can contain separator characters.
+                    key.Append((char)('0' + (int)v.Kind)).Append(part.Length).Append(':').Append(part);
+                }
+                if (!windows.Add(key.ToString())) { Value.Unsure++; break; }
+            }
         }
         var keep = new List<int>();
         for (int i = 0; i < work.Rows; i++)

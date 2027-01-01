@@ -450,13 +450,14 @@ internal static partial class FunctionTable
 
     /// <summary>
     /// The place of a text in another for SEARCH, from <paramref name="start"/> on; -1 when it is not there. Where Excel for
-    /// Windows finds another place or none, for µ or a space that does not break, that is counted in Value.Unsure; what is
-    /// not found here is found nowhere.
+    /// Windows can find another place, a new match or no match, count the uncertainty in Value.Unsure.
     /// </summary>
     static int SearchFrom(string find, string within, int start)
     {
         int at = SearchFrom(find, within, start, onWindows: false);
-        if (at >= 0 && (TextOrder.HoldsApart(find) || TextOrder.HoldsApart(within)) && SearchFrom(find, within, start, onWindows: true) != at) Value.Unsure++;
+        string? pattern = TextOrder.OrderedMarks(find), source = TextOrder.OrderedMarks(within);
+        if ((pattern != null || source != null || TextOrder.HoldsApart(find) || TextOrder.HoldsApart(within))
+            && SearchFrom(pattern ?? find, source ?? within, start, onWindows: true) != at) Value.Unsure++;
         return at;
     }
 

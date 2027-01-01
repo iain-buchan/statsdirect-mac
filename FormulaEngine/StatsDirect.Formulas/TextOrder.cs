@@ -22,12 +22,14 @@ namespace StatsDirect.Formulas;
 /// - in a pattern (* and ?) and in SEARCH two characters are the same when the order has them equal (SameLetter);
 /// - MATCH, VLOOKUP and HLOOKUP ask for as many characters as well (SameForLookup).
 ///
-/// Two characters stand elsewhere in Excel for Windows: the micro sign (µ, U+00B5, the one in units) and the space that
+/// Two familiar characters that stand elsewhere in Excel for Windows are the micro sign (µ, U+00B5, the one in units) and the space that
 /// does not break (U+00A0). Here, as in Excel for Mac, µ is the Greek μ, which comes after z, and such a space is a
 /// space. Excel for Windows takes each for a character of its own, the same as no other: µ comes after the signs and
 /// before the digits, such a space after the space (its answers to 121 formulas, 29 December 2026, are in
 /// Tests/WindowsTextTests.cs). The order here is one for both platforms. What either character changes in Excel for
-/// Windows is for viewing only (HoldsApart).
+/// Windows is for viewing only (HoldsApart). Other measured differences include width, compatibility
+/// forms, kana and letter combinations. WindowsKey checks for an alternative grouping only. It
+/// never changes the value displayed, the order used for lookup or a cache key for the worksheet.
 ///
 /// Text of printable ASCII characters, nearly all there is, is ordered by a table of 69 places and never leaves
 /// this file. Other text is ordered by the system's language data through .NET (ICU on macOS and
@@ -104,20 +106,105 @@ internal static class TextOrder
     /// passed over, and where they are the same here and not in Excel for Windows.
     /// </summary>
     public static bool SameInDoubt(string a, string b) =>
-        !(IsPlain(a) && IsPlain(b)) && (HoldsPassedOver(a) || HoldsPassedOver(b) || ApartOnWindows(a, b));
+        !(IsPlain(a) && IsPlain(b)) && (HoldsPassedOver(a) || HoldsPassedOver(b) || ApartOnWindows(a, b) || JoinedOnWindows(a, b));
 
     const char Micro = '\u00b5', FirmSpace = '\u00a0';
 
-    /// <summary>Whether a text holds one of the two characters that stand elsewhere in Excel for Windows: µ, or a space that does not break.</summary>
-    public static bool HoldsApart(ReadOnlySpan<char> s) => s.IndexOfAny(Micro, FirmSpace) >= 0;
+    // Excel for Windows distinguishes the following compatibility forms, and
+    // the digits of different scripts. Test only when two actual keys compare
+    // equal here. For instance, using one script throughout is unambiguous.
+    // WindowsTextTests and the paired character panel in TextOrderTests
+    // include the exceptions within the same blocks (e.g. the kana marks).
+    static bool Separate(char ch) => ch >= 128 && (char.IsDigit(ch) || char.IsSurrogate(ch) || ch is
+        Micro or FirmSpace or 'ª' or 'º' or '¹' or '²' or '³' or 'ſ' or 'ẛ' or 'ŀ' or 'Ŀ' or 'ˤ' or '\u2011'
+        or >= '\u03d0' and <= '\u03d6' or >= '\u03f0' and <= '\u03f2' or 'ϴ' or 'Ϲ'
+        or '\u0f0c' or '\u10fc' or '\u1d44' or '\u1d45' or '\u1d5e'
+        or >= '\u1d62' and <= '\u1d6a' or '\u1dbf'
+        or >= '\u2070' and <= '\u209f' // superscripts and subscripts
+        or >= '\u2100' and <= '\u214f' and not ('Ω' or 'K' or 'Å' or 'ℼ')
+        or >= '\u2160' and <= '\u2188' or >= '\u2460' and <= '\u24ff'
+        or '\u2c7c' or '\u3036' or >= '\u3038' and <= '\u303a'
+        or >= '\u3041' and <= '\u3096' or >= '\u30a1' and <= '\u30fa'
+        or >= '\u3131' and <= '\u318e' or >= '\u3192' and <= '\u319f'
+        or >= '\u3200' and <= '\u32ff' and not '\u3246'
+        or '\ua69c' or '\ua69d' or '\ua7f8' or '\ua7f9' or '\uab5c' or '\uab5e' or '\uab69'
+        or '\ufa2e' or '\ufa2f' or >= '\ufa6b' and <= '\ufa6d'
+        or >= '\ufacf' and <= '\ufad1' or >= '\ufad5' and <= '\ufad7'
+        or >= '\ufb20' and <= '\ufb28'
+        or >= '\ufe10' and <= '\ufe18' or >= '\ufe31' and <= '\ufe57'
+        or >= '\ufe59' and <= '\ufe61' or >= '\ufe68' and <= '\ufe6b'
+        or >= '\uff01' and <= '\uffef' and not ('\uff70' or '\uff9e' or '\uff9f'));
 
-    /// <summary>Whether two texts are the same here and not in Excel for Windows, for µ or a space that does not break in one of them.</summary>
-    public static bool ApartOnWindows(string a, string b)
+    public static bool HoldsApart(ReadOnlySpan<char> s)
     {
-        if (!(HoldsApart(a) || HoldsApart(b)) || string.Equals(a, b)) return false;
-        string x = Spelt(a), y = Spelt(b);
-        return ByLanguage(x, y) == 0 && ByLanguage(Apart(x), Apart(y)) != 0;
+        if (s.IndexOfAnyExceptInRange('\0', '\x7f') < 0) return false;
+        foreach (char ch in s) if (Separate(ch)) return true;
+        return false;
     }
+
+    // A Windows match may be absent from the worksheet's hash bucket. In
+    // particular, ae and æ are distinct here but equal in an Excel equality test.
+    public static bool MayJoinOnWindows(string text) =>
+        !IsPlain(text) && (text.AsSpan().IndexOfAny("æÆœŒþÞ") >= 0 || HasMark(text));
+
+    // An ordinary ASCII spelling can overlap an expansion only at one of
+    // these three pairs. A single ligature in a large column must not turn
+    // unrelated code lookups into a scan of the whole range.
+    public static bool CheckOtherRows(string key, bool mayJoin) =>
+        IsPlain(key) ? mayJoin && (key.Contains("ae", StringComparison.OrdinalIgnoreCase)
+            || key.Contains("oe", StringComparison.OrdinalIgnoreCase) || key.Contains("th", StringComparison.OrdinalIgnoreCase))
+            : mayJoin || MayJoinOnWindows(key);
+
+    internal static string WindowsKey(string text)
+    {
+        if (IsPlain(text)) return text.ToLowerInvariant();
+        string expanded = text.Replace("æ", "ae").Replace("Æ", "ae").Replace("œ", "oe")
+            .Replace("Œ", "oe").Replace("þ", "th").Replace("Þ", "th");
+        // A base with several accents also compares equal when the same
+        // accents were applied in a different sequence.
+        string decomposed = Normal(expanded, NormalizationForm.FormD);
+        return SameKey(OrderedMarks(decomposed) ?? expanded);
+    }
+
+    // SEARCH and wildcard matching work on individual characters. Reordering
+    // adjacent marks leaves both the length and every starting position intact.
+    internal static string? OrderedMarks(ReadOnlySpan<char> text)
+    {
+        if (text.Length < 2 || text.IndexOfAnyExceptInRange('\0', '\u02ff') < 0) return null;
+        char[]? chars = null;
+        for (int start = 0; start < text.Length;)
+        {
+            if (!Mark(text[start])) { start++; continue; }
+            int end = start + 1;
+            while (end < text.Length && Mark(text[end])) end++;
+            if (end - start > 1) Array.Sort(chars ??= text.ToArray(), start, end - start);
+            start = end;
+        }
+        return chars == null ? null : new string(chars);
+
+        static bool Mark(char c) => char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark
+            or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+    }
+
+    internal static bool JoinedOnWindows(string a, string b) =>
+        (MayJoinOnWindows(a) || MayJoinOnWindows(b)) && !Criteria.Equals(a, b) && WindowsKey(a) == WindowsKey(b);
+
+    // Compare the positions and forms of the exceptional characters. A key
+    // containing exactly the same form in both texts stays eligible.
+    static bool SameForms(string a, string b)
+    {
+        int i = 0, j = 0;
+        while (true)
+        {
+            while (i < a.Length && !Separate(a[i])) i++;
+            while (j < b.Length && !Separate(b[j])) j++;
+            if (i == a.Length || j == b.Length) return i == a.Length && j == b.Length;
+            if (i != j || char.ToUpperInvariant(a[i++]) != char.ToUpperInvariant(b[j++])) return false;
+        }
+    }
+
+    public static bool ApartOnWindows(string a, string b) =>
+        !string.Equals(a, b) && (HoldsApart(a) || HoldsApart(b)) && !SameForms(a, b) && Criteria.Equals(a, b);
 
     /// <summary>
     /// A text with a sign in the place of each of the two characters that comes where Excel for Windows has it: $, the last
@@ -185,13 +272,34 @@ internal static class TextOrder
         string x = Spelt(a), y = Spelt(b);
         int c = ByLanguage(x, y);
         // µ and a space that does not break: sure where the two texts stand alike in Excel for Windows.
-        bool alike = !(HoldsApart(a) || HoldsApart(b)) || DecidedInPlain(a, b) || ByLanguage(Apart(x), Apart(y)) == c;
+        bool alike = DecidedInPlain(a, b) ||
+            (c == 0 ? !ApartOnWindows(a, b) :
+            (!(HoldsApart(a) || HoldsApart(b)) || ByLanguage(Apart(x), Apart(y)) == c) && !OrderMayChange(a, b));
         // Excel goes through the two letter by letter first: a text that is the start of another comes before it, also
         // where the rest is passed over.
         if (c == 0 && a.Length != b.Length && (a.Length < b.Length ? b.StartsWith(a, StringComparison.OrdinalIgnoreCase) : a.StartsWith(b, StringComparison.OrdinalIgnoreCase)))
             c = a.Length < b.Length ? -1 : 1;
         sure = alike && !HoldsPassedOver(a) && !HoldsPassedOver(b) && (c == 0 || (english != null && Words(a, b)));
         return c;
+    }
+
+    // Equality has its own test (SameInDoubt). Order can also change
+    // between two accents on one base, or across the Windows expansions.
+    static bool OrderMayChange(string a, string b)
+    {
+        if (a.AsSpan().IndexOfAny("ſẛþÞıİŀĿ") >= 0 || b.AsSpan().IndexOfAny("ſẛþÞıİŀĿ") >= 0) return true;
+        if (JoinedOnWindows(a, b)) return true;
+        if (IsPlain(a) || IsPlain(b)) return false;
+        if (english == null || english.Compare(a, b, Options | CompareOptions.IgnoreNonSpace) != 0) return false;
+        // The desktops agree on a single acute versus a single diaeresis
+        // in the same place, including Zoé and Zoë. Ring, macron and tilde
+        // can change order. Do not extend the exception to stacked marks.
+        string x = Normal(a, NormalizationForm.FormD), y = Normal(b, NormalizationForm.FormD);
+        int mark = x.IndexOfAny(['\u0301', '\u0308']);
+        return mark < 0 || x.Length != y.Length || x[mark] == y[mark] || y[mark] is not ('\u0301' or '\u0308')
+            || !x.AsSpan(0, mark).Equals(y.AsSpan(0, mark), StringComparison.OrdinalIgnoreCase)
+            || !x.AsSpan(mark + 1).Equals(y.AsSpan(mark + 1), StringComparison.OrdinalIgnoreCase)
+            || HasMark(x.Remove(mark, 1));
     }
 
     static int ByLanguage(string a, string b) =>
@@ -238,7 +346,11 @@ internal static class TextOrder
     /// </summary>
     public static bool SameForLookup(string a, string b, bool wildcards)
     {
-        if (Order(a, b, out _) != 0) return false;
+        if (Order(a, b, out _) != 0)
+        {
+            if ((!wildcards || a.Length == b.Length) && JoinedOnWindows(a, b)) Value.Unsure++;
+            return false;
+        }
         if (string.Equals(a, b)) return true;
         if (HoldsPassedOver(a) || HoldsPassedOver(b)) Value.Unsure++;
         if (wildcards && !(a.Length == b.Length && (a.Length == 1 || Spelling(a) == Spelling(b)))) return false;
@@ -314,7 +426,8 @@ internal static class TextOrder
     {
         if (a == b) return true;
         if (a < 128 && b < 128) return char.ToUpperInvariant(a) == char.ToUpperInvariant(b);
-        if (onWindows && (a is Micro or FirmSpace || b is Micro or FirmSpace)) return false;
+        if (onWindows && (Separate(a) || Separate(b)))
+            return Separate(a) && Separate(b) && char.ToUpperInvariant(a) == char.ToUpperInvariant(b);
         return !char.IsSurrogate(a) && !char.IsSurrogate(b) && ClassOf(a) == ClassOf(b);
     }
 

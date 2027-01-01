@@ -277,6 +277,7 @@ internal static partial class FunctionTable
         {
             var list = new List<Group>();
             var byKey = new Dictionary<string, Group>(StringComparer.Ordinal);
+            bool checkWindows = false;
             int taken = 0;
             foreach (int r in rows)
             {
@@ -285,6 +286,7 @@ internal static partial class FunctionTable
                 string key = KeyOf(v);
                 if (!byKey.TryGetValue(key, out var g))
                 {
+                    if (!checkWindows && v.IsText) checkWindows = TextOrder.MayJoinOnWindows(v.Text);
                     var keys = new Value[above.Length + 1];
                     above.CopyTo(keys, 0);
                     keys[^1] = v;
@@ -293,6 +295,18 @@ internal static partial class FunctionTable
                 }
                 else SameKeyInDoubt(v, g.Keys[^1]);
                 g.Rows.Add(r);
+            }
+            // Check only siblings on this axis. A matching name under a different
+            // parent or in an excluded row cannot combine these observations.
+            if (checkWindows && list.Count > 1)
+            {
+                var windows = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var g in list)
+                {
+                    EvalContext.Steps(ref taken);
+                    Value v = g.Keys[^1];
+                    if (v.IsText && !windows.Add(TextOrder.WindowsKey(v.Text))) { Value.Unsure++; break; }
+                }
             }
             foreach (var g in list)
             {

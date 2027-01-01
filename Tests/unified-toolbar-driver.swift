@@ -185,6 +185,8 @@ import WebKit
         // A rectangle gesture selects A/B, rows 2–4. Searching for a command
         // must preserve this source range instead of analysing entire columns.
         _=try await grid.web.callAsyncJavaScript("""
+            // "Add column" above has scrolled this page to its new column.
+            document.querySelector('.dvn-scroller').scrollLeft=0;
             await new Promise(resolve=>setTimeout(resolve,100));
             const b=document.querySelector('canvas').getBoundingClientRect(),x=c=>b.x+48+c*178+89,y=r=>b.y+36+r*29+14;
             const send=(type,c,r,buttons,shiftKey=false)=>{
@@ -278,6 +280,57 @@ import WebKit
         try await key("Enter")
         try await wait { (try? await js(grid,"document.querySelector('[data-worksheet-branch=Analysis]').getAttribute('aria-expanded')==='true'")) as? Bool == true }
         try check(v.documents.count == originalCount,"Analyse browse keys expand, enter, return to and collapse menu branches without launching an analysis")
+        // Keep Analysis open while the document gets shorter and taller. Test the
+        // actual hit targets, even when macOS is set to hide scroll bars.
+        do {
+            // A window may be constrained to the runner's screen. Exercise both
+            // worksheet viewport sizes even when the display is shorter.
+            let originalSize = grid.web.frame.size
+            defer { grid.web.setFrameSize(originalSize) }
+            var viewportHeight = 0
+            func resize(_ height: CGFloat) {
+                viewportHeight = Int(height)
+                grid.web.setFrameSize(NSSize(width: originalSize.width, height: height))
+            }
+            func analysePage(_ reason: String, above: Bool, below: Bool) async throws {
+                try await wait(reason) {
+                    try await js(grid,"""
+                        (() => {
+                            const tree = document.getElementById('worksheet-analysis-results');
+                            const bounds = tree.getBoundingClientRect();
+                            const rows = [...tree.querySelectorAll('.worksheet-tree-row')].filter(row => row.getClientRects().length);
+                            const buttons = [...document.querySelectorAll('.worksheet-analysis-paging button')];
+                            const hit = node => {
+                                const r = node.getBoundingClientRect();
+                                return r.top >= 0 && r.bottom <= innerHeight &&
+                                    node.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
+                            };
+                            if (innerHeight !== \(viewportHeight) || rows.length <= 3 || bounds.top < 0 || bounds.bottom > innerHeight) return false;
+                            if (!\(above) && !\(below)) return !buttons.length && tree.scrollHeight <= tree.clientHeight && rows.every(hit);
+                            const row = \(above) ? rows.at(-1) : rows[0], r = row.getBoundingClientRect();
+                            return tree.scrollHeight > tree.clientHeight && r.top >= bounds.top && r.bottom <= bounds.bottom &&
+                                hit(row) && buttons.length === 2 && [\(above), \(below)].every((enabled, i) =>
+                                    buttons[i].disabled !== enabled && hit(buttons[i]) === enabled);
+                        })()
+                        """) as? Bool == true
+                }
+            }
+            resize(800)
+            try await analysePage("Expanded Analyse did not use the available height", above: false, below: false)
+            resize(550)
+            try await analysePage("Short Analyse did not show More below", above: false, below: true)
+            _ = try await js(grid,"document.querySelector('.worksheet-analysis-paging button:enabled').click()")
+            try await analysePage("More below did not reveal the last item and More above", above: true, below: false)
+            _ = try await js(grid,"document.querySelector('.worksheet-analysis-paging button:enabled').click()")
+            try await analysePage("More above did not return to the first item", above: false, below: true)
+            try await key("End")
+            try await analysePage("End did not bring the last item into view", above: true, below: false)
+            try check(try await js(grid,activeBranch) as? String == "Graphics","End focuses Graphics in the short Analyse list")
+            try await key("Home")
+            resize(800)
+            try await analysePage("Analyse kept paging controls after the list fitted", above: false, below: false)
+            try check(try await js(grid,activeBranch) as? String == "Analysis","Analyse paging and resizing preserve keyboard navigation")
+        }
         _=try await js(grid,"document.querySelector('[data-worksheet-branch=\"Analysis › Parametric\"] > .worksheet-tree-row').click()")
         try await wait { (try? await js(grid,"document.querySelector('[data-worksheet-branch=\"Analysis › Parametric\"]').getAttribute('aria-expanded')==='true'")) as? Bool == true }
         _=try await js(grid,"document.querySelector('[data-worksheet-branch=\"Analysis › Parametric\"] > .worksheet-tree-row').click()")

@@ -5,8 +5,19 @@
 
 # A supplied effect size needs only the two sample sizes; the other methods
 # need both means and standard deviations as well.
+# A one-person group has no standard deviation. Name the study even if the
+# corresponding standard deviation was left blank.
 keep <- if (type == "g") complete.cases(en, cn, gin) else complete.cases(en, cn, em, es, cm, cs)
-if (any(!keep)) cat("(", sum(!keep), " other rows not used)\n", sep = "")
+small <- (!is.na(en) & en < 2) | (!is.na(cn) & cn < 2)
+if (any(small)) {
+  # Number complete and excluded studies together, skipping empty worksheet rows.
+  trial <- if (is.null(trial)) rep("", length(en)) else substr(trimws(trial[seq_along(en)]), 1, 50)
+  blank <- is.na(trial) | !nzchar(trial)
+  trial[blank] <- paste("stratum", cumsum(keep | small)[blank])
+  cat("Excluded because a group has fewer than two subjects:", paste(trial[small], collapse = ", "), "\n")
+}
+if (any(!keep & !small)) cat("(", sum(!keep & !small), " other rows not used)\n", sep = "")
+keep[small] <- FALSE
 en <- en[keep]
 em <- em[keep]
 es <- es[keep]
@@ -62,17 +73,19 @@ ncp_limit <- function(t, df, hw, p) {
   f <- function(nc) pt(t, df, ncp = nc) - p
   uniroot(f, if (p > 0.5) c(t - 2 * hw, t) else c(t, t + 2 * hw), tol = 1e-10)$root
 }
-if (type != "m") {   # the exact limits and the table of g: not for a mean difference
+if (k > 0 && type != "m") {   # the exact limits and the table of g: not for a mean difference
 hw <- z * sqrt(vard) * scale
 lcig <- mapply(ncp_limit, g * scale, m, hw, (1 + confidence) / 2) / scale
 ucig <- mapply(ncp_limit, g * scale, m, hw, (1 - confidence) / 2) / scale
 print(data.frame(trial, J = six(J), g = six(g), exact_lower = six(lcig),
                  exact_upper = six(ucig)), row.names = FALSE)
 }
-print(data.frame(trial, en, cn, d = six(d), approx_lower = six(lcid),
+if (k > 0) print(data.frame(trial, en, cn, d = six(d), approx_lower = six(lcid),
                  approx_upper = six(ucid)), row.names = FALSE)
 
-if (k == 1) {
+if (k == 0) {
+  cat("No study can be pooled.\n")
+} else if (k == 1) {
   cat("% weights (fixed, random)\n")
   cat("Bias indicators\n")
   cat("Bias indicators need more than three studies with an estimate\n")
@@ -165,10 +178,7 @@ if (k == 1) {
   bias_level <- 1 - 2 * (1 - confidence)
   if (!(bias_level > 0 && bias_level < 1)) bias_level <- 0.9
   if (k > 3) {
-    ts <- (d - dplus) / sqrt(vard - 1 / sum(w))
-    tied <- anyDuplicated(ts) > 0 || anyDuplicated(vard) > 0
-    begg <- cor.test(ts, vard, method = "kendall", exact = !tied, continuity = TRUE,
-                     conf.level = confidence)
+    begg <- sd_begg(d, vard, dplus, 1 / sum(w), exact = TRUE)
     power_note <- if (k < 11 && !is.na(begg$estimate)) "(low power)" else ""
     cat("Begg-Mazumdar: Kendall's tau =", six(begg$estimate), " ", pv(begg$p.value),
         power_note, "\n")

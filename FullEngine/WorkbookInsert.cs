@@ -149,8 +149,7 @@ public static partial class WorkbookIO {
         }
         public string Formula(string text, string sheet, int row = 1, int col = 1) {
             if (string.IsNullOrWhiteSpace(text)) return text;
-            bool equals = text.StartsWith('=');
-            try { return (equals ? "=" : "") + FormulaConverter.ModifyA1(equals ? text.Substring(1) : text, sheet ?? "", row, col, this); }
+            try { return Rewrite(text, sheet ?? "", row, col, this); }
             catch (ParsingException) { throw Unreadable(sheet); }
         }
         public static Exception Unreadable(string sheet) =>
@@ -241,8 +240,8 @@ public static partial class WorkbookIO {
                 : base.StructureReference(ctx, range, area, firstColumn, lastColumn);
         public override TransformedSymbol Function(ModContext ctx, SymbolRange range, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> arguments)
             => Deleted(sheet) ? Gone(ctx, range) : base.Function(ctx, range, Destination(sheet), function, arguments);
-        public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> arguments)
-            => Area(ctx.Sheet, new(cell)) is ReferenceArea area ? base.CellFunction(ctx, range, area.First, arguments) : Gone(ctx, range);
+        protected override TransformedSymbol CellCall(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> arguments)
+            => Area(ctx.Sheet, new(cell)) is ReferenceArea area ? base.CellCall(ctx, range, area.First, arguments) : Gone(ctx, range);
         public override TransformedSymbol Reference3D(ModContext ctx, SymbolRange range, string firstSheet, string lastSheet, ReferenceArea reference) {
             int a = sheetOrder.FindIndex(s => s.Equals(firstSheet, StringComparison.OrdinalIgnoreCase)), b = sheetOrder.FindIndex(s => s.Equals(lastSheet, StringComparison.OrdinalIgnoreCase));
             if (a < 0 || b < 0) throw new Exception("A three-dimensional formula refers to an unknown worksheet.");
@@ -440,7 +439,7 @@ public static partial class WorkbookIO {
     // untouched rule. For E1:H1 testing A8, moving B8 affects F1 only.
     // Partition the rule where each relative reference enters or leaves
     // that band, without walking a whole worksheet row or column.
-    sealed class RuleBands(ColumnReferences refs, string sheet) : CopyVisitor {
+    sealed class RuleBands(ColumnReferences refs, string sheet) : FormulaCopy {
         readonly Shift step = refs.Moving;
         readonly bool here = refs.Moves(sheet);
         readonly List<int> reads = new();
@@ -476,8 +475,8 @@ public static partial class WorkbookIO {
         public override TransformedSymbol Reference3D(ModContext ctx, SymbolRange range, string a, string b, ReferenceArea area) {
             Complex = true; Include(area.First); Include(area.Second); return base.Reference3D(ctx, range, a, b, area);
         }
-        public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args) {
-            Include(ctx.Sheet, new(cell)); return base.CellFunction(ctx, range, cell, args);
+        protected override TransformedSymbol CellCall(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args) {
+            Include(ctx.Sheet, new(cell)); return base.CellCall(ctx, range, cell, args);
         }
     }
 
@@ -522,7 +521,7 @@ public static partial class WorkbookIO {
             try {
                 string text = equals ? f.Value.Substring(1) : f.Value;
                 var bands = new RuleBands(refs, sheet);
-                FormulaConverter.ModifyA1(text, sheet, 1, 1, bands);
+                Rewrite(text, sheet, 1, 1, bands);
                 if (!bands.Compare) continue; // The same for every cell: adjusted like any other formula.
                 var after = RuleAreas(refs.RuleRange(applied, sheet));
                 if (after.Length == 0) return;

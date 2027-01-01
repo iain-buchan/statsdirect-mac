@@ -5,14 +5,19 @@ import {headingsOnly} from './operation-data.mjs';
 export type RangePickStep={key:string,label:string,max:number};
 // `columns` asks for the letters of the columns alone, on the worksheet it names (Propensity Scores and Regression).
 export type ColumnPick={sheet:string,book:string,multiple:boolean};
-export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean,columns?:ColumnPick};
-export type RangePickResult={ranges:any[]}|{source:any}|{letters:string[]};
+export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean,columns?:ColumnPick,advanceOnPick?:boolean,skipLabel?:string,continuing?:boolean,doubleClickMS?:number};
+export type RangePickResult={ranges:any[]}|{source:any}|{letters:string[]}|{skip:true};
 
-export function WorksheetRangePicker({request,selectionLabel,read,readSource,readColumns,advance,finish}:{
+export function WorksheetRangePicker({request,selectionLabel,read,readSource,readColumns,advance,finish,confirm}:{
   request:RangePickRequest, selectionLabel:string, read:()=>any[], readSource:()=>any, readColumns:(columns:ColumnPick)=>string[],
-  advance:()=>void, finish:(result?:RangePickResult)=>void
+  advance:()=>void, finish:(result?:RangePickResult)=>void, confirm:React.MutableRefObject<(()=>void)|null>
 }) {
   const [step,setStep]=useState(0),[accepted,setAccepted]=useState<any[]>([]);
+  const banner=useRef<HTMLElement>(null);
+  // Focusing an empty grid would select A1 and move away from the last column.
+  React.useLayoutEffect(()=>{
+    if(request.advanceOnPick)banner.current?.focus({preventScroll:true});
+  },[request.token]);
   // A message belongs to the selection it was raised for and goes when the selection changes. It is dropped
   // while rendering, not by an effect: an effect runs after the label is drawn and could clear a message
   // raised in between.
@@ -47,6 +52,11 @@ export function WorksheetRangePicker({request,selectionLabel,read,readSource,rea
   // after the selection changes acts on the selection that is shown, never on the one before it.
   const latest=useRef({accept,selectionLabel,finish});
   latest.current={accept,selectionLabel,finish};
+  // Secondary click, Return and the button all validate the same physical selection.
+  React.useLayoutEffect(()=>{
+    confirm.current=()=>latest.current.accept();
+    return ()=>{confirm.current=null;};
+  },[confirm]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -61,10 +71,13 @@ export function WorksheetRangePicker({request,selectionLabel,read,readSource,rea
     document.addEventListener('keydown', shortcut, true);
     return () => document.removeEventListener('keydown', shortcut, true);
   }, []);
-  return <section className="range-picker" aria-label="Select analysis ranges">
-    <div aria-live="polite"><strong>{request.selectionOnly || request.columns ? role.label : 'Select '+role.label}</strong><span>{selectionLabel||'Select cells or column headings'}</span></div>
-    <button type="button" onClick={accept} disabled={!selectionLabel}>Use selection</button>
-    <button type="button" onClick={()=>finish()}>Cancel</button>
+  return <section ref={banner} tabIndex={-1} className="range-picker" aria-label="Select analysis ranges">
+    <div aria-live="polite"><strong>{request.selectionOnly || request.columns ? role.label : 'Select '+role.label}</strong><span>{selectionLabel||'Select cells or column headings'}</span>
+      <small>Right-click a column heading or inside a selected range, or press Return to use the selection.</small>
+    </div>
+    <button type="button" onClick={accept} disabled={!selectionLabel}>{request.advanceOnPick?'Use selection and continue':'Use selection'}</button>
+    {request.advanceOnPick && request.skipLabel && <button type="button" onClick={()=>finish({skip:true})}>{request.skipLabel}</button>}
+    <button type="button" onClick={()=>finish()}>{request.advanceOnPick?'Back to form':'Cancel'}</button>
     {accepted.length>0&&<small>{request.steps.slice(0,step).map(s=>{
       const ranges=accepted.filter(r=>r.role===s.key);
       const shown=ranges.slice(0,2).map(rangeAddress).join(', ');

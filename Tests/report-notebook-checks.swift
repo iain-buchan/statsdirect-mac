@@ -276,7 +276,7 @@ extension ReportExportTests {
         print("PASS: exact replay read budget, same-column relocation and gap versus selected Excel errors"); fflush(stdout)
 
         // The closed-workbook reader takes the same exact rows from its sparse snapshot. Missing formula-result children
-        // may not have their own stored cell. A saved empty result, by contrast, is genuine data for replay.
+        // may have no stored cell. A saved empty result still requires recalculation in the open workbook.
         let snapshot = output.appendingPathComponent("closed-replay-spans.sdcol")
         let column = SnapshotColumn(col: 0, rows: [0, 5, 9, 10], kinds: [1, 6, 1, 0], nums: [10, .nan, 8, .nan],
                                     texts: [1: "#N/A"], extras: [3: "{\"savedEmpty\":true}"])
@@ -292,9 +292,9 @@ extension ReportExportTests {
         }
         do {
             try await closed.open()
-            let kept = try await closed.read(closedFrame([1...1, 10...11]))
-            try require(kept.compactMap { $0["values"] as? [String] } == [["10"], ["8", ""]], "closed replay excludes the gap error and accepts saved empty formula results")
-            for (row, expectedMessage) in [(6, "the selection contains Excel errors"), (12, "the workbook holds formula cells whose results are not saved")] {
+            let kept = try await closed.read(closedFrame([1...1, 10...10]))
+            try require(kept.compactMap { $0["values"] as? [String] } == [["10"], ["8"]], "closed replay excludes the gap error and accepts the selected literals")
+            for (row, expectedMessage) in [(6, "the selection contains Excel errors"), (11, "open the workbook in StatsDirect to recalculate the formula cells, then try again"), (12, "the workbook holds formula cells whose results are not saved")] {
                 var actual: String?
                 do { _ = try await closed.read(closedFrame([row...row])) } catch { actual = error.localizedDescription }
                 try require(actual == expectedMessage, "closed replay refuses the selected cell at row \(row): \(actual ?? "accepted")")

@@ -38,7 +38,7 @@ enum TutorTools {
         for column in columns {
             let title: Any = column["title"] ?? "Variable", values: Any = column["values"] ?? [Any]()
             var one: [String:Any] = ["title":title,"values":values]
-            one["serials"] = column["serials"]; one["date1904"] = column["date1904"]
+            one["serials"] = column["serials"]; one["textRows"] = column["textRows"]; one["date1904"] = column["date1904"]
             given.append(one)
         }
         let source = "\(workbook) / \(dataset["sheet"] ?? "") · \(dataset["range"] ?? "")"

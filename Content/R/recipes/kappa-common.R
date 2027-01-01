@@ -19,6 +19,15 @@ kappa_grade_order <- function(labels, saved) {
   labels[order(labels != "", !is.finite(number), ifelse(is.finite(number), number, 0), ordinal, method = "radix")]
 }
 
+# When the weight depends on one rater alone, observed and expected agreement coincide
+# for every pairing. The coefficient and its interval are zero, but there is no z test.
+# Include every possible pairing of the grades in use, even in cells with no subjects.
+kappa_fixed_by_margin <- function(w, counts) {
+  used <- w[rowSums(counts) > 0, colSums(counts) > 0, drop = FALSE]
+  # Check on the counts too: an agreement of one makes the coefficient undefined.
+  sum(w * counts) != sum(counts) && (all(used == used[, 1]) || all(t(used) == used[1, ]))
+}
+
 # Invert the Pearson goodness-of-fit statistic for the three cells in
 # Donner and Eliasziw's common correlation model, pooling disagreements.
 kappa_donner_interval <- function(counts, confidence) {

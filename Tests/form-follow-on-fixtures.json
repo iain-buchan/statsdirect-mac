@@ -1925,7 +1925,7 @@
           "value": 31415
         },
         {
-          "name": "ci",
+          "name": "ciExactP",
           "kind": "confidence",
           "prompt": "Enter a value",
           "value": 95
@@ -2102,6 +2102,12 @@
           "kind": "boolean",
           "prompt": "Allow for over-dispersion between units?",
           "value": false
+        },
+        {
+          "name": "leastcases",
+          "kind": "integer",
+          "prompt": "Show units with at least this many cases",
+          "value": 1
         }
       ]
     },

@@ -101,10 +101,10 @@ extension PropensityChecks {
     /// TRUE and FALSE, text and blank cells, in both of Excel's date systems.
     static func readers(_ v: Viewer) async throws {
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("PropensityFixtures", isDirectory: true) else { throw failure("No fixtures") }
-        for name in ["dates-1900.xlsx", "dates-1904.xlsx", "dates-1900.xls", "dates-1904.xlsb"] {
+        for name in ["dates-1900.xlsx", "dates-1904.xlsx", "dates-1900.xls", "dates-1904.xls", "dates-1900.xlsb", "dates-1904.xlsb"] {
             let file = folder.appendingPathComponent(name)
             let pointers = (1...2).map { column in
-                RunRecordR.Pointer(title: column == 1 ? "Value" : "Row", column: column, rows: 1...18, hasTitle: true, sheet: nil)
+                RunRecordR.Pointer(title: column == 1 ? "Value" : "Row", column: column, rows: 1...20, hasTitle: true, sheet: nil)
             }
             let frame = RunRecordR.Frame(name: "study", file: name, path: file.path, sheet: "Data", columns: pointers, mode: PropensityRecordReader.mode)
             let closed = EngineWorkbookReader(path: file.path, snapshotDirectory: SnapshotStore.shared.directory) { request in
@@ -112,6 +112,9 @@ extension PropensityChecks {
             }
             try await closed.open()
             let saved = try await closed.readPropensity(frame)
+            var ordinary = frame
+            ordinary.mode = "NumericReplaceMissing"
+            let recorded = try await closed.read(ordinary)
             _ = await closed.close()
             let before = v.documents.count
             v.openExcelURL(file)
@@ -131,8 +134,20 @@ extension PropensityChecks {
             }
             let left = try text(saved), right = try text(shown)
             for (a, b) in zip(left, right) where a != b { print("\(name): the file gives \(a) and the open workbook \(b)") }
-            try check(left == right && left.count == 36 && left.contains { $0.hasPrefix("number 4") } && left.contains("blank"),
+            try check(left == right && left.count == 40 && left.contains { $0.hasPrefix("number 4") } && left.contains("blank"),
                       "\(name): the rows of a record are the same values from the open workbook and from its file")
+            let live = try await RunRecordR.read(ordinary, fromGrid: grid)
+            let system1904 = name.contains("1904")
+            for column in [recorded[0], live[0]] {
+                guard let serials = column["serials"] as? [Any], serials.count == 19 else { throw failure("Missing time serials in \(name)") }
+                func days(_ row: Int) -> Double? { (serials[row - 1] as? NSNumber)?.doubleValue }
+                try check((column["date1904"] as? Bool == true) == system1904 &&
+                          days(3) == 45000.123456 && days(18) == 45000.1234560002 &&
+                          days(7) == 0.25 && days(19) == 0.2500000002,
+                          "\(name): ordinary run records retain the date system and times that differ by less than a millisecond")
+            }
+            try check(left[3] != left[18] && left[7] != left[19],
+                      "\(name): the propensity record keeps the close date and duration pairs distinct")
             v.remove(grid)
         }
     }

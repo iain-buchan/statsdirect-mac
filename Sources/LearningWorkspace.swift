@@ -210,12 +210,12 @@ import WebKit
         case "statsdirect_read_data":
             let doc = try document(arguments["documentId"] as? String ?? "")
             guard doc.kind == "grid" else { throw ChatGPTTutor.Failure(message:"Choose a worksheet document.") }
-            let version = doc.gridVersion
+            let version = doc.contentVersion
             var options = arguments; options.removeValue(forKey:"documentId")
             let json = String(decoding:try JSONSerialization.data(withJSONObject:options),as:UTF8.self)
             var data = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.tutorData(\(json))")
             try check()
-            guard doc.gridVersion == version else { throw ChatGPTTutor.Failure(message:"The worksheet changed while reading it. Read the range again.") }
+            guard doc.contentVersion == version else { throw ChatGPTTutor.Failure(message:"The worksheet changed while reading it. Read the range again.") }
             try ScriptAIContext.refuseUnavailable(data)
             // Titles that are only column positions are named as such, as in the AI panes and on Windows (5.4.4).
             if let note = ScriptAIContext.titleNote(data) { data["columnTitles"] = note }
@@ -251,7 +251,7 @@ import WebKit
             guard let datasetID = arguments["datasetId"] as? String, let saved = datasets[datasetID],
                   let operation = arguments["operation"] as? String, TutorTools.operations.contains(operation) else { throw ChatGPTTutor.Failure(message:"Read the actual worksheet range first, then supply its datasetId and a supported method.") }
             let doc = try document(saved.document)
-            guard doc.gridVersion == saved.version else { throw ChatGPTTutor.Failure(message:"The worksheet has changed. Read the data again before calculating.") }
+            guard doc.contentVersion == saved.version else { throw ChatGPTTutor.Failure(message:"The worksheet has changed. Read the data again before calculating.") }
             let agreement = arguments["agreement"] as? Bool ?? false
             let key = operation + datasetID + String(agreement) + (arguments["studyType"] as? String ?? "")
             if let result = results[key] { return result }
@@ -264,10 +264,10 @@ import WebKit
                 let sheet: Any = dataset["sheetIndex"] ?? 0, name: Any = dataset["sheet"] ?? "", first: Any = dataset["firstRow"] ?? 0, last: Any = dataset["lastRow"] ?? 0
                 let request: [String:Any] = ["sheet":sheet,"sheetName":name,"columns":indexes,"first":first,"last":last]
                 let json = String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-                let current = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.columnValues(\(json))"), read = current["columns"] as? [[String:Any]] ?? []
+                let current = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.columnValues(\(json),\(doc === viewer.active))"), read = current["columns"] as? [[String:Any]] ?? []
                 try check()
-                guard doc.gridVersion == saved.version, read.count == columns.count else { throw ChatGPTTutor.Failure(message:"The worksheet has changed. Read the data again before calculating.") }
-                for i in columns.indices { columns[i]["values"] = read[i]["values"]; columns[i]["serials"] = read[i]["serials"]; columns[i]["date1904"] = read[i]["date1904"] }
+                guard doc.contentVersion == saved.version, read.count == columns.count else { throw ChatGPTTutor.Failure(message:"The worksheet has changed. Read the data again before calculating.") }
+                for i in columns.indices { columns[i]["values"] = read[i]["values"]; columns[i]["serials"] = read[i]["serials"]; columns[i]["textRows"] = read[i]["textRows"]; columns[i]["date1904"] = read[i]["date1904"] }
                 dataset["columns"] = columns; dataset["visibleRows"] = current["visibleRows"]
             }
             // The workbook's name and path as the Document holds them go with the dataset, so the record of the run points at the
@@ -276,7 +276,7 @@ import WebKit
                 try await withCheckedThrowingContinuation { continuation in viewer.analysisRequest(input,entry:"statsdirect_operation") { continuation.resume(with:$0) } }
             }
             try check()
-            guard doc.gridVersion == saved.version else { throw ChatGPTTutor.Failure(message:"The worksheet changed during calculation. Read and calculate the current data again.") }
+            guard doc.contentVersion == saved.version else { throw ChatGPTTutor.Failure(message:"The worksheet changed during calculation. Read and calculate the current data again.") }
             // The engine's record of the run, as a form-run analysis keeps it, titles the entry; the tool result below does not
             // carry the record (it names file paths).
             let record = output["record"] as? String

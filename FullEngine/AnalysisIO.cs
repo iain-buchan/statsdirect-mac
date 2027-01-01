@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Globalization;
@@ -14,7 +15,7 @@ using StatsDirect.Numerics;
 
 // Validates form input and supplies the original operation's parameters. No calculation code lives here.
 public static class AnalysisIO {
-    static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+    static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, Converters = { new RoundTripNumber.Converter() } };
     sealed class Job { public volatile bool Cancelled; public DateTime Created = DateTime.UtcNow; }
     static readonly ConcurrentDictionary<string, Job> jobs = new();
     public sealed record Request(string Action, string Id, Input Input);
@@ -84,9 +85,9 @@ public static class AnalysisIO {
         RuntimeHelpers.RunClassConstructor(typeof(Exports).TypeHandle);
         _ = SdApplication.SoleInstance;
         var parameters = new List<OperationTestInputParameter>();
-        void Add(string name, object value) => parameters.Add(new() { Name = name, Value = Convert.ToString(value, CultureInfo.InvariantCulture) });
+        void Add(string name, object value) => parameters.Add(new() { Name = name, Value = RoundTripNumber.ObjectText(value, CultureInfo.InvariantCulture) });
         string csv = string.Join(',', Enumerable.Range(1, cols).Select(c => "Column " + c)) + "\n" +
-            string.Join('\n', a.Select(row => string.Join(',', row.Select(x => x.ToString("R", CultureInfo.InvariantCulture)))));
+            string.Join('\n', a.Select(row => string.Join(',', row.Select(x => RoundTripNumber.Text(x)))));
         Add("data", csv); Add("doExact", input.DoExact); Add("show_pc", input.Show_pc); Add("xp", input.Xp);
         Add("cs", input.Cs); Add("xs", input.Xs); Add("specify_scores", input.Specify_scores); Add("cco", input.Cco);
         Add("doMonteCarlo", input.DoMonteCarlo); Add("iterations", input.Iterations); Add("seed", input.Seed); Add("ci", input.Ci);

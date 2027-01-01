@@ -44,7 +44,14 @@ sd_unit <- vapply(lowbwt[names(predictors)[!sd_flat]], function(v) {
   if (size < 1e-100 || size > 1e100) max(size, .Machine$double.xmin) else 1
 }, numeric(1))
 for (name in names(sd_unit)) lowbwt[[name]] <- lowbwt[[name]] / sd_unit[[name]]
-model <- reformulate(c(sd_terms[!sd_flat],
+# A predictor may vary within sets but be determined by preceding predictors.
+sd_kept <- seq_along(sd_unit)
+if (length(sd_unit) > 1) {
+  sd_qr <- qr(as.matrix(lowbwt[names(sd_unit)]), tol = 1e-6)
+  sd_kept <- sort(sd_qr$pivot[seq_len(sd_qr$rank)])
+  sd_unit <- sd_unit[sd_kept]
+}
+model <- reformulate(c(sd_terms[!sd_flat][sd_kept],
                        paste0("strata(", encodeString(sd_own[1], quote = "`"), ")")), as.name(sd_own[2]))
 fit <- clogit(model, data = lowbwt)
 if (!all(sd_flat)) {
@@ -71,7 +78,16 @@ cat("Deviance (-2 log likelihood) =", six(-2 * ll), "\n")
 cat("Deviance (likelihood ratio) chi-square =", six(2 * (ll - ll0)), " ",
     pv(if (all(sd_flat)) NA else pchisq(2 * (ll - ll0), sum(!is.na(coef(fit))), lower.tail = FALSE)), "\n")
 cat("Pseudo (McFadden) R-square =", six(1 - ll / ll0), "\n")
-s <- if (!all(sd_flat)) sd_summary$coefficients
+# Preserve the positions of nonconstant predictors in both output tables.
+# A dependent column has no estimate and consumes no degree of freedom.
+sd_align <- function(table) {
+  terms <- names(predictors)[!sd_flat]
+  if (length(terms) == length(sd_kept)) return(table)
+  full <- matrix(NA_real_, length(terms), ncol(table), dimnames = list(terms, colnames(table)))
+  full[sd_kept, ] <- table
+  full
+}
+s <- if (!all(sd_flat)) sd_align(sd_summary$coefficients)
 lab <- rownames(s)
 estimated <- if (!all(sd_flat)) which(!is.na(s[, "coef"]))
 for (i in estimated) {
@@ -79,7 +95,7 @@ for (i in estimated) {
       pv(s[i, "Pr(>|z|)"]), "\n")
 }
 for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(name, "* error: drop this variable *\n")
-ci <- if (!all(sd_flat)) sd_summary$conf.int
+ci <- if (!all(sd_flat)) sd_align(sd_summary$conf.int)
 for (i in estimated) {
   cat(lab[i], six(ci[i, 1]), six(ci[i, 3]), "to",
       six(ci[i, 4]), "\n")

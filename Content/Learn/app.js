@@ -5468,7 +5468,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   var purify_default = createDOMPurify();
 
-  // Learn/node_modules/.pnpm/katex@0.19.4/node_modules/katex/dist/katex.mjs
+  // Learn/node_modules/.pnpm/katex@0.19.6/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -6374,7 +6374,7 @@ Please report this to https://github.com/markedjs/marked.`;
       if (script2) {
         this.classes.push(script2 + "_fallback");
       }
-      if (/[îïíì]/.test(this.text)) {
+      if (Object.prototype.hasOwnProperty.call(iCombinations, this.text)) {
         this.text = iCombinations[this.text];
       }
     }
@@ -19605,7 +19605,7 @@ Please report this to https://github.com/markedjs/marked.`;
       return renderError(error, expression, settings2);
     }
   };
-  var version = "0.19.4";
+  var version = "0.19.6";
   var __domTree = {
     Span,
     Anchor,
@@ -26122,10 +26122,10 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor",
     publisher: "StatsDirectHelpEditor",
-    publishedAtUtc: "2026-12-26T21:04:31.7213230+00:00",
+    publishedAtUtc: "2026-12-31T15:51:45.9367677+00:00",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics-r3",
-    sourceCourseSha256: "9b5612fc77767ae5cc8f0bcc87759bd37d8d9da35e1a7b5d36e7a5994f5ac8ff",
+    sourceCourseSha256: "b883523c65d75e99473f0456e3d49caa6cafdd680ab2486a3fc78ecb24bae32c",
     sourceFileName: "biostatistics-course.json",
     sourceFileSha256: "dfa4de631808c413ad441d3e292d99f120fd9aa9cced6e4ef8659707d32d4f58",
     bankVersion: "2026-11-15-biostatistics-r3-73201fd3c563",
@@ -27220,11 +27220,11 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor-import",
     repository: "https://github.com/iain-buchan/statisticalhelp",
-    commit: "2f7556b61e7e9289a78d40e6e8d404b6676bd4c1",
+    commit: "f95ae4455b65fdca7fb3cc2af7471e32b6546d0a",
     source: "Published/Tutor",
     publisher: "StatsDirectHelpEditor",
     producerSchemaVersion: 1,
-    producerManifestSHA256: "bd2f552182c9edabd677ab5dc634b76d72ff9dcf2384d5756ea17a36a5a7756d",
+    producerManifestSHA256: "5413b43492a0cc349a3cadcb4a5e94f8b0446e662c0e24eb019b8166bd9549e6",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics-r3",
     bankVersion: "2026-11-15-biostatistics-r3-73201fd3c563",
@@ -27232,16 +27232,16 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     reviewWarningCount: 47,
     sha256: {
       "Content/Learn/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
-      "Content/learning-source-manifest.json": "90299d18c860da65326b0a3853690991b43f0f918e301f1e97b3b6fa1589d1c8",
+      "Content/learning-source-manifest.json": "52870133772ce44372091e28a5fe218a5a9fca5c9789dfe584233878b4963a19",
       "Learn/AuthoredTutor/README.md": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
       "Learn/AuthoredTutor/bank.mjs": "670b15c099d0e03d7ea46991dc2a146094cdc6b4ca5beb7db4b15dd9fc84c617",
       "Learn/AuthoredTutor/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
-      "Learn/AuthoredTutor/manifest.json": "bd2f552182c9edabd677ab5dc634b76d72ff9dcf2384d5756ea17a36a5a7756d",
+      "Learn/AuthoredTutor/manifest.json": "5413b43492a0cc349a3cadcb4a5e94f8b0446e662c0e24eb019b8166bd9549e6",
       "Learn/AuthoredTutor/questions.json": "c518da8098587e374701f3d1780678d6c6f6b9382c699509a13521e54aea6d08",
       "Learn/AuthoredTutor/tracks.json": "4d55754bb0de19338402aca455546d77dad4c09eb7edefff70478d342c88bdd2",
       "Learn/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3"
     },
-    publicationManifestSHA256: "90299d18c860da65326b0a3853690991b43f0f918e301f1e97b3b6fa1589d1c8",
+    publicationManifestSHA256: "52870133772ce44372091e28a5fe218a5a9fca5c9789dfe584233878b4963a19",
     publicationManifestPath: "Published/content-manifest.json",
     publicationTutorReviewProofBinding: "authoring-source-before-generated-sync-v1"
   };

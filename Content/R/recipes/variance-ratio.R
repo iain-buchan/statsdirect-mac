@@ -12,12 +12,18 @@ slight <- slight[!is.na(slight)]
 marked <- marked[!is.na(marked)]
 if (!exists("slight_title")) slight_title <- "First sample"
 if (!exists("marked_title")) marked_title <- "Second sample"
-# Match the report's two-pass double accumulation when ordering near ties.
+# As in the report, the first sample goes first only if its variance is larger by
+# more than rounding can make it.
 report_variance <- function(x) {
   m <- Reduce(`+`, x) / length(x)
   Reduce(`+`, (x - m) * (x - m)) / (length(x) - 1)
 }
-if (report_variance(slight) > report_variance(marked)) {
+reach <- function(x) {
+  s <- sqrt(report_variance(x))
+  largest <- abs(mean(x)) + 10 * s
+  if (largest > 0) 2 * 2^(floor(log2(largest)) - 50) * s else 0
+}
+if (report_variance(slight) - report_variance(marked) > reach(slight) + reach(marked)) {
   high <- slight; low <- marked
   high_title <- slight_title; low_title <- marked_title
 } else {

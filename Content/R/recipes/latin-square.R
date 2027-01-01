@@ -12,7 +12,9 @@ order <- factor(order)
 # R's standard analysis: the three factors are orthogonal in a Latin square, so
 # each sum of squares is the same whatever the order of the terms
 fit <- aov(blister ~ position + rabbit + order)
-print(summary(fit))
+sd_table <- summary(fit)[[1L]]
+printCoefmat(sd_table, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+             has.Pvalue = "Pr(>F)" %in% names(sd_table), na.print = "")
 
 # The report's lines to 6 places
 a <- anova(fit)

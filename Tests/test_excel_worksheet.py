@@ -344,6 +344,62 @@ class WorksheetTests(unittest.TestCase):
             self.assertTrue(pre.get('ok'), pre)
         return self.save(opened, settings, fail=fail, **(more or {}))
 
+    def test_log10_is_a_function(self):
+        # LOG10 is also the address of a cell, whose row and column move. The function's name does not.
+        from openpyxl.formatting.rule import FormulaRule
+        ws = self.study
+        for row, value in enumerate((100, 10, 1000), 1): ws.cell(row, 1, value)
+        ws['A20'], ws['A21'], ws['A22'], ws['A23'] = '=LOG10(A1)', '=IF(A1>1,log10(A1),LOG10(100))', '=SUM(LOG10(A1:A3))+LOG(A1,10)', '=B30(5)'
+        ws['B20'], ws['B21'] = '=LOG10($A$1)', '=0'
+        self.book.create_sheet('Other')['A1'] = '=LOG10(Study!A1)'
+        self.book.defined_names.add(DefinedName('Logged', attr_text='LOG10(Study!$A$1)'))
+        rule = DataValidation(type='custom', formula1='LOG10(A1)>0'); rule.add('A1'); ws.add_data_validation(rule)
+        ws.conditional_formatting.add('A1', FormulaRule(formula=['LOG10(A1)>1'], fill=PatternFill(bgColor='FFFF00', fill_type='solid')))
+        self.book.save(self.source)
+        page = parts(self.source)['xl/worksheets/sheet1.xml'].decode()
+        repack(self.source, {'xl/worksheets/sheet1.xml': page.replace('<f>LOG10($A$1)</f>', '<f t="shared" ref="B20:B21" si="0">LOG10($A$1)</f>').replace('<f>0</f>', '<f t="shared" si="0"/>').encode()})
+        for kind, at, inside, called in (('insertRows', dict(row=1), 'A1:A4', 'B31'), ('deleteRows', dict(row=9), 'A1:A3', 'B29'),
+                                         ('insertColumns', dict(col=1), 'A1:A3', 'C30'), ('deleteColumns', dict(col=3), 'A1:A3', 'B30')):
+            with self.subTest(kind=kind):
+                self.shifted(self.open(self.source), [shift(kind, **at)])
+                result = openpyxl.load_workbook(self.out); ws = result['Study']
+                row, beside = 20 + {'insertRows': 1, 'deleteRows': -1}.get(kind, 0), 3 if kind == 'insertColumns' else 2
+                self.assertEqual([ws.cell(row + i, 1).value for i in range(4)], ['=LOG10(A1)', '=IF(A1>1,log10(A1),LOG10(100))', f'=SUM(LOG10({inside}))+LOG(A1,10)', f'={called}(5)'])
+                self.assertEqual([ws.cell(row + i, beside).value for i in range(2)], ['=LOG10($A$1)'] * 2)
+                self.assertEqual(result['Other']['A1'].value, '=LOG10(Study!A1)')
+                self.assertEqual(result.defined_names['Logged'].attr_text, 'LOG10(Study!$A$1)')
+                self.assertEqual([r.formula1 for r in ws.data_validations.dataValidation], ['LOG10(A1)>0'])
+                self.assertEqual([f for area in ws.conditional_formatting for r in area.rules for f in r.formula], ['LOG10(A1)>1'])
+
+    def test_names_of_worksheets_that_need_apostrophes(self):
+        # Excel drops a formula with TRUE!A1, and writes 'Q1'!A1 itself. The names were left bare when anything moved or was renamed.
+        names = ['Q1', 'R2', 'RC', 'R1C1', 'TRUE', 'LOG10', "O'Neil", 'Data 2', 'Total']
+        quoted = {n: n if n == 'Total' else "'" + n.replace("'", "''") + "'" for n in names}
+        ws = self.study
+        for row, name in enumerate(names, 1):
+            sheet, at = self.book.create_sheet(name), "'" + name.replace("'", "''") + "'!"
+            sheet['A1'] = row
+            ws.cell(row, 4, f'={at}A1+SUM({at}$A$1:B2)')
+            self.book.defined_names.add(DefinedName(f'Name{row}', attr_text=f'{at}$A$1'))
+        ws['D20'], ws['D21'] = "=SUM('Q1:RC'!A1)", "=SUM('Data 2:Total'!A1)"
+        rule = DataValidation(type='custom', formula1="'Q1'!A1>0"); rule.add('A1'); ws.add_data_validation(rule)
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('insertRows', row=11)])
+        result = openpyxl.load_workbook(self.out); ws = result['Study']
+        self.assertEqual([ws.cell(r, 4).value for r in range(1, 10)], [f'={quoted[n]}!A1+SUM({quoted[n]}!$A$1:B2)' for n in names])
+        self.assertEqual([ws['D21'].value, ws['D22'].value], ["=SUM('Q1:RC'!A1)", "=SUM('Data 2:Total'!A1)"])
+        self.assertEqual([result.defined_names[f'Name{r}'].attr_text for r in range(1, 10)], [f'{quoted[n]}!$A$1' for n in names])
+        self.assertEqual([r.formula1 for r in ws.data_validations.dataValidation], ["'Q1'!A1>0"])
+
+    def test_log10_in_a_table(self):
+        self.trial('LOG10(C3)', lambda r: f'LOG10(C{r})')
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('insertRows', row=4)])
+        ws = openpyxl.load_workbook(self.out)['Study']
+        self.assertEqual([ws.cell(r, 4).value for r in range(3, 8)], [f'=LOG10(C{r})' for r in range(3, 8)])
+        self.assertEqual(self.column_formula(), 'LOG10(C3)')
+
     def test_insert_rows(self):
         self.rich()
         self.study.row_dimensions[2].height = 22
@@ -525,7 +581,7 @@ class WorksheetTests(unittest.TestCase):
         ws = openpyxl.load_workbook(self.out)['Study']
         self.assertEqual([ws[a].value for a in ('C5', 'D5', 'C6', 'D6', 'D7')], [25, '=C5*2', 26, '=C6*2', '=C7*2'])
         self.assertIsNone(openpyxl.load_workbook(self.out, data_only=True)['Study']['D5'].value)
-        self.save(opened, [tab(shifts=[shift('insertRows', row=4)]), tab('Reads')], cells={'Study': [number(3, 4, 7)]}, fail='Study!D5: formula cells are read-only')
+        self.save(opened, [tab(shifts=[shift('insertRows', row=4)]), tab('Reads')], cells={'Study': [number(3, 4, 7)]}, fail='Study!D5 holds a formula that StatsDirect cannot change')
         def filled(*steps):
             return self.request('validateInserts', id=opened['id'], worksheetEdits=[tab('Reads'), tab(shifts=list(steps))])['filled']
         self.assertEqual(filled(shift('insertRows', row=4, height=2)), [dict(sheet=1, col=3, row=4, count=2, formulas=['C5*2', 'C6*2'])])

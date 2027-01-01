@@ -83,3 +83,5 @@ centile <- function(p) {
 }
 cat("Upper quartile", centile(0.75), "  Median", centile(0.5), "  Lower quartile",
     centile(0.25), "  Centile 95", centile(0.95), "  Centile 5", centile(0.05), "\n")
+cat("Maximum", max(value), "  Interquartile range", centile(0.75) - centile(0.25), "  Minimum", min(value),
+    "  Range", max(value) - min(value), "\n")

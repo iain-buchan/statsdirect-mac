@@ -57,9 +57,8 @@ summary_labels <- c("Valid data", "Missing data", "Sum", "Mean", "Variance", "St
   paste("Lower", 100 * confidence, "% CL of mean"), "Geometric mean", "Skewness", "Kurtosis", "Maximum",
   "Upper quartile", "Median", "Lower quartile", "Interquartile range", "Minimum", "Range",
   paste("Centile", 100 * centile_b), paste("Centile", 100 * centile_a))
-for (i in seq_along(summary_results)) {
-  cat(names(samples)[i], "\n")
-  result <- summary_results[[i]]
-  for (j in which(summary_shown))
-    cat(summary_labels[j], formatC(round(result[j], 12), digits = 12, format = "f", drop0trailing = TRUE), "\n")
-}
+# As in the report: a row for each statistic and a column for each variable
+summary_table <- vapply(summary_results, function(result) ifelse(is.na(result), "*",
+  formatC(round(result, 12) + 0, digits = 12, format = "f", drop0trailing = TRUE)), character(length(summary_labels)))
+dimnames(summary_table) <- list(summary_labels, names(samples))
+print(summary_table[summary_shown, , drop = FALSE], quote = FALSE, right = TRUE)

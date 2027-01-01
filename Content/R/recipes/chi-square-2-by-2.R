@@ -108,7 +108,8 @@ miettinen_score <- function(delta) {
   if (delta == risk_difference) return(-qchisq(confidence, 1))
   loglik <- function(q0) {
     q1 <- q0 + delta
-    dbinom(a, n1, q1, log = TRUE) + dbinom(b, n2, q0, log = TRUE)
+    part <- function(x, p) if (x == 0) 0 else x * log(p)
+    part(a, q1) + part(n1 - a, 1 - q1) + part(b, q0) + part(n2 - b, 1 - q0)
   }
   q0 <- optimize(loglik, c(max(0, -delta), min(1, 1 - delta)), maximum = TRUE,
                  tol = 1e-12)$maximum
@@ -143,6 +144,16 @@ if (rr > 1) {
 # one, agreeing with the report to four decimal places, and its estimate is the
 # conditional maximum likelihood odds ratio rather than the sample odds ratio above.
 if (isTRUE(fisher) || study == "casecontrol") {   # always with the odds ratio, otherwise when the run asked for it
+if (any(counts != round(counts))) {   # the exact tests take whole numbers
+  counts <- round(counts)
+  print(addmargins(counts))
+  print(outer(rowSums(counts), colSums(counts)) / sum(counts))   # the expected counts
+}
+a <- counts[1, 1]
+b <- counts[1, 2]
+c <- counts[2, 1]
+d <- counts[2, 2]
+n <- sum(counts)
 print(fisher.test(counts, conf.level = confidence))
 tail <- if (a > (a + b) * (a + c) / n) "greater" else "less"
 one_sided <- fisher.test(counts, alternative = tail)$p.value

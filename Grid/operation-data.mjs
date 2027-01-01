@@ -66,10 +66,18 @@ export function worksheetInput(source, selected, first, last, layout) {
     throw new Error('Select visible worksheet columns and rows.');
   const revision=source.pickedRevision??source.visibilityRevision;
   selected.forEach(col=>{ if (!source.columns[col]) throw new Error('That column is no longer available. Refresh the worksheet.'); });
-  if (source.lazy) return {lazy:true, ...(axes.rows.any ? {hiddenSpans:source.hiddenSpans} : {}), request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last, ...(revision ? {revision} : {})}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
+  // Where the form was told that these columns end, for those that a calculation can make longer or shorter: a read that goes down to the end
+  // checks it (analysis-source.mjs, columnValues). Cells that were selected by themselves, with their headings or without, and rows chosen by their
+  // numbers, end where they do.
+  const picked=source.range && Math.max(source.firstRow,source.range.first)===first && source.range.last===last;
+  const whole=!picked && last===selected.reduce((end,c)=>Math.max(end,source.columnEnds?.[c]??0),first);
+  const ends=whole?source.calculated?.filter(c=>selected.includes(c)).map(c=>[c,source.columnEnds[c]]):undefined;
+  if (source.lazy) return {lazy:true, ...(axes.rows.any ? {hiddenSpans:source.hiddenSpans} : {}), request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last, ...(revision ? {revision} : {}), ...(ends?.length ? {ends} : {})}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
   if (layout) throw new Error('Groups by identifier need an open worksheet.');
   const visibleRows=physicalRows(axes.rows,first,last);
   const indices = new Set(selected), cells = source.cells.filter(c=>indices.has(c.col) && !axes.rows.hidden(c.row) && c.row >= first-1 && c.row < last);
+  const refusal=cells.find(c=>c.refusal)?.refusal;
+  if (refusal) throw new Error(refusal);
   if (cells.some(c=>c.kind==='error')) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   // As store.formulaUnavailable, for cells copied from a worksheet: a saved empty-text result is blank.
   if (cells.some(c=>c.formula && (source.formulasStale || !c.text && c.savedEmpty!==true))) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
@@ -152,8 +160,10 @@ export function worksheetSliceInput(source, slices, prompt) {
       firstRow > 0 && lastRow >= firstRow && lastRow <= MAX_ROWS && heading))
     throw new Error('Enter valid first and last rows for each worksheet range.');
   const request = sliceRequest(source, slices);
-  if (prompt.equalLength && !prompt.length && ['NumericPreserveRows','NumericCodingTextToDummiesPreserveRows'].includes(prompt.mode))
-    request.alignPeerTitles = true;
+  // An empty heading beside the headings of others, or above the rows to match, is a heading too, whatever the lengths of the columns
+  // (Windows 5.4.35, NormalizePeerSelectedHeaders and NormalizeSelectedGroupHeaders).
+  if (['NumericPreserveRows','NumericCodingTextToDummiesPreserveRows'].includes(prompt.mode))
+    Object.assign(request, {alignPeerTitles: true}, prompt.matchedRows ? {matchedFirstRow: prompt.matchedRows.first} : {});
   return {lazy: true, request, workbook: source.workbook, source: source.name};
 }
 
@@ -230,12 +240,13 @@ function validRows({firstRow,lastRow,hasTitle,visibleRows}, count) {
   return Array.isArray(visibleRows) && count>0 && visibleRows.length===count &&
     visibleRows.every((r,i)=>Number.isInteger(r) && r>=start && r<=lastRow && (!i || r>visibleRows[i-1]));
 }
-// A column as the engine reads it: its text, and the numbers of its dates and times where it has any (analysis-source.mjs columnValues).
-const readColumn = ({title, values, serials, date1904}) =>
-  ({title, values: values.map(v => v ?? ''), ...(serials ? {serials} : {}), ...(date1904 ? {date1904} : {})});
+// A column as the engine reads it: its text, the numbers of its dates and times and which numbers are only texts, where it has any (analysis-source.mjs columnValues).
+const readColumn = ({title, values, serials, textRows, date1904}) =>
+  ({title, values: values.map(v => v ?? ''), ...(serials ? {serials} : {}), ...(textRows ? {textRows} : {}), ...(date1904 ? {date1904} : {})});
 // Builds the input from the values a lazy request returned ({columns:[{title,values}], errors, uncached}).
 export function worksheetInputFrom(pending, data) {
   if (!data || !Array.isArray(data.columns)) throw new Error('The worksheet did not return the selected columns. Refresh the worksheet.');
+  if (data.refusal) throw new Error(data.refusal);
   if (data.errors > 0) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   if (data.uncached > 0) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
   const {sheet, sheetName, columns, first, last, slices} = pending.request;

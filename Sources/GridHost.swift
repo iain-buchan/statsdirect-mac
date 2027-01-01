@@ -24,6 +24,7 @@ extension Viewer: WKScriptMessageHandler {
         guard message.name == "statsDirectGrid", message.frameInfo.isMainFrame, let web = message.webView, let doc = document(for: web), doc.kind == "grid", !doc.gridUnavailable,
               web.url?.standardizedFileURL == root.appendingPathComponent("Grid/index.html").standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        guard doc.recoveryParent == nil || action == "ready" && !doc.gridPageReady else { return }
         switch action {
         case "ready":
             doc.gridPageReady = true
@@ -67,11 +68,12 @@ extension Viewer: WKScriptMessageHandler {
         case "cellValueEditing":
             doc.gridValuePending = body["pending"] as? Bool == true
         case "changed":
+            if doc.worksheetRecovery?.append(body, version: doc.gridVersion) == false { doc.worksheetRecovery = nil }
             doc.gridDirty = true; doc.gridVersion += 1
-            graphicalModels?.workbooksChanged()
-            for guide in propensityGuides where guide.workbook === doc { guide.sourceMayHaveChanged() }
-            // An edit retires AI Assist's clarifying card, as a selection change does (Windows retires it on both).
-            worksheetAI?.worksheetStateChanged(doc)
+            worksheetContentChanged(doc)
+        case "resultsAccepted":
+            doc.resultsTaken += 1
+            worksheetContentChanged(doc)
         case "aiWorksheet":
             // The selection and whether the workbook holds anything, for AI Assist's label and choices. It is not an
             // edit: it leaves gridDirty and gridVersion alone, which guard shared replies, saves and offers.
@@ -116,6 +118,14 @@ extension Viewer: WKScriptMessageHandler {
         default: break
         }
     }
+    /// The worksheet gives other data than before: after an edit, and once the user has taken results that were on hold.
+    private func worksheetContentChanged(_ doc: Document) {
+        graphicalModels?.workbooksChanged()
+        for guide in propensityGuides where guide.workbook === doc { guide.sourceMayHaveChanged() }
+        // An edit retires AI Assist's clarifying card, as a selection change does (Windows retires it on both).
+        worksheetAI?.worksheetStateChanged(doc)
+    }
+
     func finishWorksheetValue(_ doc: Document, then completion: @escaping () -> Void) {
         doc.web.evaluateJavaScript("window.statsDirectGrid?.finishValueEdit()") { finished, _ in
             guard self.documents.contains(where: { $0 === doc }), !doc.gridUnavailable else { return }
@@ -163,7 +173,9 @@ extension Viewer: WKScriptMessageHandler {
     func worksheetClipboardArguments() -> String? {
         guard let text = worksheetPasteboard.string(forType: .string) else { return nil }
         if let cells = excelCellsOnClipboard() { return jsString(text) + "," + cells }
-        guard let cells = textCellsOnClipboard, let data = try? JSONSerialization.data(withJSONObject: cells) else { return jsString(text) }
+        guard var cells = textCellsOnClipboard else { return jsString(text) }
+        if cells["formulas"] as? Bool == true || cells["times"] as? Bool == true { cells["changeCount"] = worksheetPasteboard.changeCount }
+        guard let data = try? JSONSerialization.data(withJSONObject: cells) else { return jsString(text) }
         return jsString(text) + "," + String(decoding: data, as: UTF8.self)
     }
     func jsString(_ text: String) -> String {
@@ -255,7 +267,7 @@ extension Viewer: WKScriptMessageHandler {
                                 doc.csvSaveName = url.lastPathComponent; doc.rDataFormat = nil
                                 if doc.gridVersion == version { doc.gridDirty = false }
                             }
-                            let note = completeDocument ? "Saved current worksheet" : "Exported a data copy. Save as Excel to keep the workbook layout. Copy saved"
+                            let note = completeDocument ? "Saved current worksheet" : "Exported a copy of the values. Save as Excel to keep the workbook layout and any formulas. Copy saved"
                             self.gridStatus(doc, "\(note) to \(url.lastPathComponent)")
                             self.status.stringValue = "Saved " + url.lastPathComponent
                             if completeDocument { onSaved?() }

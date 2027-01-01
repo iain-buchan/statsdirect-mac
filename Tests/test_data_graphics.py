@@ -70,7 +70,7 @@ for name,answers in cases.items():
   assert 'Error rendering' not in result['html'] and 'Chart not drawn' not in result['html'],result['html'][:1000]
   assert result['html'] or result['frames'] or name=='GraphicsOptions'
   if name in ['BarPlot','ScatterPlot','HistogramPlot','BoxWhiskerPlot','NormalPlot','LinePlot']:assert '<svg' in result['html']
-  expected={'FillSeries':['1','2','3','4','5'],'Dates':['1','10'],'TextCode':['1','2','1','3'],'GroupCategorise':['1','1','1','2','2','2'],'GroupExtract':['4','5','6'],'ConvertUnits':['32','212'],'ConvertUnitsScreen':['32','212'],'SortInPlace':['1','2','3','4'],'ToggleFilters':['1'],'SearchAndReplace':['new','older','keep'],'SearchAndReplaceAdvanced':['new','older','keep']}
+  expected={'FillSeries':['1','2','3','4','5'],'Dates':['1','10'],'TextCode':['1','2','1','3'],'GroupCategorise':['1','1','2','3','3','4'],'GroupExtract':['4','5','6'],'ConvertUnits':['32','212'],'ConvertUnitsScreen':['32','212'],'SortInPlace':['1','2','3','4'],'ToggleFilters':['1'],'SearchAndReplace':['new','older','keep'],'SearchAndReplaceAdvanced':['new','older','keep']}
   if name in expected:
    actual=[c['text'] for c in result['frames'][0]['cells'] if c['col']==0 and c['row']>0]
    assert actual==expected[name],(name,actual,expected[name])
@@ -88,7 +88,7 @@ UNITS={'Atmospheres':101325,'CM of Mercury (0°C)':mercury/100,'Inches of Mercur
  'Barrels, oil':42*gallon,'Barrels (API)':42*gallon,'Meter³':1,'Cubic Meters':1,'Gallons (US)':gallon,'Gallons (British)':british,'Litres':litre,
  'Quarts (US)':gallon/4,'Quarts (British)':british/4,'Ounces (US)':gallon/128,'Ounces (British)':british/160,'Ounces (Fluid-US)':gallon/128,
  'Ounces (Fluid-British)':british/160,'Millilitres':litre/1000,'Cubic Centimetres':1e-6,'Cubic Inches':inch**3,'Cubic Feet':foot**3,'Cubic Yards (US)':27*foot**3,
- 'BTU (15.56°C)':btu,'Joule':1,'Calories (mean)':4.19002,'BTU/Minute':btu/60,'Horsepower':550*foot*pound*gravity,'Cheval-Vapeur':75*gravity,'Watts':1,'Kilowatts':1000,
+ 'BTU (15.56°C)':btu,'Joule':1,'Calories (mean)':4.19002,'BTU/Minute':1055.05585262/60,'Horsepower':550*foot*pound*gravity,'Cheval-Vapeur':75*gravity,'Watts':1,'Kilowatts':1000,
  'Centimetres':.01,'Millimetres':.001,'Inches':inch,'Feet':foot,'Meters':1,'Yards':3*foot,'Rods':16.5*foot,'Miles':5280*foot,'Miles (nautical)':1852,'Kilometres':1000,
  'Feet/minute':foot/60,'Meters/second':1,'Kilometres/hour':1/3.6,
  'Grams':.001,'Kilograms':1,'Ounces':pound/16,'Pounds':pound,'Tons (long)':2240*pound,'Tons (short)':2000*pound,'Tons (metric)':1000}
@@ -114,7 +114,7 @@ try:
    if any(abs(a-b)>1e-9*max(1,abs(b)) for a,b in zip(got,wanted)):wrong.append((label,got,wanted))
   else:
    exact=UNITS[SPELLED.get(source,source)]/UNITS[SPELLED.get(target,target)]
-   if got[0]!=0 or abs(got[2]/1e6/exact-1)>=.0015 or abs(got[1]/100/exact-1)>=.0015:wrong.append((label,got[2]/1e6,'where the definitions give',exact))
+   if got[0]!=0 or abs(got[2]/1e6/exact-1)>=1e-5 or abs(got[1]/100/exact-1)>=1e-5:wrong.append((label,got[2]/1e6,'where the definitions give',exact))
  assert not wrong,wrong
  results.append({'operation':'ConvertUnits, every conversion','result':'pass','frames':[]});print('PASS 68 conversions of units agree with the definitions of their units',flush=True)
 except Exception as e:

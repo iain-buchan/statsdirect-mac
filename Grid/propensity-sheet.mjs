@@ -5,13 +5,13 @@
 // text, or null for a blank cell. The record of a run and its script in R depend on the same values on both platforms.
 import {columnName} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
-import {dateSerial, durationDays} from './serial.mjs';
+import {everyColumn} from './array-rooms.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 const ROWS = 50_000, CELLS = 500_000, TEXT = 2_000_000;
 const REMOVED = 'The source worksheet is no longer in this workbook. Close this analysis and choose the new worksheet.';
 const HEADINGS = 'Use column headings in row 1 with one observation per row below. For a worked example, open Help → Example workbook and choose Regression.';
-// The Mac's grid does not calculate formulas: a result that was never saved, or may be out of date, is refused in the words
+// A result of a formula that no analysis may use, or that was never saved or may be out of date, is refused in the words
 // that every other analysis uses for it (Windows refuses a formula in a workbook with manual calculation).
 const UNCALCULATED = 'Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.';
 
@@ -32,15 +32,14 @@ function requireVisibleRows(sheet, last) {
 function hiddenColumns(sheet) { return hiddenAxes(sheet).columns.hidden; }
 function cell(sheet, c, r) {
   const {store} = sheet, kind = store.kind(c, r);
-  if (store.formulaUnavailable(c, r)) throw new Error(UNCALCULATED);
+  if (store.formulaUnavailable(c, r)) throw new Error(store.whyUnusable(c, r) || UNCALCULATED);
   if (kind === 'blank') return null;
   const text = store.get(c, r);
   if (kind === 'boolean') return text.toUpperCase();
-  const value = kind === 'number' ? Number(text) : kind === 'datetime' ? dateSerial(text, sheet.date1904)
-    : kind === 'timespan' ? durationDays(text) : null;
+  const value = kind === 'number' ? Number(text) : store.serialAt(c, r);
   if (kind === 'error' || kind === 'number' && !Number.isFinite(value))
     throw new Error('Check the value in ' + columnName(c) + (r + 1) + ' before starting the analysis.');
-  return value === 0 ? 0 : value ?? text;
+  return value === 0 ? 0 : Number.isFinite(value) ? value : text;
 }
 const heading = (sheet, c) => String(cell(sheet, c, 0) ?? '').trim();
 
@@ -58,7 +57,7 @@ export function answered(read) {
 // so that its numbers reach the page and the record of the run exactly as they are here.
 export function propensitySheet(workbook, {sheet: name, book, known}) {
   const sheet = sourceSheet(workbook, name), {store} = sheet;
-  const stamp = [workbook.revision, store.version, book].join(' ');
+  const stamp = [workbook.contentRevision, store.version, book].join(' ');
   if (known === stamp) return {stamp};
   // A formula whose result was never saved reads as a blank cell: the last row is not taken to be above it.
   const rows = Math.max(store.usedRows(), store.unavailableExtent().rows, 1) - 1;
@@ -71,10 +70,12 @@ export function propensitySheet(workbook, {sheet: name, book, known}) {
       throw new Error('Choose a worksheet with less text. No values were truncated.');
     return value;
   };
-  for (let c = 0; c < store.columns.length; c++) {
+  // A heading that an array formula may yet bring is refused, also beyond the last column.
+  for (const c of everyColumn(store, hiddenAxes(sheet), !store.awaitingArrayRanges)) {
     if (hidden(c)) continue;
     const title = counted(heading(sheet, c));
     if (!title) continue;
+    if (store.arraysAwaited([c])) throw new Error(store.whyAwaited);
     if (rows * (columns.length + 1) > CELLS)
       throw new Error('Choose a smaller worksheet with up to 500,000 data cells under visible headings. No rows were sampled.');
     columns.push({letter: columnName(c), name: title, values: Array.from({length: rows}, (_, r) => counted(cell(sheet, c, r + 1)))});

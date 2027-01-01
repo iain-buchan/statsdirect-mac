@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {worksheetCommandsWithSharedLabels, worksheetSearchMatches} from './worksheet-commands.mjs';
 import {pairedStudyMethods} from './worksheet-study-design.mjs';
 
@@ -79,6 +79,10 @@ export function WorksheetAnalysis({commands, run, searchHelp, close, position, e
   const [matchingKey, setMatchingKey] = useState<string>();
   const [focusedKey, setFocusedKey] = useState<string>();
   const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const tree = useRef<HTMLDivElement>(null);
+  const [paging, setPaging] = useState({above: false, below: false});
+  const paged = paging.above || paging.below;
   const searching = query.trim().length > 0;
   const found = useMemo(() => worksheetSearchMatches(commands, query), [commands, query]);
   const foundCount = found.exact.length + found.related.length + found.other.length;
@@ -94,12 +98,49 @@ export function WorksheetAnalysis({commands, run, searchHelp, close, position, e
   const match = matches.find(item => item.key === matchingKey) ?? (designSearch ? undefined : matches[0]);
   const tabStop = visible.find(item => item.key === focusedKey) ?? visible[0];
 
+  // A Mac may hide scroll bars until the user scrolls. Measure against the
+  // space for the whole list, so the controls never cause their own overflow.
+  useLayoutEffect(() => {
+    const area = list.current!, rows = tree.current!;
+    function measure() {
+      const overflow = rows.scrollHeight > area.clientHeight;
+      const above = overflow && rows.scrollTop > 0;
+      const below = overflow && rows.scrollTop + rows.clientHeight < rows.scrollHeight - 0.5;
+      setPaging(old => old.above === above && old.below === below ? old : {above, below});
+    }
+    measure();
+    const resize = new ResizeObserver(() => {
+      const focused = document.activeElement;
+      if (focused && rows.contains(focused)) focused.firstElementChild?.scrollIntoView({block: 'nearest'});
+      measure();
+    });
+    resize.observe(area);
+    resize.observe(rows);
+    rows.addEventListener('scroll', measure);
+    return () => {
+      resize.disconnect();
+      rows.removeEventListener('scroll', measure);
+    };
+  }, [roots, expanded, closedMatches, paged]);
+  function page(direction: -1 | 1) {
+    const rows = tree.current!;
+    // Search results can wrap onto several lines. Keep the row at the edge
+    // in view on the next page, so its label and description appear together.
+    const bounds = rows.getBoundingClientRect();
+    const edge = direction > 0 ? bounds.bottom - 1 : bounds.top + 1;
+    const row = Array.from(rows.querySelectorAll('.worksheet-tree-row')).find(item => {
+      const rect = item.getBoundingClientRect();
+      return rect.top <= edge && edge < rect.bottom;
+    });
+    const overlap = Math.min(row?.getBoundingClientRect().height ?? 0, rows.clientHeight / 2);
+    rows.scrollBy(0, direction * (rows.clientHeight - overlap));
+  }
   useEffect(() => { search.current?.focus(); }, []);
   useEffect(() => {
     if (match && document.activeElement === search.current) {
       document.getElementById(itemID(match))?.firstElementChild?.scrollIntoView({block: 'nearest'});
     }
-  }, [matchingKey, query, match]);
+  }, [matchingKey, query, match, paged]);
 
   function focusItem(item: OutlineItem | undefined) {
     if (!item) return;
@@ -219,12 +260,25 @@ export function WorksheetAnalysis({commands, run, searchHelp, close, position, e
       aria-haspopup="tree" aria-autocomplete="list" aria-expanded="true" aria-controls="worksheet-analysis-results"
       aria-activedescendant={match ? itemID(match) : undefined} onKeyDown={searchKeyDown}
       value={query} onChange={event => {
+        tree.current!.scrollTop = 0;
         setQuery(event.target.value);
         setMatchingKey(undefined);
         setClosedMatches(new Set());
       }}/>
-    <div id="worksheet-analysis-results" role="tree" aria-label="Worksheet commands" onKeyDown={treeKeyDown}>
-      {renderItems(roots)}
+    <div className="worksheet-analysis-list" ref={list}>
+      <div id="worksheet-analysis-results" ref={tree} role="tree" aria-label="Worksheet commands" onKeyDown={treeKeyDown}>
+        {renderItems(roots)}
+      </div>
+      {paged && <div className="worksheet-analysis-paging">
+        <button type="button" aria-controls="worksheet-analysis-results" disabled={!paging.above}
+          onMouseDown={event => event.preventDefault()} onClick={() => page(-1)}>
+          <span aria-hidden="true">↑</span> More above
+        </button>
+        <button type="button" aria-controls="worksheet-analysis-results" disabled={!paging.below}
+          onMouseDown={event => event.preventDefault()} onClick={() => page(1)}>
+          More below <span aria-hidden="true">↓</span>
+        </button>
+      </div>}
     </div>
     {(searching || commands.length === 0) && <div className="worksheet-analysis-footer">
       <p className="worksheet-analysis-count" role="status">

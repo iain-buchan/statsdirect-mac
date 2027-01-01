@@ -1,4 +1,6 @@
-import {displayText} from './number-format.mjs';
+import {displayText, resultText} from './number-format.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
+import {everyColumn} from './array-rooms.mjs';
 import {columnName} from './store.mjs';
 import {worksheetView} from './worksheet-view.mjs';
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -8,6 +10,8 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
   const range = selection.range;
   const view = worksheetView(store);
   const used = range ? undefined : view.visibleBounds();
+  // Results that are on their way may reach further than the cells in use do now.
+  if (used && store.arraysAwaited(everyColumn(store, hiddenAxes(store)))) throw new Error(store.whyAwaited);
   // Expand only visible indices after checking the area. A whole-row selection
   // from Glide can span a million rows and still contain just a few intervals.
   const printable = (axis, selected, from, n) => {
@@ -28,9 +32,12 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
   if (xs.count * ys.count > 250000) throw new Error('This print range is too large. Select a smaller range of cells or columns and choose Print again. No cells have been omitted.');
   const columns = xs.indices(), rows = ys.indices();
   const value=(c,r)=>{
-    if (store.formulaUnavailable(c,r))
-      throw new Error(`Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
-    return displayText(store.get(c,r),store.kind(c,r),store.formats?.get(c+','+r)?.numberFormat,date1904);
+    // A result for viewing only is printed as the worksheet shows it, with its mark.
+    const preview=store.localCalculation && !store.formulasStale ? store.calcPreview?.get(c+','+r) : undefined;
+    if (preview!==undefined) return '≈ '+resultText(preview,store.numberFormatAt(c,r),date1904);
+    if (store.formulaUnavailable(c,r) && !(store.localCalculation && !store.formulasStale))
+      throw new Error(store.whyUnusable(c,r) || `Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
+    return displayText(store.get(c,r),store.kind(c,r),store.formats?.get(c+','+r)?.numberFormat);
   };
   let html = '';
   for(let start=0;start<columns.length;start+=8){

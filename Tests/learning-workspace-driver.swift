@@ -23,6 +23,7 @@ import Cocoa
         throw ChatGPTTutor.Failure(message:"Timed out waiting for the learning workspace")
     }
     @MainActor static func run(_ v:Viewer) async throws {
+        let fixtureFolder=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/Fixtures/Excel")
         v.openExampleWorkbook()
         var grid:Document?
         for _ in 0..<100 {
@@ -180,19 +181,34 @@ import Cocoa
         do {_=try await every.question.call("statsdirect_run_analysis",["operation":"TUnpaired","datasetId":every.read["datasetId"]!]);throw ChatGPTTutor.Failure(message:"Rows hidden since the read were accepted")} catch {precondition(error.localizedDescription.contains("changed"),error.localizedDescription)}
         print("PASS: the assistant's analysis leaves out hidden rows as the user's own does, and rows hidden since the read refuse it")
         v.remove(own)
-        // Reliability audit A3 (Codex's retest of 19129e9a): Learning refuses a read holding a formula result that may be out of date
-        // or was never saved before any dataset or R data exists, with a last row or without one, and after an edit makes A4's
-        // saved 30 stale; a deliberately shorter range and a valid saved result are read.
+        // Reliability audit A3. Without a workbook session, refuse A4 = B4*2 even if the file saved 30.
+        // The literal rows above it are usable. Entering the same formula on a fresh sheet starts the native
+        // session and verifies the full read.
         let staleBook=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
         try await wait {(try? await staleBook.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true}
         func shows(_ line: String) async -> Bool {((try? await staleBook.web.evaluateJavaScript("statsDirectGrid.csvData()")) as? String)?.contains(line)==true}
-        func staleWorkspace(_ a4: String, edit: Bool = false) async throws -> LearningWorkspace {
-            _=try await staleBook.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});true")
-            if edit {
-                // The page must show this workbook before the edit, which otherwise goes to the workbook that was open before it.
-                try await wait {await shows("30,15")}
-                _=try await staleBook.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
-                try await wait {await shows("30,50")}
+        func staleWorkspace(_ a4: String?, edit: Bool = false) async throws -> LearningWorkspace {
+            let fourth = a4 ?? "{col:0,row:3,text:'',kind:'blank'}"
+            _=try await staleBook.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:\(a4 == nil ? 0 : 1),sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(fourth),{col:1,row:3,text:'15',kind:'number'}]}]});true")
+            if a4 == nil {
+                // Use the page's formula-entry path rather than injecting the result or a mock session.
+                _ = try await staleBook.web.callAsyncJavaScript("""
+                const session = window.statsDirectFormulaSession, w = session.workbook;
+                if (!w.sheets[0].store.type([[0, 3, '=B4*2']])) throw Error('A4 was not entered');
+                w.changed();
+                await session.queue;
+                if (session.info?.engine !== 'csharp' || statsDirectGrid.calculationStatus().status !== 'ready')
+                    throw Error('A4 was not verified by the formula engine');
+                return true;
+                """, arguments: [:], in: nil, contentWorld: .page)
+                try await wait { await shows("30,15") }
+            } else {
+                // With no session csvData suppresses a saved value. Wait for the new page before editing it.
+                try await wait { await shows(",15") }
+                if edit {
+                    _ = try await staleBook.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
+                    try await wait { await shows(",50") }
+                }
             }
             var settled=staleBook.gridVersion
             for _ in 0..<20 { try await Task.sleep(nanoseconds:100_000_000); if staleBook.gridVersion==settled { break }; settled=staleBook.gridVersion }
@@ -204,24 +220,59 @@ import Cocoa
         func staleValues(_ read: [String:Any]) -> [String] { ((read["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []).compactMap { $0 as? String } }
         let missingA4="{col:0,row:3,text:'',kind:'blank',formula:'B4*2'}", cachedA4="{col:0,row:3,text:'30',kind:'number',formula:'B4*2'}"
         let staleCases:[(String,Bool,[String:Any],String)]=[(missingA4,false,["lastRow":4],"A2:A4 with A4's result never saved"),(missingA4,false,[:],"rows from 2 with no last row and A4's result never saved"),
+                                                            (cachedA4,false,["lastRow":4],"A2:A4 with an unverified saved 30"),(cachedA4,false,[:],"the unverified saved 30 without a last row"),
                                                             (cachedA4,true,["lastRow":4],"A2:A4 after an edit made A4's saved result stale"),(cachedA4,true,[:],"rows from 2 with no last row after the edit")]
         for (a4,edited,extra,what) in staleCases {
             let workspace=try await staleWorkspace(a4,edit:edited)
             let args=extra.merging(["documentId":staleBook.id,"columns":[0],"firstRow":2]){a,_ in a}
             do {_=try await workspace.call("statsdirect_read_data",args);throw NSError(domain:"Learning",code:1,userInfo:[NSLocalizedDescriptionKey:"A3: Learning read allowed: "+what])}
             catch let error as ChatGPTTutor.Failure {
-                precondition(error.message.hasPrefix("Cell A4 holds a formula result that may be out of date or was never saved") && workspace.rData.isEmpty && workspace.datasets.isEmpty,"A3: Learning refuses "+what+" before any dataset or R data (\(error.message))")
+                precondition(error.message == "Formula results are on hold. The formulas of this workbook are not calculated here. The worksheet was not read." && workspace.rData.isEmpty && workspace.datasets.isEmpty,"A3: Learning refuses "+what+" before any dataset or R data (\(error.message))")
             }
         }
         let shortWorkspace=try await staleWorkspace(missingA4)
         let shortRead=try await shortWorkspace.call("statsdirect_read_data",["documentId":staleBook.id,"columns":[0],"firstRow":2,"lastRow":3])
         precondition(staleValues(shortRead)==["10","20"] && shortWorkspace.rData.contains("c(10, 20)"),"A3 control: Learning reads a deliberately shorter range above the missing result")
-        let validWorkspace=try await staleWorkspace(cachedA4)
+        let validWorkspace=try await staleWorkspace(nil)
         let validRead=try await validWorkspace.call("statsdirect_read_data",["documentId":staleBook.id,"columns":[0],"firstRow":2])
-        precondition(staleValues(validRead)==["10","20","30"] && validWorkspace.rData.contains("c(10, 20, 30)") && validRead["unavailableCell"]==nil,"A3 control: Learning reads a valid saved result")
+        precondition(staleValues(validRead)==["10","20","30"] && validWorkspace.rData.contains("c(10, 20, 30)") && validRead["unavailableCell"]==nil,"A3 control: Learning reads the verified result")
         v.remove(staleBook);learn.learningSourceID=grid.id;v.tabs.selectTabViewItem(learn.item)
         learn.learningRequestID=nil
-        print("PASS: reliability audit A3: Learning refuses a read with a formula result that may be out of date or was never saved, with or without a last row, before any dataset or R data; shorter ranges and valid results are read")
+        print("PASS: reliability audit A3: Learning refuses a read with an unverified formula result, with or without a last row, before any dataset or R data; shorter ranges and verified results are read")
+        // An array formula on hold (Mac 1.4.0; Tests/make-held-workbook.py). When the user takes StatsDirect's results for it, that is no edit, but
+        // the worksheet then has six pairs in place of three: what was read before is not calculated any more.
+        v.openExcelURL(fixtureFolder.appendingPathComponent("held-array.xlsx"))
+        try await wait {
+            guard let doc=v.documents.last(where:{$0.kind=="grid" && $0.workbookName=="held-array.xlsx"}),doc.pendingWorkbook==nil else {return false}
+            return (try? await doc.web.evaluateJavaScript("!!document.querySelector('.review-calculation')")) as? Bool==true
+        }
+        let held=v.documents.last{$0.kind=="grid" && $0.workbookName=="held-array.xlsx"}!
+        learn.learningSourceID=held.id;learn.learningRequestID="native-fixture"
+        let reviewed=LearningWorkspace(v,learn,"native-fixture");try await reviewed.authorize {_ in .share}
+        func heldPairs(_ rows:[String:Any]) async throws -> [String:Any] {try await reviewed.call("statsdirect_read_data",rows.merging(["documentId":held.id,"columns":[1,2]]){a,_ in a})}
+        func refusal(_ work:() async throws -> Void) async -> String {do {try await work();return "nothing was refused"} catch {return error.localizedDescription}}
+        let six:[String:Any]=["firstRow":2,"lastRow":7],doubt=await refusal {_=try await heldPairs(six)}
+        precondition(doubt.hasPrefix("Cell B5 is empty, but the array formula in A5 may fill it. Cell A5 is on hold"),doubt)
+        let whole=await refusal {_=try await heldPairs([:])}
+        precondition(whole.hasPrefix("Cell B5 is empty, but the array formula in A5 may fill it. Cell A5 is on hold"),whole)
+        let known=try await heldPairs(["firstRow":2,"lastRow":4])
+        precondition(staleValues(known)==["20","40","60"],"the explicit three pairs above the possible spill are available")
+        _=try await reviewed.call("statsdirect_run_analysis",["operation":"TPaired","datasetId":known["datasetId"]!])
+        let (edits,dirty,content)=(held.gridVersion,held.gridDirty,held.contentVersion)
+        _=try await held.web.evaluateJavaScript("document.querySelector('.use-calculation').click();true")
+        try await wait {
+            guard held.contentVersion==content+1 else {return false}
+            return (try? await held.web.evaluateJavaScript("!document.querySelector('.review-calculation') && String(statsDirectGrid.columnValues({columns:[1],first:7,last:7}).columns[0].values[0])==='8'")) as? Bool==true
+        }
+        precondition(held.gridVersion==edits && held.gridDirty==dirty && !dirty,"taking results is no edit, and there is nothing to save")
+        for operation in ["TPaired","TUnpaired"] {
+            let refused=await refusal {_=try await reviewed.call("statsdirect_run_analysis",["operation":operation,"datasetId":known["datasetId"]!])}
+            precondition(refused=="The worksheet has changed. Read the data again before calculating.",operation+": "+refused)
+        }
+        let now=try await heldPairs(six),fresh=try await reviewed.call("statsdirect_run_analysis",["operation":"TPaired","datasetId":now["datasetId"]!])
+        precondition(staleValues(now)==["20","40","60","2","5","8"] && says(fresh,"10.333333"),"six pairs with a mean difference of 10.333333: \(fresh["text"] ?? "")")
+        v.remove(held);learn.learningSourceID=grid.id;v.tabs.selectTabViewItem(learn.item)
+        print("PASS: selected cells beside an array on hold are refused, and data read before its results were taken are read again")
         // Each question still records its selected context, and an unsaved consent never grants access.
         learn.learningSourceID=grid.id;learn.learningRequestID="save-failure"
         let unsaved=LearningWorkspace(v,learn,"save-failure")

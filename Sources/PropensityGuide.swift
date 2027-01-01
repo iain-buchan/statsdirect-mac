@@ -93,7 +93,8 @@ final class PropensityWebView: WKWebView {
         var errorDescription: String? { message }
     }
     /// The worksheet as the page holds it. The stamp answers at once while nothing in the workbook has changed.
-    private struct Snapshot { var stamp: String; let text: String; let book: String }
+    /// The worksheet as it was read, and as the page has it: without the rounding of the worksheet's arithmetic.
+    private struct Snapshot { var stamp: String; let text: String; let page: String; let book: String }
 
     private weak var viewer: Viewer?
     let document: Document
@@ -389,14 +390,19 @@ final class PropensityWebView: WKWebView {
     private func load() async {
         do {
             let read = try await read()
-            guard let text = read.text, let grid = source else { throw CocoaError(.fileReadCorruptFile) }
-            snapshot = Snapshot(stamp: read.stamp, text: text, book: read.book)
+            guard let text = read.text, let viewer else { throw CocoaError(.fileReadCorruptFile) }
+            let answer: [String: Any] = try await withCheckedThrowingContinuation { continuation in
+                viewer.analysisRequest(["propensitySheet": text], entry: "statsdirect_r_script") { continuation.resume(with: $0) }
+            }
+            guard let grid = source else { throw CocoaError(.fileReadCorruptFile) }
+            let page = answer["text"] as? String ?? text   // as it was read when no value has rounding to take out
+            snapshot = Snapshot(stamp: read.stamp, text: text, page: page, book: read.book)
             stale = false
             document.tip = Self.caption + " · " + read.book + " / " + sheet
-            viewer?.updateWindowMenu()
+            viewer.updateWindowMenu()
             // Only the distributed Example, unedited, is the worked example that the page knows.
             let example = grid.isDistributedExample && sheet == "Regression"
-            post(text: "{\"example\":\(example)," + text.dropFirst())
+            post(text: "{\"example\":\(example)," + page.dropFirst())
         } catch { markStale((error as? Refused)?.message ?? Self.unreadable) }
     }
     /// The columns that are selected in the worksheet already, on the user's word.
@@ -489,7 +495,7 @@ final class PropensityWebView: WKWebView {
         do {
             try await checkSource()
             guard let viewer, let grid = source, viewer.active === document else { throw Refused("Return to this analysis tab and try again.") }
-            guard let sheetText = snapshot?.text else { throw Refused(Self.changed) }
+            guard let sheetText = snapshot?.page else { throw Refused(Self.changed) }
             let design: [String: Any] = ["spec": spec, "path": grid.workbookSourceURL?.path ?? grid.workbookName, "sheet": sheetText]
             let answer: [String: Any] = try await withCheckedThrowingContinuation { continuation in
                 viewer.analysisRequest(["propensity": design], entry: "statsdirect_r_script") { continuation.resume(with: $0) }

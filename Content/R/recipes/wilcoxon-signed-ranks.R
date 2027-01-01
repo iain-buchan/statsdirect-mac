@@ -2,7 +2,7 @@
 # From the help's R code (nonparametric_methods/wilcoxon_signed_ranks.htm); the data and settings above come from the run.
 # data: first, second
 # settings: confidence = gamma
-# hand-edited: the selected confidence level and complete pairs or differences come from the run
+# hand-edited: the selected confidence level and complete pairs or differences come from the run; ties that rounding hides
 
 # Wilcoxon signed ranks test: the StatsDirect help example (Conover 1999) in R
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
@@ -12,6 +12,7 @@ if (is.null(second)) {
 } else {
   keep <- complete.cases(first, second)
   d <- first[keep] - second[keep]
+  d[abs(d) <= 2.5e-15 * pmax(abs(first[keep]), abs(second[keep]))] <- 0  # only the rounding of the arithmetic
 }
 n <- length(d)
 nz <- d[d != 0]
@@ -20,10 +21,13 @@ if (!length(nz)) stop("All differences are zero; at least one non-zero differenc
 # The standard R test after setting zero differences aside, as StatsDirect does.
 # R 4.6 or later supports exact tied ranks. The report's explicit calculation
 # below also works in older R versions, which otherwise approximate tied data.
-print(wilcox.test(nz, exact = length(nz) <= 200, correct = FALSE))
+# digits.rank: 0.4 - 0.3 and 0.3 - 0.2 differ in the computer's last digits, so
+# R finds such ties only when the differences are ranked to fewer digits.
+print(wilcox.test(nz, exact = length(nz) <= 200, correct = FALSE, digits.rank = 9))
 
 # Number of non-zero differences and the sum of ranks for positive differences
-r <- rank(abs(nz))                        # tied values share a mid-rank
+size <- signif(abs(nz), 9)
+r <- rank(size)                           # tied values share a mid-rank
 Tplus <- sum(r[nz > 0])
 cat("Number of non-zero differences ranked =", length(nz), "\n")
 cat("Sum of ranks for positive differences =", format(Tplus, digits = 15, scientific = FALSE), "\n")
@@ -35,14 +39,14 @@ if (length(nz) <= 200) {
   w <- 2 * Tplus + 1
   lower <- sum(p[1:w])
   upper <- sum(p[w:length(p)])
-  cat("Exact probability", if (anyDuplicated(abs(nz))) " (adjusted for ties)", ":\n", sep = "")
+  cat("Exact probability", if (anyDuplicated(size)) " (adjusted for ties)", ":\n", sep = "")
 } else {
   # The report uses this normal approximation above 200 non-zero differences,
   # with no continuity correction and with the variance of the actual ranks.
   z <- sum(sign(nz) * r) / sqrt(sum(r^2))
   lower <- pnorm(z)
   upper <- pnorm(z, lower.tail = FALSE)
-  cat("Normalised statistic", if (anyDuplicated(abs(nz))) " (adjusted for ties)",
+  cat("Normalised statistic", if (anyDuplicated(size)) " (adjusted for ties)",
       " = ", z, "\n", sep = "")
 }
 cat("Lower side P =", round(lower, 4), "  Upper side P =", round(upper, 4),

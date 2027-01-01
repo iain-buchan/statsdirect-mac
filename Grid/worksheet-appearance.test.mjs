@@ -186,14 +186,25 @@ test('AutoFilter refuses a stale cached formula or a column outside the selectio
   await assert.rejects(action(book,'autoFilter',{...opts,column:2},rect(0,0,1,5)),/visible|selection/);
   assert.equal(book.undo(),-1);
 });
-test('The format changes presentation alone, respecting both Excel calendars and literal numeric-looking text',()=>{
+test('The format changes presentation alone, respecting both Excel calendars and literal numeric-looking text',async()=>{
   assert.equal(displayText('0.25','number','0.00%'),'25.00%');
   assert.equal(displayText('1234.5','number','#,##0.00'),'1,234.50');
   assert.equal(displayText('0.125','number','0.00E+00'),'1.25E-01');
-  assert.equal(displayText('60','number','yyyy-mm-dd'),'1900-02-29');
-  assert.equal(displayText('61','number','yyyy-mm-dd'),'1900-03-01');
-  assert.equal(displayText('1','number','yyyy-mm-dd',true),'1904-01-02');
   assert.equal(displayText('001','text','0.00'),'001');
+  // A number in a date format is a date: what the worksheet shows is then its text, and the number stays beneath.
+  for (const [date1904,...days] of [[false,'1900-02-29','1900-03-01','1900-03-01','-5','001'],[true,'1904-03-01','1904-03-02','1904-03-02','-5','001']]) {
+    const {book,store}=make({date1904,headerRow:false,hiddenSpans:[],cells:[...['60','61','61.123456789','-5'].map((text,row)=>({row,col:0,text,kind:'number'})),{row:4,col:0,text:'001',kind:'text'}]});
+    const state=()=>[0,1,2,3,4].map(r=>[store.kind(0,r),store.get(0,r),store.numberAt(0,r)]), before=state();
+    await action(book,'formatCells',{format:{numberFormat:'yyyy-mm-dd'}},rect(0,0,1,5));
+    assert.deepEqual([0,1,2,3,4].map(r=>displayText(store.get(0,r),store.kind(0,r),'yyyy-mm-dd')),days);
+    assert.deepEqual([0,1,2,3,4].map(r=>store.kind(0,r)),['datetime','datetime','datetime','number','text']);
+    assert.deepEqual([0,1,2,3].map(r=>store.numberAt(0,r)),[60,61,61.123456789,-5]);
+    const dates=state();
+    book.undo();assert.deepEqual(state(),before);
+    book.redo();assert.deepEqual(state(),dates);
+    await action(book,'formatCells',{format:{numberFormat:'0.00'}},rect(0,0,1,5));
+    assert.deepEqual(state(),before);
+  }
 });
 test('Printing uses the visible percent format, keeps the raw numeric value and omits hidden data',async()=>{
   const {worksheetPrintHTML}=await import('./printing.mjs');

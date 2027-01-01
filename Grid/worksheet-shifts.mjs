@@ -24,13 +24,29 @@ function address(c,r,d) {
   const pos=move(d.vertical?r:c,d);
   return pos<0?null:d.vertical?[c,pos]:[pos,r];
 }
-export function cellOrigin(sheet,c,r) {
-  for (let i=sheet.store.shifts.length-1;i>=0;i--) {
+export function cellOrigin(sheet,c,r,count=sheet.store.shifts.length) {
+  for (let i=count-1;i>=0;i--) {
     const insertion=sheet.store.shifts[i], old=address(c,r,dimensions(invert(insertion)));
     if (!old) return {sheet,c,r,insertion};
     [c,r]=old;
   }
   return {sheet,c,r,insertion:null};
+}
+// Where the file has the number format of a cell: {c, r}, its place as the file was opened, {format}, or null for a new cell that has none.
+// New cells take the number format of the cell above them as it stood then, and from the left none (WorkbookNewCells.cs in FullEngine).
+export function formatOrigin(store,c,r) {
+  for (let count=store.shifts.length;;) {
+    const origin=cellOrigin({store},c,r,count);
+    if (!origin.insertion) return origin;
+    const d=dimensions(origin.insertion);
+    if (!d.vertical || !d.at) return null;
+    count=store.shifts.indexOf(origin.insertion); c=origin.c; r=d.at-1;
+    // What the reader told of the cell above has moved with it.
+    let place=[c,r];
+    for (let i=count;place && i<store.shifts.length;i++) place=address(...place,dimensions(store.shifts[i]));
+    const format=place && store.initialFormats.get(place.join(','))?.numberFormat;
+    if (format) return {format};
+  }
 }
 export function resolveOrigin(anchor) {
   const {sheet,insertion}=anchor, changes=sheet.store.shifts;
@@ -211,6 +227,16 @@ function layout(store,d,legacy,below=new Set()) {
     }
   }
   for(const k of cellMaps) attrs[k]=moveMap(store[k],d);
+  // Formulas typed here go with their cells. So do the ranges that the file gives its dynamic arrays (WorkbookStore.exportCells, released).
+  if(store.authoredFormulas.size)attrs.authoredFormulas=moveMap(store.authoredFormulas,d);
+  if(store.savedSpills?.length)attrs.savedSpills=shiftedRegions(store.savedSpills,d);
+  // And the ranges of the arrays that had cells that another one wants: each keeps its size (GridStore.contestedStill).
+  if(store.contestedRanges?.length)attrs.contestedRanges=store.contestedRanges.flatMap(a=>{
+    const to=address(a.firstColumn,a.firstRow,d);
+    if(!to)return [];
+    const lastColumn=to[0]+a.lastColumn-a.firstColumn, lastRow=to[1]+a.lastRow-a.firstRow;
+    return lastColumn<MAX_COLS && lastRow<MAX_ROWS ? [{...a,firstColumn:to[0],firstRow:to[1],lastColumn,lastRow}] : [];
+  });
   if (!d.add && (attrs.hyperlinks.size!==store.hyperlinks.size || attrs.initialHyperlinks.size!==store.initialHyperlinks.size)) {
     // The writer applies shifts before sort moves. If deletion removes a hyperlink at only one
     // of those two positions, applying it now would discard a different record's target.
@@ -247,6 +273,28 @@ export function trackLegacy(store,ins,forward) {
     store.shifts.pop();
   }
   store.formulaIndex=null;
+}
+// Where a range of the file's stands now, as merged cells do: [] once all of it has been deleted.
+export const rangeNow = (store,range) => store.shifts.reduce((ranges,op)=>shiftedRegions(ranges,dimensions(op),!!op.analysis,true),[range]);
+// Like Structure.SplitsArray in the formula session, do not cut through a dynamic array whose results
+// are on hold or only saved. It may have grown beyond the cells in the file since the last edit.
+export function checkSpillShift(store,op,forward=true) {
+  const {whole,vertical,add,at,n}=dimensions(forward?op:invert(op));
+  if(!whole || !store.localCalculation) return;
+  const start=vertical?'firstRow':'firstColumn', end=vertical?'lastRow':'lastColumn';
+  if(store.formulasStale && !store.formulaHold?.()) {
+    // The session calculates before moving rows or columns. Its new extent has not yet reached the page.
+    if(store.formulaRegions.some(a=>a.arrayKind==='dynamic' && a[start]<at+(add?0:n)))
+      throw new Error(store.whyAwaited);
+    return;
+  }
+  if(!store.calcWarnings?.size) return;
+  for(const a of store.calculationAreas??[]) {
+    if(a.arrayKind!=='dynamic' || a[end]<at) continue;
+    const split=add ? at>a[start] : at+n>a[start] && !(at<=a[start] && at+n>a[end]);
+    if(split && store.heldOrSaved(a.firstColumn,a.firstRow))
+      throw new Error('This would split the results of an array formula. '+store.whyUnusable(a.firstColumn,a.firstRow));
+  }
 }
 // A partial shift changes the cells but leaves the hidden axis in place.
 // Do not pull a previously hidden identifier or observation into view.
@@ -307,6 +355,10 @@ export function shiftStep(store,op,filled=[]) {
   filled=filled.filter(f=>!f.below&&!f.heading);
   checkShiftVisibility(store,op);
   check(store,d);
+  // The cells that an array fills have no formula of their own, and it keeps or loses all of them. Whole rows and columns go
+  // through what a dynamic array fills, as in Excel: the formula session fills it anew. What the file itself gives an array
+  // moves as one (layout, above), since the writer moves it so.
+  if (store.calculationRegions) shiftedRegions(store.calculationRegions.filter(a=>!d.whole || a.arrayKind!=='dynamic'),d);
   const next=layout(store,d,false,below);
   const prior=Object.fromEntries(Object.keys(next).map(key=>[key,store[key]]));
   const oldExtent=store.cols.length,oldRows=store.rows,oldColumns=store.columns.slice(),oldCSV=store.csvRows;
@@ -325,6 +377,10 @@ export function shiftStep(store,op,filled=[]) {
       bytes+=columnBytes(cut);
       if(bytes>256*1024*1024)throw new Error('This deletion is too large to undo. Select a smaller range.');
     }
+    // The undo record must contain only inputs. A saved copy of a
+    // transient spill cell would become a literal on restoration.
+    if (d.vertical || !d.whole) for(const [c,r] of store.calculationSlots??[])
+      if (!address(c,r,d)) removed.get(c)?.write(r,0,NaN,'');
     for(const [key,value] of store.originals)if(!movedKey(key,d))removedOriginals.set(key,value);
     bytes+=removedOriginals.size*96;
   }
@@ -332,6 +388,8 @@ export function shiftStep(store,op,filled=[]) {
   for(const {heading} of headings)bytes+=48+2*heading.length;
   function update(forward) {
     const direction=forward?d:dimensions(invert(op));
+    // Made again, it takes along the formulas typed here as they read now: the session may have said since how they read (applyFormulaTexts).
+    if(forward && next.authoredFormulas)next.authoredFormulas=moveMap(store.authoredFormulas,d);
     moveColumns(store,direction,forward?undefined:removed);
     if(forward)for(const {col,row,count,formulas} of filled) {
       store.col(col);
@@ -345,6 +403,9 @@ export function shiftStep(store,op,filled=[]) {
     if(!forward)for(const [key,value] of removedOriginals)store.originals.set(key,value);
     Object.assign(store,forward?next:prior);
     store.formulaIndex=null;
+    // The file's arrays may have given their cells up to the formula session since this step was made (engine-calculation.mjs).
+    if(store.engineRetired && store.formulaRegions.some(a=>a.arrayKind==='dynamic' && (a.lastColumn>a.firstColumn || a.lastRow>a.firstRow)))
+      store.retireSavedArrays();
     if(forward)store.shifts.push(op);else store.shifts.pop();
     store.rows=forward && d.vertical && d.add?Math.min(MAX_ROWS,oldRows+d.n):oldRows;
     store.csvRows=oldCSV;
@@ -352,5 +413,7 @@ export function shiftStep(store,op,filled=[]) {
     const count=forward && !d.vertical && d.add?Math.min(MAX_COLS,oldColumns.length+d.n):oldColumns.length;
     store.columns=forward?Array.from({length:count},(_,i)=>columnName(i)):oldColumns.slice();
   }
-  return {bytes,redo:()=>update(true),undo:()=>update(false)};
+  // For the formula session (formula-session.mjs): the operation, and the cells that the step itself fills.
+  const fills=[...filled.flatMap(({col,row,count})=>Array.from({length:count},(_,i)=>[col,row+i])),...headings.map(({col,row})=>[col,row])];
+  return {bytes,redo:()=>update(true),undo:()=>update(false),shift:{op,fills}};
 }

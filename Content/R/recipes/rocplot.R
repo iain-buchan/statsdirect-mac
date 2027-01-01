@@ -35,7 +35,7 @@ roc_series <- lapply(seq_along(positives), function(i) {
   cuts <- sort(c(present, absent))
   sens <- vapply(cuts, function(cut) mean(roc_compare(present, cut, comparison)), 0.0)
   spec <- vapply(cuts, function(cut) mean(!roc_compare(absent, cut, comparison)), 0.0)
-  best <- which.max(weight * sens + spec)
+  best <- which.max(round(weight * sens + spec, 12))
   cut <- if (length(saved$cutoff) && is.finite(saved$cutoff)) saved$cutoff else cuts[best]
   a <- sum(roc_compare(present, cut, comparison)); b <- sum(roc_compare(absent, cut, comparison))
   cc <- m - a; d <- n - b

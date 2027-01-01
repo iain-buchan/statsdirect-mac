@@ -59,8 +59,12 @@ if (!is.null(u)) {   # utility weights: the years in each interval weighted, and
 # The median: the age at which the cohort has fallen to 50000, by linear
 # interpolation within the interval where that happens (75 to 79 here; if the
 # cohort never falls that far the median lies beyond the start of the last interval)
-i <- which(l <= 50000)[1]
-med <- x[i - 1] + n[i - 1] * (l[i - 1] - 50000) / (l[i - 1] - l[i])
+median_age <- function(l) {
+  i <- which(l <= 50000)[1]
+  if (is.na(i)) return(Inf)
+  x[i - 1] + n[i - 1] * (l[i - 1] - 50000) / (l[i - 1] - l[i])
+}
+med <- median_age(l)
 
 # Monte Carlo limits for the median and the expectation of life at birth: the
 # deaths in each interval are drawn from a Poisson distribution with the observed
@@ -72,16 +76,25 @@ lifetable <- function(D) {
   q <- c(n * M[-w] / (1 + (1 - a) * n * M[-w]), 1)
   l <- 100000 * cumprod(c(1, 1 - q[-w]))
   L <- c(n * (l[-w] - l[-w] * q[-w]) + a * n * l[-w] * q[-w], l[w] / M[w])
-  i <- which(l <= 50000)[1]
-  c(e0 = sum(L) / l[1], median = x[i - 1] + n[i - 1] * (l[i - 1] - 50000) /
-      (l[i - 1] - l[i]))
+  c(e0 = sum(L) / l[1], median = median_age(l))
 }
 set.seed(1)
 sim <- replicate(20000, lifetable(rpois(w, D)))
-mc <- function(v) paste(six(quantile(v, (1 - confidence) / 2)), "to", six(quantile(v, (1 + confidence) / 2)))
+limit <- function(value, median) {
+  if (median && isTRUE(value == Inf)) paste("more than", x[w]) else
+    if (is.finite(value)) six(value) else "*"
+}
+mc <- function(v, median = FALSE) {
+  # A median beyond the last closed interval is a high observation. Excluding
+  # it from the simulation would bias the interval downwards.
+  if (anyNA(v)) return("* to *")
+  limits <- quantile(v, (1 + c(-1, 1) * confidence) / 2)
+  paste(limit(limits[1], median), "to", limit(limits[2], median))
+}
+if (any(!is.finite(sim))) cat("Some simulated lifetimes extend beyond the table. Unavailable limits are shown as *.\n")
 cat("Median expectation of life (age at which half of original cohort survives) =",
-    six(med), "\n")
-cat(pct, "CI by Monte Carlo (20000) simulation =", mc(sim["median", ]), "\n")
+    limit(med, TRUE), "\n")
+cat(pct, "CI by Monte Carlo (20000) simulation =", mc(sim["median", ], TRUE), "\n")
 cat("Expectation of life at birth =", six(e[1]), "\n")
 cat(pct, "CI by Chiang variance estimate =", ci(e[1], sqrt(ve[1])), "\n")
 cat(pct, "CI by Monte Carlo (20000) simulation =", mc(sim["e0", ]), "\n")

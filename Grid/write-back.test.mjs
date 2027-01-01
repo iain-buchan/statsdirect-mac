@@ -118,6 +118,14 @@ test('values align to analysis rows that start lower down; an untitled frame sta
   apply(u, planWriteBack(u, [{name: 'Out', columns: 1, rows: 3, lengths: [2], cells: [{col: 0, row: 1, text: 'p'}, {col: 0, row: 2, text: 'q'}]}], 'LastColumn', null));
   assert.deepEqual([0, 1, 2].map(r => text(u, 3, r)), ['p', 'q', '']);
 });
+test('values that belong to the rows of a selection go beside them, also when it goes on below the data', () => {
+  const written = (values, extra, range) => { const s = sheet(); apply(s, planWriteBack(s, [frame('log', values, extra)], 'LastColumn', range)); return [0, 1, 2, 3, 4, 5].map(r => text(s, 3, r)); };
+  const range = {firstRow: 3, lastRow: 9, columns: [0]};
+  assert.deepEqual(written(['7', '8'], {byRows: true}, range), ['log', '', '7', '8', '', '']);
+  assert.deepEqual(written(['7', '8'], {}, range), ['log', '7', '8', '', '', '']);   // a list of its own
+  assert.deepEqual(written(['7', '8'], {byRows: true}, {...range, firstRow: 1}), ['log', '7', '8', '', '', '']);   // selected with the heading row
+  assert.deepEqual(written(['6', '7', '8'], {byRows: true}, {...range, lastRow: 4}), ['log', '6', '7', '8', '', '']);   // more values than rows
+});
 test('an insertion is recorded for the Excel save and leaves with undo', () => {
   const s = sheet();
   const plan = planWriteBack(s, [frame('log', ['0', '0.693', '1.386'])], 'AfterSelection', {firstRow: 2, lastRow: 4, columns: [0]});
@@ -396,4 +404,50 @@ test('replacement includes an array tail beyond the last populated worksheet col
   s.formulaRegions=[{firstColumn:2,lastColumn:6,firstRow:20,lastRow:21}];
   assert.throws(()=>planWriteBack(s,[replacement(2)],'ReplaceSelection',{columns:[0,6]}),/formula/i);
   assert.deepEqual(s.inserts,[]);
+});
+
+test('planned result columns cannot cut a live spill whose recorded anchor was one cell',()=>{
+  const s=sheet(), output=frame('Ranks',['1','2','3']);
+  const at=c=>({columns:[c],firstRow:2,lastRow:4});
+  s.formulaRegions=[{arrayKind:'dynamic',firstRow:2,lastRow:2,firstColumn:3,lastColumn:3}];
+  s.calculationAreas=[{...s.formulaRegions[0],lastRow:50001,lastColumn:4}];
+  s.growColumns(6);
+  for(const [where,c] of [['AfterSelection',3],['BeforeSelection',4],['ReplaceSelection',4]]){
+    assert.throws(()=>planWriteBack(s,[output],where,at(c),{backed:true}),/array|read-only/);
+  }
+  for(const [where,c] of [['BeforeSelection',3],['AfterSelection',4]]) {
+    assert.doesNotThrow(()=>planWriteBack(s,[output],where,at(c),{backed:true}));
+  }
+  assert.equal(s.get(0,1),'1');
+  assert.equal(s.shifts.length,0);
+});
+
+test('a shorter label selection with missing output at the end still lines up with the observations', () => {
+  const s = sheet(), result = frame('score', ['4', '7', null, null], {byRows: true});
+  const range = {firstRow: 3, lastRow: 4, columns: [0]};
+  apply(s, planWriteBack(s, [result], 'LastColumn', range));
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(r => text(s, 3, r)), ['score', '', '4', '7', '*', '*']);
+  const own = sheet();
+  apply(own, planWriteBack(own, [{...result, byRows: false}], 'LastColumn', range));
+  assert.deepEqual([1, 2, 3, 4].map(r => text(own, 3, r)), ['4', '7', '*', '*']);
+  assert.doesNotThrow(() => planWriteBack(sheet(), [frame('score', [null, null], {byRows: true})], 'LastColumn', null));
+});
+
+test('a longer category key stays with its counts, independently of the row of the first code', () => {
+  const codes = frame('code', ['2', '3']);
+  const result = {...codes, categoryKey: true, columns: 3, lengths: [2, 3, 3], cells: [
+    ...codes.cells, ...frame('key', ['low', 'medium', 'high']).cells.map(c => ({...c, col: 1})),
+    ...frame('count', ['0', '1', '1']).cells.map(c => ({...c, col: 2}))]};
+  const range = {firstRow: 8, lastRow: 9, columns: [0]};
+  const s = sheet(false), plan = planWriteBack(s, [result], 'LastColumn', range);
+  assert.deepEqual(plan.written, [{x: 3, y: 0, width: 3, height: 9}]);
+  apply(s, plan);
+  assert.deepEqual([0, 1, 7, 8].map(r => text(s, 3, r)), ['', '', '2', '3']);
+  assert.deepEqual([0, 1, 2].map(r => text(s, 4, r)), ['low', 'medium', 'high']);
+  assert.deepEqual([0, 1, 2].map(r => text(s, 5, r)), ['0', '1', '1']);
+  for (const [frame, options] of [[{...result, categoryKey: false}, {}], [result, {startAtTop: true}]]) {
+    const own = sheet();
+    apply(own, planWriteBack(own, [frame], 'LastColumn', range, options));
+    assert.deepEqual([1, 2, 7, 8].map(r => text(own, 3, r)), ['2', '3', '', '']);
+  }
 });

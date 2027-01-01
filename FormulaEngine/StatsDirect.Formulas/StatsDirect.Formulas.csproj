@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!-- Each file names what it uses and switches nullable annotations on itself, so the same files compile inside the
+         app's engine project, which has neither setting. -->
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>StatsDirect.Formulas</RootNamespace>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Numerics/StatsDirect.Numerics.csproj" />
+    <InternalsVisibleTo Include="StatsDirect.Formulas.Tests" />
+    <InternalsVisibleTo Include="StatsDirect.Formulas.Bench" />
+  </ItemGroup>
+</Project>

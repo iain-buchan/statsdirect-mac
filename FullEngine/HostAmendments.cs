@@ -21,8 +21,8 @@ internal static class HostAmendments {
     }
     internal static ParameterBag Amend(OperationJob job, OperationHost host, IFillable options, ParameterBag context) {
         context ??= new ParameterBag();
-        if (options is CategoriseOptions categorise) return HostDataForms.Categorise(job,categorise,context);
-        if (options is ExtractionOptions extraction) return HostDataForms.Extract(job,extraction,context);
+        if (options is CategoriseOptions categorise) return HostDataForms.Categorise(job,host,categorise,context);
+        if (options is ExtractionOptions extraction) return HostDataForms.Extract(job,host,extraction);
         if (options is SortInPlaceOptions) return HostDataForms.Sort(job,host,context);
         if (options is ToggleFiltersOptions) return HostDataForms.Filter(job,host,context);
         if (options is ROCCutoff cutoff) {

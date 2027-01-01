@@ -556,8 +556,10 @@ def acquired(result, name):
 
 
 def ends_at_data(result, name, last, values):
+    """`last`: the last of the rows that the record gives. As on Windows it is the last one selected, or for a selection that goes with an earlier
+    one the last of those (CellArrayProcessor.EndTogether, since 5.4.22)."""
     pointer, held = acquired(result, name)
-    assert [c['rows'] for c in pointer['columns']] == [[1, last]] * len(values), pointer   # the rows selected, as on Windows
+    assert [c['rows'] for c in pointer['columns']] == [[1, last]] * len(values), pointer
     assert [c['hash'] for c in pointer['columns']] == [value_hash(v) for v in values], (pointer, values)
     assert held == values, (held, values)
 
@@ -610,7 +612,7 @@ def selection_end_checks(session, reference):
             result, lengths = completed(session, 'ChiSquareGoodnessOfFit', select(BLOOD_GROUPS, last))
             assert lengths == {'observed': None, 'expected': 4, 'names': 4}, (route, lengths)
             for name, (_, values) in BLOOD_GROUPS.items():
-                ends_at_data(result, name, last, [values])
+                ends_at_data(result, name, last if name == 'observed' else 5, [values])
             compare([result['values'][key] for key in ('chi2', 'df', 'p')], reference['goodness_of_fit'], route)
             text = writer.write(json.loads(result['record']))['text']
             assert 'NA' not in text.split('\nif (!is.null(names))')[0] and '""' not in text, text
@@ -627,7 +629,7 @@ def selection_end_checks(session, reference):
             result, lengths = completed(session, operation, select(TRIALS, LAST_USED))
             assert lengths == {'sn': None, 'sr': 7, 'xn': 7, 'xr': 7, 'strata': 7}, (operation, lengths)
             for prompt, (_, values) in TRIALS.items():
-                ends_at_data(result, prompt, LAST_USED, [values])
+                ends_at_data(result, prompt, LAST_USED if prompt == 'sn' else 8, [values])
             compare([result['values'][key] for key in outputs], reference[name], operation)
             exact, _ = completed(session, operation, select(TRIALS, 8))
             assert result['values'] == exact['values'], (operation, result['values'], exact['values'])
@@ -641,8 +643,8 @@ def selection_end_checks(session, reference):
         bars = [[3, 5, 2], [4, 1, 6]]
         result, lengths = completed(session, 'BarPlot', {'values': to_row(LAST_USED, ['North', 'South'], bars), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])})
         assert lengths == {'values': None, 'labels': 3}, lengths
-        ends_at_data(result, 'values', LAST_USED, bars)
-        ends_at_data(result, 'labels', LAST_USED, [['a', 'b', 'c']])
+        ends_at_data(result, 'values', 4, bars)   # a table that keeps its rows beside the labels: its record ends with the data
+        ends_at_data(result, 'labels', 4, [['a', 'b', 'c']])
         run_script('pdf(NULL)\n' + writer.write(json.loads(result['record']))['text'], '\nstopifnot(identical(dim(bar_values), c(2L, 3L)), !anyNA(bar_values))\n')
         print('PASS: a bar plot of Edit > Select All has 3 bars a series and 3 labels, in the record and in R', flush=True)
 
@@ -653,15 +655,20 @@ def selection_end_checks(session, reference):
         result, _ = completed(session, 'ChiSquareGoodnessOfFit', answers)
         record = json.loads(result['record'])
         del record['data']
-        cells = [{'name': name, 'columns': [dict(column) for column in answers[name]['columns']]} for name in BLOOD_GROUPS]
+
+        def cells_of(record):
+            """The cells of the rows that the record names, as the app reads them."""
+            last = {item['name']: item['columns'][0]['rows'][1] for item in record['inputs'] if item['name'] in BLOOD_GROUPS}
+            return [{'name': name, 'columns': [dict(column, values=column['values'][:last[name] - 1]) for column in answers[name]['columns']]} for name in BLOOD_GROUPS]
+        cells = cells_of(record)
         script = writer.write(record, cells)
         assert script['asked'] == list(BLOOD_GROUPS) and not script['relocate'] and 'has changed in the workbook' not in script['text'], script
         assert [r_vector(script['text'], name) for name in BLOOD_GROUPS] == [values for _, values in BLOOD_GROUPS.values()], script['text']
         older = json.loads(json.dumps(record))
         for item in older['inputs']:
             if item['name'] in BLOOD_GROUPS:
-                item['columns'][0]['hash'] = value_hash(BLOOD_GROUPS[item['name']][1] + [None] * 294)
-        script = writer.write(older, cells)
+                item['columns'][0].update(rows=[1, LAST_USED], hash=value_hash(BLOOD_GROUPS[item['name']][1] + [None] * 294))
+        script = writer.write(older, cells_of(older))
         assert not script['relocate'] and 'has changed in the workbook' not in script['text'], script
         assert r_vector(script['text'], 'observed') == observed + [None] * 294, script['text']
         assert r_vector(script['text'], 'names') == BLOOD_GROUPS['names'][1] + [''] * 294, script['text']   # blank labels were empty text, not missing
@@ -710,15 +717,28 @@ def selection_end_rules(session, reference):
     observed, expected, names = (to_row(LAST_USED, [title], [values]) for title, values in BLOOD_GROUPS.values())
     goodness = lambda **answers: {'observed': observed, 'expected': expected, 'names': names, **answers}
     refused(session, 'ChiSquareGoodnessOfFit', goodness(expected=to_row(LAST_USED, ['Expected'], [[.44, .45, .11]])), 'expected', row_count(4, 3))
-    refused(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(5, ['Group'], [['O', 'A', 'B', '']])), 'names', row_count(4, 3))
+    refused(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(4, ['Group'], [['O', 'A', 'B']])), 'names', row_count(4, 3))
     refused(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(LAST_USED, ['Group'], [['O', 'A', 'B', 'AB', 'Rare']])), 'names', row_count(4, 5))
-    # Columns of one selection that must be equally long can be padded, once their blank rows are gone and if the user agrees. The
+    # A name that is blank in the last row is an empty one, as in any other row (Windows 5.4.35).
+    for last in (5, LAST_USED):
+        result, _ = completed(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(last, ['Group'], [['O', 'A', 'B', '']])))
+        ends_at_data(result, 'names', 5, [['O', 'A', 'B', '']])
+        compare([result['values'][key] for key in ('chi2', 'df', 'p')], reference['goodness_of_fit'], 'a blank last name')
+    # A table that keeps its rows beside other selections has a blank cell where a column ends before the others (Windows 5.4.35).
+    result, lengths = completed(session, 'BarPlot', {'values': to_row(LAST_USED, ['North', 'South'], [[3, 5, 2], [4, 1]]), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])})
+    ends_at_data(result, 'values', 4, [[3, 5, 2], [4, 1, None]])
+    assert lengths == {'values': None, 'labels': 3}, lengths
+    # Other columns that must be equally long, selected as separate areas of unlike length, can be padded if the user agrees. The
     # record then holds the padded values themselves, as Windows's does, since no cells of the worksheet have them.
-    uneven = {'values': to_row(LAST_USED, ['North', 'South'], [[3, 5, 2], [4, 1]]), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])}
-    result, lengths = completed(session, 'BarPlot', {**uneven, 'pad': True})
-    padded = next(item for item in json.loads(result['record'])['inputs'] if item['name'] == 'values')
-    assert lengths['labels'] == 3 and padded['kind'] == 'entered' and [c['values'] for c in padded['columns']] == [[3, 5, 2], [4, 1, None]], (lengths, padded)
-    refused(session, 'BarPlot', {**uneven, 'pad': False}, 'values',
+    raters = [['yes', 'no', 'yes', 'no', 'yes'], ['yes', 'no', 'no', 'no']]
+    uneven = {'responses': {
+        'source': 'Shared-engine-update.xlsx / Data', 'preserveRows': True, 'worksheet': to_row(6, ['First', 'Second'], raters)['worksheet'],
+        'slices': [{'column': i, 'firstRow': 1, 'lastRow': len(r) + 1, 'hasTitle': True} for i, r in enumerate(raters)],
+        'columns': [{'title': title, 'values': r} for title, r in zip(('First', 'Second'), raters)]}}
+    result, _ = completed(session, 'Kappa', {**uneven, 'pad': True})
+    padded = next(item for item in json.loads(result['record'])['inputs'] if item['name'] == 'responses')
+    assert padded['kind'] == 'entered' and [len(c['values']) for c in padded['columns']] == [5, 5] and padded['columns'][1]['values'][-1] in (None, '*'), padded
+    refused(session, 'Kappa', {**uneven, 'pad': False}, 'responses',
             'The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.')
     print("PASS: a matched selection is refused in Windows's words by its rows of data, and unequal columns of one selection are padded to the longest only on agreement", flush=True)
 
@@ -738,14 +758,15 @@ def selection_end_rules(session, reference):
         kept = {item['name']: item for item in json.loads(beyond['record'])['inputs'] if item['name'] in lengths}
         assert beyond['values'] == exact['values'] and lengths == {'r': None, 'n': 298, 'studies': 298}, (labels, lengths, beyond['values'])
         assert [kept[name]['columns'][0]['rows'] for name in ('r', 'n')] == [[1, labels]] * 2, kept
-        if labels == 5: assert kept['studies']['kind'] == 'frame' and kept['studies']['columns'][0]['rows'] == [1, 5], kept
-        else: assert kept['studies']['kind'] == 'entered' and kept['studies']['columns'][0]['values'] == studies + [''] * 294, kept
+        assert kept['studies']['kind'] == 'frame' and kept['studies']['columns'][0]['rows'] == [1, labels], kept
+        assert acquired(beyond, 'studies')[1] == [studies + [''] * (labels - 5)], beyond['record']
     marked = {name: to_row(7, [name], [[*values, '', '*']]) for name, values in (('r', r), ('n', n))}
     for labels in (5, 7):
         beyond, lengths = completed(session, 'MetaCorrelation', marked | {'studies': to_row(labels, ['Study'], [studies])})
         kept = next(item for item in json.loads(beyond['record'])['inputs'] if item['name'] == 'studies')
         assert beyond['values'] == exact['values'] and lengths == {'r': None, 'n': 6, 'studies': 6}, (labels, lengths, beyond['values'])
-        assert kept['kind'] == 'entered' and kept['columns'][0]['values'] == [*studies, '', ''], kept
+        # Two rows more than were selected for the labels: they are kept with the record, as entered.
+        assert (kept['kind'] == 'entered' and kept['columns'][0]['values'] if labels == 5 else acquired(beyond, 'studies')[1][0]) == [*studies, '', ''], kept
     # Labels that stop short of the last number, or start one row below the first, do not fit.
     short = correlations(LAST_USED, None) | {'studies': to_row(4, ['Study'], [studies[:3]])}
     refused(session, 'MetaCorrelation', short, 'studies', row_count(298, 3))
@@ -761,6 +782,15 @@ def selection_end_rules(session, reference):
     named = lambda numbers: completed(session, 'ProportionMeta', {'sn': to_row(numbers, ['Total'], [[100, 120, 90]]), 'sr': to_row(numbers, ['Events'], [[12, 20, 15]]),
                                                                 'strata': to_row(LAST_USED, ['Study'], [['A', 'B', 'C']])})[0]
     assert named(LAST_USED)['values'] == named(4)['values'], named(LAST_USED)['values']
+    # Their scripts have as many names as numbers: rows selected below the data, a last study without a name, and two without numbers as yet.
+    writer = Writer()
+    for names in (studies, studies[:3], [*studies, 'E', 'F']):
+        for last in (len(names) + 1, 12) if len(names) > 3 else (5, 12):
+            study = {'studies': to_row(last, ['Study'], [names])}
+            for operation, answers in (('MetaCorrelation', {'r': to_row(last, ['r'], [r]), 'n': to_row(last, ['n'], [n]), **study}),
+                                       ('ProportionMeta', {'sn': to_row(last, ['Total'], [[100, 120, 90, 80]]), 'sr': to_row(last, ['Events'], [[12, 20, 15, 9]]), 'strata': study['studies']})):
+                run_script('pdf(NULL)\n' + writer.write(json.loads(completed(session, operation, answers)[0]['record']))['text'])
+    writer.close()
     print('PASS: numbers kept row by row still ask for every row selected, and labels fit them when they reach the last number, as on Windows', flush=True)
 
     # A column without data is left out among others with some. Too few others are asked for again.

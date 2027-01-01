@@ -26,12 +26,44 @@ public static partial class WorkbookIO {
         public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
         public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, string table, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
         public override TransformedSymbol ExternalStructureReference(ModContext ctx, SymbolRange range, int book, string table, StructuredReferenceArea area, string first, string last) => Same(ctx,range);
+        // LOG10( is the function, though LOG10 is the address of a cell too. No other function of Excel has such a name. A cell that
+        // is called, as in A5(3), holds a LAMBDA.
+        public sealed override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
+            => string.Compare(ctx.Formula,range.Start,"LOG10(",0,6,StringComparison.OrdinalIgnoreCase) == 0
+                ? Function(ctx,range,ctx.Formula.AsSpan(range.Start,5),args) : CellCall(ctx,range,cell,args);
+        protected virtual TransformedSymbol CellCall(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
+            => base.CellFunction(ctx,range,cell,args);
+        // The name of a worksheet that could be read as something else stands in apostrophes, as in the formula engine: 'Q1'!A1,
+        // 'RC'!A1, and 'TRUE'!A1, without which Excel drops the formula. The parser writes them only where a character asks for them.
+        static TransformedSymbol Named(ModContext ctx, SymbolRange range, TransformedSymbol copy, string first, string last = null) {
+            var text = copy.AsSpan();
+            if (text[0] == '\'' || Plain(first) && (last == null || Plain(last))) return copy;
+            int end = text.IndexOf('!');
+            return TransformedSymbol.ToText(ctx.Formula,range,$"'{text[..end]}'{text[end..]}");
+        }
+        static bool Plain(string sheet) => StatsDirect.Formulas.StructureText.BeforeMark(sheet) == sheet;
+        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea area)
+            => Named(ctx,range,base.SheetReference(ctx,range,sheet,area),sheet);
+        public override TransformedSymbol Reference3D(ModContext ctx, SymbolRange range, string first, string last, ReferenceArea area)
+            => Named(ctx,range,base.Reference3D(ctx,range,first,last,area),first,last);
+        public override TransformedSymbol SheetName(ModContext ctx, SymbolRange range, string sheet, string name)
+            => Named(ctx,range,base.SheetName(ctx,range,sheet,name),sheet);
+        public override TransformedSymbol Function(ModContext ctx, SymbolRange range, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> args)
+            => Named(ctx,range,base.Function(ctx,range,sheet,function,args),sheet);
+        public override TransformedSymbol ExternalSheetReference(ModContext ctx, SymbolRange range, int book, string sheet, ReferenceArea area)
+            => Named(ctx,range,base.ExternalSheetReference(ctx,range,book,sheet,area),sheet);
+        public override TransformedSymbol ExternalReference3D(ModContext ctx, SymbolRange range, int book, string first, string last, ReferenceArea area)
+            => Named(ctx,range,base.ExternalReference3D(ctx,range,book,first,last,area),first,last);
+        public override TransformedSymbol ExternalSheetName(ModContext ctx, SymbolRange range, int book, string sheet, string name)
+            => Named(ctx,range,base.ExternalSheetName(ctx,range,book,sheet,name),sheet);
+        public override TransformedSymbol ExternalFunction(ModContext ctx, SymbolRange range, int book, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> args)
+            => Named(ctx,range,base.ExternalFunction(ctx,range,book,sheet,function,args),sheet);
     }
 
     // The formula of a rule, or one that cells share, as another cell reads it. A relative reference that passes the last row or
     // column goes on from the first, as in Excel: A1<>A1048576 on all of column A compares each row with the one above.
     sealed class Relocation(int rows, int cols) : FormulaCopy {
-        static int On(int n, int edge) => ((n-1) % edge + edge) % edge + 1;
+        internal static int On(int n, int edge) => ((n-1) % edge + edge) % edge + 1;
         RowCol At(RowCol c) => new(c.RowType, c.RowType == ReferenceAxisType.Relative ? On(c.RowValue+rows,MaxRows) : c.RowValue,
             c.ColumnType, c.ColumnType == ReferenceAxisType.Relative ? On(c.ColumnValue+cols,MaxCols) : c.ColumnValue, c.Style);
         ReferenceArea At(ReferenceArea area) => new(At(area.First),At(area.Second));
@@ -51,11 +83,18 @@ public static partial class WorkbookIO {
             => Keep(ctx,range,area,a => base.ExternalSheetReference(ctx,range,book,sheet,a));
         public override TransformedSymbol ExternalReference3D(ModContext ctx, SymbolRange range, int book, string first, string last, ReferenceArea area)
             => Keep(ctx,range,area,a => base.ExternalReference3D(ctx,range,book,first,last,a));
-        public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
-            => base.CellFunction(ctx,range,At(cell),args);
+        protected override TransformedSymbol CellCall(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args)
+            => base.CellCall(ctx,range,At(cell),args);
     }
     static string Relocate(string formula, int row, int col, int toRow, int toCol) =>
-        row == toRow && col == toCol ? formula : FormulaConverter.ModifyA1(formula,"",row,col,new Relocation(toRow-row,toCol-col));
+        row == toRow && col == toCol ? formula : Rewrite(formula,"",row,col,new Relocation(toRow-row,toCol-col));
+    // The formula as the visitor changes it, or as it is where that changes nothing. An equals sign may stand before it in the file.
+    static string Rewrite(string formula, string sheet, int row, int col, CopyVisitor visitor) {
+        int from = 0;
+        while (from < formula.Length && (formula[from] == '=' || char.IsWhiteSpace(formula[from]))) from++;
+        string plain = ForParser(formula[from..]), now = FormulaConverter.ModifyA1(plain,sheet,row,col,visitor);
+        return now == plain ? formula : formula[..from] + now;
+    }
 
     // Partition in the original sheet, then move surviving intervals. An
     // inserted band inherits the pattern of the preceding row or column.
@@ -96,7 +135,7 @@ public static partial class WorkbookIO {
         int top = areas.Min(a=>a.FirstRow)+1, left = areas.Min(a=>a.FirstColumn)+1, bottom = areas.Max(a=>a.LastRow)+1;
         var bands = new RuleBands(refs,sheet);
         string[] texts = fields.Select(f=>f.Value.StartsWith('=') ? f.Value[1..] : f.Value).ToArray();
-        foreach (var text in texts) FormulaConverter.ModifyA1(text,sheet,top,left,bands);
+        foreach (var text in texts) Rewrite(text,sheet,top,left,bands);
         if (!bands.Compare || bands.Complex) return AdjustFeatures(rule,sheet,refs) ? new() {rule} : new();
 
         bool here = refs.Moves(sheet);

@@ -72,6 +72,7 @@ private final class WorksheetMenuProbe: NSObject {
                     else if CommandLine.arguments.contains("--worksheet-writeback-only") { try await worksheetWriteback(viewer); try await worksheetApplyFunction(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-transform-only") { try await worksheetApplyFunction(viewer) }
                     else if CommandLine.arguments.contains("--trend-scores-only") { try await chiSquareTrendScores(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-formulas-only") { try await worksheetFormulas(viewer) }
                     else {
                         try await run(viewer)
                         try await chiSquareTrendScores(viewer)
@@ -83,6 +84,7 @@ private final class WorksheetMenuProbe: NSObject {
                         try await worksheetRepeat(viewer)
                         try await worksheetWriteback(viewer)
                         try await worksheetApplyFunction(viewer)
+                        try await worksheetFormulas(viewer)
                     }
                     print("PASS: selection and combined analysis workflows"); fflush(stdout)
                 }
@@ -1654,4 +1656,137 @@ final class StandInSnapshotUpload: NSObject, WKURLSchemeTask {
     func didReceive(_ data: Data) { events.append("data"); self.data.append(data) }
     func didFinish() { events.append("finish") }
     func didFailWithError(_ error: Error) { events.append("fail") }
+}
+
+extension AnalysisWorkflowTests {
+    /// Formulas in a new worksheet that was never saved (Mac 1.4.0). The numbers and the formulas go in by real key events. Their
+    /// results are there at once, also in the worksheet that Recover Worksheet brings back, and an analysis takes them.
+    @MainActor static func worksheetFormulas(_ viewer: Viewer) async throws {
+        let codes: [Character: UInt16] = ["D": 2, "\t": 48, "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "=": 24, "*": 28, "A": 0,
+            "\r": 36, "\u{F700}": 126, "\u{F703}": 124]
+        func press(_ grid: Document, _ keys: String, pause: UInt64 = 40) async throws {
+            viewer.window.makeKeyAndOrderFront(nil); viewer.window.makeFirstResponder(grid.web)
+            for key in keys {
+                let arrow = key == "\u{F700}" || key == "\u{F703}", shifted = "*AD".contains(key)
+                let flags: NSEvent.ModifierFlags = arrow ? [.function, .numericPad] : shifted ? .shift : []
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    viewer.window.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: viewer.window.windowNumber,
+                        context: nil, characters: String(key), charactersIgnoringModifiers: String(key), isARepeat: false, keyCode: codes[key]!)!)
+                }
+                if pause > 0 { try await Task.sleep(nanoseconds: pause * 1_000_000) }
+            }
+        }
+        /// Keys that come faster than the page can take them, from cell (x, y) on. The page is at work for 60 of every 70 ms. `click` selects the cell by the mouse.
+        func hurried(_ grid: Document, _ x: Int, _ y: Int, _ keys: String, click: Bool = false) async throws {
+            _ = try await js(grid, "statsDirectGrid.selectCells({x:\(click ? 0 : x),y:\(y),width:1,height:1});document.querySelector('.canvas canvas').focus();window.typedKeys=0;" +
+                "window.countKeys??=()=>{window.typedKeys++};addEventListener('keydown',window.countKeys,true);" +
+                "window.atWork=setInterval(()=>{const end=performance.now()+60;while(performance.now()<end);},70);true")
+            if click {
+                let place = try await js(grid, "(()=>{const r=document.querySelector('.canvas canvas').getBoundingClientRect();return [r.left+48+\(x)*178+60,r.top+36+\(y)*29+14]})()") as? [Double] ?? [0, 0]
+                let location = grid.web.convert(NSPoint(x: place[0], y: grid.web.isFlipped ? place[1] : grid.web.bounds.height - place[1]), to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    viewer.window.sendEvent(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: viewer.window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!)
+                }
+            }
+            try await press(grid, keys, pause: 0)
+            // Reading the cells ends an open entry, so nothing is read before the page has taken every key.
+            try await wait { (try await js(grid, "window.typedKeys") as? Int ?? 0) >= keys.count }
+            _ = try await js(grid, "clearInterval(window.atWork);removeEventListener('keydown',window.countKeys,true);true")
+        }
+        func column(_ grid: Document, _ index: Int, _ rows: Int) async throws -> String {
+            try await js(grid, "(()=>{try{return statsDirectGrid.columnValues({columns:[\(index)],first:1,last:\(rows)}).columns[0].values.join(' ')}catch(error){return String(error.message)}})()") as? String ?? ""
+        }
+        func shows(_ grid: Document, _ index: Int, _ expected: String, _ message: String) async throws {
+            let rows = expected.split(separator: " ").count, end = Date().addingTimeInterval(15)
+            var seen = ""
+            repeat { try await Task.sleep(nanoseconds: 50_000_000); seen = try await column(grid, index, rows) } while seen != expected && Date() < end
+            try check(seen == expected, message + (seen == expected ? "" : " (wanted \(expected), found \(seen))"))
+        }
+
+        viewer.newWorksheet()
+        guard let grid = viewer.active, grid.kind == "grid" else { try check(false, "a new worksheet opens"); return }
+        try await wait { try await yes(grid, "!!document.querySelector('.canvas canvas') && window.statsDirectGrid?.analysisSource().name.endsWith(' / Sheet 1')") }
+        try check(grid.workbookID == nil && grid.openedFileURL == nil, "the new worksheet has no file")
+        viewer.window.makeKeyAndOrderFront(nil); viewer.window.makeFirstResponder(grid.web)
+        _ = try await js(grid, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1});document.querySelector('.canvas canvas').focus();true")
+        try await press(grid, "12\r15\r21\r8\r")
+        try await shows(grid, 0, "12 15 21 8", "numbers typed in a new worksheet")
+        try await press(grid, "\u{F700}\u{F700}\u{F700}\u{F700}\u{F703}=A1*2\r")
+        try await shows(grid, 1, "24", "=A1*2 typed in a worksheet that was never saved shows its result")
+        try await press(grid, "=A2*2\r=A3*2\r=A4*2\r")
+        try await shows(grid, 1, "24 30 42 16", "formulas typed one below the other show their results")
+
+        // A cell, its editor and the focus once changed hands in later steps of the page, and a key that came before them was lost: 15 became 5.
+        let many = (101...140).map(String.init)
+        try await hurried(grid, 3, 0, many.joined(separator: "\r") + "\r")
+        try await shows(grid, 3, many.joined(separator: " "), "forty numbers typed without a pause keep every digit, also where the worksheet scrolls")
+        try await hurried(grid, 4, 0, "=D1*2\r=D2*2\r=D3*2\r")
+        try await shows(grid, 4, "202 204 206", "formulas typed without a pause keep every character")
+        try await hurried(grid, 5, 0, "12\t34\t56\r")
+        for (index, value) in [(5, "12"), (6, "34"), (7, "56")] { try await shows(grid, index, value, "\(value), typed with Tab and without a pause, keeps its digits") }
+        try await hurried(grid, 2, 1, "987\r", click: true)
+        try check(try await js(grid, "statsDirectGrid.columnValues({columns:[2],first:2,last:2}).columns[0].values.join()") as? String == "987", "a number typed straight after a click keeps its digits")
+        // React would draw what the app selects in a later step of the page, and a key that came before it went to the cell of before.
+        try check(try await js(grid, "(()=>{const at=()=>document.querySelector('label[for=cellValue]').textContent,seen=[];statsDirectGrid.selectCells({x:6,y:3,width:1,height:1});seen.push(at());" +
+            "statsDirectGrid.worksheetCommand('goToCell',{address:'H2'});seen.push(at());statsDirectGrid.editCommand('selectAll');seen.push(at());return seen.join(' ')})()") as? String == "G4 H2 A1",
+            "a cell that the app selects is shown before the next key can come")
+
+        guard grid.web.responds(to: NSSelectorFromString("_webProcessIdentifier")), let pid = grid.web.value(forKey: "_webProcessIdentifier") as? NSNumber, pid.int32Value > 1 else {
+            try check(false, "WebKit gives the number of this worksheet's own renderer"); return
+        }
+        try check(kill(pid.int32Value, SIGKILL) == 0, "ended the renderer of the worksheet with typed formulas by its own number")
+        try await wait { grid.gridUnavailable }
+        let recover = grid.item.view?.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Recover Worksheet" }
+        try check(recover != nil, "the stopped worksheet offers Recover Worksheet")
+        recover?.performClick(nil)
+        try await wait {
+            guard let next = viewer.active, next !== grid, next.kind == "grid", next.recoveredCopy, next.recoveryParent == nil, next.pendingWorkbook == nil else { return false }
+            return try await yes(next, "!!document.querySelector('.canvas canvas')")
+        }
+        let recovered = viewer.active!
+        try await shows(recovered, 1, "24 30 42 16", "the recovered worksheet has the results of its formulas")
+        viewer.window.makeKeyAndOrderFront(nil); viewer.window.makeFirstResponder(recovered.web)
+        _ = try await js(recovered, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1});document.querySelector('.canvas canvas').focus();true")
+        try await press(recovered, "20\r")
+        try await shows(recovered, 1, "40 30 42 16", "a number typed after the recovery changes the formula that reads it")
+
+        // Typed as a person types: the next digit comes when the value field has opened for the first.
+        _ = try await js(recovered, "statsDirectGrid.selectCells({x:1,y:3,width:1,height:1});document.querySelector('.canvas canvas').focus();true")
+        try await press(recovered, "7")
+        try await wait { try await yes(recovered, "document.activeElement?.id==='cellValue' && document.activeElement.value==='7'") }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try await press(recovered, "8\r")
+        try await shows(recovered, 1, "40 30 42 78", "78 typed digit by digit over a formula takes its place")
+        _ = try await js(recovered, "statsDirectGrid.undo();true")
+        try await shows(recovered, 1, "40 30 42 16", "one Undo brings the formula back")
+
+        // (What is open stays open until the end, so that a failure can be described.)
+        let report = viewer.makeReport(), results = report.reportEntries?.count ?? 0
+        viewer.tabs.selectTabViewItem(recovered.item)
+        _ = try await js(recovered, "statsDirectGrid.selectCells({x:1,y:0,width:1,height:4});true")
+        viewer.openAnalysisOperation("UnivariateSummary", label: "Univariate Summary", sourceID: recovered.id)
+        let summary = viewer.active!
+        let go = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
+        // The form asks for the column, unless the selection has answered that, and for what to calculate.
+        try await wait {
+            if report.reportEntries?.count == results + 1 { return true }
+            if try await yes(summary, "!!" + go) { _ = try await js(summary, go + ".click();true") }
+            return false
+        }
+        let text = (report.reportEntries?.last?.body ?? "").replacingOccurrences(of: "<[^>]+>|&nbsp;", with: " ", options: .regularExpression).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        let missing = ["Valid data 4", "Sum 128", "Mean 32"].filter { !text.contains($0) }
+        try check(missing.isEmpty, "Univariate Summary takes the results of the four formulas: sum 128, mean 32" + (missing.isEmpty ? "" : " (not found: \(missing.joined(separator: ", ")) in \(text.prefix(500)))"))
+
+        // A form that reads the worksheet again, as when its calculation ends, leaves the number that somebody is typing alone.
+        viewer.tabs.selectTabViewItem(recovered.item)
+        _ = try await js(recovered, "statsDirectGrid.selectCells({x:2,y:0,width:1,height:1});document.querySelector('.canvas canvas').focus();true")
+        try await press(recovered, "13")
+        var refreshed = false
+        viewer.refreshOperationSource(summary) { refreshed = true }
+        try await wait { refreshed }
+        try await press(recovered, "8\r")
+        try await shows(recovered, 2, "138", "a number typed while a form reads the worksheet keeps all its digits")
+        for doc in [summary, report, recovered] { viewer.remove(doc) }
+    }
 }

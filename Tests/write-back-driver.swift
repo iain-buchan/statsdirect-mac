@@ -89,25 +89,32 @@ struct WriteBackTests {
             let request:[String:Any]=["frames":[["columns":1,"rows":2,"lengths":[1],"cells":[["col":0,"row":0,"text":"output"],["col":0,"row":1,"text":"7","kind":"number"]]]],"placement":placement,"range":["columns":columns]]
             return try await withCheckedThrowingContinuation { continuation in v.writeAnalysisFrames(request,to:formatted) {continuation.resume(with:$0)} }
         }
+        // The file's formulas have no saved results. StatsDirect works them out, and again after each change, so a reading waits for them.
+        @MainActor func worksheetText(_ fault:String,_ holds:(String)->Bool) async throws -> String {
+            var text=""
+            do {
+                try await ProviderLearningTests.wait {
+                    let read=try? await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
+                    text=read?["csv"] as? String ?? ""
+                    return holds(text)
+                }
+            } catch {throw DriverCheckFailure(description:"\(fault): \(text)")}
+            return text
+        }
         _=try await write("FirstColumn",[])
-        let moved=try await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
-        try check((moved["csv"] as? String)?.hasPrefix("output,dose,double")==true,"Formatted column movement \(moved)")
+        let moved=try await worksheetText("Formatted column movement") {$0.hasPrefix("output,dose,double,,,,,,,,\r\n7,2,4,") && $0.contains(",keep,,,,4,8\r\n")}
         _=try await write("AfterSelection",[1])
-        let tableExpanded=try await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
-        try check((tableExpanded["csv"] as? String)?.hasPrefix("output,dose,output,double")==true,"Insertion inside an Excel table was blocked")
+        _=try await worksheetText("Insertion inside an Excel table was blocked") {$0.hasPrefix("output,dose,output,double,") && $0.contains("\r\n7,2,7,4,")}
         _=try await v.learningJavaScript(formatted,"({ok:(statsDirectGrid.undo(),true)})")
         _=try await write("AfterSelection",[5])
-        let mergeExpanded=try await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
-        try check(mergeExpanded["csv"] as? String != moved["csv"] as? String,"Insertion inside a merged heading was blocked")
+        _=try await worksheetText("Insertion inside a merged heading was blocked") {$0.hasPrefix("output,dose,double,,,,output,") && $0.contains("\r\n7,2,4,,,,7,")}
         _=try await v.learningJavaScript(formatted,"({ok:(statsDirectGrid.undo(),true)})")
         do {_=try await write("AfterSelection",[9]); throw DriverCheckFailure(description:"An insertion split an array formula")}
         catch let error as DriverCheckFailure {throw error}
         catch {try check(error.localizedDescription.contains("array formula"),"Unexpected refusal: \(error)")}
-        let after=try await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
-        try check(after["csv"] as? String==moved["csv"] as? String,"Refusal changed the worksheet")
+        _=try await worksheetText("Refusal changed the worksheet, which held \(moved)") {$0==moved}
         _=try await v.learningJavaScript(formatted,"({ok:(statsDirectGrid.undo(),true)})")
-        let restored=try await v.learningJavaScript(formatted,"({csv:statsDirectGrid.csvData()})")
-        try check((restored["csv"] as? String)?.hasPrefix("dose,double")==true,"Undo did not restore formatted workbook")
+        _=try await worksheetText("Undo did not restore formatted workbook") {$0.hasPrefix("dose,double,") && $0.contains("\r\n2,4,")}
         let stale=try await v.learningJavaScript(formatted,"(()=>{const p=statsDirectGrid.prepareWriteFrames({frames:[{columns:1,lengths:[1],cells:[{col:0,row:1,text:'9'}]}],placement:'FirstColumn'});statsDirectGrid.redo();try{statsDirectGrid.writeFrames({token:p.token});return {refused:false};}catch(e){return {refused:e.message.includes('changed while checking')};}})()")
         try check(stale["refused"] as? Bool == true,"A stale insertion plan was committed")
         print("PASS: native file-backed insertion preflight with table and merged-heading expansion, names/formulas/formatting, array refusal before mutation, and undo")

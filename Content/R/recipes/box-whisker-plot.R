@@ -44,8 +44,14 @@ sd_box_summary <- function(x, method, inner, outer, confidence) {
     other <- mean(x)
     box <- q[c(1, 3)]
     if (method == 1L) {
-      fence_inner <- box + c(-1, 1) * 1.5 * diff(box)
-      fence_outer <- box + c(-1, 1) * 3 * diff(box)
+      # A value that only the rounding of the arithmetic sets apart from a fence
+      # lies on it, not beyond it.
+      on_value <- function(fence) {
+        near <- x[which.min(abs(x - fence))]
+        if (abs(near - fence) <= 1e-14 * max(abs(limits))) near else fence
+      }
+      fence_inner <- sapply(box + c(-1, 1) * 1.5 * diff(box), on_value)
+      fence_outer <- sapply(box + c(-1, 1) * 3 * diff(box), on_value)
     } else {
       fence_inner <- quantile(x, if (method == 4L) c(0.09, 0.91) else c(0.1, 0.9),
                               type = 6, names = FALSE)

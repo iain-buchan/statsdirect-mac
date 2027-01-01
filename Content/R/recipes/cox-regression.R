@@ -27,26 +27,51 @@ sd_own <- tail(make.unique(c(names(sd_data), "time", "censor", "sd_stratum")), 3
 sd_data[sd_own] <- list(time, censor, if (is.null(stratum)) rep(1, length(time)) else stratum)
 sd_terms <- encodeString(names(predictors), quote = "`")
 sd_terms[names(predictors) == "."] <- "I(`.`)"
-model <- reformulate(c(sd_terms,
+# Only contrasts within risk sets inform this model. In each stratum all later
+# risk sets are subsets of the one at its first event. Remove redundant columns
+# there in the order selected, keeping the same complete subjects for the fit.
+sd_rows <- complete.cases(sd_data)
+sd_sets <- split(which(sd_rows), sd_data[[sd_own[3]]][sd_rows])
+sd_x <- matrix(0, nrow(sd_data), length(predictors))
+for (rows in sd_sets) {
+  events <- rows[censor[rows] == 1]
+  if (!length(events)) next
+  risk <- rows[time[rows] >= min(time[events])]
+  values <- as.matrix(sd_data[risk, names(predictors), drop = FALSE])
+  sd_x[risk, ] <- sweep(values, 2, values[1, ], "-")
+}
+sd_qr <- qr(sd_x, tol = 1e-6)
+sd_kept <- sort(sd_qr$pivot[seq_len(sd_qr$rank)])
+if (length(sd_kept) < length(predictors)) {
+  cat("Dropped predictors with no independent variation in risk sets:",
+      paste(names(predictors)[!seq_along(predictors) %in% sd_kept], collapse = ", "), "\n")
+  sd_data <- sd_data[sd_rows, , drop = FALSE]
+}
+model <- reformulate(c(if (length(sd_kept)) sd_terms[sd_kept] else "1",
                        if (!is.null(stratum)) paste0("strata(", encodeString(sd_own[3], quote = "`"), ")")),
                      response = call("Surv", as.name(sd_own[1]), as.name(sd_own[2])))
 fit <- eval(bquote(coxph(.(model), data = sd_data, ties = "breslow")))
-print(summary(fit, conf.int = confidence))
+if (length(sd_kept)) print(summary(fit, conf.int = confidence))
 
 # The report's lines to 6 places
-six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
-ll <- fit$loglik                     # log likelihood without, then with, the covariates
+ll <- rep_len(fit$loglik, 2)         # log likelihood without, then with, the covariates
 dev <- 2 * (ll[2] - ll[1])
 df <- sum(!is.na(coef(fit)))
 cat(fit$n, "subjects with", fit$nevent, "events\n")
 cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
     pv(if (df > 0) pchisq(dev, df, lower.tail = FALSE) else NA_real_), "\n")
-s <- summary(fit)$coefficients
-s[is.na(s[, "coef"]), ] <- NA_real_
+s <- matrix(NA_real_, length(predictors), 5, dimnames = list(names(predictors),
+            c("coef", "exp(coef)", "se(coef)", "z", "Pr(>|z|)")))
+if (length(sd_kept)) {
+  estimates <- summary(fit)$coefficients
+  s[sd_kept, ] <- estimates[, colnames(s), drop = FALSE]
+  s[is.na(s[, "coef"]), ] <- NA_real_
+}
 for (i in seq_len(nrow(s))) cat(paste(rownames(s)[i], paste0("b", i, " =")), six(s[i, "coef"]), " z =", six(s[i, "z"]), " ", pv(s[i, "Pr(>|z|)"]), "\n")
 
 # Hazard ratios: exp of the coefficient, with Wald limits on the log scale

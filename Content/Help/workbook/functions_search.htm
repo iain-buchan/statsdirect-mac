@@ -14,7 +14,23 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions: Search</h1>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">CHOOSE</span><span style="color: #000000;">(Index, Item list)</span>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ADDRESS</span><span style="color: #000000;">(row, column [,type] [,A1 style] [,worksheet])</span>
+        </p>
+        <p><span style="color: #000000;">Address of a cell as text. Type 1 gives $A$1, 2 gives A$1, 3 gives $A1 and 4 gives A1.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COLUMN, INDIRECT, ROW</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AREAS</span><span style="color: #000000;">(reference)</span>
+        </p>
+        <p><span style="color: #000000;">Number of separate areas in a reference.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COLUMNS, ROWS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CHOOSE</span><span style="color: #000000;">(index, item list)</span>
         </p>
         <p><span style="color: #000000;">Value, from a list of items, indicated by the supplied index number. The index number can also be a cell reference or a formula that returns a value from 1 to 29.</span>
         </p>
@@ -44,7 +60,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">COUNTA</span><span style="color: #000000;">(expression list)</span>
         </p>
-        <p><span style="color: #000000;">Number of non-blank values in the supplied list of </span><span style="color: #000000;">expressions, e.g. COUNTA(32, 45, "Earnings", " ") returns 4.</span>
+        <p><span style="color: #000000;">Number of non-blank values in the supplied list of expressions, e.g. COUNTA(32, 45, "Earnings", " ") returns 4.</span>
         </p>
         <p><span style="color: #000000;">See also: AVERAGE, COUNT, PRODUCT, SUM</span>
         </p>
@@ -63,23 +79,39 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: EXACT, LEN, MID, SEARCH</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">HLOOKUP</span><span style="color: #000000;">(search item, search range, row index)</span>
+        <p><span style="font-weight: bold;color: #000000;">FORMULATEXT</span><span style="color: #000000;">(reference)</span>
         </p>
-        <p><span style="color: #000000;">Searches the top row of the specified search range for the search item and returns the contents of the cell in the same column as the search item and row given by row index. Contents in first row must be in ascending order (e.g. -1,0,1,...A,...Z,FALSE,TRUE).</span>
+        <p><span style="color: #000000;">The formula of a cell as text.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: ISFORMULA</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HLOOKUP</span><span style="color: #000000;">(search item, search range, row index [,FALSE])</span>
+        </p>
+        <p><span style="color: #000000;">Searches the top row of the specified search range for the search item and returns the contents of the cell in the same column as the search item and row given by row index. Contents in first row must be in ascending order (e.g. -1,0,1,...A,...Z,FALSE,TRUE), unless you give FALSE as the fourth argument: then only an exact match counts.</span>
         </p>
         <p><span style="color: #000000;">See also: INDEX, LOOKUP, MATCH, VLOOKUP</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HYPERLINK</span><span style="color: #000000;">(address [,text])</span>
+        </p>
+        <p><span style="color: #000000;">Shows the text, or the address if no text is given. StatsDirect for Mac takes only links within the worksheet, such as HYPERLINK("#A1","Top").</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">INDEX</span><span style="color: #000000;">(reference [,row] [,column] [,range number])</span>
         </p>
-        <p><span style="color: #000000;">Returns the contents of a cell in a specified reference range. If there is more than one range, each reference is separated by commas and the whole reference enclosed in parentheses (e.g. (A1:C6, B7:E14)).In this case, range number refers to the range from which data is returned.</span>
+        <p><span style="color: #000000;">Returns the contents of a cell in a specified reference range. If there is more than one range, each reference is separated by commas and the whole reference enclosed in parentheses (e.g. (A1:C6, B7:E14)). In this case, range number refers to the range from which data is returned.</span>
         </p>
         <p><span style="color: #000000;">See also: CHOOSE, HLOOKUP, LOOKUP, MATCH, VLOOKUP</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">INDIRECT</span><span style="color: #000000;">(reference)</span>
         </p>
-        <p><span style="color: #000000;">Returns the contents of the cell referenced by the specified cell, e.g. INDIRECT(C1) returns the contents of cell D1 if cell C1 contains "D1".</span>
+        <p><span style="color: #000000;">Returns the contents of the cell referenced by the specified cell.</span>
+        </p>
+        <p><span style="color: #000000;">e.g. INDIRECT(C1) returns the contents of cell D1 if cell C1 contains "D1"</span>
         </p>
         <p><span style="color: #000000;">See also: OFFSET</span>
         </p>
@@ -100,28 +132,60 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">OFFSET</span><span style="color: #000000;">(reference, rows, columns [,height] [,width])</span>
         </p>
-        <p><span style="color: #000000;">Returns the contents of a range that is offset from a starting point, given by the reference, in the spreadsheet, e.g. OFFSET(A1, 2, 4, 3, 2) refers to the range E3:F5.</span>
+        <p><span style="color: #000000;">Returns the contents of a range that is offset from a starting point, given by the reference, in the spreadsheet. E.g. OFFSET(A1, 2, 4, 3, 2) refers to the range E3:F5.</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ROW</span><span style="color: #000000;">(reference)</span>
+        </p>
+        <p><span style="color: #000000;">Returns the row number of the supplied reference.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COLUMN, ROWS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ROWS</span><span style="color: #000000;">(range)</span>
+        </p>
+        <p><span style="color: #000000;">Returns the number of rows in a range reference.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COLUMNS, ROW</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SEARCH</span><span style="color: #000000;">(search text, text [,start position])</span>
         </p>
-        <p><span style="color: #000000;">Locates the position of the first character of a specified text string (search text) within another text string. Start position is the character position where the search begins (default is 1).</span>
+        <p><span style="color: #000000;">Locates the position of the first character of a specified text string (search text) within another text string. Start position is the character position where the search begins (default is 1)</span>
         </p>
         <p><span style="color: #000000;">See also: FIND, MID, REPLACE, SUBSTITUTE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SUBSTITUTE</span><span style="color: #000000;">(text, old text, new text [, instance])</span>
         </p>
-        <p><span style="color: #000000;">Replaces a specified text string (old text), occurring within another text string (text), with a new text string. Instance specifies the occurrence of old text to replace (omission replaces every instance), e.g. SUBSTITUTE ("Shipment 45, Bin 45", "45", "52", 2) returns Shipment 45, Bin 52.</span>
+        <p><span style="color: #000000;">Replaces a specified text string (old text), occurring within another text string (text), with a new text string. Instance specifies the occurrence of old text to replace (omission replaces every instance); e.g.: SUBSTITUTE ("Shipment 45, Bin 45", "45", "52", 2) returns Shipment 45, Bin 52.</span>
         </p>
         <p><span style="color: #000000;">See also: REPLACE, TRIM</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">VLOOKUP</span><span style="color: #000000;">(search item, search range, column index)</span>
+        <p><span style="font-weight: bold;color: #000000;">VLOOKUP</span><span style="color: #000000;">(search item, search range, column index [,FALSE])</span>
         </p>
-        <p><span style="color: #000000;">Compares the information in the first column of the search range to the supplied search item. When a match is found, information located in the same row and supplied column (column index) is returned.</span>
+        <p><span style="color: #000000;">Compares the information in the first column of the search range to the supplied search item. When a match is found, information located in the same row and supplied column (column index) is returned. With FALSE as the fourth argument only an exact match counts. Without it the first column must be in ascending order, and the nearest smaller item is taken if there is no exact match.</span>
         </p>
         <p><span style="color: #000000;">See also: HLOOKUP, INDEX, LOOKUP, MATCH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">XLOOKUP</span><span style="color: #000000;">(value, search range, result range [,value if not found] [,match] [,direction])</span>
+        </p>
+        <p><span style="color: #000000;">Finds the value in the search range and gives what stands in the same place of the result range. Without more arguments the match is exact.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: INDEX, VLOOKUP, XMATCH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">XMATCH</span><span style="color: #000000;">(value, search range [,match] [,direction])</span>
+        </p>
+        <p><span style="color: #000000;">Place of the value in the search range. Without more arguments the match is exact.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MATCH, XLOOKUP</span>
         </p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

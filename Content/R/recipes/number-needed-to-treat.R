@@ -2,6 +2,14 @@
 # From the help's R code (clinical_epidemiology/nnt.htm); the data and settings above come from the run.
 # settings: nc = nc, xc = xc, nt = nt, xt = xt, level = cco, brr = brr
 
+# As in the report: whole numbers, and the larger number of each pair is the total
+control <- sort(round(c(xc, nc)))
+treated <- sort(round(c(xt, nt)))
+xc <- control[1]
+nc <- control[2]
+xt <- treated[1]
+nt <- treated[2]
+
 # Number needed to treat: the StatsDirect help example (Haynes and Sackett 1993, a trial
 # of an ACE inhibitor in severe congestive heart failure: 123 of 607 controls and 94 of
 # 607 treated patients died within six months) in R

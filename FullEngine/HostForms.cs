@@ -26,7 +26,7 @@ internal sealed partial class OperationHost {
             foreach (var p in parameters) {
                 if (!Acquire(p, processor, working)) continue;
                 var descriptor = HostParameters.Describe(p, processor, working, Preferences, GroupsByIdentifier);
-                if (DefaultConfidence(p)) values[Key(p)] = JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100);
+                if (DefaultConfidence(p)) values[Key(p)] = JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100, OperationSessions.Json);
                 else {
                     descriptor["name"] = Key(p);
                     fields.Add(descriptor);
@@ -57,7 +57,7 @@ internal sealed partial class OperationHost {
                 var accepted = new List<(Parameter parameter, JsonElement input, ParameterBag filled, Dictionary<string, object> descriptor)>();
                 foreach (var p in parameters) {
                     if (!Acquire(p, processor, working)) continue;
-                    if (DefaultConfidence(p)) values[Key(p)] = JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100);
+                    if (DefaultConfidence(p)) values[Key(p)] = JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100, OperationSessions.Json);
                     if (!values.TryGetValue(Key(p), out var input)) throw new ArgumentException("Complete " + p.Prompt(processor, working) + ".");
                     var descriptor = HostParameters.Describe(p, processor, working, Preferences, GroupsByIdentifier);
                     var parsed = HostParameters.Parse(p, input, processor, working, this);

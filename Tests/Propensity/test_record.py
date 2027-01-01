@@ -176,6 +176,36 @@ for order, caliper in (('largest', None), ('largest', .2), ('data', None), ('dat
             assert edited != written['text']
             waiting.append(('an edited order and caliper give the match for those choices in R', edited +
                             '\nstopifnot(identical(fittedPairs,selected), length(tr)<185)\n', [], []))
+# Numbers that a formula worked out reach the page, the record and the script without the rounding of the worksheet's arithmetic: 3*0.1, which is
+# stored as 0.30000000000000004, is the group and the level that 0.3 is. A worksheet without such numbers is left as it was read.
+typed = columns(lambda j, person: {1: .3 if person[0] == 1 else .1, 5: .7 if person[4] == 1 else .6}.get(j, person[j - 1]), True)
+check(ask(propensitySheet=json.dumps({'type': 'sheet', 'sheet': 'Regression', 'book': 'Teaching', 'columns': typed}))['text'] is None,
+      'a worksheet of typed values goes to the page as it was read')
+worked = copy.deepcopy(typed)
+for j, number, parts in ((0, .3, (3 * .1, .3)), (4, .7, (7 * .1, .7)), (4, .6, (.9 - .3, .6))):
+    places = [k for k, value in enumerate(typed[j]['values']) if value == number]
+    for k, place in enumerate(places): worked[j]['values'][place] = parts[k % 2]
+assert len({v for v in worked[0]['values'] if isinstance(v, float)}) == 3 and len({v for v in worked[4]['values'] if isinstance(v, float)}) == 4
+seen = json.loads(ask(propensitySheet=json.dumps({'type': 'sheet', 'sheet': 'Regression', 'book': 'Tëaching', 'columns': worked}))['text'])
+check(seen == {'type': 'sheet', 'sheet': 'Regression', 'book': 'Tëaching', 'columns': typed}, 'numbers that a formula worked out reach the page as they are meant', seen['columns'][0]['values'][:12])
+settings = {'exposure': 'A', 'treated': '0.3', 'control': '0.1', 'outcome': 'I', 'binary': False, 'event': '', 'id': 'J',
+            'vars': [{'letter': 'BCDEFGH'[i], 'name': 'Column %d' % (i + 2), 'kind': 'factor' if i in (2, 3) else 'linear', 'levels': {2: ['black', 'hispan', 'white'], 3: ['0.6', '0.7']}.get(i)}
+                     for i in range(7)], 'target': 'ATT', 'interaction': None, 'includeEffect': True, 'rows': ROWS}
+kept = record(settings, seen['columns'])
+assert isinstance(kept, dict), kept
+written, plain = script(kept, worked), script(kept, typed)
+check(written['hasRecipe'] and not written['dataUnavailable'] and 'has changed' not in written['text'], 'the script finds them again in the cells of the worksheet', written['detail'])
+stamped = lambda text: [line for line in text.split('\n') if not line.startswith('#')]
+check(stamped(written['text']) == stamped(plain['text']) and '0.30000000000000004' not in written['text'], 'and is that of the same values typed')
+ages = copy.deepcopy(typed)
+ages[1]['values'] = [value * .1 * 10 if isinstance(value, float) else value for value in ages[1]['values']]
+assert sum(a != b for a, b in zip(ages[1]['values'], typed[1]['values'])) > 50
+before = script(record(settings, ages), ages)
+check(not before['dataUnavailable'] and 'has changed' not in before['text'] and stamped(before['text']) != stamped(plain['text']), 'a record from before has the values of the cells')
+different = copy.deepcopy(worked); different[0]['values'][30] = .5
+check(script(kept, different)['dataUnavailable'], 'a value that has changed is refused as before')
+waiting.append(('worked-out numbers: the script runs in R and gives the estimate of the guide', written['text'] +
+                '\nstopifnot(nrow(d)==614, sum(d$treated)==185, abs(difference - 1214.07122329) < 1e-6, abs(se - 798.15462783)<1e-6)\n', ['99.8154'], []))
 engine.stdin.close(); engine.wait(timeout=30)
 with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
     for (label, _, wanted, unwanted), (code, out, err) in zip(waiting, pool.map(lambda one: run(one[1]), waiting)):

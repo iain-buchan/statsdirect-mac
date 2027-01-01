@@ -15,6 +15,15 @@ export function loadLayout(store,sheet) {
   store.initialFormats=loadMap(sheet.styles);
   store.stylesOmitted=!!sheet.stylesOmitted;
   store.formats=new Map(store.initialFormats);
+  // By column, the first row, last row and code of each run of cells of the file: see numberFormatAt.
+  store.fileFormats=new Map();
+  const {codes=[],cells=[]}=sheet.numberFormats??{};
+  for(let i=0;i<cells.length;i+=4) {
+    const runs=store.fileFormats.get(cells[i])??[];
+    if(!runs.length)store.fileFormats.set(cells[i],runs);
+    runs.push({first:cells[i+1],last:cells[i+2],code:codes[cells[i+3]]});
+  }
+  for(const runs of store.fileFormats.values())runs.sort((a,b)=>a.first-b.first);
   store.initialComments=loadMap(sheet.comments);
   store.comments=new Map(store.initialComments);
   // Hyperlinks stay in the original workbook. Track only their positions and opaque identities.

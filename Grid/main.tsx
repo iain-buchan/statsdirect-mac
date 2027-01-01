@@ -1,3 +1,5 @@
+import {formulaHelp,visibleFormula} from './formula-entry.mjs';
+import {closeFormula, functionSlot, insertFunction, qualifiedReference, referenceSlot} from './formula-draft.mjs';
 import {filterSaveProblem, requireSavableFilters, requireFilterAccess, dataBlock, oneCell} from './worksheet-filter.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -6,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { DataEditorCore as DataEditor, ImageWindowLoaderImpl, sprites, CompactSelection, GridCellKind, type GridCell, type GridSelection, type Item, type DataEditorRef } from '@glideapps/glide-data-grid';
 import '@glideapps/glide-data-grid/dist/index.css';
 import './style.css';
+import {CalculationReview} from './CalculationReview';
 import {WorksheetRangePicker, type RangePickRequest} from './WorksheetRangePicker';
 import {Toolbar} from './toolbar';
 import {worksheetCommands} from './worksheet-commands.mjs';
@@ -17,7 +20,7 @@ import {answered, propensityColumns, propensitySheet, selectedColumns} from './p
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
 import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
-import { displayText } from './number-format.mjs';
+import { displayText, numberFormat, resultText, shownAsTime } from './number-format.mjs';
 import { percentTyped, readingNote } from './typed-entry.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
@@ -25,21 +28,24 @@ import { tutorInfo, tutorData, worksheetAIData, copilotSelection, localSummaryDa
 import { aiWorksheetState, selectionAddress, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer, pairedDifferencePlot, selectedMeasurementColumns } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
-import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
+import {analysisMetadata, emptyPickedColumn, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
+import { hostFormulaSession } from './formula-session.mjs';
+import { EngineCalculation } from './engine-calculation.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
 import { HiddenPasteDialog } from './HiddenPasteDialog';
 import { worksheetView, visibleCells, hiddenPasteAddress } from './worksheet-view.mjs';
 import { FrozenRows } from './FrozenRows';
 import { freezeLayout } from './worksheet-freeze.mjs';
 import { worksheetRenderers } from './worksheet-markers';
-import { WorksheetClipboard, clipboardCells, knownCells, pasteBlock, pastedNote } from './worksheet-clipboard.mjs';
+import { WorksheetClipboard, clipboardCells, pasteBlock, pastedMessage } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
 import { hiddenBeside, sortBlock, sortBlocked } from './worksheet-edits.mjs';
-import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, fittedWidths, fontFamily,
-  visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
+import { applyPageSetup, readPageSetup, cellAppearance, cellSide, columnLabel, columnPixels, fittedWidths, fontFamily, fontStyle,
+  shownNumber, textWidth, visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
 import { worksheetAction, prepareShift } from './worksheet-actions.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
+import { WorksheetJournal } from './worksheet-recovery.mjs';
 import { useColumnDragSelection } from './column-selection';
 import { activeAreaAlone, analysisWorksheetSelection, dataSelection, hasMultipleWorksheetAreas, noteSelection, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
 declare global {
@@ -49,6 +55,7 @@ declare global {
   }
 }
 const workbook = new WorkbookStore();
+const worksheetJournal = new WorksheetJournal();
 const worksheetClipboard = new WorksheetClipboard();
 let prepared: any = null;
 function prepareWriteFrames(request: any, sheetIndex: number) {
@@ -70,7 +77,7 @@ function prepareWriteFrames(request: any, sheetIndex: number) {
   const plan = planWriteBack(target, request?.frames, request?.placement, range,
     {backed: workbook.backed, startAtTop: !!sliceTarget});
   const token = crypto.randomUUID();
-  prepared = {token, sheet, plan, revision:workbook.revision, versions:workbook.sheets.map(s => [s.store, s.store.version])};
+  prepared = {token, sheet, plan, revision:workbook.contentRevision, versions:workbook.sheets.map(s => [s.store, s.store.version])};
   const inserts = workbook.sheets.map(sh => ({name:sh.name, inserts:[...sh.store.inserts,...(sh === sheet ? plan.inserts : [])]})).filter(sh => sh.inserts.length);
   return {token, inserts, worksheetEdits:workbook.worksheetEdits(sheet,plan.inserts), validate: !!workbook.backed && plan.inserts.length > 0};
 }
@@ -112,11 +119,40 @@ function stopControlClick(event: React.MouseEvent) {
   return true;
 }
 function hasSelection(s: GridSelection) { return !!s.current || s.columns.length > 0 || s.rows.length > 0; }
+function formulaCell(store: WorkbookStore['sheets'][number]['store'], [c,r]:Item) {
+  return store.formulaAuthoring && !store.locked && (!!store.formula(c,r) ||
+    numberFormat(store.entryFormat(c,r)).kind !== 'text');
+}
 function App() {
+  const loading=useRef<AbortController>();
+  const cancelLoad=()=>{loading.current?.abort();loading.current=undefined;};
   const [sheetIndex, setSheetIndex] = useState(0);
   const store = workbook.sheets[sheetIndex].store;
   const view = useMemo(() => worksheetView(store), [store, store.rows, store.columns.length, store.hiddenSpans]);
-  const renderers = useMemo(() => worksheetRenderers(view.rows), [view]);
+  // A worksheet being pointed at is a temporary, read-only view. The draft,
+  // active selection and native readers stay bound to their original sheet.
+  const [referenceSheet,setReferenceSheet] = useState<number>();
+  const displayIndex = referenceSheet ?? sheetIndex;
+  const displayStore = workbook.sheets[displayIndex].store;
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  // Only scroll the strip. In particular, pointing at another sheet in a
+  // formula must not move focus from the formula bar or scroll the page.
+  React.useLayoutEffect(() => {
+    const tab = selectedTab.current, strip = tab?.parentElement;
+    if (!tab || !strip) return;
+    const reveal = () => {
+      const visible = strip.getBoundingClientRect(), bounds = tab.getBoundingClientRect();
+      if (bounds.left < visible.left) strip.scrollLeft += bounds.left - visible.left;
+      else if (bounds.right > visible.right) strip.scrollLeft += bounds.right - visible.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [displayStore, displayIndex, workbook.sheets.length, workbook.sheets[displayIndex].name]);
+  const displayView = useMemo(() => displayStore === store ? view : worksheetView(displayStore),
+    [view,store,displayStore,displayStore.rows,displayStore.columns.length,displayStore.hiddenSpans]);
+  const renderers = useMemo(() => worksheetRenderers(displayView.rows), [displayView]);
   const imageWindowLoader = useMemo(() => new ImageWindowLoaderImpl(), []);
   const [dialog,setDialog] = useState<DialogRequest | null>(null);
   const [pendingPaste,setPendingPaste] = useState<{address:string;token:string;text:string;textCells?:any;cut?:boolean} | null>(null);
@@ -126,10 +162,34 @@ function App() {
   const modalWasOpen=useRef(false);
   const resize = useRef<{store:typeof store, version:number, widths:Map<number,number>}>();
   const [rangePick,setRangePick]=useState<RangePickRequest|null>(null);
+  const confirmRange = useRef<(()=>void)|null>(null);
+  const lastPickedHeading = useRef<{sheet:number,column:number,until:number}>();
   const [revision, refresh] = useState(0),
     [selection, setSelection] = useState<GridSelection>(empty),
     [message, setMessage] = useState('Ready'),
     [value, setValue] = useState('');
+  useEffect(() => {
+    const session = hostFormulaSession(workbook, postSnapshot);
+    if (session) {
+      // A formula can be typed only where there is an engine to work it out.
+      workbook.enableFormulaAuthoring();
+      (workbook as any).session=session;
+    }
+    // An absent channel grants no more trust than a declined session. Give only the calculator
+    // a refusal: the file may name a session this page cannot reach. Keep a live calculator on re-render.
+    if (session || !(workbook as any).calculator) {
+      const access = session ?? {info: null, declined: 'The formula engine is unavailable.'};
+      (workbook as any).calculator=new EngineCalculation(workbook, () => refresh(n=>n+1), access);
+      (workbook as any).calculator.load({});
+    }
+    const release=()=>{cancelLoad();prepared=null;};
+    const hide=(e:PageTransitionEvent)=>{if(!e.persisted)release();};
+    window.addEventListener('pagehide',hide);
+    return ()=>{
+      release();
+      window.removeEventListener('pagehide',hide);
+    };
+  }, []);
   const grid = useRef<DataEditorRef>(null),
     selectionRef = useRef(selection),
     selectedAll = useRef<GridSelection | null>(null),
@@ -152,7 +212,7 @@ function App() {
   const shown = useMemo(() => view.toGrid(selection) as GridSelection, [view, selection]);
   const readSelection = (): GridSelection => dataSelection(note(selectionRef.current));
   const selectionForAnalysis = () => analysisWorksheetSelection(readSelection(),
-    {workbook:workbook.revision, sheet:store.version, headerRow:!!store.headerRow});
+    {workbook:workbook.contentRevision, sheet:store.version, headerRow:!!store.headerRow});
   const endRangePick = (token:string, restore:boolean) => {
     const origin=pickOrigin.current;
     if (!origin || origin.token !== token) return;
@@ -173,7 +233,11 @@ function App() {
     extending.current = extension;
     setTimeout(() => { if (extending.current === extension) extending.current = undefined; }, 0);
   };
+  const formulaField = useRef<HTMLInputElement>(null);
+  const pointing = useRef<{prefix:string,suffix:string,token:string,original:string,start:[number,number],id:number}>();
+  const [pointSelection,setPointSelection]=useState<GridSelection>();
   const selectFromGrid = (displayed: GridSelection) => {
+    if(pointing.current || referenceSheet!==undefined || valueEdit.current?.rejected)return;
     const next: GridSelection = view.toWorksheet(displayed);
     const extension = extending.current;
     const previous = extension && extension.event.eventPhase !== Event.NONE ? extension.selection : undefined;
@@ -201,7 +265,44 @@ function App() {
       throw new Error('The worksheet or selection changed. Open the menu again on the cells you want.');
     return context;
   };
-  const valueEdit = useRef<{store: typeof store; cell: Item; version: number; original: string; text: string}>();
+  const valueEdit = useRef<{store: typeof store; cell: Item; version: number; revision:number; original: string; text: string; rejected?:string}>();
+  const [suggestion,setSuggestion]=useState(0);
+  const [caret,setCaret]=useState(0);
+  const fieldPosition=useRef<number>();
+  // Restore focus after Glide has closed the overlay and after React has
+  // installed the controlled value. Do not wait for a later animation frame,
+  // which can move the caret after the user's next keystroke.
+  React.useLayoutEffect(()=>{
+    const field=formulaField.current, pos=fieldPosition.current;
+    fieldPosition.current=undefined;
+    if(field && !field.disabled && pos!==undefined){
+      field.focus({preventScroll:true});
+      field.setSelectionRange(pos,pos);
+    }
+  });
+  const beginExpression=useCallback((text:string,position=text.length,cell=selectionRef.current.current?.cell)=>{
+    if(!cell || !formulaCell(store,cell))return false;
+    const field=formulaField.current;
+    if(field?.disabled)return false;
+    const edit=valueEdit.current;
+    if(edit){
+      if(edit.store!==store || edit.cell[0]!==cell[0] || edit.cell[1]!==cell[1])return false;
+      edit.text=text;
+      edit.rejected=undefined;
+    }else{
+      const original=store.editorText(...cell);
+      if(text!==original)valueEdit.current={store,cell,version:store.version,revision:workbook.revision,original,text};
+    }
+    native('cellValueEditing',{pending:!!valueEdit.current});
+    setValue(text);
+    setSuggestion(0);
+    setCaret(position);
+    if(field && !inlineEdit.current)field.focus({preventScroll:true});
+    if(field && field.value===text && !inlineEdit.current){
+      field.setSelectionRange(position,position);
+    }else fieldPosition.current=position;
+    return true;
+  },[store]);
   const inlineEdit = useRef<() => void>();
   const inlinePending = useRef(false);
   const inlineOrigin = useRef<{store:typeof store, version:number, cell?:Item}>();
@@ -213,7 +314,12 @@ function App() {
     if (inlinePending.current === pending) return;
     inlinePending.current = pending;
     native('cellValueEditing', {pending: pending || !!valueEdit.current});
-  }), [store]);
+  }, (text,position)=>{
+    const origin=inlineOrigin.current;
+    if(!origin?.cell || origin.store!==store || origin.version!==store.version)return false;
+    if(!text.startsWith('=') && !store.formula(...origin.cell))return false;
+    return beginExpression(text,position,origin.cell);
+  }), [store,beginExpression]);
   const [findOpen,setFindOpen]=useState(false), [findText,setFindText]=useState('');
   const [replaceOpen,setReplaceOpen]=useState(false), [replacement,setReplacement]=useState('');
   const [commandCatalogue, setCommandCatalogue] = useState<WorksheetCommand[]>([]);
@@ -268,7 +374,7 @@ function App() {
     if (visibilityChanged) native('worksheetVisibilityChanged');
     workbook.changed();
     refresh(n => n + 1);
-    native('changed');
+    native('changed',worksheetJournal.record(workbook));
   }, []);
   // Undo and Redo go through the edits of the whole workbook. As in Excel, a worksheet that changes behind the one shown comes to the front.
   const stepThroughEdits = (redo: boolean) => {
@@ -289,26 +395,51 @@ function App() {
   // Keep the field bound to the cell in which typing began. Leaving the field,
   // saving and analysing each commit the whole edit as a single Undo step.
   const finishValueEdit = useCallback((commit = true) => {
+    if (pointing.current) {
+      if (commit) return false;
+      pointing.current=undefined;
+      setPointSelection(undefined);
+    }
     if (commit) inlineEdit.current?.();
     const edit = valueEdit.current;
     if (!edit) return true;
-    valueEdit.current = undefined;
+    const formula = edit.text.startsWith('=') && formulaCell(edit.store,edit.cell);
+    const sameCell = edit.store.version === edit.version && workbook.sheets.some(sheet => sheet.store === edit.store);
     try {
-      if (commit && (edit.store.version !== edit.version || !workbook.sheets.some(sheet => sheet.store === edit.store)))
+      if (commit && (!sameCell || (formula && workbook.revision!==edit.revision)))
         throw new Error('The worksheet changed while you were typing. Check the cell and enter the value again.');
-      if (commit && edit.text !== edit.original && edit.store.type([[...edit.cell, edit.text]])) {
-        changed();
-        const note = readingNote(edit.text, edit.store.kind(...edit.cell), edit.store.entry(...edit.cell));
-        if (note) setMessage(note);
+      if (commit && edit.text !== edit.original) {
+        const text = formula ? closeFormula(edit.text,workbook.sheets.map(sheet=>sheet.name),edit.store.formulaNames) : edit.text;
+        if (edit.store.type([[...edit.cell,text]])) {
+          changed();
+          const note = readingNote(text, edit.store.kind(...edit.cell), edit.store.entry(...edit.cell));
+          if (note) setMessage(note);
+        }
+        if (formula) setValue(edit.store.editorText(...edit.cell));
       }
-      if (!commit) setValue(edit.original);
+      valueEdit.current = undefined;
+      setReferenceSheet(undefined);
+      if (!commit) {
+        setValue(sameCell ? edit.original : edit.store.editorText(...edit.cell));
+        if (edit.rejected || formula) setMessage('Edit cancelled');
+      }
+      if (commit && edit.store.formula(...edit.cell)) setMessage('Formula entered in '+columnName(edit.cell[0])+(edit.cell[1]+1));
       return true;
     } catch (error) {
       setMessage((error as Error).message);
-      setValue(edit.store.entry(...edit.cell));
+      if (formula || edit.original.startsWith('=')) {
+        edit.rejected=(error as Error).message;
+        setValue(edit.text);
+        // Refusal is still a pending edit. Save and statistical reads must
+        // continue to refuse until the draft is repaired or explicitly cancelled.
+        formulaField.current?.focus({preventScroll:true});
+      } else {
+        valueEdit.current=undefined;
+        setValue(edit.store.editorText(...edit.cell));
+      }
       return false;
     } finally {
-      native('cellValueEditing', {pending: inlinePending.current});
+      native('cellValueEditing', {pending: inlinePending.current || !!valueEdit.current});
     }
   }, [changed]);
   const commitForRead = () => {
@@ -327,25 +458,51 @@ function App() {
     }
   };
   const getCell = useCallback(([x, y]: Item): GridCell => {
+    const view=displayView, store=displayStore, sheetIndex=displayIndex;
     if (x < 0 || y < 0 || x >= view.columns.count || y >= view.rows.count) return {kind: GridCellKind.Loading, allowOverlay: false};
     const c = view.columns.at(x), r = view.rows.at(y);
-    const raw = store.get(c, r);
+    // The results last shown stay on screen while the next are worked out; they are held back from every use
+    // meanwhile (store.formulasStale).
+    const showLast = store.localCalculation && store.formulasStale && (workbook as any).calculator?.showsLast === true;
+    const raw = showLast ? ((store as any).cols[c]?.get(r) ?? '') : store.get(c, r);
     const kind = cellKind(store, c, r);
     const format = store.formats.get(c + ',' + r);
-    const displayData = displayText(raw,kind,format?.numberFormat,workbook.sheets[sheetIndex].date1904);
-    const appearance = cellAppearance(format,store.settings);
-    // A formula cell, or a cell of an array, spill or data-table result: Excel calculates it, and the store refuses edits to it.
-    const locked = store.locked || store.readOnly(c, r);
+    const fresh = store.localCalculation && (!store.formulasStale || showLast);
+    const preview=fresh ? store.calcPreview?.get(c+','+r) : undefined;
+    const awaited = preview===undefined && store.localCalculation && store.formulasStale && !showLast && store.readOnly(c,r);
+    const code = preview!==undefined ? store.numberFormatAt(c,r) : format?.numberFormat;
+    let displayData = preview!==undefined
+      ? '≈ '+resultText(preview,code,workbook.sheets[sheetIndex].date1904)
+      : awaited ? ((workbook as any).calculator?.state.status==='pending' ? '…' : 'Unavailable')
+      : displayText(raw,kind,code);
+    const whole = displayData, appearance:any = cellAppearance(format,store.settings);
+    // The number as the cell has room for it. The editor, the tooltip, copies and analyses keep every digit.
+    const number = preview!==undefined ? (typeof preview==='number' && !shownAsTime(preview,code) ? preview : undefined) :
+      !awaited && kind==='number' && raw!=='' ? Number(raw) : undefined;
+    const pixels = columnPixels(store.widths.get(c)), side = cellSide(pixels);
+    if (side<8) appearance.themeOverride = {...appearance.themeOverride,cellHorizontalPadding:side};
+    if (number!==undefined) {
+      const mark = preview!==undefined ? '≈ ' : '', font = fontStyle(format,store.settings)+' '+fontFamily(format?.fontName || store.settings.fontName);
+      displayData = shownNumber(number,displayData.slice(mark.length),code,pixels,format?.fontSize || store.settings.fontSize,(text,room) => textWidth(text,font,room),mark);
+    }
+    // Calculated values stay read-only to paste, fill and sort. A supported
+    // formula has a separate text editor and never edits the displayed answer.
+    const locked = store.locked || (store.readOnly(c,r) && store.editableExpression(c,r)===null);
     // Numbers are edited as text too: Glide's number editor drops what cannot be part of a number, so NA typed over 9 was saved as 0.
     return {
       kind: GridCellKind.Text,
-      data: store.entry(c, r),
+      // Glide reads data for VoiceOver. A protected preview has no editable
+      // value, and its storage marker (#SHEET!) is not the worksheet result.
+      // Keep the preview prefix here. Copy and analysis still use the store.
+      data: locked && (preview!==undefined ||
+        (store.localCalculation && store.formulasStale && store.readOnly(c,r)))
+        ? whole : store.editorText(c,r),
       numberFormat: store.entryFormat(c, r),   // the cell's editor shows the % of a percentage (navigation.tsx)
       displayData, ...appearance,
-      allowOverlay: !locked,
-      readonly: locked
+      allowOverlay: !locked && referenceSheet===undefined,
+      readonly: locked || referenceSheet!==undefined
     };
-  }, [store, view, revision, sheetIndex]);
+  }, [displayStore, displayView, revision, displayIndex, referenceSheet]);
   const range = () => {
     const s = selectionRef.current;
     if (s.current) return s.current.range;
@@ -370,9 +527,9 @@ function App() {
     const {rows,cols} = copiedCells();
     return delimitedText(store, rows, cols);
   };
-  // The app gives what it knows of the copied cells beyond their text: those that were text, for a copy made in StatsDirect, or Excel's own
+  // The app gives what it knows of the copied cells beyond their text: which were text or held a formula, for a copy made in StatsDirect, or Excel's own
   // cells (knownCells in worksheet-clipboard.mjs).
-  const paste = (text: string, confirmedToken?:string, textCells:any=worksheetClipboard.textCells(text)) => {
+  const paste = (text: string, confirmedToken?:string, textCells?:any) => {
     if (modalOpen && (!confirmedToken || pendingPaste?.token!==confirmedToken)) return;
     attempt(() => {
       if (store.locked) throw new Error('This worksheet is locked.');
@@ -392,11 +549,16 @@ function App() {
         setPendingPaste({address,token:captureContext(s),text,textCells});
         return;
       }
-      const copied=knownCells(text,textCells);
+      if (worksheetClipboard.canPasteFormulas(store,text,textCells?.changeCount)) {
+        const result=worksheetClipboard.paste(store,view.pasteAt(area.x,area.y,destination),{mode:'formulas',text,changeCount:textCells.changeCount});
+        if (result.changed) changed();
+        setMessage(result.message);
+        return;
+      }
+      const copied=worksheetClipboard.ordinaryCells(store,text,textCells);
       if (pasteBlock(store,area.x,area.y,text,destination,copied)) {
         changed();
-        const note=pastedNote(store,area.x,area.y,text,copied);
-        setMessage(note ? 'Pasted data. '+note : 'Pasted data · Undo restores the previous cells');
+        setMessage(pastedMessage(store,area.x,area.y,text,copied));
       }
     });
   };
@@ -570,7 +732,7 @@ function App() {
       if (command === 'autoFitWidth' && !options.widths) {
         const ctx = document.createElement('canvas').getContext('2d');
         if (!ctx) throw new Error('The column widths could not be measured.');
-        options = {widths:fittedWidths(store,selected,view,ctx,workbook.sheets[sheetIndex].date1904)};
+        options = {widths:fittedWidths(store,selected,view,ctx)};
       }
       let target = selected;
       if ((command === 'unhideRows' && !view.rows.count) || (command === 'unhideColumns' && !view.columns.count)) {
@@ -600,7 +762,8 @@ function App() {
         requestAnimationFrame(() => {
           if (next !== selectionRef.current) return;
           grid.current?.scrollTo(nextView.columns.rank(x), nextView.rows.rank(y));
-          grid.current?.focus();
+          // A key may have opened the cell in the meantime.
+          if (!inlineEdit.current) grid.current?.focus();
         });
       }
       if (next) {
@@ -622,13 +785,41 @@ function App() {
   const showContextMenu = (column: number, row: number, event: WorksheetContextEvent) => {
     event.preventDefault();
     if (column < -1 || column >= store.columns.length || row < -1 || row >= store.rows || (column === -1 && row === -1)) return;
-    const current = selectionRef.current;
+    // One double-click can straddle two questions, or land in the gap
+    // while the next question is being prepared. Accept its first click only.
+    const previous = lastPickedHeading.current, now = performance.now();
+    if (row === -1 && previous?.sheet === sheetIndex && previous.column === column && now < previous.until) return;
+    lastPickedHeading.current = undefined;
+    const original = selectionRef.current;
+    const current = rangePick ? dataSelection(original) : original;
     const inside = current.rows.hasIndex(row) || current.columns.hasIndex(column) || worksheetAreas(current).some(area =>
       column >= area.x && column < area.x + area.width && row >= area.y && row < area.y + area.height);
     const next: GridSelection = inside ? current : row === -1
       ? {...empty, columns: CompactSelection.fromSingleSelection(column)}
       : column === -1 ? {...empty, rows: CompactSelection.fromSingleSelection(row)}
         : {...empty, current: {cell: [column, row], range: {x: column, y: row, width: 1, height: 1}, rangeStack: []}};
+    // In the analysis picker a secondary click confirms a column heading or
+    // the highlighted cells. Never take an unselected cell's entire column.
+    if (rangePick) {
+      if (pickOrigin.current?.token!==rangePick.token) return;
+      if (!inside && row!==-1) {
+        setMessage('Right-click a column heading or inside the selected cells.');
+        // Glide can select the cell after its callback, even for a prevented menu.
+        queueMicrotask(()=>{
+          if (pickOrigin.current?.token!==rangePick.token) return;
+          selectionRef.current=note(original);
+          setSelection(original);
+        });
+        return;
+      }
+      // Flush a directly clicked header before reading the selection, so even
+      // an invalid choice is described beside the right column.
+      if (!inside) flushSync(()=>{selectionRef.current=note(next);setSelection(next);});
+      confirmRange.current?.();
+      if (row === -1 && !pickOrigin.current && rangePick.doubleClickMS)
+        lastPickedHeading.current = {sheet:sheetIndex,column,until:now+rangePick.doubleClickMS};
+      return;
+    }
     // Glide can replace the selection after its callback, using a selection
     // from the previous render. Settle the menu's selection after Glide runs.
     queueMicrotask(() => {
@@ -643,6 +834,7 @@ function App() {
   };
   useEffect(() => {
     window.statsDirectGrid = {
+      calculationStatus: () => (workbook as any).calculator?.state,
       setWorksheetCommands: (commands: unknown) => setCommandCatalogue(worksheetCommands(commands)),
       showWorksheetCommands: (methods?: string[]) => window.dispatchEvent(new CustomEvent('statsdirect-open-worksheet-commands', {detail: methods})),
       // The R import prompt's preview (no arguments), then the chosen data ({headings, list} in options).
@@ -687,7 +879,7 @@ function App() {
         if(!success){setMessage('The clipboard could not be written; cells have been kept.');return;}
         const stale=()=>pending.store!==store || pending.version!==store.version || pending.revision!==workbook.revision;
         if(stale() || !finishValueEdit() || stale()){setMessage('Selection copied; the worksheet changed, so no cells were cleared.');return;}
-        attempt(()=>{if(store.apply(pending.edits))changed();setMessage('Selection cut to clipboard · Undo restores the cells');});
+        attempt(()=>{if(store.clear(pending.edits))changed();setMessage('Selection cut to clipboard · Undo restores the cells');});
       },
       isWorkbookEdited: () => workbook.edited,
       graphicalBook: (name: string) => graphicalBook(workbook, name),
@@ -742,16 +934,23 @@ function App() {
       aiPairedDifferencePlot: () => pairedDifferencePlot(workbook, sheetIndex, readSelection()),
       startWorksheetRangePick: (request:RangePickRequest) => {
         commitForRead();
+        if (!request.continuing) lastPickedHeading.current=undefined;
         pickOrigin.current={token:request.token, sheet:sheetIndex, store, version:store.version, selection:selectionRef.current};
-        setRangePick(request);grid.current?.focus();return true;
+        if (request.advanceOnPick) {selectionRef.current=note(empty);setSelection(empty);}
+        setRangePick(request);
+        if(!request.advanceOnPick)grid.current?.focus();
+        return true;
       },
       endWorksheetRangePick: (token:string) => endRangePick(token,true),
-      analysisSource: () => { commitForRead(); return analysisMetadata(workbook, sheetIndex, selectionForAnalysis()); },
-      columnValues: (request: any) => { commitForRead(); return columnValues(workbook, sheetIndex, request); },
+      // A form or the assistant may read while somebody types here, for example when a calculation ends. That read takes the worksheet
+      // without the open entry: ending the entry would cut its number in two.
+      analysisSource: (typing?: unknown) => { if (typing !== true) commitForRead(); return analysisMetadata(workbook, sheetIndex, selectionForAnalysis()); },
+      columnValues: (request: any, typing?: unknown) => { if (typing !== true) commitForRead(); return columnValues(workbook, sheetIndex, request); },
       snapshotColumns: (request: any) => postSnapshot([{name: workbook.sheets[Number.isInteger(request?.sheet) ? request.sheet : sheetIndex]?.name ?? '', columns: snapshotColumns(workbook, sheetIndex, request)}]),
       // The snapshot carries the cells; columns inserted before existing ones since the file was loaded travel beside it.
       excelSnapshot: async (allValues = false, outputName?: string) => {
         commitForRead();
+        if (!allValues) await workbook.formulasSettled();
         let sheets;
         // A data copy's refusal (stale or missing formula results) is shown here too: the XLS export reports only that the grid could not be read.
         try {
@@ -760,8 +959,11 @@ function App() {
         } catch (error) { setMessage((error as Error).message); throw error; }
         const models = allValues ? {} : graphicalSnapshot(workbook, outputName);
         const worksheetEdits = !allValues && workbook.worksheetEdits();
+        // The formula results that are held now, so that the hold outlasts a save that drops the file's values.
+        const holds = allValues ? undefined : (workbook as any).calculator?.holdsForSave?.();
+        const severalRates = allValues ? undefined : (workbook as any).calculator?.severalRates?.();
         const stored = await postSnapshot(sheets);
-        return {...stored, ...models, ...(worksheetEdits ? {worksheetEdits} : {}), inserts: sheets.filter((sh: any) => sh.inserts?.length).map((sh: any) => ({name: sh.name, inserts: sh.inserts}))};
+        return {...stored, ...models, ...(worksheetEdits ? {worksheetEdits} : {}), ...(holds ? {holds} : {}), ...(severalRates ? {severalRates} : {}), inserts: sheets.filter((sh: any) => sh.inserts?.length).map((sh: any) => ({name: sh.name, inserts: sh.inserts}))};
       },
       // Output frames of an analysis written into a worksheet as the Windows grid writes them (write-back.mjs):
       // one undo step, the written columns selected when the sheet is the one shown.
@@ -780,9 +982,9 @@ function App() {
           request = info;
         }
         const pending = prepared; prepared = null;
-        if (!pending || pending.revision !== workbook.revision || request.token !== pending.token || pending.versions.length !== workbook.sheets.length || pending.versions.some(([s,v]:any,i:number) => workbook.sheets[i].store !== s || s.version !== v)) throw new Error('The worksheet changed while checking the insertion. Run the analysis again.');
+        if (!pending || pending.revision !== workbook.contentRevision || request.token !== pending.token || pending.versions.length !== workbook.sheets.length || pending.versions.some(([s,v]:any,i:number) => workbook.sheets[i].store !== s || s.version !== v)) throw new Error('The worksheet changed while checking the insertion. Run the analysis again.');
         const {sheet,plan} = pending, target = sheet.store;
-        const applied = plan.edits.length > 0 && target.apply(plan.edits, Math.max(target.rows, plan.rows), Math.max(target.columns.length, plan.cols), plan.inserts);
+        const applied = plan.edits.length > 0 && target.apply(plan.edits, Math.max(target.rows, plan.rows), Math.max(target.columns.length, plan.cols), plan.inserts, null, false, plan.taking);
         if (applied) changed();
         const shown = target === store;
         const block = plan.shown.at(-1);
@@ -822,22 +1024,50 @@ function App() {
       // Sheets may name a snapshot file (sdsnapshot:// URL) holding their cells in typed
       // columnar form; it is fetched into typed arrays, never through JSON.
       loadWorkbook: async (data: any) => {
-        for (const sheet of data.sheets) {
-          if (typeof sheet.snapshot !== 'string') continue;
-          const response = await fetch(sheet.snapshot);
-          if (!response.ok) throw new Error(`The worksheet data could not be read (${response.status}).`);
-          sheet.columnar = decodeSnapshot(await response.arrayBuffer()).sheets[0]?.columns ?? [];
-          delete sheet.snapshot;
-        }
-        window.statsDirectGrid.applyWorkbook(data);
-        return {sheets: data.sheets.length, cells: workbook.sheets.reduce((n: number, s: any) => n + s.store.count(), 0)};
+        cancelLoad();
+        const job=loading.current=new AbortController();
+        const current=()=>{
+          if (loading.current!==job || job.signal.aborted)
+            throw new Error('This workbook load was superseded.');
+        };
+        try {
+          const sheets=data.sheets.map((sheet:any)=>({...sheet}));
+          for (const sheet of sheets) {
+            if (typeof sheet.snapshot !== 'string') continue;
+            const response = await fetch(sheet.snapshot,{signal:job.signal});
+            current();
+            if (!response.ok) throw new Error(`The worksheet data could not be read (${response.status}).`);
+            const bytes=await response.arrayBuffer();
+            current();
+            sheet.columnar = decodeSnapshot(bytes).sheets[0]?.columns ?? [];
+            delete sheet.snapshot;
+          }
+          current();
+          loading.current=undefined;
+          window.statsDirectGrid.applyWorkbook({...data,sheets});
+        } finally { if(loading.current===job)loading.current=undefined; }
+        return {replayed:worksheetJournal.count, recoveryToken:worksheetJournal.token ?? '', sheets: data.sheets.length, cells: workbook.sheets.reduce((n: number, s: any) => n + s.store.count(), 0)};
       },
       applyWorkbook: (data: any) => {
         if (data.sheets?.length && !data.sheets.some((sheet:any)=>!sheet.hidden))
           throw new Error('This workbook contains no visible worksheets. Show a worksheet in Excel, save, then reopen it.');
         commitForRead();
+        cancelLoad();
         const wasHidden = workbook.sheets.some(sh => sh.hiddenSpans?.length);
-        setSheetIndex(workbook.load(data));
+        const opened = workbook.load(data);
+        // No pending action, selection or writer may keep a previous
+        // workbook alive or commit against an identical-looking new one.
+        prepared=null;
+        pendingCut.current=null;
+        pickOrigin.current=undefined;
+        lastPickedHeading.current=undefined;
+        setRangePick(null);
+        pointing.current=extending.current=inlineOrigin.current=undefined;
+        setReferenceSheet(undefined);
+        selectedAll.current=null;
+        selectionRef.current=lastNoted.current=empty;
+        setPointSelection(undefined);
+        setSheetIndex(worksheetJournal.begin(workbook,data.recoveryToken,data.recoverySteps) ?? opened);
         if (wasHidden || workbook.sheets.some(sh => sh.hiddenSpans?.length)) native('worksheetVisibilityChanged');
         worksheetClipboard.clear();
         setDialog(null);
@@ -883,6 +1113,14 @@ function App() {
       },
       setStatus: setMessage
     };
+    // What the app selects is drawn before its call ends. React would draw it in a later step of the page, and a key that came before that
+    // would still go to the cell of before.
+    const page = window.statsDirectGrid as Record<string, (...given: unknown[]) => unknown>;
+    for (const name of ['worksheetCommand', 'editCommand', 'gridContextCommand', 'findAgain', 'writeFrames', 'clearSelection',
+      'endWorksheetRangePick', 'undo', 'redo', 'selectCells', 'selectRows', 'selectColumns']) {
+      const call = page[name];
+      page[name] = (...given) => flushSync(() => call(...given));
+    }
   });
   useEffect(() => {
     native('ready');
@@ -910,7 +1148,11 @@ function App() {
       if (!data) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (data.types.includes('text/plain')) paste(data.getData('text/plain'));
+      if (data.types.includes('text/plain')) {
+        const text=data.getData('text/plain');
+        if (worksheetClipboard.textCells(text)) worksheetEdit('paste');
+        else paste(text);
+      }
       else setMessage('The clipboard does not contain text to paste.');
     };
     const guardCopyOrCut = (event: ClipboardEvent) => {
@@ -944,15 +1186,18 @@ function App() {
     // Enter can open a fresh in-cell editor before the render for Undo.
     // Keep that editor even if the old edit and the new one both use A1.
     const origin=inlineOrigin.current;
-    if (!origin || origin.store!==store || origin.version!==store.version ||
-        origin.cell?.[0]!==current?.[0] || origin.cell?.[1]!==current?.[1]) finishValueEdit();
-    setValue(current ? store.entry(current[0], current[1]) : '');
+    if ((!origin || origin.store!==store || origin.version!==store.version ||
+        origin.cell?.[0]!==current?.[0] || origin.cell?.[1]!==current?.[1]) && !finishValueEdit()) return;
+    setValue(current ? store.editorText(current[0], current[1]) : '');
   }, [current?.[0], current?.[1], revision, store, finishValueEdit]);
   const clearEdits = () => {
     const {rows,cols}=visibleCells(view,editSelection('clear'),store.usedRows(),'clear');
     return rows.flatMap(r=>cols.map(c=>[c,r,'']));
   };
-  const clear=()=>{if(store.apply(clearEdits()))changed();};
+  const clear=()=>{
+    const edits=clearEdits();
+    if(store.clear(edits))changed();
+  };
   const cut=(confirmedToken?:string)=>{
     if (confirmedToken) { verifyContext(confirmedToken);commitForRead();verifyContext(confirmedToken); }
     const selection=selectionRef.current;
@@ -967,43 +1212,177 @@ function App() {
       setPendingPaste({cut:true,address,token:captureContext(selection),text:''});
       return;
     }
-    const token=crypto.randomUUID(),text=worksheetClipboard.capture(store,rows,cols,token);
+    const token=crypto.randomUUID(),text=worksheetClipboard.capture(store,rows,cols,token,true);
     const edits=rows.flatMap(r=>cols.map(c=>[c,r,'']));
     pendingCut.current={token,edits,store,version:store.version,revision:workbook.revision};
     native('cut',{text,token,textCells:worksheetClipboard.textCells(text)});
   };
   const selected=hasSelection(shown);
   const cellAddress = current ? columnName(current[0]) + (current[1] + 1) : 'Cell';
-  const formula = current && store.formula(...current);
-  const formulaDescription = formula ? 'Formula: ' + formula : current && store.formulaResult(...current)
+  const calc = (workbook as any).calculator;
+  const formula = current && (store.calcRewrites?.get(current.join(',')) ?? store.formula(...current));
+  const fieldLocked=!current || store.locked || (store.readOnly(...current) && store.editableExpression(...current)===null);
+  const supportsFormula=current && !fieldLocked && formulaCell(store,current);
+  const draftFormula=!!(supportsFormula && valueEdit.current && (value.startsWith('=') || valueEdit.current.original.startsWith('=')));
+  const completion=draftFormula && functionSlot(value,caret);
+  const suggestions:string[]=completion?.choices ?? [];
+  const chooseFunction=(fn:string)=>{
+    if(!completion)return;
+    const {text,caret}=insertFunction(completion,fn);
+    beginExpression(text,caret,current);
+  };
+  // WebKit can move focus on the first mousedown. Capture the complete
+  // pointer gesture here, independently of Glide's selection callbacks.
+  const visibleOrigin=useRef({x:0,y:0});
+  function referenceCell(event:React.PointerEvent):[number,number]|undefined {
+    const view=displayView;
+    const host=container.current, g=grid.current;
+    if(!host || !g)return;
+    const rect=host.getBoundingClientRect();
+    const {clientX:x,clientY:y}=event;
+    const scroller=(event.target as HTMLElement).closest<HTMLElement>('.dvn-scroller');
+    if(scroller){
+      const bounds=scroller.getBoundingClientRect();
+      if(x>=bounds.left+scroller.clientLeft+scroller.clientWidth ||
+        y>=bounds.top+scroller.clientTop+scroller.clientHeight)return;
+    }
+    const top=rect.top+host.clientTop+headerHeight;
+    if(x<rect.left+markerWidth || x>=rect.right || y<top || y>=rect.bottom)return;
+    const origin=visibleOrigin.current;
+    const base=g.getBounds(origin.x,origin.y);
+    if(!base)return;
+    const row=y<top+rowHeight*freezeRows ? Math.floor((y-top)/rowHeight) :
+      origin.y+Math.floor((y-base.y)/rowHeight);
+    if(row<0 || row>=view.rows.count)return;
+    for(let c=0;c<view.columns.count;c++){
+      if(c>=freezeColumns && c<origin.x)c=origin.x;
+      const box=g.getBounds(c,row);
+      if(!box || box.x>rect.right)break;
+      if(x>=box.x && x<box.x+box.width)return [c,row];
+    }
+  }
+  function updateReference(event:React.PointerEvent){
+    const pick=pointing.current,edit=valueEdit.current;
+    if(!pick || event.pointerId!==pick.id || !edit || edit.store!==store || edit.version!==store.version)return;
+    const end=referenceCell(event);
+    if(!end)return;
+    const [a,b]=pick.start, [c,r]=end;
+    const range={x:Math.min(a,c),y:Math.min(b,r),width:1+Math.abs(a-c),height:1+Math.abs(b-r)};
+    const displayed:GridSelection={...empty,current:{cell:pick.start,range,rangeStack:[]}};
+    const {x,y,width,height}=displayView.toWorksheet(displayed).current.range;
+    const address=columnName(x)+(y+1)+(width>1||height>1?':'+columnName(x+width-1)+(y+height):'');
+    const token=qualifiedReference(address,referenceSheet===undefined ? undefined : workbook.sheets[referenceSheet].name);
+    if(token===pick.token)return;
+    pick.token=token;
+    edit.text=pick.prefix+token+pick.suffix;
+    edit.rejected=undefined;
+    setValue(edit.text);
+    setPointSelection(displayed);
+  }
+  function endReference(event:React.PointerEvent){
+    const pick=pointing.current;
+    if(!pick || event.pointerId!==pick.id)return;
+    if(event.type==='pointerup')updateReference(event);
+    pointing.current=undefined;
+    setPointSelection(undefined);
+    setReferenceSheet(undefined);
+    const field=formulaField.current;
+    if(field && valueEdit.current){
+      if(event.type==='pointercancel'){
+        pick.token='';
+        valueEdit.current.text=pick.original;
+        setValue(valueEdit.current.text);
+      }
+      fieldPosition.current=pick.prefix.length+pick.token.length;
+      setCaret(fieldPosition.current);
+      setMessage('Editing '+workbook.sheets[sheetIndex].name+'!'+cellAddress);
+    }
+  }
+  function referenceAtCaret(){
+    const field=formulaField.current;
+    if(!draftFormula || !field || document.activeElement!==field)return;
+    return referenceSlot(value,field.selectionStart??0,field.selectionEnd??value.length);
+  }
+  // Keep the edited address fixed while Glide supplies a physical range.
+  // Only take the gesture when the caret is waiting for an operand.
+  const captureFormulaPoint=(event:React.PointerEvent)=>{
+    const target=event.target as HTMLElement;
+    if(target.closest('#portal, .formula'))return;
+    if(event.button===0 && !event.ctrlKey && !event.metaKey){
+      const slot=referenceAtCaret();
+      if(slot && target.closest('.sheetbar [role=tab]'))return;
+      if(slot && target.closest('.canvas')){
+        const start=referenceCell(event);
+        event.preventDefault();
+        event.stopPropagation();
+        if(!start)return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pointing.current={...slot,original:value,token:'',start,id:event.pointerId};
+        updateReference(event);
+        return;
+      }
+    }
+    if((referenceSheet!==undefined && target.closest('.canvas')) || !finishValueEdit()){
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  const owner=current && store.calculationRegions?.find((a:any)=>a.arrayKind==='dynamic' &&
+    a.firstColumn<=current[0] && current[0]<=a.lastColumn && a.firstRow<=current[1] && current[1]<=a.lastRow);
+  const formulaDescription = owner && !formula
+    ? 'Spill result. Edit '+columnName(owner.firstColumn)+(owner.firstRow+1)+' to change this array.'
+    : formula && current && store.get(...current)==='#SPILL!'
+    ? 'This array has no room. Clear or move what stands in its way: cells, merged areas, a table or the edge of the worksheet.'
+    : formula && calc?.state.status==='pending' && store.formulaNow(...current!)===null ? 'Formula'
+    : formula && store.formulaNow(...current!)===null ? 'Formula. Its text is not shown after rows, columns or worksheets changed. Save the workbook and open it again to see it.'
+    : formula ? 'Formula: ' + (store.editableExpression(...current!) ?? visibleFormula(formula)) : current && store.formulaResult(...current)
     ? 'Result of an Excel array, spill or data table formula' : '';
-  const cellHint = formulaDescription
-    ? (store.formulasStale ? 'Recalculate and save in Excel, then reopen in StatsDirect. ' : '') + formulaDescription
+  const previewSelected=current && !store.formulasStale && store.calcPreview?.has(current.join(','));
+  // A protected child has no expression to edit. Show its current preview
+  // in the disabled field, keeping the analytical sentinel in the store.
+  const childPreview = fieldLocked && owner && !formula && previewSelected
+    ? store.calcPreview.get(current!.join(',')) : undefined;
+  const fieldDisplay = childPreview===undefined ? value :
+    '≈ '+(typeof childPreview==='boolean' ? String(childPreview).toUpperCase() : String(childPreview));
+  const previewWarning=previewSelected && store.calcWarnings?.get(current.join(','));
+  const diagnosticValue=previewWarning ? String(store.calcPreview.get(current.join(',')))+' · '+formulaDescription : '';
+
+  const cellHint = valueEdit.current?.rejected ?? (draftFormula && !value.startsWith('=') ? 'Return puts this in place of the formula. Esc keeps the formula.' :
+    draftFormula ? (formulaHelp(value) || 'Click or drag cells to insert a reference. Return applies, Esc cancels.') :
+    previewWarning==='saved' ? 'Saved in the file and not checked here. For viewing only: an analysis cannot use it. '+diagnosticValue :
+    previewWarning==='held' ? 'On hold: this result differed from the value saved in the file, or was on hold when the workbook was saved. An analysis cannot use it. Choose Review results. '+diagnosticValue :
+    previewWarning==='unchecked' ? (store.arrayContest(...current!) || (store.arraysContested ? 'Worked out from cells that two array formulas may want, or by' : 'Worked out by') +
+      ' a function that has not been checked here, with more figures than a cell holds, by the last digit of a calculated number (use ROUND on that number), or from such a result.') + ' For viewing only: an analysis cannot use it. '+diagnosticValue :
+    previewSelected ? '≈ For viewing only: an analysis cannot use it. '+formulaDescription :
+    current && formulaDescription && !store.formulasStale && store.calcErrors?.get(current.join(','))==='#UNSUPPORTED!'
+    ? 'Not calculated. It may read a date without its year, such as 5/6, which means another day each year, or need more figures than a cell holds. '+formulaDescription : formulaDescription
+    ? (store.formulasStale ? (calc?.state.message ?? 'Recalculate and save in Excel, then reopen in StatsDirect.')+' ' : '') + formulaDescription
     : !current ? '' : valueEdit.current && percentTyped(value, store.entryFormat(...current))
-    ? 'Stored as ' + value.trim() + '%' : 'Return moves down';
+    ? 'Stored as ' + value.trim() + '%' : 'Return moves down');
   // The paste event already carries its data. Glide's fallback reads the
   // system clipboard again, which can open a second macOS permission prompt.
-  const clipboardKeys = {copy:false, cut:false, paste:false};
-  const columns = useMemo(() => Array.from({length:view.columns.count}, (_, x) => {
-    const c = view.columns.at(x);
-    const preview = resize.current?.store === store ? resize.current.widths.get(c) : undefined;
-    return {id:String(c), title:columnLabel(store,view,c), width:preview ?? columnPixels(store.widths.get(c))};
-  }), [store,view,revision]);
+  // Find is supplied by the worksheet. Do not start a second asynchronous search in Glide.
+  const clipboardKeys = {copy:false, cut:false, paste:false, search:false};
+  const columns = useMemo(() => Array.from({length:displayView.columns.count}, (_, x) => {
+    const c = displayView.columns.at(x);
+    const preview = resize.current?.store === displayStore ? resize.current.widths.get(c) : undefined;
+    return {id:String(c), title:columnLabel(displayStore,displayView,c), width:preview ?? columnPixels(displayStore.widths.get(c))};
+  }), [displayStore,displayView,revision]);
   const filterWarning=filterSaveProblem(store);
-  const {settings} = store;
+  const {settings} = displayStore;
   const headerHeight = settings.headings ? 36 : 0;
-  const markerWidth = settings.headings ? (store.rows > 99999 ? 66 : 48) : 0;
+  const markerWidth = settings.headings ? (displayStore.rows > 99999 ? 66 : 48) : 0;
   const rowHeight = Math.max(29,settings.fontSize + 10);
   const {cols:freezeColumns,rows:freezeRows,clamped} =
-    freezeLayout(view,store.freeze,columns,containerSize,markerWidth,headerHeight,rowHeight);
-  const columnDrag = useColumnDragSelection(grid,view.columns.count,selectFromGrid,view,freezeColumns);
+    freezeLayout(displayView,displayStore.freeze,columns,containerSize,markerWidth,headerHeight,rowHeight);
+  const columnDrag = useColumnDragSelection(grid,displayView.columns.count,selectFromGrid,displayView,freezeColumns);
   const lastViewport = useRef({x:0,tx:0,scrolled:false});
   const [,updateFrozenRows] = useState(0);
   const viewport=lastViewport.current;
   // A keyboard move or a Find result can move the cursor under the strip.
   // Leave existing scroll alone when the user simply scrolls past a selection.
   useEffect(()=>{
-    if (!freezeRows || !activeCell || activeCell[1]<freezeRows) return;
+    if (referenceSheet!==undefined || !freezeRows || !activeCell || activeCell[1]<freezeRows) return;
     const [x,y]=activeCell;
     const bounds=grid.current?.getBounds(x,y), box=container.current?.getBoundingClientRect();
     if (bounds && box && bounds.y<box.top+headerHeight+freezeRows*rowHeight)
@@ -1024,7 +1403,26 @@ function App() {
     refresh(n=>n+1);
   };
   const formulaCells = workbook.formulaCells;
-  return <main onPointerDownCapture={event => { if (!(event.target as HTMLElement).closest('#portal, #cellValue')) finishValueEdit(); }}>
+  const pointingElsewhere=referenceSheet!==undefined;
+  const displaySelection=pointSelection ?? (pointingElsewhere ? empty : shown);
+  const displayLocked=pointingElsewhere || store.locked;
+  // A file opens with its own columns only. The next one is a press away, right of the last heading, as "Add a row" is
+  // below the last row: its first cell is selected, ready for a name or a formula.
+  const nextColumn=view.columns.at(view.columns.count);
+  const addColumn=()=>attempt(()=>{
+    commitForRead();
+    if(store.apply([],store.rows,nextColumn+1))changed();
+    if(view.rows.count)worksheetCommand('goToCell',{address:columnName(nextColumn)+(view.rows.at(0)+1)});
+  });
+  return <main onPointerDownCapture={captureFormulaPoint} onPointerMoveCapture={updateReference}
+    onClickCapture={event=>{
+      // Cancelling pointerdown alone does not suppress click on a button.
+      if(valueEdit.current?.rejected && !(event.target as HTMLElement).closest('.formula, .sheetbar')){
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }}
+    onPointerUpCapture={endReference} onPointerCancelCapture={endReference} onLostPointerCapture={endReference}>
   <Toolbar actions={[
     {id:'save',label:'Save worksheet (⌘S)',icon:'save',priority:0,run:()=>native('saveDocument')},
     {id:'undo',label:'Undo (⌘Z)',icon:'undo',priority:10,group:true,disabled:workbook.undoSheet()<0,run:()=>attempt(()=>stepThroughEdits(false))},
@@ -1042,7 +1440,7 @@ function App() {
     {id:'worksheetHelp',label:'Worksheet help',text:'Help',icon:'help',priority:25,group:true,run:()=>native('worksheetHelp')}
   ]} moreActions={[
     {id:'addRows',label:'Add 100 rows',icon:'addRows',priority:60,disabled:store.locked || store.rows>=MAX_ROWS,run:()=>attempt(()=>{if(store.apply([],Math.min(MAX_ROWS,store.rows+100)))changed();})},
-    {id:'addColumn',label:'Add column',icon:'addColumn',priority:60,disabled:store.locked || store.columns.length>=MAX_COLS,run:()=>attempt(()=>{if(store.apply([],store.rows,store.columns.length+1))changed();})}
+    {id:'addColumn',label:'Add column',icon:'addColumn',priority:60,disabled:store.locked || nextColumn>=MAX_COLS,run:addColumn}
   ]} commands={commandCatalogue} runAnalysis={(id, fromAssistant)=>native(fromAssistant ? 'worksheetAIMethod' : 'worksheetCommand',{id})}
     searchHelp={query=>native('worksheetSearchHelp',{query})}/>
   {dialog && <WorksheetDialog key={dialog.token} request={dialog} finish={options=>{
@@ -1060,13 +1458,25 @@ function App() {
     if (pendingContext.current?.token===pendingPaste.token) pendingContext.current=null;
     setPendingPaste(null);
   }}/>}
-  {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick}
+  {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick} confirm={confirmRange}
     selectionLabel={selectionAddress(dataSelection(selection),{columns:store.columns.length,rows:store.rows}).label}
-    read={()=>pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis())}
-    readSource={()=>analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true)}
+    read={()=>{commitForRead();return pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis());}}
+    readSource={()=>{
+      commitForRead();
+      const source=analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true);
+      if (rangePick.advanceOnPick) {
+        const blank=emptyPickedColumn(store,source,rangePick.minimum);
+        if (blank!==undefined) throw new Error('Column '+columnName(blank)+' has no visible data in this selection. Select another column or range.');
+      }
+      return source;
+    }}
     readColumns={columns=>{commitForRead();return selectedColumns(workbook,sheetIndex,readSelection(),columns);}}
     advance={()=>{selectionRef.current=note(empty);setSelection(empty);grid.current?.focus();}}
-    finish={result=>{endRangePick(rangePick.token,!result);native('worksheetRangesPicked',{token:rangePick.token,...result});}}/>}
+    finish={result=>{
+      if (pickOrigin.current?.token!==rangePick.token) return;
+      endRangePick(rangePick.token,!result);
+      native('worksheetRangesPicked',{token:rangePick.token,...result,advance:!!(result && rangePick.advanceOnPick)});
+    }}/>}
   {findOpen && <div className="worksheet-search" role="search" aria-label="Find in worksheet"
     onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();closeFind();}}}>
     <div className="grid-find">
@@ -1082,34 +1492,49 @@ function App() {
       <button disabled={store.locked || !findText} onClick={()=>worksheetCommand('replace',{query:findText,replacement,all:true})}>Replace All Visible Cells</button>
     </div>}
   </div>}
-  {workbook.sheets.length > 1 && <div className="sheetbar" role="tablist" aria-label="Worksheets">{workbook.sheets.map((sheet: any, i: number) => sheet.hidden ? null : <button key={sheet.name} role="tab" aria-selected={i === sheetIndex} onClick={() => {
-        if (!finishValueEdit()) return;
-        setSheetIndex(i);
-        setSelection(empty);
-        setMessage(sheet.name);
-      }}>{sheet.name}</button>)}</div>}
   {/* Glide's accessibility table indexes visible rows consecutively and omits row markers.
       Announce the physical worksheet address when those positions differ. */}
-  <div className="formula"><label htmlFor="cellValue" aria-live={view.hidden?'polite':undefined}
-    aria-atomic="true">{cellAddress}</label><input id="cellValue" aria-label={current ? 'Value of cell ' + cellAddress : 'Selected cell value'} aria-describedby="cell-hint" placeholder="Select a cell, then edit its value here or double-click the cell" disabled={!current || store.locked || store.readOnly(current[0], current[1])} value={value} onChange={e => {
+  <div className={draftFormula?"formula editing-formula":"formula"}><label htmlFor="cellValue" aria-live={view.hidden?'polite':undefined}
+    aria-atomic="true">{pointingElsewhere ? workbook.sheets[sheetIndex].name+'!'+cellAddress : cellAddress}</label>
+    {store.formulaAuthoring && <button type="button" className="fx" disabled={!supportsFormula}
+      aria-label="Enter or edit a formula" title="Enter or edit a formula (= or F2)"
+      onMouseDown={e=>e.preventDefault()} onClick={()=>beginExpression(value.startsWith('=')?value:'=')}>ƒx</button>}
+    <input ref={formulaField} id="cellValue" aria-label={current ? 'Value of cell ' + cellAddress : 'Selected cell value'} aria-describedby="cell-hint" aria-invalid={!!valueEdit.current?.rejected}
+      placeholder="Select a cell, then edit its value here or double-click the cell" disabled={fieldLocked} value={fieldDisplay} autoCorrect="off" autoCapitalize="off" spellCheck={false}
+      onSelect={e=>{
+        const {selectionStart,selectionEnd}=e.currentTarget;
+        setCaret(selectionStart===selectionEnd ? selectionStart??0 : 0);
+      }}
+      onChange={e => {
         if (!current) return;
         const text = e.currentTarget.value;
+        setCaret(e.currentTarget.selectionStart??text.length);
+        setSuggestion(0);
         setValue(text);
         if (!valueEdit.current) {
-          const original = store.entry(...current);
+          const original = store.editorText(...current);
           if (text === original) return;
-          valueEdit.current = {store, cell: current, version: store.version, original, text};
+          valueEdit.current = {store, cell: current, version: store.version, revision:workbook.revision, original, text};
           native('cellValueEditing', {pending: true});
         } else {
           valueEdit.current.text = text;
+          if(valueEdit.current.rejected)setMessage('Editing '+workbook.sheets[sheetIndex].name+'!'+cellAddress);
+          valueEdit.current.rejected=undefined;
           if (text === valueEdit.current.original) finishValueEdit(false);
         }
-      }} onBlur={() => finishValueEdit()} onKeyDown={e => {
+      }} onBlur={() => {if(!pointing.current) finishValueEdit();}} onKeyDown={e => {
         if (e.nativeEvent.isComposing) return;
         if (e.key === 'Escape') {
           e.preventDefault(); e.stopPropagation(); finishValueEdit(false); grid.current?.focus(); return;
         }
-        const movement = cellMovement(e);
+        if (suggestions.length && !e.shiftKey && (e.key==='Tab' || e.key==='ArrowUp' || e.key==='ArrowDown')){
+          e.preventDefault();e.stopPropagation();
+          if(e.key==='Tab')chooseFunction(suggestions[suggestion]??suggestions[0]);
+          else setSuggestion((suggestion+suggestions.length+(e.key==='ArrowDown'?1:-1))%suggestions.length);
+          return;
+        }
+        if (/^'?=/.test(value) && e.key.startsWith('Arrow'))return;
+        const movement = draftFormula && e.key==='Tab' ? [e.shiftKey ? -1 : 1,0] as const : cellMovement(e);
         if (movement && current) {
           e.preventDefault();
           e.stopPropagation();
@@ -1117,8 +1542,24 @@ function App() {
             if (finishValueEdit() && activeCell) selectAdjacentCell(activeCell, movement, view.columns.count, view.rows.count, selectFromGrid, grid.current);
           });
         }
-      }} /><span id="cell-hint" title={cellHint}>{cellHint}</span></div>
+      }} />
+    {draftFormula && <><button type="button" className="accept" aria-label="Apply formula" onMouseDown={e=>e.preventDefault()}
+       onClick={()=>{if(finishValueEdit())grid.current?.focus();}}>✓</button>
+      <button type="button" aria-label="Cancel formula" onMouseDown={e=>e.preventDefault()}
+       onClick={()=>{finishValueEdit(false);grid.current?.focus();}}>×</button></>}
+    {suggestions.length>0 && <div className="function-suggestions" role="listbox" aria-label="Functions">
+      {suggestions.map((fn,i)=><button type="button" role="option" key={fn} aria-selected={i===suggestion} tabIndex={-1}
+        onMouseDown={e=>e.preventDefault()} onClick={()=>chooseFunction(fn)}>{fn}</button>)}
+      <small>↑ ↓ to choose · Tab to insert</small></div>}
+
+    <span id="cell-hint" title={cellHint}>{cellHint}</span></div>
   <div className="canvas" ref={container} onKeyDownCapture={event => {
+    if(supportsFormula && !editingText(event.target) && !event.nativeEvent.isComposing &&
+       !event.metaKey && !event.altKey && !event.ctrlKey && (event.key==='=' || event.key==='F2')){
+      event.preventDefault();event.stopPropagation();
+      beginExpression(event.key==='='?'=':store.editorText(...current!));
+      return;
+    }
     if (editingText(event.target) || event.nativeEvent.isComposing || event.metaKey || event.altKey || event.ctrlKey ||
         !(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) return;
     const s = selectionRef.current;
@@ -1160,10 +1601,10 @@ function App() {
     setSelection(next);
   }} onMouseUpCapture={stopControlClick} onClickCapture={stopControlClick} onContextMenu={event => {
     if (!editingText(event.target)) event.preventDefault();
-  }}>{view.rows.count && view.columns.count ? <DataEditor ref={grid} provideEditor={worksheetEditor}
+  }}>{displayView.rows.count && displayView.columns.count ? <DataEditor ref={grid} provideEditor={worksheetEditor}
     renderers={renderers} imageWindowLoader={imageWindowLoader} headerIcons={sprites}
-    onCellContextMenu={([column,row],event) => showContextMenu(view.columns.at(column),view.rows.at(row),event)}
-    onHeaderContextMenu={(column,event) => showContextMenu(view.columns.at(column),-1,event)}
+    onCellContextMenu={([column,row],event) => pointingElsewhere ? event.preventDefault() : showContextMenu(view.columns.at(column),view.rows.at(row),event)}
+    onHeaderContextMenu={(column,event) => pointingElsewhere ? event.preventDefault() : showContextMenu(view.columns.at(column),-1,event)}
     onKeyDown={event => {
       if (event.shiftKey && !event.altKey && event.key.startsWith('Arrow') && event.rawEvent) beginAreaExtension(event.rawEvent.nativeEvent);
     }}
@@ -1173,12 +1614,17 @@ function App() {
     rowSelectionBlending="mixed"
     keybindings={clipboardKeys}
     trapFocus width={containerSize.width} height={containerSize.height}
-    columns={columns} rows={view.rows.count} getCellContent={getCell} getCellsForSelection={true}
+    rightElement={displayLocked || nextColumn>=MAX_COLS ? undefined :
+      <button className="add-column" title="Add a column" aria-label="Add a column"
+        style={{height:headerHeight || rowHeight}} onClick={addColumn}>+</button>}
+    rightElementProps={{fill:true}}
+    columns={columns} rows={displayView.rows.count} getCellContent={getCell} getCellsForSelection={true}
     rowMarkers={settings.headings?'both':'none'} rowMarkerWidth={markerWidth}
     headerHeight={headerHeight} rowHeight={rowHeight} freezeColumns={freezeColumns}
     minColumnWidth={24} maxColumnWidth={1790}
-    smoothScrollX smoothScrollY gridSelection={shown} onGridSelectionChange={selectFromGrid}
+    smoothScrollX smoothScrollY gridSelection={displaySelection} onGridSelectionChange={selectFromGrid}
     onItemHovered={columnDrag.onItemHovered} onVisibleRegionChanged={(region,tx=0,ty=0)=>{
+      visibleOrigin.current={x:region.x,y:region.y};
       columnDrag.onVisibleRegionChanged(region);
       const scrolled=region.y>0 || ty<0;
       const prev=lastViewport.current;
@@ -1187,11 +1633,11 @@ function App() {
         if (freezeRows) updateFrozenRows(n=>n+1);
       }
     }}
-    onColumnResizeStart={store.locked ? undefined : () => {
+    onColumnResizeStart={displayLocked ? undefined : () => {
       columnDrag.onColumnResizeStart();
       resize.current = {store,version:store.version,widths:new Map()};
     }}
-    onColumnResize={store.locked ? undefined : (_col, width, index) => {
+    onColumnResize={displayLocked ? undefined : (_col, width, index) => {
       const col = view.columns.at(index);
       if (col < 0 || col >= store.columns.length) return;
       if (!resize.current) { // Double-click on the right edge of a header.
@@ -1201,16 +1647,17 @@ function App() {
         refresh(n=>n+1);
       }
     }}
-    onColumnResizeEnd={store.locked ? undefined : finishResize}
+    onColumnResizeEnd={displayLocked ? undefined : finishResize}
     drawCell={(args,draw) => {
+      const store=displayStore,view=displayView;
       draw();
       if (!store.comments.size && !store.formats.size) return;
       const {ctx,rect,cell} = args, key = view.columns.at(args.col) + ',' + view.rows.at(args.row);
       const style = store.formats.get(key);
       if (style?.underline && 'displayData' in cell && typeof cell.displayData === 'string') {
-        const length = Math.min(ctx.measureText(cell.displayData).width,rect.width-16);
-        const start = cell.contentAlign==='right' ? rect.width-length-8 :
-          cell.contentAlign==='center' ? (rect.width-length)/2 : 8;
+        const side = args.theme.cellHorizontalPadding, length = Math.min(ctx.measureText(cell.displayData).width,rect.width-2*side);
+        const start = cell.contentAlign==='right' ? rect.width-length-side :
+          cell.contentAlign==='center' ? (rect.width-length)/2 : side;
         ctx.save();
         ctx.fillStyle = args.theme.textDark;
         ctx.fillRect(rect.x+start,rect.y+Math.min(rect.height-2,(rect.height+(style.fontSize||settings.fontSize))/2+1),length,1);
@@ -1225,6 +1672,7 @@ function App() {
       }
     }}
     onCellsEdited={items => {
+        if (pointingElsewhere) return true;
         attempt(() => {
           requireOneWorksheetArea(selectionRef.current, 'edit selected cells');
           const edits = items.map(({location: [c, r], value}): [number, number, string] =>
@@ -1236,9 +1684,9 @@ function App() {
         });
         return true;
       }} onDelete={() => {
-        attempt(clear);
+        if(!pointingElsewhere)attempt(clear);
         return false;
-      }} onRowAppended={store.locked || view.rows.at(view.rows.count) >= MAX_ROWS ? undefined : () => {
+      }} onRowAppended={displayLocked || view.rows.at(view.rows.count) >= MAX_ROWS ? undefined : () => {
         attempt(() => { if (store.apply([], view.rows.at(view.rows.count) + 1)) changed(); });
       }} trailingRowOptions={{
         hint: 'Add a row',
@@ -1255,17 +1703,46 @@ function App() {
         ...(!settings.gridLines ? {borderColor:'transparent',horizontalBorderColor:'transparent'} : {}),
         headerFontStyle: '600 12px'
       }} /> : <p className="empty-grid" role="status">This worksheet has no visible cells. Unhide its rows or columns to work with the data.</p>}
-    {freezeRows>0 && view.columns.count>0 && viewport.scrolled &&
+    {freezeRows>0 && displayView.columns.count>0 && viewport.scrolled &&
       <FrozenRows rows={freezeRows} cols={freezeColumns} columns={columns} width={containerSize.width}
         markerWidth={markerWidth} headerHeight={headerHeight} rowHeight={rowHeight} viewport={viewport}
-        physical={view.physical} content={getCell} store={store} selection={shown}
+        physical={displayView.physical} content={getCell} store={displayStore} selection={displaySelection}
         select={next=>{
+          if(pointingElsewhere)return;
           // As for Go To, focus must see the selected cell, not the previous render.
           flushSync(() => selectFromGrid(next));
           grid.current?.focus();
         }}
-        menu={(c,r,event)=>showContextMenu(c,r,{bounds:{x:event.clientX,y:event.clientY},
-          localEventX:0,localEventY:0,preventDefault:()=>event.preventDefault()})}/>}
+        menu={(c,r,event)=>{if(!pointingElsewhere)showContextMenu(c,r,{bounds:{x:event.clientX,y:event.clientY},
+          localEventX:0,localEventY:0,preventDefault:()=>event.preventDefault()});}}/>}
+  </div>
+  <div className="sheetbar" role="tablist" aria-label="Worksheets" onKeyDown={event=>{
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]'));
+    const from = tabs.indexOf(event.target as HTMLButtonElement);
+    if (from < 0) return;
+    event.preventDefault();
+    const next = event.key==='Home' ? 0 : event.key==='End' ? tabs.length-1 :
+      (from + (event.key==='ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    tabs[next].click();
+  }}>
+    {workbook.sheets.map((sheet: any, i: number) => sheet.hidden ? null : <button key={sheet.name}
+      ref={i===displayIndex ? selectedTab : undefined} role="tab" aria-selected={i===displayIndex}
+      tabIndex={i===displayIndex ? 0 : -1}
+      onMouseDown={e=>{if(referenceAtCaret())e.preventDefault();}}
+      onClick={() => {
+        if(referenceAtCaret()){
+          setReferenceSheet(i===sheetIndex ? undefined : i);
+          setMessage('Choose a cell or drag a range on '+sheet.name+' for '+workbook.sheets[sheetIndex].name+'!'+cellAddress);
+          return;
+        }
+        if (i===sheetIndex || !finishValueEdit()) return;
+        setSheetIndex(i);
+        setSelection(empty);
+        setMessage(sheet.name);
+      }}>{sheet.name}</button>)}
   </div>
   {comment?.visible && <aside className="worksheet-comment" aria-label={'Comment on '+cellAddress}>
     <strong>{cellAddress}</strong><span>{comment.text}</span>
@@ -1284,7 +1761,11 @@ function App() {
           refresh(n => n + 1);
         }} />First row has column names</label></div>
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
-  {formulaCells > 0 && <p className="formula-note">{formulaCells===1?'1 formula cell shows its result from the last Excel save and is':formulaCells.toLocaleString()+' formula cells show results from the last Excel save and are'} read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
+  {formulaCells > 0 && <div className="formula-note" role="status">
+    {formulaCells.toLocaleString()} {formulaCells===1?'formula':'formulas'} · {calc?.state.message}
+    {calc?.state.status==='review' && <CalculationReview key={calc.state.generation} calculator={calc} onAccept={()=>native('resultsAccepted')}/>}
+    {' · '}{store.formulaAuthoring ? 'Select a cell and press = or use ƒx.' : 'Edit formulas in Excel.'}
+  </div>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}
   {store.locked && <p className="formula-note">This worksheet is locked, so its cells cannot be changed. {store.lockProtected
     ? 'It has a password. To edit it, unlock it in Excel.' : 'To edit it, turn off Lock Sheet in the Worksheet menu.'}</p>}

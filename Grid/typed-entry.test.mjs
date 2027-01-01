@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dateEntry, readEntry, percentTyped, readingNote} from './typed-entry.mjs';
-import {displayText, numberFormat} from './number-format.mjs';
+import {displayText, numberFormat, resultText} from './number-format.mjs';
 import {dateSerial, durationDays} from './serial.mjs';
 import {WorkbookStore} from './workbook.mjs';
 import {canSaveTabularDocument} from './graphical-book.mjs';
@@ -21,6 +21,7 @@ function check(region, list, cell) {
     if (!read) { assert.equal(Number(entry),value,label); assert.equal(format,undefined,label); continue; }
     const number=read.kind==='datetime' ? dateSerial(read.text) : read.kind==='timespan' ? durationDays(read.text) : Number(read.text);
     assert.ok(Math.abs(number-value)<1e-9,label+' is '+number); assert.equal(read.format,format,label);
+    if (read.number!==undefined) assert.equal(read.number,value,label);
     if (shown!==undefined) assert.equal(displayText(read.text,read.kind,read.format ?? cell),shown,label);
   }
 }
@@ -97,7 +98,10 @@ test('A cell that has a number format keeps it where Excel does',()=>{
   check(uk,[['5/6/2020',43987,undefined,'43,987'],['1,234.5',1234.5,undefined,'1,235']],'#,##0');
   check(uk,[['43',43,'General','43'],['(5)',-5,'General','-5'],['5/6/21',44352,undefined,'2021-06-05'],['6%',0.06,'0%'],['£5',5,pounds],['10:30',0.4375,time],['1e3',1000,scientific],['1,234',1234,'#,##0'],['TRUE',true],['NA','NA']],date);
   check(uk,[['43',43,'General','43'],['11:15',0.46875,undefined],['5/6/2020',43987,date]],time);
-  check(uk,[['43',43,undefined,'1900-02-12'],['5/6/2020',43987,undefined,'2020-06-05']],'yyyy-mm-dd');
+  // Of a format with several sections, the one that shows the number counts.
+  check(uk,[['43',43,undefined],['45000',45000,'General','45000'],['5/6/2020',43987,undefined,'2020-06-05']],'[>=40000]yyyy-mm-dd;0.000000000');
+  check(uk,[['43',43,undefined],['-43',-43,'General','-43']],'0.00;[h]:mm;0');
+  check(uk,[['43',43,undefined,'1900-02-12'],['45000.25',45000.25,undefined,'2023-03-15'],['-5',-5,'General','-5'],['5/6/2020',43987,undefined,'2020-06-05']],'yyyy-mm-dd');
   check(uk,[['7',7],['£7',7,undefined,'£7.00'],['1,234',1234,undefined,'£1,234.00'],['6%',0.06,'0%'],['5/6/2020',43987,date]],currency);
   check(uk,[['5',5],['5/6/2020',43987,date],['6%',0.06,'0%']],scientific);
   check(uk,[['6',0.06,undefined,'6%'],['0.4',0.004],['6%',0.06],['6.5',0.065],['1e3',10],['(5)',-0.05],['1 1/2',0.015],['£5',5,pounds],['5/6/2020',43987,date],['007','007'],['1e400','1e400']],'0%');
@@ -106,6 +110,10 @@ test('A cell that has a number format keeps it where Excel does',()=>{
   assert.equal(readEntry("'5",'@',{region:uk}).text,'5');
   assert.deepEqual(['6','£5','6%','x','5/6/2020'].map(text=>percentTyped(text,'0%',uk)),[true,false,false,false,false]);
   assert.equal(percentTyped('6','0.00',uk),false);
+});
+test('A result for viewing only is shown as its cell would show it',()=>{
+  for (const [value,format,shown] of [[46385,'dd/mm/yyyy','2026-12-29'],[46385,'yyyy-mm-dd','2026-12-29'],[46385.75,'dd/mm/yyyy hh:mm','2026-12-29 18:00:00'],[46385,undefined,'46385'],[0.75,'h:mm','18:00:00'],
+    [1.25,'[h]:mm','30:00:00'],[-1,'dd/mm/yyyy','-1'],[0.256,'0.0%','25.6%'],[true,'dd/mm/yyyy','TRUE'],['text','h:mm','text']]) assert.equal(resultText(value,format),shown,format+' '+value);
 });
 test('A number is shown in its format as Excel shows it, and as it is stored where the format is not understood',()=>{
   for (const [number,format,shown,kind] of [

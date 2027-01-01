@@ -117,6 +117,17 @@ try:
         assert opened['formulaCount'] == 2
         assert request(action='close', id=opened['id'])['ok']
         print('PASS: shared-formula dependants shift cell, column and row references')
+        # Only addresses move. The dependant lies one row down and one column on.
+        pairs = {"'Q1'!A1": "'Q1'!B2", "SUM('Q1:Q4'!A1,'It''s Q1'!$A1)": "SUM('Q1:Q4'!B2,'It''s Q1'!$A2)", 'SUM(Jan:Mar!B2)': 'SUM(Jan:Mar!C3)', 'ÄB12!A1+Größe1+A1': 'ÄB12!B2+Größe1+B2',
+                 "Sales[[#This Row],[Q1]]*A1": "Sales[[#This Row],[Q1]]*B2", "SUM(Trial[Dose '[mg'] A1])+A1": "SUM(Trial[Dose '[mg'] A1])+B2", "[1]Sheet1!A1+'[2]Q1'!A1": "[1]Sheet1!B2+'[2]Q1'!B2",
+                 'Q1.total+YES2+Q1': 'Q1.total+YES2+R2', 'LOG10(A1)+log10(B2)': 'LOG10(B2)+log10(C3)', 'A5(3)+$A$5(3)': 'B6(3)+$A$5(3)', 'SUM(A:C,$A:C,1:3,$1:3)': 'SUM(B:D,$A:D,2:4,$1:4)',
+                 'IF(A1="A1 ""B2""",\'a"b\'!A1,"")': 'IF(B2="A1 ""B2""",\'a"b\'!B2,"")', 'SUM(A:XFD,1048575:1048576)+XFD1+A1048576+A1+SUM(XFC1:$XFD1048576)': 'SUM(B:A,1048576:1)+A2+B1+B2+SUM(XFD2:$XFD1)', '1E5+_xlfn.LET(_xlpm.x1,A1,_xlpm.x1)': '1E5+_xlfn.LET(_xlpm.x1,B2,_xlpm.x1)'}
+        def master(i, text): return f'<row r="{2*i+1}"><c r="A{2*i+1}"><f t="shared" ref="A{2*i+1}:B{2*i+2}" si="{i}">{text.replace("&", "&amp;").replace("<", "&lt;")}</f><v>0</v></c></row><row r="{2*i+2}"><c r="B{2*i+2}"><f t="shared" si="{i}"/><v>0</v></c></row>'
+        rewrite(shared, folder/'shared3.xlsx', 'xl/worksheets/sheet1.xml', lambda xml: xml[:xml.index('<sheetData>')]+'<sheetData>'+''.join(master(i, text) for i, text in enumerate(pairs))+xml[xml.index('</sheetData>'):])
+        opened = request(action='open', path=str(folder/'shared3.xlsx')); got = cells(opened)
+        for i, (text, moved) in enumerate(pairs.items()): assert got[(0, 2*i)]['formula'] == text and got[(1, 2*i+1)]['formula'] == moved, (text, got[(1, 2*i+1)]['formula'], moved)
+        assert request(action='close', id=opened['id'])['ok']
+        print('PASS: names of worksheets, table columns and functions in a shared formula stay as they are for its dependants')
         # 6. Text Excel cannot store verbatim: control characters round-trip through Excel's _xHHHH_ escapes;
         #    duplicate worksheet names in a new workbook are made unique.
         typed = folder/'control.xlsx'

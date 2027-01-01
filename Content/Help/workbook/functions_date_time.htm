@@ -14,16 +14,27 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions: Date and Time</h1>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">DATE</span><span style="color: #000000;">(year, month,</span><span style="color: #000000;"> day)</span>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DATE</span><span style="color: #000000;">(year, month, day)</span>
         </p>
-        <p><span style="color: #000000;">Serial number of the supplied date, where year is a number up to 9999 and the month between 1 and 12.</span>
+        <p><span style="color: #000000;">Serial number of the supplied date, where year is a number up to 9999 and month between 1 and 12.</span>
         </p>
         <p><span style="color: #000000;">See also: DATEVALUE, DAY, MONTH, NOW, TIMEVALUE, TODAY, YEAR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DATEDIF</span><span style="color: #000000;">(start, end, unit)</span>
+        </p>
+        <p><span style="color: #000000;">Completed years ("Y"), months ("M") or days ("D") between two dates. DATEDIF(A2,B2,"Y") gives an age in years from a date of birth in A2.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DAYS, YEARFRAC, <a href="../data_preparation/date_time_intervals.htm">date and time intervals</a></span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DATEVALUE</span><span style="color: #000000;">(text)</span>
         </p>
         <p><span style="color: #000000;">Serial number of a date supplied in text format (e.g. "3/6/1994") up to the year 9999.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac a text is read as Excel reads it in your region. A date without its year, such as 5/6, is not calculated.</span>
         </p>
         <p><span style="color: #000000;">See also: NOW, TIMEVALUE, TODAY</span>
         </p>
@@ -35,9 +46,32 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: NOW, HOUR, MINUTE, MONTH, SECOND, TODAY, WEEKDAY, YEAR</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">DAY360</span><span style="color: #000000;">(start_date, end_date, [method])</span>
+        <p><span style="font-weight: bold;color: #000000;">DAYS</span><span style="color: #000000;">(end, start)</span>
         </p>
-        <p><span style="color: #000000;">Number of days between two dates based on a 360 day year (twelve 30 day months). If method = true then the European system is used. If method = false or omitted then the US system is used.</span>
+        <p><span style="color: #000000;">Number of days from the start to the end.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DATEDIF, NETWORKDAYS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DAYS360</span><span style="color: #000000;">(start, end [,European method])</span>
+        </p>
+        <p><span style="color: #000000;">Number of days between two dates in a year of twelve months of 30 days, as used in some accounts.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DAYS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EDATE</span><span style="color: #000000;">(start, months)</span>
+        </p>
+        <p><span style="color: #000000;">Date the given number of months after the start, or before it if the number is negative.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DATE, EOMONTH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EOMONTH</span><span style="color: #000000;">(start, months)</span>
+        </p>
+        <p><span style="color: #000000;">Last day of the month that lies the given number of months after the start, or before it if the number is negative.</span>
+        </p>
+        <p><span style="color: #000000;">See also: EDATE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">HOUR</span><span style="color: #000000;">(serial number)</span>
@@ -47,11 +81,48 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: DAY, MINUTE, MONTH, NOW, SECOND, WEEKDAY, YEAR</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ISOWEEKNUM</span><span style="color: #000000;">(date)</span>
+        </p>
+        <p><span style="color: #000000;">Number of the ISO week in its year. Weeks start on Monday, and week 1 holds the first Thursday of the year.</span>
+        </p>
+        <p><span style="color: #000000;">See also: WEEKNUM</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">MINUTE</span><span style="color: #000000;">(serial number)</span>
         </p>
         <p><span style="color: #000000;">Minute component of the specified time (given as serial number) as an integer between 0 and 59.</span>
         </p>
         <p><span style="color: #000000;">See also: DATE, DAY, HOUR, MONTH, NOW, SECOND, WEEKDAY, YEAR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MONTH</span><span style="color: #000000;">(serial number)</span>
+        </p>
+        <p><span style="color: #000000;">Month correspondent to the specified date (given as serial number) as an integer between 1 (January) and 12 (December).</span>
+        </p>
+        <p><span style="color: #000000;">See also: DAY, DATE, MINUTE, HOUR, NOW, SECOND, WEEKDAY, YEAR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">NETWORKDAYS</span><span style="color: #000000;">(start, end [,holidays])</span>
+        </p>
+        <p><span style="color: #000000;">Number of days from Monday to Friday between two dates, both included, without the holidays listed.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NETWORKDAYS.INTL, WORKDAY</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">NETWORKDAYS.INTL</span><span style="color: #000000;">(start, end [,weekend] [,holidays])</span>
+        </p>
+        <p><span style="color: #000000;">As NETWORKDAYS, with another weekend: 1 for Saturday and Sunday, 7 for Friday and Saturday, or a text such as "0000011" with 1 for each free day from Monday.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NETWORKDAYS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">NOW</span><span style="color: #000000;">()</span>
+        </p>
+        <p><span style="color: #000000;">Current date and time as a serial number. The numbers to the left of the decimal point represent the date; to the right represent the time.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: DATE, DAY, HOUR, MINUTE, MONTH, SECOND, TODAY, WEEKDAY, YEAR</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SECOND</span><span style="color: #000000;">(serial number)</span>
@@ -65,7 +136,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         </p>
         <p><span style="color: #000000;">Returns the serial number for the specified time.</span>
         </p>
-        <p><span style="color: #000000;">See also: HOUR, MINUTE, NOW, SECOND, TIMEVALUE</span>
+        <p><span style="color: #000000;">See also: HOUR, MINUTE, </span><span style="color: #000000;">NOW, SECOND, TIMEVALUE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">TIMEVALUE</span><span style="color: #000000;">(text)</span>
@@ -79,6 +150,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         </p>
         <p><span style="color: #000000;">Returns the current date as a serial number.</span>
         </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
         <p><span style="color: #000000;">See also: DATE, DAY, NOW</span>
         </p>
         <p> </p>
@@ -89,11 +162,39 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: DAY, NOW, TEXT, TODAY</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">WEEKNUM</span><span style="color: #000000;">(date [,type])</span>
+        </p>
+        <p><span style="color: #000000;">Number of the week in its year. Week 1 holds 1 January, and weeks start on Sunday, or on Monday if type is 2.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ISOWEEKNUM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">WORKDAY</span><span style="color: #000000;">(start, days [,holidays])</span>
+        </p>
+        <p><span style="color: #000000;">Date the given number of working days (Monday to Friday) after the start, without the holidays listed.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NETWORKDAYS, WORKDAY.INTL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">WORKDAY.INTL</span><span style="color: #000000;">(start, days [,weekend] [,holidays])</span>
+        </p>
+        <p><span style="color: #000000;">As WORKDAY, with another weekend, given as in NETWORKDAYS.INTL.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NETWORKDAYS.INTL, WORKDAY</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">YEAR</span><span style="color: #000000;">(serial number)</span>
         </p>
         <p><span style="color: #000000;">Year that corresponds to the supplied date.</span>
         </p>
         <p><span style="color: #000000;">See also: DAY, NOW, HOUR, MINUTE, MONTH, SECOND, TODAY, WEEKDAY</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">YEARFRAC</span><span style="color: #000000;">(start, end [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Years between two dates as a decimal number. Basis 1 counts the actual days. Without a basis, a year has twelve months of 30 days.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DATEDIF, DAYS</span>
         </p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

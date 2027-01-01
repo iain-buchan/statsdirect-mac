@@ -2,6 +2,12 @@
 # From the help's R code (proportions/unpaired.htm); the data and settings above come from the run.
 # settings: n1 = n1, r1 = r1, n2 = n2, r2 = r2, confidence = cco
 
+# whole numbers, as in the report
+n1 <- round(n1)
+r1 <- round(r1)
+n2 <- round(n2)
+r2 <- round(r2)
+
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 
 # Two independent proportions: the StatsDirect help example (Armitage and Berry 1994,

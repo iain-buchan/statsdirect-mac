@@ -1,0 +1,2075 @@
+# Formulas with names that hand on cells through IFERROR or IFNA, with the answers of two Excels: Excel for Windows 16.0 (build 20625)
+# and Excel for Mac 16.118.1, December 2026, asked by Codex. "cell", "hidden", "name": as in excel-names.txt; the formulas stand in the
+# worksheet that is named last. Then the form that the formula had in the file ("array"), a tab, the formula, a tab, the answer of Excel
+# for Windows, a tab and that of Excel for Mac. What is given for use has to be the answer of both.
+# First 82 formulas, and 80 of them after an edit: Data!A3 holds 7, or the cell that chooses holds 2 and no longer 1. Then 355 others,
+# each with an empty A3 and with 7 in it. For a list Codex noted the values of the Mac and not their
+# direction: it is written in that of Windows.
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+hidden Data!2
+hidden Data!4
+cell Trial!A1	1
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasChoice	IF(TRUE,Fallback,123)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name EmptyNegative	-Fallback
+name RowNegative	-GivenRow
+name ColNegative	-GivenCol
+name RowAt	@GivenRow
+name ColAt	@GivenCol
+name EmptyNegativeVia	EmptyNegative
+name RowNegativeVia	RowNegative
+name ColNegativeVia	ColNegative
+name RowAtVia	RowAt
+name ColAtVia	ColAt
+array	ISREF(EmptyNegative)	FALSE	FALSE
+array	ISREF(EmptyNegativeVia)	FALSE	FALSE
+array	ISREF(RowNegative)	FALSE	FALSE
+array	ISREF(RowNegativeVia)	FALSE	FALSE
+array	ISBLANK(RowAt)	FALSE	FALSE
+array	ISBLANK(RowAtVia)	FALSE	FALSE
+array	ISREF(ColNegative)	FALSE	FALSE
+array	ISREF(ColNegativeVia)	FALSE	FALSE
+array	ISBLANK(ColAt)	FALSE	FALSE
+array	ISNUMBER(ColAt)	TRUE	TRUE
+array	ISBLANK(ColAtVia)	FALSE	FALSE
+array	ISNUMBER(ColAtVia)	TRUE	TRUE
+array	COUNTA(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	COUNT(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	ISREF(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISBLANK(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	TRUE	TRUE
+array	IFERROR(ROWS(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(COLUMNS(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(AGGREGATE(9,5,LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	-8	-8
+array	IF(ISREF(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),COUNTA(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-1)	-1	-1
+array	LET(temp,AliasChoice,temp)	0	0
+array	ISBLANK(LET(temp,AliasChoice,temp))	TRUE	TRUE
+array	ISNUMBER(LET(temp,AliasChoice,temp))	FALSE	FALSE
+array	IFERROR(LET(temp,AliasChoice,temp),-8)	0	0
+array	IFERROR(INDEX(LET(temp,AliasChoice,temp),1),-8)	-8	0
+array	1+LET(temp,AliasChoice,temp)	1	1
+array	LET(temp,AliasChoice,IF(TRUE,temp,2))	0	0
+array	ISBLANK(LET(temp,AliasChoice,IF(TRUE,temp,2)))	TRUE	TRUE
+array	ISNUMBER(LET(temp,AliasChoice,IF(TRUE,temp,2)))	FALSE	FALSE
+array	IFERROR(LET(temp,AliasChoice,IF(TRUE,temp,2)),-8)	0	0
+array	IFERROR(INDEX(LET(temp,AliasChoice,IF(TRUE,temp,2)),1),-8)	-8	0
+array	1+LET(temp,AliasChoice,IF(TRUE,temp,2))	1	1
+array	COUNTA(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	COUNT(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	ISREF(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISBLANK(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	TRUE	TRUE
+array	IFERROR(ROWS(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(COLUMNS(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(AGGREGATE(9,5,LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	-8	-8
+array	IF(ISREF(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),COUNTA(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-1)	-1	-1
+array	ISREF(IFERROR(1/0,AliasChoice))	FALSE	FALSE
+array	IF(ISREF(IFERROR(1/0,AliasChoice)),COUNTA(IFERROR(1/0,AliasChoice)),-1)	-1	-1
+array	ISREF(IFNA(NA(),AliasChoice))	FALSE	FALSE
+array	IF(ISREF(IFNA(NA(),AliasChoice)),COUNTA(IFNA(NA(),AliasChoice)),-1)	-1	-1
+array	ISREF(IFERROR(AliasChoice,12))	FALSE	FALSE
+array	IF(ISREF(IFERROR(AliasChoice,12)),COUNTA(IFERROR(AliasChoice,12)),-1)	-1	-1
+array	@IF(TRUE,AliasChoice,2)	0	0
+array	1+@IF(TRUE,AliasChoice,2)	1	1
+array	SUM(@IF(TRUE,AliasChoice,2))	0	0
+array	ISNUMBER(@IF(TRUE,AliasChoice,2))	FALSE	FALSE
+array	IFERROR(@IF(TRUE,AliasChoice,2),7)	0	0
+array	@CHOOSE(2,3,AliasChoice)	0	0
+array	1+@CHOOSE(2,3,AliasChoice)	1	1
+array	SUM(@CHOOSE(2,3,AliasChoice))	0	0
+array	ISNUMBER(@CHOOSE(2,3,AliasChoice))	FALSE	FALSE
+array	IFERROR(@CHOOSE(2,3,AliasChoice),7)	0	0
+array	@IFERROR(1/0,AliasChoice)	0	0
+array	1+@IFERROR(1/0,AliasChoice)	1	1
+array	SUM(@IFERROR(1/0,AliasChoice))	0	0
+array	ISREF(@IFERROR(1/0,AliasChoice))	FALSE	FALSE
+array	COUNTA(@IFERROR(1/0,AliasChoice))	1	1
+array	ISNUMBER(@IFERROR(1/0,AliasChoice))	FALSE	FALSE
+array	IFERROR(@IFERROR(1/0,AliasChoice),7)	0	0
+array	@AliasChoice	0	0
+array	1+@AliasChoice	1	1
+array	SUM(@AliasChoice)	0	0
+array	ISNUMBER(@AliasChoice)	FALSE	FALSE
+array	IFERROR(@AliasChoice,7)	0	0
+array	LET(v,IF(TRUE,GivenCol,2),ISREF(v)+IFERROR(INDEX(v,1),-1))	10	11
+array	ISBLANK(LET(v,AliasChoice,v))	TRUE	TRUE
+array	ISBLANK(LET(v,AliasChoice,IF(1,v,2)))	TRUE	TRUE
+array	LET(v,AliasChoice,ISREF(v)+IFERROR(INDEX(v,1),-1))	-1	1
+array	ISREF(LET(v,AliasChoice,v))+IFERROR(INDEX(LET(v,AliasChoice,v),1),-1)	-1	1
+array	ISREF(LET(v,AliasChoice,IF(1,v,2)))+IFERROR(INDEX(LET(v,AliasChoice,IF(1,v,2)),1),-1)	-1	1
+cell S1!A1	1
+cell S1!A2	2
+cell S1!B1	10
+cell S1!B2	20
+cell S1!B3	30
+name Fallback	IFERROR(1/0,S1!$A$3)
+name ChoiceHere	IF(S1!$A$1=1,Fallback,0)
+array	LET(tmp,ChoiceHere,ISREF(tmp)+LEN(tmp))	0	1
+array	LET(tmp,ChoiceHere,ISREF(tmp)+ISBLANK(tmp))	1	2
+array	LET(tmp,ChoiceHere,ISREF(tmp)+N(tmp))	0	1
+array	LET(tmp,ChoiceHere,ISREF(tmp)+COUNTA(tmp))	1	1
+array	ISREF(Fallback)+LEN(Fallback)	0	1
+array	LEN(Fallback)+ISREF(Fallback)	0	1
+cell Data!A3	7
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+hidden Data!2
+hidden Data!4
+cell Trial!A1	1
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasChoice	IF(TRUE,Fallback,123)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name EmptyNegative	-Fallback
+name RowNegative	-GivenRow
+name ColNegative	-GivenCol
+name RowAt	@GivenRow
+name ColAt	@GivenCol
+name EmptyNegativeVia	EmptyNegative
+name RowNegativeVia	RowNegative
+name ColNegativeVia	ColNegative
+name RowAtVia	RowAt
+name ColAtVia	ColAt
+array	ISREF(EmptyNegative)	FALSE	FALSE
+array	ISREF(EmptyNegativeVia)	FALSE	FALSE
+array	ISREF(RowNegative)	FALSE	FALSE
+array	ISREF(RowNegativeVia)	FALSE	FALSE
+array	ISBLANK(RowAt)	FALSE	FALSE
+array	ISBLANK(RowAtVia)	FALSE	FALSE
+array	ISREF(ColNegative)	FALSE	FALSE
+array	ISREF(ColNegativeVia)	FALSE	FALSE
+array	ISBLANK(ColAt)	FALSE	FALSE
+array	ISNUMBER(ColAt)	TRUE	TRUE
+array	ISBLANK(ColAtVia)	FALSE	FALSE
+array	ISNUMBER(ColAtVia)	TRUE	TRUE
+array	COUNTA(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	COUNT(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	ISREF(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISBLANK(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1)))	TRUE	TRUE
+array	IFERROR(ROWS(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(COLUMNS(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(AGGREGATE(9,5,LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-8)	-8	-8
+array	IF(ISREF(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),COUNTA(LET(temp,IF(TRUE,GivenCol,0),IF(ISREF(temp),COUNTA(temp),-1))),-1)	-1	-1
+array	LET(temp,AliasChoice,temp)	7	7
+array	ISBLANK(LET(temp,AliasChoice,temp))	FALSE	FALSE
+array	ISNUMBER(LET(temp,AliasChoice,temp))	TRUE	TRUE
+array	IFERROR(LET(temp,AliasChoice,temp),-8)	7	7
+array	IFERROR(INDEX(LET(temp,AliasChoice,temp),1),-8)	7	7
+array	1+LET(temp,AliasChoice,temp)	8	8
+array	LET(temp,AliasChoice,IF(TRUE,temp,2))	7	7
+array	ISBLANK(LET(temp,AliasChoice,IF(TRUE,temp,2)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,AliasChoice,IF(TRUE,temp,2)))	TRUE	TRUE
+array	IFERROR(LET(temp,AliasChoice,IF(TRUE,temp,2)),-8)	7	7
+array	IFERROR(INDEX(LET(temp,AliasChoice,IF(TRUE,temp,2)),1),-8)	7	7
+array	1+LET(temp,AliasChoice,IF(TRUE,temp,2))	8	8
+array	COUNTA(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	COUNT(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	1	1
+array	ISREF(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISBLANK(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	FALSE	FALSE
+array	ISNUMBER(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1)))	TRUE	TRUE
+array	IFERROR(ROWS(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(COLUMNS(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	1	1
+array	IFERROR(AGGREGATE(9,5,LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-8)	-8	-8
+array	IF(ISREF(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),COUNTA(LET(temp,AliasChoice,IF(ISREF(temp),COUNTA(temp),-1))),-1)	-1	-1
+array	ISREF(IFERROR(1/0,AliasChoice))	FALSE	FALSE
+array	IF(ISREF(IFERROR(1/0,AliasChoice)),COUNTA(IFERROR(1/0,AliasChoice)),-1)	-1	-1
+array	ISREF(IFNA(NA(),AliasChoice))	FALSE	FALSE
+array	IF(ISREF(IFNA(NA(),AliasChoice)),COUNTA(IFNA(NA(),AliasChoice)),-1)	-1	-1
+array	ISREF(IFERROR(AliasChoice,12))	FALSE	FALSE
+array	IF(ISREF(IFERROR(AliasChoice,12)),COUNTA(IFERROR(AliasChoice,12)),-1)	-1	-1
+array	@IF(TRUE,AliasChoice,2)	7	7
+array	1+@IF(TRUE,AliasChoice,2)	8	8
+array	SUM(@IF(TRUE,AliasChoice,2))	7	7
+array	ISNUMBER(@IF(TRUE,AliasChoice,2))	TRUE	TRUE
+array	IFERROR(@IF(TRUE,AliasChoice,2),7)	7	7
+array	@CHOOSE(2,3,AliasChoice)	7	7
+array	1+@CHOOSE(2,3,AliasChoice)	8	8
+array	SUM(@CHOOSE(2,3,AliasChoice))	7	7
+array	ISNUMBER(@CHOOSE(2,3,AliasChoice))	TRUE	TRUE
+array	IFERROR(@CHOOSE(2,3,AliasChoice),7)	7	7
+array	@IFERROR(1/0,AliasChoice)	7	7
+array	1+@IFERROR(1/0,AliasChoice)	8	8
+array	SUM(@IFERROR(1/0,AliasChoice))	7	7
+array	ISREF(@IFERROR(1/0,AliasChoice))	FALSE	FALSE
+array	COUNTA(@IFERROR(1/0,AliasChoice))	1	1
+array	ISNUMBER(@IFERROR(1/0,AliasChoice))	TRUE	TRUE
+array	IFERROR(@IFERROR(1/0,AliasChoice),7)	7	7
+array	@AliasChoice	7	7
+array	1+@AliasChoice	8	8
+array	SUM(@AliasChoice)	7	7
+array	ISNUMBER(@AliasChoice)	TRUE	TRUE
+array	IFERROR(@AliasChoice,7)	7	7
+array	LET(v,IF(TRUE,GivenCol,2),ISREF(v)+IFERROR(INDEX(v,1),-1))	10	11
+array	ISBLANK(LET(v,AliasChoice,v))	FALSE	FALSE
+array	ISBLANK(LET(v,AliasChoice,IF(1,v,2)))	FALSE	FALSE
+array	LET(v,AliasChoice,ISREF(v)+IFERROR(INDEX(v,1),-1))	7	8
+array	ISREF(LET(v,AliasChoice,v))+IFERROR(INDEX(LET(v,AliasChoice,v),1),-1)	7	8
+array	ISREF(LET(v,AliasChoice,IF(1,v,2)))+IFERROR(INDEX(LET(v,AliasChoice,IF(1,v,2)),1),-1)	7	8
+cell S1!A1	2
+cell S1!A2	2
+cell S1!B1	10
+cell S1!B2	20
+cell S1!B3	30
+name Fallback	IFERROR(1/0,S1!$A$3)
+name ChoiceHere	IF(S1!$A$1=1,Fallback,0)
+array	LET(tmp,ChoiceHere,ISREF(tmp)+LEN(tmp))	1	1
+array	LET(tmp,ChoiceHere,ISREF(tmp)+ISBLANK(tmp))	0	0
+array	LET(tmp,ChoiceHere,ISREF(tmp)+N(tmp))	0	0
+array	LET(tmp,ChoiceHere,ISREF(tmp)+COUNTA(tmp))	1	1
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	IFERROR(INDEX(Fallback,1),99)	99	0
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+name EmptyChoice	IF(TRUE,Fallback,123)
+name EmptyChoiceVia	EmptyChoice
+name EmptySelect	CHOOSE(2,7,Fallback)
+name EmptySelectVia	EmptySelect
+name EmptyNested	IFERROR(1/0,Fallback)
+name EmptyNestedVia	EmptyNested
+name EmptyMake	LET(t,Fallback,t)
+name EmptyMakeVia	EmptyMake
+name EmptyPosition	INDEX(Fallback,1,1)
+name EmptyPositionVia	EmptyPosition
+name EmptyIfs	IFS(FALSE,123,TRUE,Fallback)
+name EmptyIfsVia	EmptyIfs
+name EmptySwitch	SWITCH(12,1,23,Fallback)
+name EmptySwitchVia	EmptySwitch
+name EmptyLookup	XLOOKUP(100,Data!$B$1:$B$6,Data!$C$1:$C$6,Fallback)
+name EmptyLookupVia	EmptyLookup
+name EmptyNegative	-Fallback
+name EmptyNegativeVia	EmptyNegative
+name EmptyAt	@Fallback
+name EmptyAtVia	EmptyAt
+name EmptyPlus	+Fallback
+name EmptyPlusVia	EmptyPlus
+name EmptyNestedIf	IFERROR(1/0,IF(TRUE,Fallback,2))
+name EmptyNestedIfVia	EmptyNestedIf
+name RowChoice	IF(TRUE,GivenRow,123)
+name RowChoiceVia	RowChoice
+name RowSelect	CHOOSE(2,7,GivenRow)
+name RowSelectVia	RowSelect
+name RowNested	IFERROR(1/0,GivenRow)
+name RowNestedVia	RowNested
+name RowMake	LET(t,GivenRow,t)
+name RowMakeVia	RowMake
+name RowPosition	INDEX(GivenRow,1,1)
+name RowPositionVia	RowPosition
+name RowIfs	IFS(FALSE,123,TRUE,GivenRow)
+name RowIfsVia	RowIfs
+name RowSwitch	SWITCH(12,1,23,GivenRow)
+name RowSwitchVia	RowSwitch
+name RowLookup	XLOOKUP(100,Data!$B$1:$B$6,Data!$C$1:$C$6,GivenRow)
+name RowLookupVia	RowLookup
+name RowNegative	-GivenRow
+name RowNegativeVia	RowNegative
+name RowAt	@GivenRow
+name RowAtVia	RowAt
+name RowPlus	+GivenRow
+name RowPlusVia	RowPlus
+name RowNestedIf	IFERROR(1/0,IF(TRUE,GivenRow,2))
+name RowNestedIfVia	RowNestedIf
+name ColChoice	IF(TRUE,GivenCol,123)
+name ColChoiceVia	ColChoice
+name ColSelect	CHOOSE(2,7,GivenCol)
+name ColSelectVia	ColSelect
+name ColNested	IFERROR(1/0,GivenCol)
+name ColNestedVia	ColNested
+name ColMake	LET(t,GivenCol,t)
+name ColMakeVia	ColMake
+name ColPosition	INDEX(GivenCol,1,1)
+name ColPositionVia	ColPosition
+name ColIfs	IFS(FALSE,123,TRUE,GivenCol)
+name ColIfsVia	ColIfs
+name ColSwitch	SWITCH(12,1,23,GivenCol)
+name ColSwitchVia	ColSwitch
+name ColLookup	XLOOKUP(100,Data!$B$1:$B$6,Data!$C$1:$C$6,GivenCol)
+name ColLookupVia	ColLookup
+name ColNegative	-GivenCol
+name ColNegativeVia	ColNegative
+name ColAt	@GivenCol
+name ColAtVia	ColAt
+name ColPlus	+GivenCol
+name ColPlusVia	ColPlus
+name ColNestedIf	IFERROR(1/0,IF(TRUE,GivenCol,2))
+name ColNestedIfVia	ColNestedIf
+array	ISBLANK(EmptyPosition)	FALSE	TRUE
+array	COUNTA(LET(t,EmptyPosition,t))	1	0
+array	ISBLANK(EmptyPositionVia)	FALSE	TRUE
+array	COUNTA(LET(t,EmptyPositionVia,t))	1	0
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	ISBLANK(INDEX(Fallback,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1),-8)	-8	0
+array	IFERROR(INDEX(INDEX(Fallback,1),1),-8)	-8	0
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,Fallback),1),-8)	-8	0
+array	IFERROR(INDEX(IF(TRUE,Fallback,123),1),-8)	-8	0
+array	ISBLANK(INDEX(IF(TRUE,Fallback,42),1))	FALSE	TRUE
+array	IFERROR(INDEX(IF(TRUE,Fallback,42),1),-8)	-8	0
+array	IFERROR(INDEX(INDEX(IF(TRUE,Fallback,42),1),1),-8)	-8	0
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,IF(TRUE,Fallback,42)),1),-8)	-8	0
+array	IFERROR(INDEX(IF(TRUE,IF(TRUE,Fallback,42),123),1),-8)	-8	0
+array	ISBLANK(INDEX(AliasChoice,1))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,1),-8)	-8	0
+array	IFERROR(INDEX(INDEX(AliasChoice,1),1),-8)	-8	0
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,AliasChoice),1),-8)	-8	0
+array	IFERROR(INDEX(IF(TRUE,AliasChoice,123),1),-8)	-8	0
+array	ISBLANK(INDEX(AliasCell,1))	FALSE	TRUE
+array	IFERROR(INDEX(AliasCell,1),-8)	-8	0
+array	IFERROR(INDEX(INDEX(AliasCell,1),1),-8)	-8	0
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,AliasCell),1),-8)	-8	0
+array	IFERROR(INDEX(IF(TRUE,AliasCell,123),1),-8)	-8	0
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,1),-1)	-1	1
+array	ISBLANK(INDEX(Fallback,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1),-1)	-1	0
+array	IFERROR(INDEX(INDEX(Fallback,1),1),-1)	-1	0
+array	ISBLANK(INDEX(Fallback,1,))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1,),-1)	-1	0
+array	IFERROR(INDEX(INDEX(Fallback,1,),1),-1)	-1	0
+array	ISBLANK(INDEX(Fallback,0))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,0),-1)	-1	0
+array	IFERROR(INDEX(INDEX(Fallback,0),1),-1)	-1	0
+array	ISBLANK(INDEX(Fallback,0,0))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,0,0),-1)	-1	0
+array	IFERROR(INDEX(INDEX(Fallback,0,0),1),-1)	-1	0
+array	ISBLANK(INDEX(Fallback,0,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,0,1),-1)	-1	0
+array	IFERROR(INDEX(INDEX(Fallback,0,1),1),-1)	-1	0
+array	ISBLANK(INDEX(Fallback,1,0))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1,0),-1)	-1	0
+array	IFERROR(INDEX(INDEX(Fallback,1,0),1),-1)	-1	0
+array	ISBLANK(INDEX(Fallback,,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,,1),-1)	-1	0
+array	IFERROR(INDEX(INDEX(Fallback,,1),1),-1)	-1	0
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	10	11
+array	ISREF(LET(v,GivenCol,v))+IFERROR(INDEX(LET(v,GivenCol,v),1),-1)	10	11
+array	ISREF(LET(v,GivenCol,IF(1,v,2)))+IFERROR(INDEX(LET(v,GivenCol,IF(1,v,2)),1),-1)	10	11
+array	ISREF(IF(TRUE,GivenCol,2))+IFERROR(INDEX(IF(TRUE,GivenCol,2),1),-1)	10	11
+array	ISREF(LET(v,IF(TRUE,GivenCol,2),v))+IFERROR(INDEX(LET(v,IF(TRUE,GivenCol,2),v),1),-1)	10	11
+array	ISREF(LET(v,IF(TRUE,GivenCol,2),IF(1,v,2)))+IFERROR(INDEX(LET(v,IF(TRUE,GivenCol,2),IF(1,v,2)),1),-1)	10	11
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	-1	1
+array	ISBLANK(INDEX(AliasChoice,1))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,1),-1)	-1	0
+array	IFERROR(INDEX(INDEX(AliasChoice,1),1),-1)	-1	0
+array	ISBLANK(INDEX(AliasChoice,1,))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,1,),-1)	-1	0
+array	IFERROR(INDEX(INDEX(AliasChoice,1,),1),-1)	-1	0
+array	ISBLANK(INDEX(AliasChoice,0))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,0),-1)	-1	0
+array	IFERROR(INDEX(INDEX(AliasChoice,0),1),-1)	-1	0
+array	ISBLANK(INDEX(AliasChoice,0,0))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,0,0),-1)	-1	0
+array	IFERROR(INDEX(INDEX(AliasChoice,0,0),1),-1)	-1	0
+array	ISBLANK(INDEX(AliasChoice,0,1))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,0,1),-1)	-1	0
+array	IFERROR(INDEX(INDEX(AliasChoice,0,1),1),-1)	-1	0
+array	ISBLANK(INDEX(AliasChoice,1,0))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,1,0),-1)	-1	0
+array	IFERROR(INDEX(INDEX(AliasChoice,1,0),1),-1)	-1	0
+array	ISBLANK(INDEX(AliasChoice,,1))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,,1),-1)	-1	0
+array	IFERROR(INDEX(INDEX(AliasChoice,,1),1),-1)	-1	0
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	ISREF(Fallback)+LEN(Fallback)	0	1
+array	LEN(Fallback)+ISREF(Fallback)	0	1
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,1),-1)	-1	1
+array	IFERROR(INDEX(Fallback,1),-1)+ISREF(Fallback)	-1	1
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,1,),-1)	-1	1
+array	IFERROR(INDEX(Fallback,1,),-1)+ISREF(Fallback)	-1	1
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,0),-1)	-1	1
+array	IFERROR(INDEX(Fallback,0),-1)+ISREF(Fallback)	-1	1
+array	ISREF(Fallback)+IFERROR(LEN(Fallback),-1)	0	1
+array	IFERROR(LEN(Fallback),-1)+ISREF(Fallback)	0	1
+array	COUNTA(Fallback)+LEN(Fallback)	1	0
+array	LEN(Fallback)+COUNTA(Fallback)	1	0
+array	COUNTA(Fallback)+IFERROR(INDEX(Fallback,1),-1)	0	0
+array	IFERROR(INDEX(Fallback,1),-1)+COUNTA(Fallback)	0	0
+array	COUNTA(Fallback)+IFERROR(INDEX(Fallback,1,),-1)	0	0
+array	IFERROR(INDEX(Fallback,1,),-1)+COUNTA(Fallback)	0	0
+array	COUNTA(Fallback)+IFERROR(INDEX(Fallback,0),-1)	0	0
+array	IFERROR(INDEX(Fallback,0),-1)+COUNTA(Fallback)	0	0
+array	COUNTA(Fallback)+IFERROR(LEN(Fallback),-1)	1	0
+array	IFERROR(LEN(Fallback),-1)+COUNTA(Fallback)	1	0
+array	SUM(Fallback)+IFERROR(INDEX(Fallback,1),-1)	-1	0
+array	IFERROR(INDEX(Fallback,1),-1)+SUM(Fallback)	-1	0
+array	SUM(Fallback)+IFERROR(INDEX(Fallback,1,),-1)	-1	0
+array	IFERROR(INDEX(Fallback,1,),-1)+SUM(Fallback)	-1	0
+array	SUM(Fallback)+IFERROR(INDEX(Fallback,0),-1)	-1	0
+array	IFERROR(INDEX(Fallback,0),-1)+SUM(Fallback)	-1	0
+array	IF(ISREF(Fallback),1,0)+LEN(Fallback)	0	1
+array	LEN(Fallback)+IF(ISREF(Fallback),1,0)	0	1
+array	IF(ISREF(Fallback),1,0)+IFERROR(INDEX(Fallback,1),-1)	-1	1
+array	IFERROR(INDEX(Fallback,1),-1)+IF(ISREF(Fallback),1,0)	-1	1
+array	IF(ISREF(Fallback),1,0)+IFERROR(INDEX(Fallback,1,),-1)	-1	1
+array	IFERROR(INDEX(Fallback,1,),-1)+IF(ISREF(Fallback),1,0)	-1	1
+array	IF(ISREF(Fallback),1,0)+IFERROR(INDEX(Fallback,0),-1)	-1	1
+array	IFERROR(INDEX(Fallback,0),-1)+IF(ISREF(Fallback),1,0)	-1	1
+array	IF(ISREF(Fallback),1,0)+IFERROR(LEN(Fallback),-1)	0	1
+array	IFERROR(LEN(Fallback),-1)+IF(ISREF(Fallback),1,0)	0	1
+array	PRODUCT(Fallback,3)+LEN(Fallback)	0	3
+array	LEN(Fallback)+PRODUCT(Fallback,3)	0	3
+array	PRODUCT(Fallback,3)+IFERROR(INDEX(Fallback,1),-1)	-1	3
+array	IFERROR(INDEX(Fallback,1),-1)+PRODUCT(Fallback,3)	-1	3
+array	PRODUCT(Fallback,3)+IFERROR(INDEX(Fallback,1,),-1)	-1	3
+array	IFERROR(INDEX(Fallback,1,),-1)+PRODUCT(Fallback,3)	-1	3
+array	PRODUCT(Fallback,3)+IFERROR(INDEX(Fallback,0),-1)	-1	3
+array	IFERROR(INDEX(Fallback,0),-1)+PRODUCT(Fallback,3)	-1	3
+array	PRODUCT(Fallback,3)+IFERROR(LEN(Fallback),-1)	0	3
+array	IFERROR(LEN(Fallback),-1)+PRODUCT(Fallback,3)	0	3
+array	ISREF(GivenCol)+LEN(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	LEN(GivenCol)+ISREF(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1),-1)+ISREF(GivenCol)	10	11
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,1,),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1,),-1)+ISREF(GivenCol)	10	11
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,0),-1)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	IFERROR(INDEX(GivenCol,0),-1)+ISREF(GivenCol)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	ISREF(GivenCol)+IFERROR(LEN(GivenCol),-1)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	IFERROR(LEN(GivenCol),-1)+ISREF(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	COUNTA(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	16	16
+array	IFERROR(INDEX(GivenCol,1),-1)+COUNTA(GivenCol)	16	16
+array	COUNTA(GivenCol)+IFERROR(INDEX(GivenCol,1,),-1)	16	16
+array	IFERROR(INDEX(GivenCol,1,),-1)+COUNTA(GivenCol)	16	16
+array	COUNTA(GivenCol)+IFERROR(INDEX(GivenCol,0),-1)	{16;26;36;46;56;66}	{16;26;36;46;56;66}
+array	IFERROR(INDEX(GivenCol,0),-1)+COUNTA(GivenCol)	{16;26;36;46;56;66}	{16;26;36;46;56;66}
+array	SUM(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	220	220
+array	IFERROR(INDEX(GivenCol,1),-1)+SUM(GivenCol)	220	220
+array	SUM(GivenCol)+IFERROR(INDEX(GivenCol,1,),-1)	220	220
+array	IFERROR(INDEX(GivenCol,1,),-1)+SUM(GivenCol)	220	220
+array	SUM(GivenCol)+IFERROR(INDEX(GivenCol,0),-1)	{220;230;240;250;260;270}	{220;230;240;250;260;270}
+array	IFERROR(INDEX(GivenCol,0),-1)+SUM(GivenCol)	{220;230;240;250;260;270}	{220;230;240;250;260;270}
+array	IF(ISREF(GivenCol),1,0)+LEN(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	LEN(GivenCol)+IF(ISREF(GivenCol),1,0)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	IF(ISREF(GivenCol),1,0)+IFERROR(INDEX(GivenCol,1),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1),-1)+IF(ISREF(GivenCol),1,0)	10	11
+array	IF(ISREF(GivenCol),1,0)+IFERROR(INDEX(GivenCol,1,),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1,),-1)+IF(ISREF(GivenCol),1,0)	10	11
+array	IF(ISREF(GivenCol),1,0)+IFERROR(INDEX(GivenCol,0),-1)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	IFERROR(INDEX(GivenCol,0),-1)+IF(ISREF(GivenCol),1,0)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	IF(ISREF(GivenCol),1,0)+IFERROR(LEN(GivenCol),-1)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	IFERROR(LEN(GivenCol),-1)+IF(ISREF(GivenCol),1,0)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	PRODUCT(GivenCol,3)+IFERROR(INDEX(GivenCol,1),-1)	2160000010	2160000010
+array	IFERROR(INDEX(GivenCol,1),-1)+PRODUCT(GivenCol,3)	2160000010	2160000010
+array	PRODUCT(GivenCol,3)+IFERROR(INDEX(GivenCol,1,),-1)	2160000010	2160000010
+array	IFERROR(INDEX(GivenCol,1,),-1)+PRODUCT(GivenCol,3)	2160000010	2160000010
+array	PRODUCT(GivenCol,3)+IFERROR(INDEX(GivenCol,0),-1)	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}
+array	IFERROR(INDEX(GivenCol,0),-1)+PRODUCT(GivenCol,3)	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}
+array	ISREF(AliasChoice)+LEN(AliasChoice)	0	1
+array	LEN(AliasChoice)+ISREF(AliasChoice)	0	1
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	-1	1
+array	IFERROR(INDEX(AliasChoice,1),-1)+ISREF(AliasChoice)	-1	1
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,1,),-1)	-1	1
+array	IFERROR(INDEX(AliasChoice,1,),-1)+ISREF(AliasChoice)	-1	1
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,0),-1)	-1	1
+array	IFERROR(INDEX(AliasChoice,0),-1)+ISREF(AliasChoice)	-1	1
+array	ISREF(AliasChoice)+IFERROR(LEN(AliasChoice),-1)	0	1
+array	IFERROR(LEN(AliasChoice),-1)+ISREF(AliasChoice)	0	1
+array	COUNTA(AliasChoice)+LEN(AliasChoice)	1	0
+array	LEN(AliasChoice)+COUNTA(AliasChoice)	1	0
+array	COUNTA(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	0	0
+array	IFERROR(INDEX(AliasChoice,1),-1)+COUNTA(AliasChoice)	0	0
+array	COUNTA(AliasChoice)+IFERROR(INDEX(AliasChoice,1,),-1)	0	0
+array	IFERROR(INDEX(AliasChoice,1,),-1)+COUNTA(AliasChoice)	0	0
+array	COUNTA(AliasChoice)+IFERROR(INDEX(AliasChoice,0),-1)	0	0
+array	IFERROR(INDEX(AliasChoice,0),-1)+COUNTA(AliasChoice)	0	0
+array	COUNTA(AliasChoice)+IFERROR(LEN(AliasChoice),-1)	1	0
+array	IFERROR(LEN(AliasChoice),-1)+COUNTA(AliasChoice)	1	0
+array	SUM(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,1),-1)+SUM(AliasChoice)	-1	0
+array	SUM(AliasChoice)+IFERROR(INDEX(AliasChoice,1,),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,1,),-1)+SUM(AliasChoice)	-1	0
+array	SUM(AliasChoice)+IFERROR(INDEX(AliasChoice,0),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,0),-1)+SUM(AliasChoice)	-1	0
+array	IF(ISREF(AliasChoice),1,0)+LEN(AliasChoice)	0	1
+array	LEN(AliasChoice)+IF(ISREF(AliasChoice),1,0)	0	1
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(INDEX(AliasChoice,1),-1)	-1	1
+array	IFERROR(INDEX(AliasChoice,1),-1)+IF(ISREF(AliasChoice),1,0)	-1	1
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(INDEX(AliasChoice,1,),-1)	-1	1
+array	IFERROR(INDEX(AliasChoice,1,),-1)+IF(ISREF(AliasChoice),1,0)	-1	1
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(INDEX(AliasChoice,0),-1)	-1	1
+array	IFERROR(INDEX(AliasChoice,0),-1)+IF(ISREF(AliasChoice),1,0)	-1	1
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(LEN(AliasChoice),-1)	0	1
+array	IFERROR(LEN(AliasChoice),-1)+IF(ISREF(AliasChoice),1,0)	0	1
+array	PRODUCT(AliasChoice,3)+LEN(AliasChoice)	0	3
+array	LEN(AliasChoice)+PRODUCT(AliasChoice,3)	0	3
+array	PRODUCT(AliasChoice,3)+IFERROR(INDEX(AliasChoice,1),-1)	-1	3
+array	IFERROR(INDEX(AliasChoice,1),-1)+PRODUCT(AliasChoice,3)	-1	3
+array	PRODUCT(AliasChoice,3)+IFERROR(INDEX(AliasChoice,1,),-1)	-1	3
+array	IFERROR(INDEX(AliasChoice,1,),-1)+PRODUCT(AliasChoice,3)	-1	3
+array	PRODUCT(AliasChoice,3)+IFERROR(INDEX(AliasChoice,0),-1)	-1	3
+array	IFERROR(INDEX(AliasChoice,0),-1)+PRODUCT(AliasChoice,3)	-1	3
+array	PRODUCT(AliasChoice,3)+IFERROR(LEN(AliasChoice),-1)	0	3
+array	IFERROR(LEN(AliasChoice),-1)+PRODUCT(AliasChoice,3)	0	3
+array	ISBLANK(INDEX(Fallback,1,))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,1,0))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,0,))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,0,0))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,,1))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,0,1))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,1,,1))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,0,,1))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,1))	FALSE	TRUE
+array	ISBLANK(INDEX(Fallback,0))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1,),-1)	-1	0
+array	IFERROR(INDEX(Fallback,1,0),-1)	-1	0
+array	IFERROR(INDEX(Fallback,0,),-1)	-1	0
+array	IFERROR(INDEX(Fallback,0,0),-1)	-1	0
+array	IFERROR(INDEX(Fallback,,1),-1)	-1	0
+array	IFERROR(INDEX(Fallback,0,1),-1)	-1	0
+array	IFERROR(INDEX(Fallback,1,,1),-1)	-1	0
+array	IFERROR(INDEX(Fallback,0,,1),-1)	-1	0
+array	IFERROR(INDEX(Fallback,1),-1)	-1	0
+array	IFERROR(INDEX(Fallback,0),-1)	-1	0
+array	IFERROR(HSTACK(INDEX(Fallback,1,),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,1,0),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,0),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,1,,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0),1),-1)	-1	{0,1}
+array	ISBLANK(INDEX(AliasChoice,1,))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,1,0))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,0,))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,0,0))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,,1))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,0,1))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,1,,1))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,0,,1))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,1))	FALSE	TRUE
+array	ISBLANK(INDEX(AliasChoice,0))	FALSE	TRUE
+array	IFERROR(INDEX(AliasChoice,1,),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,1,0),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,0,),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,0,0),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,,1),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,0,1),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,1,,1),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,0,,1),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,1),-1)	-1	0
+array	IFERROR(INDEX(AliasChoice,0),-1)	-1	0
+array	IFERROR(HSTACK(INDEX(AliasChoice,1,),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,1,0),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,0),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,1,,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,1),1),-1)	-1	{0,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0),1),-1)	-1	{0,1}
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+name Fallback	IFERROR(1/0,Trial!$A$3)
+name NextBlank	IFNA(NA(),Trial!$A$3)
+name ChoiceHere	IF(Trial!$A$1=1,Fallback,0)
+name ChosenCol	IFERROR(1/0,Trial!$B$1:$B$3)
+array	ISBLANK(INDEX(Fallback,A1,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,A1,1),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,1,A1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1,A1),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,A1,A1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,A1,A1),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,1+0,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1+0,1),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,2-1,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,2-1,1),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,1,1+0))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1,1+0),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,0,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,0,1),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,1,0))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1,0),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,1))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1),-8)	-8	0
+array	ISBLANK(INDEX(Fallback,1,))	FALSE	TRUE
+array	IFERROR(INDEX(Fallback,1,),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,A1,1))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,A1,1),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,1,A1))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,1,A1),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,A1,A1))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,A1,A1),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,1+0,1))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,1+0,1),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,2-1,1))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,2-1,1),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,1,1+0))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,1,1+0),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,0,1))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,0,1),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,1,0))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,1,0),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,1))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,1),-8)	-8	0
+array	ISBLANK(INDEX(NextBlank,1,))	FALSE	TRUE
+array	IFERROR(INDEX(NextBlank,1,),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,A1,1))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,A1,1),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,1,A1))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,1,A1),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,A1,A1))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,A1,A1),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,1+0,1))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,1+0,1),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,2-1,1))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,2-1,1),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,1,1+0))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,1,1+0),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,0,1))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,0,1),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,1,0))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,1,0),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,1))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,1),-8)	-8	0
+array	ISBLANK(INDEX(ChoiceHere,1,))	FALSE	TRUE
+array	IFERROR(INDEX(ChoiceHere,1,),-8)	-8	0
+array	ISREF(Fallback)+LEN(Fallback)	0	1
+array	ISREF(Fallback)+ISBLANK(Fallback)	1	2
+array	ISREF(Fallback)+N(Fallback)	0	1
+array	COUNTA(Fallback)+LEN(Fallback)	1	0
+array	LET(tmp,Fallback,COUNTA(tmp)+LEN(tmp))	1	0
+array	COUNTA(Fallback)+ISBLANK(Fallback)	2	1
+array	LET(tmp,Fallback,COUNTA(tmp)+ISBLANK(tmp))	2	1
+array	COUNTA(Fallback)+N(Fallback)	1	0
+array	LET(tmp,Fallback,COUNTA(tmp)+N(tmp))	1	0
+array	PRODUCT(Fallback,3)+LEN(Fallback)	0	3
+array	LET(tmp,Fallback,PRODUCT(tmp,3)+LEN(tmp))	0	3
+array	PRODUCT(Fallback,3)+ISBLANK(Fallback)	1	4
+array	LET(tmp,Fallback,PRODUCT(tmp,3)+ISBLANK(tmp))	1	4
+array	PRODUCT(Fallback,3)+N(Fallback)	0	3
+array	LET(tmp,Fallback,PRODUCT(tmp,3)+N(tmp))	0	3
+array	ISREF(ChoiceHere)+LEN(ChoiceHere)	0	1
+array	ISREF(ChoiceHere)+ISBLANK(ChoiceHere)	1	2
+array	ISREF(ChoiceHere)+N(ChoiceHere)	0	1
+array	COUNTA(ChoiceHere)+LEN(ChoiceHere)	1	0
+array	LET(tmp,ChoiceHere,COUNTA(tmp)+LEN(tmp))	1	0
+array	COUNTA(ChoiceHere)+ISBLANK(ChoiceHere)	2	1
+array	LET(tmp,ChoiceHere,COUNTA(tmp)+ISBLANK(tmp))	2	1
+array	COUNTA(ChoiceHere)+N(ChoiceHere)	1	0
+array	LET(tmp,ChoiceHere,COUNTA(tmp)+N(tmp))	1	0
+array	PRODUCT(ChoiceHere,3)+LEN(ChoiceHere)	0	3
+array	LET(tmp,ChoiceHere,PRODUCT(tmp,3)+LEN(tmp))	0	3
+array	PRODUCT(ChoiceHere,3)+ISBLANK(ChoiceHere)	1	4
+array	LET(tmp,ChoiceHere,PRODUCT(tmp,3)+ISBLANK(tmp))	1	4
+array	PRODUCT(ChoiceHere,3)+N(ChoiceHere)	0	3
+array	LET(tmp,ChoiceHere,PRODUCT(tmp,3)+N(tmp))	0	3
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A3	7
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	IFERROR(INDEX(Fallback,1),99)	7	7
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A3	7
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+name EmptyChoice	IF(TRUE,Fallback,123)
+name EmptyChoiceVia	EmptyChoice
+name EmptySelect	CHOOSE(2,7,Fallback)
+name EmptySelectVia	EmptySelect
+name EmptyNested	IFERROR(1/0,Fallback)
+name EmptyNestedVia	EmptyNested
+name EmptyMake	LET(t,Fallback,t)
+name EmptyMakeVia	EmptyMake
+name EmptyPosition	INDEX(Fallback,1,1)
+name EmptyPositionVia	EmptyPosition
+name EmptyIfs	IFS(FALSE,123,TRUE,Fallback)
+name EmptyIfsVia	EmptyIfs
+name EmptySwitch	SWITCH(12,1,23,Fallback)
+name EmptySwitchVia	EmptySwitch
+name EmptyLookup	XLOOKUP(100,Data!$B$1:$B$6,Data!$C$1:$C$6,Fallback)
+name EmptyLookupVia	EmptyLookup
+name EmptyNegative	-Fallback
+name EmptyNegativeVia	EmptyNegative
+name EmptyAt	@Fallback
+name EmptyAtVia	EmptyAt
+name EmptyPlus	+Fallback
+name EmptyPlusVia	EmptyPlus
+name EmptyNestedIf	IFERROR(1/0,IF(TRUE,Fallback,2))
+name EmptyNestedIfVia	EmptyNestedIf
+name RowChoice	IF(TRUE,GivenRow,123)
+name RowChoiceVia	RowChoice
+name RowSelect	CHOOSE(2,7,GivenRow)
+name RowSelectVia	RowSelect
+name RowNested	IFERROR(1/0,GivenRow)
+name RowNestedVia	RowNested
+name RowMake	LET(t,GivenRow,t)
+name RowMakeVia	RowMake
+name RowPosition	INDEX(GivenRow,1,1)
+name RowPositionVia	RowPosition
+name RowIfs	IFS(FALSE,123,TRUE,GivenRow)
+name RowIfsVia	RowIfs
+name RowSwitch	SWITCH(12,1,23,GivenRow)
+name RowSwitchVia	RowSwitch
+name RowLookup	XLOOKUP(100,Data!$B$1:$B$6,Data!$C$1:$C$6,GivenRow)
+name RowLookupVia	RowLookup
+name RowNegative	-GivenRow
+name RowNegativeVia	RowNegative
+name RowAt	@GivenRow
+name RowAtVia	RowAt
+name RowPlus	+GivenRow
+name RowPlusVia	RowPlus
+name RowNestedIf	IFERROR(1/0,IF(TRUE,GivenRow,2))
+name RowNestedIfVia	RowNestedIf
+name ColChoice	IF(TRUE,GivenCol,123)
+name ColChoiceVia	ColChoice
+name ColSelect	CHOOSE(2,7,GivenCol)
+name ColSelectVia	ColSelect
+name ColNested	IFERROR(1/0,GivenCol)
+name ColNestedVia	ColNested
+name ColMake	LET(t,GivenCol,t)
+name ColMakeVia	ColMake
+name ColPosition	INDEX(GivenCol,1,1)
+name ColPositionVia	ColPosition
+name ColIfs	IFS(FALSE,123,TRUE,GivenCol)
+name ColIfsVia	ColIfs
+name ColSwitch	SWITCH(12,1,23,GivenCol)
+name ColSwitchVia	ColSwitch
+name ColLookup	XLOOKUP(100,Data!$B$1:$B$6,Data!$C$1:$C$6,GivenCol)
+name ColLookupVia	ColLookup
+name ColNegative	-GivenCol
+name ColNegativeVia	ColNegative
+name ColAt	@GivenCol
+name ColAtVia	ColAt
+name ColPlus	+GivenCol
+name ColPlusVia	ColPlus
+name ColNestedIf	IFERROR(1/0,IF(TRUE,GivenCol,2))
+name ColNestedIfVia	ColNestedIf
+array	ISBLANK(EmptyPosition)	FALSE	FALSE
+array	COUNTA(LET(t,EmptyPosition,t))	1	1
+array	ISBLANK(EmptyPositionVia)	FALSE	FALSE
+array	COUNTA(LET(t,EmptyPositionVia,t))	1	1
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A3	7
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	ISBLANK(INDEX(Fallback,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1),-8)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,1),1),-8)	7	7
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,Fallback),1),-8)	7	7
+array	IFERROR(INDEX(IF(TRUE,Fallback,123),1),-8)	7	7
+array	ISBLANK(INDEX(IF(TRUE,Fallback,42),1))	FALSE	FALSE
+array	IFERROR(INDEX(IF(TRUE,Fallback,42),1),-8)	7	7
+array	IFERROR(INDEX(INDEX(IF(TRUE,Fallback,42),1),1),-8)	7	7
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,IF(TRUE,Fallback,42)),1),-8)	7	7
+array	IFERROR(INDEX(IF(TRUE,IF(TRUE,Fallback,42),123),1),-8)	7	7
+array	ISBLANK(INDEX(AliasChoice,1))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,1),-8)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,1),1),-8)	7	7
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,AliasChoice),1),-8)	7	7
+array	IFERROR(INDEX(IF(TRUE,AliasChoice,123),1),-8)	7	7
+array	ISBLANK(INDEX(AliasCell,1))	FALSE	FALSE
+array	IFERROR(INDEX(AliasCell,1),-8)	7	7
+array	IFERROR(INDEX(INDEX(AliasCell,1),1),-8)	7	7
+array	IFERROR(INDEX(XLOOKUP(7,B1:B6,C1:C6,AliasCell),1),-8)	7	7
+array	IFERROR(INDEX(IF(TRUE,AliasCell,123),1),-8)	7	7
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A3	7
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,1),-1)	7	8
+array	ISBLANK(INDEX(Fallback,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1),-1)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,1),1),-1)	7	7
+array	ISBLANK(INDEX(Fallback,1,))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1,),-1)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,1,),1),-1)	7	7
+array	ISBLANK(INDEX(Fallback,0))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,0),-1)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,0),1),-1)	7	7
+array	ISBLANK(INDEX(Fallback,0,0))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,0,0),-1)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,0,0),1),-1)	7	7
+array	ISBLANK(INDEX(Fallback,0,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,0,1),-1)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,0,1),1),-1)	7	7
+array	ISBLANK(INDEX(Fallback,1,0))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1,0),-1)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,1,0),1),-1)	7	7
+array	ISBLANK(INDEX(Fallback,,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,,1),-1)	7	7
+array	IFERROR(INDEX(INDEX(Fallback,,1),1),-1)	7	7
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	10	11
+array	ISREF(LET(v,GivenCol,v))+IFERROR(INDEX(LET(v,GivenCol,v),1),-1)	10	11
+array	ISREF(LET(v,GivenCol,IF(1,v,2)))+IFERROR(INDEX(LET(v,GivenCol,IF(1,v,2)),1),-1)	10	11
+array	ISREF(IF(TRUE,GivenCol,2))+IFERROR(INDEX(IF(TRUE,GivenCol,2),1),-1)	10	11
+array	ISREF(LET(v,IF(TRUE,GivenCol,2),v))+IFERROR(INDEX(LET(v,IF(TRUE,GivenCol,2),v),1),-1)	10	11
+array	ISREF(LET(v,IF(TRUE,GivenCol,2),IF(1,v,2)))+IFERROR(INDEX(LET(v,IF(TRUE,GivenCol,2),IF(1,v,2)),1),-1)	10	11
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	7	8
+array	ISBLANK(INDEX(AliasChoice,1))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,1),-1)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,1),1),-1)	7	7
+array	ISBLANK(INDEX(AliasChoice,1,))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,1,),-1)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,1,),1),-1)	7	7
+array	ISBLANK(INDEX(AliasChoice,0))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,0),-1)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,0),1),-1)	7	7
+array	ISBLANK(INDEX(AliasChoice,0,0))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,0,0),-1)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,0,0),1),-1)	7	7
+array	ISBLANK(INDEX(AliasChoice,0,1))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,0,1),-1)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,0,1),1),-1)	7	7
+array	ISBLANK(INDEX(AliasChoice,1,0))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,1,0),-1)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,1,0),1),-1)	7	7
+array	ISBLANK(INDEX(AliasChoice,,1))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,,1),-1)	7	7
+array	IFERROR(INDEX(INDEX(AliasChoice,,1),1),-1)	7	7
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A3	7
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Data!D1	"AA"
+cell Data!D2	"BB"
+cell Data!D3	"CC"
+cell Data!D4	"DD"
+cell Data!D5	"EE"
+cell Data!D6	"FF"
+cell Data!E1	1
+cell Data!E2	"5"
+cell Data!E4	4
+cell Data!E5	"z"
+cell Data!E6	TRUE
+cell Data!F1	1
+cell Data!F2	2
+cell Data!F4	4
+cell Data!F5	#N/A
+cell Data!F6	6
+cell Data!H2	10
+cell Data!I2	20
+cell Data!K2	40
+cell Data!L2	50
+cell Data!M2	60
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A4	4
+cell Trial!A5	5
+cell Trial!A6	6
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+cell Trial!B4	40
+cell Trial!B5	50
+cell Trial!B6	60
+cell Trial!C1	1
+cell Trial!C2	2
+cell Trial!C3	3
+cell Trial!C4	4
+cell Trial!C5	5
+cell Trial!C6	6
+cell Trial!D1	"AA"
+cell Trial!D2	"BB"
+cell Trial!D3	"CC"
+cell Trial!D4	"DD"
+cell Trial!D5	"EE"
+cell Trial!D6	"FF"
+cell Trial!E1	1
+cell Trial!E2	"5"
+cell Trial!E4	4
+cell Trial!E5	"z"
+cell Trial!E6	TRUE
+cell Trial!F1	1
+cell Trial!F2	2
+cell Trial!F4	4
+cell Trial!F5	#N/A
+cell Trial!F6	6
+cell Trial!H2	10
+cell Trial!I2	20
+cell Trial!K2	40
+cell Trial!L2	50
+cell Trial!M2	60
+name Fallback	IFERROR(1/0,Data!$A$3)
+name AliasCell	Fallback
+name AliasNext	AliasCell
+name AliasChoice	IF(TRUE,Fallback,123)
+name AliasNested	IFERROR(1/0,Fallback)
+name LocalFall	IFERROR(1/0,Data!$B$2)
+name Trial!LocalFall	IFERROR(1/0,Data!$A$3)
+name Trial!LocalChain	LocalFall
+name Data!DataOnly	IFNA(NA(),Data!$A$3)
+name MissingValue	IF(TRUE,,5)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+name GivenRow	IFNA(NA(),Data!$H$2:$M$2)
+name FromName	IFERROR(1/0,GivenCol)
+name FallbackFn	LAMBDA(val,IFERROR(1/0,val))
+name ChooseFn	LAMBDA(val,IF(TRUE,val,0))
+name Choice	LAMBDA(val,CHOOSE(1,val,5))
+name OrElse	LAMBDA(val,IFNA(NA(),val))
+array	ISREF(Fallback)+LEN(Fallback)	1	2
+array	LEN(Fallback)+ISREF(Fallback)	1	2
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,1),-1)	7	8
+array	IFERROR(INDEX(Fallback,1),-1)+ISREF(Fallback)	7	8
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,1,),-1)	7	8
+array	IFERROR(INDEX(Fallback,1,),-1)+ISREF(Fallback)	7	8
+array	ISREF(Fallback)+IFERROR(INDEX(Fallback,0),-1)	7	8
+array	IFERROR(INDEX(Fallback,0),-1)+ISREF(Fallback)	7	8
+array	ISREF(Fallback)+IFERROR(LEN(Fallback),-1)	1	2
+array	IFERROR(LEN(Fallback),-1)+ISREF(Fallback)	1	2
+array	COUNTA(Fallback)+LEN(Fallback)	2	2
+array	LEN(Fallback)+COUNTA(Fallback)	2	2
+array	COUNTA(Fallback)+IFERROR(INDEX(Fallback,1),-1)	8	8
+array	IFERROR(INDEX(Fallback,1),-1)+COUNTA(Fallback)	8	8
+array	COUNTA(Fallback)+IFERROR(INDEX(Fallback,1,),-1)	8	8
+array	IFERROR(INDEX(Fallback,1,),-1)+COUNTA(Fallback)	8	8
+array	COUNTA(Fallback)+IFERROR(INDEX(Fallback,0),-1)	8	8
+array	IFERROR(INDEX(Fallback,0),-1)+COUNTA(Fallback)	8	8
+array	COUNTA(Fallback)+IFERROR(LEN(Fallback),-1)	2	2
+array	IFERROR(LEN(Fallback),-1)+COUNTA(Fallback)	2	2
+array	SUM(Fallback)+IFERROR(INDEX(Fallback,1),-1)	14	14
+array	IFERROR(INDEX(Fallback,1),-1)+SUM(Fallback)	14	14
+array	SUM(Fallback)+IFERROR(INDEX(Fallback,1,),-1)	14	14
+array	IFERROR(INDEX(Fallback,1,),-1)+SUM(Fallback)	14	14
+array	SUM(Fallback)+IFERROR(INDEX(Fallback,0),-1)	14	14
+array	IFERROR(INDEX(Fallback,0),-1)+SUM(Fallback)	14	14
+array	IF(ISREF(Fallback),1,0)+LEN(Fallback)	1	2
+array	LEN(Fallback)+IF(ISREF(Fallback),1,0)	1	2
+array	IF(ISREF(Fallback),1,0)+IFERROR(INDEX(Fallback,1),-1)	7	8
+array	IFERROR(INDEX(Fallback,1),-1)+IF(ISREF(Fallback),1,0)	7	8
+array	IF(ISREF(Fallback),1,0)+IFERROR(INDEX(Fallback,1,),-1)	7	8
+array	IFERROR(INDEX(Fallback,1,),-1)+IF(ISREF(Fallback),1,0)	7	8
+array	IF(ISREF(Fallback),1,0)+IFERROR(INDEX(Fallback,0),-1)	7	8
+array	IFERROR(INDEX(Fallback,0),-1)+IF(ISREF(Fallback),1,0)	7	8
+array	IF(ISREF(Fallback),1,0)+IFERROR(LEN(Fallback),-1)	1	2
+array	IFERROR(LEN(Fallback),-1)+IF(ISREF(Fallback),1,0)	1	2
+array	PRODUCT(Fallback,3)+LEN(Fallback)	22	22
+array	LEN(Fallback)+PRODUCT(Fallback,3)	22	22
+array	PRODUCT(Fallback,3)+IFERROR(INDEX(Fallback,1),-1)	28	28
+array	IFERROR(INDEX(Fallback,1),-1)+PRODUCT(Fallback,3)	28	28
+array	PRODUCT(Fallback,3)+IFERROR(INDEX(Fallback,1,),-1)	28	28
+array	IFERROR(INDEX(Fallback,1,),-1)+PRODUCT(Fallback,3)	28	28
+array	PRODUCT(Fallback,3)+IFERROR(INDEX(Fallback,0),-1)	28	28
+array	IFERROR(INDEX(Fallback,0),-1)+PRODUCT(Fallback,3)	28	28
+array	PRODUCT(Fallback,3)+IFERROR(LEN(Fallback),-1)	22	22
+array	IFERROR(LEN(Fallback),-1)+PRODUCT(Fallback,3)	22	22
+array	ISREF(GivenCol)+LEN(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	LEN(GivenCol)+ISREF(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1),-1)+ISREF(GivenCol)	10	11
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,1,),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1,),-1)+ISREF(GivenCol)	10	11
+array	ISREF(GivenCol)+IFERROR(INDEX(GivenCol,0),-1)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	IFERROR(INDEX(GivenCol,0),-1)+ISREF(GivenCol)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	ISREF(GivenCol)+IFERROR(LEN(GivenCol),-1)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	IFERROR(LEN(GivenCol),-1)+ISREF(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	COUNTA(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	16	16
+array	IFERROR(INDEX(GivenCol,1),-1)+COUNTA(GivenCol)	16	16
+array	COUNTA(GivenCol)+IFERROR(INDEX(GivenCol,1,),-1)	16	16
+array	IFERROR(INDEX(GivenCol,1,),-1)+COUNTA(GivenCol)	16	16
+array	COUNTA(GivenCol)+IFERROR(INDEX(GivenCol,0),-1)	{16;26;36;46;56;66}	{16;26;36;46;56;66}
+array	IFERROR(INDEX(GivenCol,0),-1)+COUNTA(GivenCol)	{16;26;36;46;56;66}	{16;26;36;46;56;66}
+array	SUM(GivenCol)+IFERROR(INDEX(GivenCol,1),-1)	220	220
+array	IFERROR(INDEX(GivenCol,1),-1)+SUM(GivenCol)	220	220
+array	SUM(GivenCol)+IFERROR(INDEX(GivenCol,1,),-1)	220	220
+array	IFERROR(INDEX(GivenCol,1,),-1)+SUM(GivenCol)	220	220
+array	SUM(GivenCol)+IFERROR(INDEX(GivenCol,0),-1)	{220;230;240;250;260;270}	{220;230;240;250;260;270}
+array	IFERROR(INDEX(GivenCol,0),-1)+SUM(GivenCol)	{220;230;240;250;260;270}	{220;230;240;250;260;270}
+array	IF(ISREF(GivenCol),1,0)+LEN(GivenCol)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	LEN(GivenCol)+IF(ISREF(GivenCol),1,0)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	IF(ISREF(GivenCol),1,0)+IFERROR(INDEX(GivenCol,1),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1),-1)+IF(ISREF(GivenCol),1,0)	10	11
+array	IF(ISREF(GivenCol),1,0)+IFERROR(INDEX(GivenCol,1,),-1)	10	11
+array	IFERROR(INDEX(GivenCol,1,),-1)+IF(ISREF(GivenCol),1,0)	10	11
+array	IF(ISREF(GivenCol),1,0)+IFERROR(INDEX(GivenCol,0),-1)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	IFERROR(INDEX(GivenCol,0),-1)+IF(ISREF(GivenCol),1,0)	{10;20;30;40;50;60}	{11;21;31;41;51;61}
+array	IF(ISREF(GivenCol),1,0)+IFERROR(LEN(GivenCol),-1)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	IFERROR(LEN(GivenCol),-1)+IF(ISREF(GivenCol),1,0)	{2;2;2;2;2;2}	{3;3;3;3;3;3}
+array	PRODUCT(GivenCol,3)+IFERROR(INDEX(GivenCol,1),-1)	2160000010	2160000010
+array	IFERROR(INDEX(GivenCol,1),-1)+PRODUCT(GivenCol,3)	2160000010	2160000010
+array	PRODUCT(GivenCol,3)+IFERROR(INDEX(GivenCol,1,),-1)	2160000010	2160000010
+array	IFERROR(INDEX(GivenCol,1,),-1)+PRODUCT(GivenCol,3)	2160000010	2160000010
+array	PRODUCT(GivenCol,3)+IFERROR(INDEX(GivenCol,0),-1)	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}
+array	IFERROR(INDEX(GivenCol,0),-1)+PRODUCT(GivenCol,3)	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}	{2160000010;2160000020;2160000030;2160000040;2160000050;2160000060}
+array	ISREF(AliasChoice)+LEN(AliasChoice)	1	2
+array	LEN(AliasChoice)+ISREF(AliasChoice)	1	2
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	7	8
+array	IFERROR(INDEX(AliasChoice,1),-1)+ISREF(AliasChoice)	7	8
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,1,),-1)	7	8
+array	IFERROR(INDEX(AliasChoice,1,),-1)+ISREF(AliasChoice)	7	8
+array	ISREF(AliasChoice)+IFERROR(INDEX(AliasChoice,0),-1)	7	8
+array	IFERROR(INDEX(AliasChoice,0),-1)+ISREF(AliasChoice)	7	8
+array	ISREF(AliasChoice)+IFERROR(LEN(AliasChoice),-1)	1	2
+array	IFERROR(LEN(AliasChoice),-1)+ISREF(AliasChoice)	1	2
+array	COUNTA(AliasChoice)+LEN(AliasChoice)	2	2
+array	LEN(AliasChoice)+COUNTA(AliasChoice)	2	2
+array	COUNTA(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	8	8
+array	IFERROR(INDEX(AliasChoice,1),-1)+COUNTA(AliasChoice)	8	8
+array	COUNTA(AliasChoice)+IFERROR(INDEX(AliasChoice,1,),-1)	8	8
+array	IFERROR(INDEX(AliasChoice,1,),-1)+COUNTA(AliasChoice)	8	8
+array	COUNTA(AliasChoice)+IFERROR(INDEX(AliasChoice,0),-1)	8	8
+array	IFERROR(INDEX(AliasChoice,0),-1)+COUNTA(AliasChoice)	8	8
+array	COUNTA(AliasChoice)+IFERROR(LEN(AliasChoice),-1)	2	2
+array	IFERROR(LEN(AliasChoice),-1)+COUNTA(AliasChoice)	2	2
+array	SUM(AliasChoice)+IFERROR(INDEX(AliasChoice,1),-1)	14	14
+array	IFERROR(INDEX(AliasChoice,1),-1)+SUM(AliasChoice)	14	14
+array	SUM(AliasChoice)+IFERROR(INDEX(AliasChoice,1,),-1)	14	14
+array	IFERROR(INDEX(AliasChoice,1,),-1)+SUM(AliasChoice)	14	14
+array	SUM(AliasChoice)+IFERROR(INDEX(AliasChoice,0),-1)	14	14
+array	IFERROR(INDEX(AliasChoice,0),-1)+SUM(AliasChoice)	14	14
+array	IF(ISREF(AliasChoice),1,0)+LEN(AliasChoice)	1	2
+array	LEN(AliasChoice)+IF(ISREF(AliasChoice),1,0)	1	2
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(INDEX(AliasChoice,1),-1)	7	8
+array	IFERROR(INDEX(AliasChoice,1),-1)+IF(ISREF(AliasChoice),1,0)	7	8
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(INDEX(AliasChoice,1,),-1)	7	8
+array	IFERROR(INDEX(AliasChoice,1,),-1)+IF(ISREF(AliasChoice),1,0)	7	8
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(INDEX(AliasChoice,0),-1)	7	8
+array	IFERROR(INDEX(AliasChoice,0),-1)+IF(ISREF(AliasChoice),1,0)	7	8
+array	IF(ISREF(AliasChoice),1,0)+IFERROR(LEN(AliasChoice),-1)	1	2
+array	IFERROR(LEN(AliasChoice),-1)+IF(ISREF(AliasChoice),1,0)	1	2
+array	PRODUCT(AliasChoice,3)+LEN(AliasChoice)	22	22
+array	LEN(AliasChoice)+PRODUCT(AliasChoice,3)	22	22
+array	PRODUCT(AliasChoice,3)+IFERROR(INDEX(AliasChoice,1),-1)	28	28
+array	IFERROR(INDEX(AliasChoice,1),-1)+PRODUCT(AliasChoice,3)	28	28
+array	PRODUCT(AliasChoice,3)+IFERROR(INDEX(AliasChoice,1,),-1)	28	28
+array	IFERROR(INDEX(AliasChoice,1,),-1)+PRODUCT(AliasChoice,3)	28	28
+array	PRODUCT(AliasChoice,3)+IFERROR(INDEX(AliasChoice,0),-1)	28	28
+array	IFERROR(INDEX(AliasChoice,0),-1)+PRODUCT(AliasChoice,3)	28	28
+array	PRODUCT(AliasChoice,3)+IFERROR(LEN(AliasChoice),-1)	22	22
+array	IFERROR(LEN(AliasChoice),-1)+PRODUCT(AliasChoice,3)	22	22
+array	ISBLANK(INDEX(Fallback,1,))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,1,0))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,0,))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,0,0))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,,1))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,0,1))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,1,,1))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,0,,1))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,1))	FALSE	FALSE
+array	ISBLANK(INDEX(Fallback,0))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1,),-1)	7	7
+array	IFERROR(INDEX(Fallback,1,0),-1)	7	7
+array	IFERROR(INDEX(Fallback,0,),-1)	7	7
+array	IFERROR(INDEX(Fallback,0,0),-1)	7	7
+array	IFERROR(INDEX(Fallback,,1),-1)	7	7
+array	IFERROR(INDEX(Fallback,0,1),-1)	7	7
+array	IFERROR(INDEX(Fallback,1,,1),-1)	7	7
+array	IFERROR(INDEX(Fallback,0,,1),-1)	7	7
+array	IFERROR(INDEX(Fallback,1),-1)	7	7
+array	IFERROR(INDEX(Fallback,0),-1)	7	7
+array	IFERROR(HSTACK(INDEX(Fallback,1,),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,1,0),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,0),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,1,,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0,,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(Fallback,0),1),-1)	{7,1}	{7,1}
+array	ISBLANK(INDEX(AliasChoice,1,))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,1,0))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,0,))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,0,0))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,,1))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,0,1))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,1,,1))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,0,,1))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,1))	FALSE	FALSE
+array	ISBLANK(INDEX(AliasChoice,0))	FALSE	FALSE
+array	IFERROR(INDEX(AliasChoice,1,),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,1,0),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,0,),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,0,0),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,,1),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,0,1),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,1,,1),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,0,,1),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,1),-1)	7	7
+array	IFERROR(INDEX(AliasChoice,0),-1)	7	7
+array	IFERROR(HSTACK(INDEX(AliasChoice,1,),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,1,0),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,0),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,1,,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0,,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,1),1),-1)	{7,1}	{7,1}
+array	IFERROR(HSTACK(INDEX(AliasChoice,0),1),-1)	{7,1}	{7,1}
+cell Trial!A1	1
+cell Trial!A2	2
+cell Trial!A3	7
+cell Trial!B1	10
+cell Trial!B2	20
+cell Trial!B3	30
+name Fallback	IFERROR(1/0,Trial!$A$3)
+name NextBlank	IFNA(NA(),Trial!$A$3)
+name ChoiceHere	IF(Trial!$A$1=1,Fallback,0)
+name ChosenCol	IFERROR(1/0,Trial!$B$1:$B$3)
+array	ISBLANK(INDEX(Fallback,A1,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,A1,1),-8)	7	7
+array	ISBLANK(INDEX(Fallback,1,A1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1,A1),-8)	7	7
+array	ISBLANK(INDEX(Fallback,A1,A1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,A1,A1),-8)	7	7
+array	ISBLANK(INDEX(Fallback,1+0,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1+0,1),-8)	7	7
+array	ISBLANK(INDEX(Fallback,2-1,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,2-1,1),-8)	7	7
+array	ISBLANK(INDEX(Fallback,1,1+0))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1,1+0),-8)	7	7
+array	ISBLANK(INDEX(Fallback,0,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,0,1),-8)	7	7
+array	ISBLANK(INDEX(Fallback,1,0))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1,0),-8)	7	7
+array	ISBLANK(INDEX(Fallback,1))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1),-8)	7	7
+array	ISBLANK(INDEX(Fallback,1,))	FALSE	FALSE
+array	IFERROR(INDEX(Fallback,1,),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,A1,1))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,A1,1),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,1,A1))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,1,A1),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,A1,A1))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,A1,A1),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,1+0,1))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,1+0,1),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,2-1,1))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,2-1,1),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,1,1+0))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,1,1+0),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,0,1))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,0,1),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,1,0))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,1,0),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,1))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,1),-8)	7	7
+array	ISBLANK(INDEX(NextBlank,1,))	FALSE	FALSE
+array	IFERROR(INDEX(NextBlank,1,),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,A1,1))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,A1,1),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,1,A1))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,1,A1),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,A1,A1))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,A1,A1),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,1+0,1))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,1+0,1),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,2-1,1))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,2-1,1),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,1,1+0))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,1,1+0),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,0,1))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,0,1),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,1,0))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,1,0),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,1))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,1),-8)	7	7
+array	ISBLANK(INDEX(ChoiceHere,1,))	FALSE	FALSE
+array	IFERROR(INDEX(ChoiceHere,1,),-8)	7	7
+array	ISREF(Fallback)+LEN(Fallback)	1	2
+array	ISREF(Fallback)+ISBLANK(Fallback)	0	1
+array	ISREF(Fallback)+N(Fallback)	7	8
+array	COUNTA(Fallback)+LEN(Fallback)	2	2
+array	LET(tmp,Fallback,COUNTA(tmp)+LEN(tmp))	2	2
+array	COUNTA(Fallback)+ISBLANK(Fallback)	1	1
+array	LET(tmp,Fallback,COUNTA(tmp)+ISBLANK(tmp))	1	1
+array	COUNTA(Fallback)+N(Fallback)	8	8
+array	LET(tmp,Fallback,COUNTA(tmp)+N(tmp))	8	8
+array	PRODUCT(Fallback,3)+LEN(Fallback)	22	22
+array	LET(tmp,Fallback,PRODUCT(tmp,3)+LEN(tmp))	22	22
+array	PRODUCT(Fallback,3)+ISBLANK(Fallback)	21	21
+array	LET(tmp,Fallback,PRODUCT(tmp,3)+ISBLANK(tmp))	21	21
+array	PRODUCT(Fallback,3)+N(Fallback)	28	28
+array	LET(tmp,Fallback,PRODUCT(tmp,3)+N(tmp))	28	28
+array	ISREF(ChoiceHere)+LEN(ChoiceHere)	1	2
+array	ISREF(ChoiceHere)+ISBLANK(ChoiceHere)	0	1
+array	ISREF(ChoiceHere)+N(ChoiceHere)	7	8
+array	COUNTA(ChoiceHere)+LEN(ChoiceHere)	2	2
+array	LET(tmp,ChoiceHere,COUNTA(tmp)+LEN(tmp))	2	2
+array	COUNTA(ChoiceHere)+ISBLANK(ChoiceHere)	1	1
+array	LET(tmp,ChoiceHere,COUNTA(tmp)+ISBLANK(tmp))	1	1
+array	COUNTA(ChoiceHere)+N(ChoiceHere)	8	8
+array	LET(tmp,ChoiceHere,COUNTA(tmp)+N(tmp))	8	8
+array	PRODUCT(ChoiceHere,3)+LEN(ChoiceHere)	22	22
+array	LET(tmp,ChoiceHere,PRODUCT(tmp,3)+LEN(tmp))	22	22
+array	PRODUCT(ChoiceHere,3)+ISBLANK(ChoiceHere)	21	21
+array	LET(tmp,ChoiceHere,PRODUCT(tmp,3)+ISBLANK(tmp))	21	21
+array	PRODUCT(ChoiceHere,3)+N(ChoiceHere)	28	28
+array	LET(tmp,ChoiceHere,PRODUCT(tmp,3)+N(tmp))	28	28
+cell Data!A1	1
+cell Data!A2	2
+cell Data!A4	4
+cell Data!A5	5
+cell Data!A6	6
+cell Data!B1	10
+cell Data!B2	20
+cell Data!B3	30
+cell Data!B4	40
+cell Data!B5	50
+cell Data!B6	60
+cell Data!C1	1
+cell Data!C2	2
+cell Data!C3	3
+cell Data!C4	4
+cell Data!C5	5
+cell Data!C6	6
+cell Trial!A1	1
+name Fallback	IFERROR(1/0,Data!$A$3)
+name GivenMatrix	IFERROR(1/0,Data!$B$1:$C$6)
+name GivenCol	IFERROR(1/0,Data!$B$1:$B$6)
+array	COUNTA(Fallback)	1	0
+array	COUNT(Fallback)	1	0
+array	PRODUCT(Fallback,3)	0	3
+array	ISREF(Fallback)	FALSE	TRUE
+array	AVERAGEA(Fallback)	0	#DIV/0!
+array	SUM(IFERROR(COUNTIF(INDEX(GivenMatrix,1),20),-1))	-2	-1

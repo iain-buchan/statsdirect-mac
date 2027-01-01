@@ -4307,3 +4307,270 @@ Branch `mac-1.3.8` from main (`f8feaf53`, the record of Mac 1.3.7). Iain, typed 
 - **Run on this Mac with 5.4.34** (29 December): everything that `./test.sh` runs without a window (58 engine tests, the descriptors of the forms, their coverage of 209 menu and 69 follow-on operations, 66 grouped workflows, 128 checks of the record of a run, 90 of R session files); 836 node tests, Graphical models 17, propensity 3, and the tests of the published content and Help. In the app, under the UI lock and with nobody at the Mac: the click checks above, 685 with scroll bars that come and go and with permanent ones; all 18 parts of the report suite; the toolbars, 201 checks. No question went to a real AI service for this version, and none of the AI code has changed.
 - **By hand in the signed app** (04:44 to 04:52 UTC on 29 December), with two made-up reports. In the first, the bullet of an item that begins with a chart was clicked, and "Alpha" stood in that item, above the chart. Beside two charts that are alone in a paragraph, the letters went to the line of text next to them, on the side of the click: "Bravo" before the line below, "x" behind the heading above. Command-Backspace at the start of the line below took one of the two charts. The last line was selected by a drag from its end up to the chart above it, and "Charlie" took its place; "first line" was selected by a drag from the margin of the page, and "Delta" took its place; the chart between them stayed. Undo in the Edit menu brought the report back as it had been opened. With the second of the two charts selected, "Foxtrot" opened a line of its own below them. In the second report, a title and two charts, the title was deleted; Backspace again, Option-Backspace and Command-Backspace left both charts, and "Echo" stood in the title's place. About StatsDirect names version 1.3.8 and calculation engine 5.4.34. Nothing was copied or cut. The app data of this Mac were saved before and put back after.
 - **Hosted checks and release of Mac 1.3.8.** Run 52448482830 on 3b21d6b3, pull request 113: every group passed at the first attempt (ai at 05:04, r at 05:07, engine at 05:21 and forms at 05:26 UTC on 29 December). Merged as eb48fbba at 05:28 UTC, and published on Iain's words of 28 December, quoted above ("publish when it is ready", about 22:25 UTC, for the second). The candidate was built from 3b21d6b3 by the release kit (every check passed; packaged engine script 4,507 PASS, node 867 of 867, packaged R worker 52 PASS). Signed and notarised once as StatsDirect Limited, published as a pre-release at 05:31 UTC and verified from the published files (every automatic check, including the released 1.3.7 update code accepting 1.3.8). Then promoted to Latest at 05:34 UTC on 29 December 2026: tag v1.3.8 on 3b21d6b3, release 501914580, StatsDirect-1.3.8-macOS-arm64.zip 71,594,293 bytes, SHA-256 6fb22779d8601c439eb3407913468a113e7f70b83bd0f390b8bb7efe1eb27edf. A copy of the published 1.3.7, started at 05:38:19 UTC, offered 1.3.8 within ten seconds, and twelve seconds after Install Now it was running as 1.3.8, equal to the published ZIP in all 2,100 files and links.
+
+## The formula engine and typed formulas, for Mac 1.4.0 · 29 December 2026
+
+Branch `formula-engine` from main (`30d986a6`, the record of Mac 1.3.8). Iain, typed on 29 December in the session that built the engine: "Bring into Mac / A branch of the current Mac version, tested there, nothing released" (about 11:19 UTC) and "I just want to release the new Mac version later today after more checks so feel free to add the new formula engine into the main" (11:22); in the Mac session: "make sure the user can type formulae immediately without saving as xlsx first" (11:28), "make CSV dates work in formulas the same as Windows" (12:42) and "the date parsing should agree with Excel and not be restricted to Spreadsheet Gear" (12:53).
+
+- **The engine** (`FormulaEngine`, new, C#, no dependency). 503 of Excel's functions can be typed; 40 of them are for viewing only. The numbers of its statistical functions come from StatsDirect's own code, compiled from the calculation engine's sources (`FormulaEngine/Numerics`). `FormulaEngine/README.md` says how it works, `FormulaEngine/STATUS.md` how it agrees with Excel and every limit that is known. Its tests hold the answers of Excel for Mac 16.118 to made-up formulas, and R's.
+- **In the app** (`FullEngine/WorkbookFormulaSession.cs`, `WorkbookFormulaEntry.cs`, `WorkbookSpills.cs`; `Sources/FormulaHost.swift`; `Grid/formula-session.mjs`, `engine-calculation.mjs`, `formula-entry.mjs`). A formula is calculated as it is typed, in every worksheet: a new one that was never saved, one from a text file, a copy of the values of an older .xls, an Excel workbook. It follows its cells through edits, inserted and deleted rows and columns, renamed and new worksheets, Undo and Redo. It is saved as a formula of Excel's.
+- **What an analysis may take.** A result counts when the engine has worked it out from typed data with functions on its checked list. A result saved in a file counts once the engine has worked out the same; where the two differ it is on hold, and "Review results…" shows both. Everything marked ≈, every error, and what is still being calculated is refused, with the cell and the reason, also after Save, Save As, reopening, Undo and Redo. A report that is continued in R from a workbook that is closed refuses formula cells: "open the workbook in StatsDirect to recalculate the formula cells, then try again" (`Sources/RunRecordR.swift`).
+- **Dates in text files.** They are text cells, on the Mac as in Windows. A formula reads them as Excel does in the region of the Mac (`FormulaEngine/StatsDirect.Formulas/Region.cs`; `WorksheetRegion.formulas` gives the settings). Excel for Mac was asked 865 texts in 22 regions, each in five formulas, 253 formulas with such text in seven of them, and 64 date formats of TEXT with 23 numbers in three; Excel 16 for Windows 181 texts and 46 formulas in the United Kingdom. The regions: United Kingdom, United States, Canada, South Africa, Germany, Switzerland, France, Netherlands, Italy, Spain, Sweden, Denmark, Finland, Poland, Brazil, Japan, China and Korea, each with its own language, and English in Germany, Sweden, the Netherlands and France. Two rules are StatsDirect's own: a date without its year is not calculated, and a decimal point is a decimal point in every region.
+- **Recover Worksheet** brings typed formulas back, calculated. In a workbook that held formulas when it was opened the results are on hold after a recovery, until it is saved and opened again.
+- **Off**: `STATSDIRECT_FORMULA_ENGINE=off` in the environment starts the app without the engine; results in files are then read as in 1.3.8.
+- **Run on this Mac** (29 December): `./test.sh`, which now runs `FormulaEngine/test.sh` as well (on GitHub a step of its own, in the group ai): the engine's 254 tests; 40 tests of the writer that puts typed formulas into a workbook; and `Tests/typed-formulas.mjs`, ten tests of the page's own model with the app's engine, reader and writer, in every kind of worksheet, before and after rows, columns and worksheets change, saved and read back. 986 node tests, 842 of them the worksheet's; the Excel, data file, visible row, graphical model and worksheet R suites of the hosted run, apart from `test_xls_export.py`, whose Python module is missing here.
+- **The app's suites.** The Mac session ran sixteen of them on a first state of this branch. The analysis suite has a new part, alone with `--worksheet-formulas-only`: numbers and formulas typed with real key events into a new worksheet that was never saved; the results; the page's process ended, and Recover Worksheet; the formulas follow a changed number; a univariate summary of the formulas' column in a report. The whole suite passes, 364 checks.
+- **By hand in the built app** (made-up data, 12:22 to 12:39, 12:51 to 12:55 and 13:48 to 14:09 UTC). A text file with dates in the ISO form and one with dates as they are written in the United Kingdom: ages in years from two columns with one formula, a date before 1900 and an impossible one as #VALUE!, one without its year not calculated and the reason beside the formula, right as soon as the year was typed. Rows inserted inside two arrays, dates typed over, four Undos and four Redos, Save As. An Excel workbook with formulas: its ≈ marks, one saved result that differs, on hold, reviewed and settled. 5 typed over a formula of the file, and undone. A row with formulas deleted. `=WEBSERVICE("x")` refused, with the draft kept. An older .xls opened as values, and a formula typed into it. In a new worksheet a univariate summary of a formula's column, its results written beside it, and its R script. Typing over formulas was also tried at the speed of a person, with a pause after each key: it had put 87 in the cell for 78, and an accent beside its letter; both are cured (`Grid/navigation.tsx`), and the analysis suite types 78 over a formula in this way. Copy with the keys gives the full numbers. Insert Cells through an array is refused. A copy of the app started with the region of Germany read 25.12.1979, "4. Februar 2026", 1.234,5 and 80 €, and answered `=A2*1,5` with "Write decimals with a point, such as 1.5." Excel for Mac opened the two workbooks that were saved from the text files, calculated them and showed the same numbers and the same errors.
+- **On Windows** (29 December, by the Windows session, on commit `e02ee74c`): the engine's 254 tests pass there from the same source. 148,780 of the tests' formulas were written into workbooks as the app writes them; Excel 16 for Windows (build 20625, United Kingdom) opened every file. Of the 99,136 results that are for use, 140 agree with Excel for Mac and not with Excel for Windows, nearly all in the last figures. The two order and compare some texts differently, among them those with a micro sign (µmol/L); the engine follows Excel for Mac. `FormulaEngine/STATUS.md` has the list. An ordinary formula that calls a LAMBDA with ROW, COLUMN or IFNA inside makes Excel for Windows close when it calculates the file. The app wrote most such formulas as dynamic ones already, and now writes every formula that works with a LAMBDA so (`Grid/formula-entry.mjs`).
+- **Not tested**: the reader and the writer of workbooks, and the page, on Windows. Whether Excel opens 58,405 formulas made by small changes to those of the tests: that check was stopped, because one of them kept Excel busy without end. VoiceOver with formulas.
+
+## Mac 1.4.0: worksheets calculate formulas (29 December 2026)
+
+Iain's words, typed on 29 December 2026: "I just want to release the new Mac version later today after more checks so feel free to add the new formula engine into the main" (11:21 UTC); "yes to both, but I will get codex to review it before release" (about 11:27 UTC; the two were publishing 1.4.0 today once merged and checked, and four corrected sentences in the shared Help); "make sure the user can type formulae immediately without saving as xlsx first" (about 11:28 UTC); "make CSV dates work in formulas the same as Windows" (12:48 UTC); "We will be moving the Windows app over to the new spreadsheet gear replacement once we have proven its stability and usability on the Mac - so the date parsing should agree with Excel and not be restricted to Spreadsheet Gear" (12:52 UTC); "yes" (13:34 UTC, to describing every worksheet function in the shared Help for 1.4.0).
+
+- **What is new** is in the section before this one, "The formula engine and typed formulas, for Mac 1.4.0". This section is about the release: what lies on top of the engine, and what was checked with both together. The statistical engine stays at Windows 5.4.34 (`8caae256`): no calculation, template or chart changes.
+- **The same workbooks in both versions.** Every request of the nine workbook test programs went to the engine of 1.3.8 and to the new one side by side; the answers, the worksheets and the saved files were compared (14:11 to 14:13 UTC). Workbooks without formulas: 1,463 requests, among them 483 files opened and 318 saved, and no difference. With formulas: 1,374 requests, 28 differ: 23 times the new engine also names the kind of an array formula, and 5 times a save that both refuse is refused in other words. The tests of 1.3.8 themselves give the same picture; two of its programs stop where they look for the old words of such a refusal. Opening the 483 files took 8.4 s together with 1.3.8 and 9.9 s now, saving the 318 files 8.2 s and 8.3 s.
+- **A column beside the data.** A file opens with its own columns only, so a formula had no free column next to the data. A + right of the last column heading adds one, as "Add a row" does below the last row; it is an edit with Undo, and the ⋯ command "Add column" now does the same (`Grid/main.tsx`; `Tests/grid-selection-ui.js`, `Tests/unified-toolbar-driver.swift`).
+- **Help.** Four sentences in three topics said that the Mac does not calculate formulas. They are corrected in the shared Help (iain-buchan/statisticalhelp pull request 95, publication `612f0b35`, merged as `005b4a6a`), which now also says how to add a column, work out a whole column, leave out empty cells and read the dates of a text file. It describes all 503 worksheet functions: 376 are new there, their arguments compared with `Grid/formula-functions.json` and 243 statements worked out with the engine; 57 are marked "On Mac only" (tested by the Windows session in SpreadsheetGear 9.3.96) and 40 as for viewing only on the Mac. The app carries that publication. New Help text names no version of the Mac app, as Iain asked: "don't bother saying from version 1.40 in the help" (about 13:53 UTC).
+- **Dependencies**, compared with their sources on 29 December, 11:30 UTC: no advisory applies. docx 9.22.0 and marked 18.4.5 are newer than here; Windows 5.4.34 has the same as this version, so they wait for the next Windows version. The exception for emf-converter 5.1.3 in `Report/pnpm-workspace.yaml` is gone: the package is older than one day now.
+- **Licences.** The notices of xlcalc, formula.js (both MIT) and bessel (Apache 2.0) are new in the app (`FormulaEngine/THIRD-PARTY-NOTICES.txt`). Iain, typed on 29 December by 14:59 UTC in the session that built the engine, to the question whether to accept them for Mac 1.4.0: "I accept it".
+- **Run on this Mac** with both together (14:02 to 14:19 UTC; between the two runs only the page changed): the 58 test programs of the calculation engine, the coverage of the forms (209 in the menus, 69 follow-on), 66 workflows of combined forms, 300 worksheets of random selections and the 128 checks of the run records; `FormulaEngine/test.sh`; 986 node tests; and the hosted steps for Excel and data files, worksheet R import, Propensity, Offline HTML5 help, the calculator, and the published Help and tutor imports. `test_xls_export.py` needs a Python module that is not on this Mac; it runs on GitHub. T.TEST and TTEST agree with R 4.6.1 in 12 of 12 cases, to 1.4e-15.
+- **In the app**, under the UI lock and with nobody at the Mac (14:22 to 14:28 UTC), the suites that the changes on top of the engine touch: worksheet commands 107 checks, grid 91, grid with scroll bars always shown 92, the worksheet's controls 87, toolbars 201, recovery 12, Help 278, AI Assist in a worksheet 677; none failed. The whole analysis suite (364) is in the section before.
+- **By hand** in the built app (14:29 to 14:41 UTC, made-up data): in a worksheet that was never saved, `=A2*A3`, a changed number, 78, -4 and 12 typed over the formula with a pause between the keys, and Undo after each. A CSV file with dates as they are written in the United Kingdom: the + twice, one formula for 24 ages and one for 24 logarithms; the univariate summary of both columns agrees with the figures worked out before (means 61.25 and 3.15191, standard deviations 17.7819 and 0.211996), its results written into the worksheet and undone, and its R script gives the same in R. `=TODAY()-C2` is marked ≈, and the analysis refuses the column with the cell and the reason. A column inserted before the data and undone; Insert Cells through an array refused. Saved as an Excel workbook, closed and opened again: the three formulas, the same results, none on hold. An Excel workbook with a wrong saved result: on hold, both results shown, StatsDirect's accepted. `=C2+1` in a CSV file stays text. An older .xls with a formula typed beside its data, and its .xls copy with the values. `=SUM(` with cells dragged over and Return, `=ROUND(` with a cell clicked. The Help for the functions; About: 1.4.0, calculations of 5.4.34.
+- **After that round** two small things changed. Formulas that work with a LAMBDA go into the file as dynamic ones (the section before says why). The save panel of a text file now names formulas among the things that only an Excel workbook keeps (`Sources/ExcelHost.swift`). On the build with both (15:07 to 15:11 UTC): 986 node tests, `FormulaEngine/test.sh`, worksheet commands 107 and grid 91; none failed. In a workbook saved by that build, four such formulas are marked as dynamic, and `=SUM(A1:A3)` is not.
+- **GitHub's first run** (`52539873939`, on `e02ee74c`): the group ai passed, and the group r up to its last step. There one check of results written into a worksheet failed, and here too: it compared two readings of a file whose formulas have no saved results, the first before StatsDirect had worked them out. The refused insertion had changed nothing. The check now waits for the results and asks for the right ones, after the insertions before it as well (`Tests/write-back-driver.swift`; `run_beta_feedback.py --write-back-only` runs these checks alone). The groups engine and forms did not start, because GitHub had no Mac free.
+- **Codex's review** of `e02ee74c` (29 December, about 15:25 UTC, passed on by Iain) began with "do not publish". It named 14 faults to put right first and one sentence of the release text that promised too much. Each fault was made again here before it was corrected, and each correction has tests that fail on the reviewed state (for the conditional totals once the switch of that test, which shortens the length from which a range is indexed, had been added to it):
+  - Conditional totals (`133dba43`). SUMIF over a range of several columns, of which only the first had been used, took that column's index for the others: 64,064 for 64. SUMIFS, AVERAGEIFS, MINIFS and MAXIFS passed over a text for viewing only without counting it as such.
+  - Values typed over formulas (`b0608143`). In four orders of edits, Undo, Redo, recovery or Save lost the value.
+  - Undo (`424cf3f8`). A formula that had been typed over came back without the cells deleted meanwhile, or without its hold.
+  - Shared formulas (`3dc954d8`) moved the name of a worksheet like an address: `='Q1'!A1` one row down read `'Q2'!A2`.
+  - LOG10 (`ae549313`). Inserting or deleting rows or columns wrote LOG11, LOH10 or `#REF!` into the saved file. The published versions since 0.3.22 do so too.
+  - An empty cell that an array formula may still fill (`ca937d87`) was taken for a missing value while the array was being worked out, or when it had no room. Now every reader refuses it by name, with the reason: analysis forms, plots of paired data, R, data files, propensity scores, the AI tools and the filter.
+  - Spread, correlation, regression and the t, F and z tests (`06b928b9`) lost figures for numbers far from 0, and CORREL gave 0 for 1 for very large ones. 6,580 answers were compared with exact fractions: 6,036 are right, 482 are withheld, and the other 62 are chances that are off by 2.9e-13 at most, F.TEST at 0 where the true answer is smaller than a double can hold, and lists of one number only.
+  - The hold of a result (`312aa933`) was lost on saving when its array had become smaller and a freed cell had been filled.
+  - Renamed worksheets (`b82f9e3f`). A worksheet renamed `_xlfn.Data` took its formulas to another one that was then named Data.
+  - Beside these, random edits with Undo and Redo, compared with a new worksheet of the same contents, the recovered one and the saved file (`Tests/formula-history.mjs`), and the search around each fault found others, which are corrected too; the messages of the commits name them. 1,440 random walks of 60 steps pass.
+- **A wider random test** (`Tests/formula-walks.mjs`) edits several worksheets that read one another, with renamed, new, deleted and locked worksheets, sorting, fill, Replace, the filter, hidden rows and columns, number formats, dates and times, and compares each state with a new workbook, the recovered one and the saved file. It found six faults that no review had named. Each correction has a test that fails without it:
+  - Names of worksheets (`005cc585`). After any inserted or deleted row or column, or a new name for a worksheet, the saved file held `TRUE!A1` for `'TRUE'!A1`. Excel for Windows 16.0.20625 opens such a file only with a repair that removes the formula; it reads Q1, R2, RC and LOG10 without apostrophes. The engine of Mac 1.3.8 writes them so too, in five kinds of change that were tried.
+  - Deleted worksheets (`95db7c91`). With every worksheet of the file deleted, a new one could not take the name of one of them, and the save was refused.
+  - Replace (`95db7c91`) could make 2026-13-05 or 99:30:99 of a date or a time. The cell was still taken for one, and calculation stopped until the workbook was opened again. It is a text now.
+  - Dates and times as results (`95db7c91`). In a cell with such a format a result could read as a date on the page and as a plain number after saving and opening. The page goes by the format, as the reader of the file does. For half a million results this takes about a tenth of a second more.
+  - The last binary digit (`95db7c91`) of more than a day in a cell of hours and minutes, and of dates in a workbook that counts them from 1904, could be lost.
+  - A locked worksheet (`19305b2f`). With a value in a cell that an array of the file had given up, a locked worksheet could not be saved.
+- **µ and the no-break space** (`c33f0c68`). Iain, typed on 29 December, about 15:23 UTC: "Keep the engine's text order on both platforms. Where "µ" or a non-breaking space makes Excel for Windows answer differently, show the result for viewing only." Excel for Windows answered 121 formulas about the two (16:09 UTC): 44 of its answers differed from results that were for use here, now none do. 36 that both have alike are for use. Of the 46,148 recorded answers about texts, 20 that were for use are now for viewing only.
+- **Paste** (`e4a83142`) says when the copied cells held formulas, because it brings only what they show. The Windows session asked for it.
+- **Run again on this Mac** after the corrections (17:19 to 18:12 UTC): `FormulaEngine/test.sh` (265 tests of the engine, the workbook tests, 20 tests of typed formulas, 15 of edits with Undo and Redo, 48 wider walks); 4,800 wider walks of 60 steps beside them; 993 tests of the page; the 58 test programs of the calculation engine and 90 checks of the run records; GitHub's steps for Excel and data files, worksheet R import, Propensity, Help, calculator and the published Help. In the app: worksheet commands 107 checks, grid 91, analysis 364, recovery 12 and page setup 2; propensity 153 and the whole WebKit driver (`Tests/run_beta_feedback.py`, 151) on `95db7c91`, before the last correction (two lines that let a locked worksheet be saved). On the states before, between `ca937d87` and `c8aaa1fe`: report 124, rows 44, parity 33, paired data 62, follow-on 118, R integration 58, AI in worksheets 677, in reports 91 and in scripts 129, graphical models 244, learning 10. None failed. The workbook tests of Mac 1.3.8 went through both engines side by side: 1,463 requests without formulas gave the same answers, worksheets and saved files. Of 1,412 with formulas 40 differ, each on purpose: the kind of an array, other words for a refusal, names that 1.3.8 refused, LOG10, the shared formulas and the apostrophes. By hand in the app built from `95db7c91` (17:47 to 17:58 UTC, made-up data), without a fault: a deleted row, a value over a formula and Undo twice (9 and 10 again, with the whole formula); a value over an array formula, saved and opened again; LOG10 beside an inserted row, saved and opened again; the totals, the fits and the units of Codex's cases; an array on hold that became smaller, with 53 in a freed cell (on hold again after saving and opening); dates and times as results and `=TODAY()` in a date cell; formulas that name the worksheet TRUE after an inserted row and a new name for another worksheet, saved and opened again; a scatter plot of a column whose array formula has no room ("Cell B2 is empty only because the array formula in B1 has no room for its results. Clear the cells in its way.").
+- **GitHub's second run** (`52552106838`, on `2560bdae`, before the corrections): the group engine passed, and the group r up to its last step. There one check of a saved report failed, as it did here: it read the results of a formula column before StatsDirect had worked them out. It now waits for them (`c8aaa1fe`, `Tests/report-export-driver.swift`). The groups ai and forms did not start, because GitHub had no free Macs.
+- **Codex's second look** at `18aad201` (29 December, about 18:51 UTC, passed on by Iain) confirmed the first corrections and began again with "do not publish". It named 14 further cases. Each was made again here, and each correction has tests that fail on `18aad201`:
+  - Names of worksheets (`634190d9`). `=-Data!A1` typed over `='-Data'!A1` was taken for the same formula and went on reading the old cells. A typed `=TRUE!A1` went into the file without the apostrophes that Excel needs.
+  - The @ (`9c379bc0`) was left out of the file where the formula means something else without it, as in `=IFERROR(@IFS(TRUE,A1:A2),991)`. 6,552 formulas with an @ and 6,579 without were typed, saved and opened again: the same results, and the same ones for use.
+  - Dates (`bdbf1e17`). In `[>=40000]yyyy-mm-dd;0.000000000` the results 60, 61 and 62 became dates, because the page took the class of the whole format. It goes now by the section that shows the number, as the reader of the file does.
+  - Two arrays that want the same cells (`49046c23`). Which of them has the cells depends on the order of entry, and a saved file did not say it. Both, the cells and what reads them are for viewing only now, until one of them has gone or moved, and the file names the range of the one that has them. Excel for Windows 16.0.20625 was measured: it goes by that range, and it does not open a file in which two such ranges overlap.
+  - Empty cells beside arrays (`0eb41d1a`). Three gaps were left: while the calculation had stopped, in whole columns and rows, and past the 2,000th array without room.
+  - Numbers (`64019c92`). T.TEST, COVARIANCE.S, SLOPE, INTERCEPT, STEYX, FORECAST.LINEAR, Z.TEST and F.TEST lost figures where next to nothing is left of a sum, or where the numbers lie very far apart. Such sums are taken again in whole numbers, without rounding (`FormulaEngine/StatsDirect.Formulas/Exact.cs`). 37,500 pairs of lists from 1E-300 to 1E300 and 7,672 fits of LINEST were compared with exact fractions, 1,094,177 answers together: none is wrong and for use.
+  - Shared formulas (`2f4c1950`). Past the last column or row a reference goes on from the first, each corner by itself, as Excel for Windows reads such a file (measured). Here it became `#REF!`, as in Mac 1.3.8.
+- **Found beside them**, each with a test that failed before:
+  - Copy, Cut and Print (`19da9791`) left cells out while results were on their way or the calculation had stopped. They are refused now, with the cell and the reason.
+  - An array for viewing only, on hold or wanted by another one may be of another size once that is settled. Such an array stands in no other one's way now, and the empty cells behind it are refused (`0eb41d1a`).
+  - With the calculation stopped, a value typed over a cell that an array of the file had filled made the save fail (`0eb41d1a`).
+  - A save made at once after an edit, or after the calculation had stopped, gave neither of two competing arrays its range, so the other one could have the cells when the file was opened again (`e4f065e4`). A save waits now for the results on their way, for ten seconds at most, and names the range that was known last.
+  - A formula that reads a deleted worksheet (`#REF!A1`) or a spilled range that is gone (`Data!#REF!#`) could not be edited, replaced or cleared, and in the file such a # stood as it is typed, which a file cannot hold (`c0b7c739`). The formulas of the lists, with their references lost in each way (243,333 as a file holds them), can all be edited now.
+  - An array formula that was emptied or replaced in the editor, or taken back by Undo, kept its cells until the next results, and for ever once the calculation had stopped (`c0b7c739`). Where an array of the file cannot be changed yet, the message gives the reason; it had named the cell itself as the one to edit.
+- **Not changed.** RATE and IRR take Excel's own steps and end where Excel ends; PDURATION and RRI are worked out as in Excel and lose figures at rates below 1E-6. The recorded answers of Excel hold them to that. `FormulaEngine/STATUS.md` says it now (`5b456c04`).
+- **Run again on this Mac** after these corrections (21:48 to 23:17 UTC): `FormulaEngine/test.sh` (272 tests of the engine, the workbook tests, 41 tests of typed formulas, 16 of edits with Undo and Redo, and the wider walks); beside them about 5,000 more random walks on new seeds; 995 tests of the page; the 58 test programs of the calculation engine; GitHub's steps for Excel and data files, worksheet R import, Propensity, Help, calculator and the published Help. The same 3,040 requests as before went to the engine of 1.3.8 and to this one: in workbooks without formulas one answer differs, which now names the built-in date formats of the file. In the app, on `0eb41d1a`: worksheet commands 107 checks, analysis 364, grid 91, rows 44, page setup 2, parity 33, paired data 62, follow-on 118, graphical models 244, propensity 153, R integration 58, recovery 12, and AI in worksheets 677, scripts 129 and reports 91. On `c0b7c739`, after the last two corrections: worksheet commands 107 checks, analysis 364, grid 91, rows 44, page setup 2 (25 save routes), recovery 12, graphical models 244 and AI in scripts 129, and the whole WebKit driver (151 checks). None failed.
+- **By hand in the built app** (`c0b7c739`, 23:09 to 23:15 UTC): an array formula typed, cleared, its cells typed over at once, Undo and Redo; two arrays that want the same cell, saved and opened; a worksheet deleted, one formula that read it edited and the other cleared; 78 typed over a formula; Save As with an entry still open; an array on hold: the reason why it cannot be changed, its results accepted, edited, the worksheet locked, saved and opened. No fault.
+- **GitHub's run** of `18aad201` (`52583096414`) passed in every group.
+- **GitHub's run** of the last commit and Codex's third look are in the record of the release, after its publication.
+
+## Mac 1.4.0 review · 1 January 2027
+
+The earlier Mac package `3f7267ab` used Windows 5.4.36 (`4bd89a10`). The private build below
+combined the revised Mac worksheet with Windows review revision `c465b17e`. The checks used
+synthetic workbooks and included both favourable examples and cases that must stay out of analysis.
+
+### Statistical operations and Continue in R
+
+All 25 selected integration programs passed in the private build. The numerical comparisons used
+synthetic data, R 4.6.1 and, for residual sums of squares, exact fractions.
+
+- **Times and ranks.** Fill from `=46000+A1/86400000` with 1419 to 1424 milliseconds in A,
+  then with 31544 to 33044 in steps of 300. The earlier worksheet RANK gave 1 to 6. The statistical
+  Rank command tied the middle pair and Spearman's correlation with row order was 0.98561076.
+  For 1, 11, 21, 31, 37.98 and 51 ms it put the fifth time first. The private build kept the order
+  and gave a correlation of 1 in each example.
+- **Mann–Whitney.** Use `46000.375 + milliseconds/86400000` for two groups of four starting
+  at 31244 and 32444 ms respectively, in steps of 300 ms. The earlier package gave U = 0.5 and
+  exact two-sided P = 4/70. The private build gave U = 0 and P = 2/70, as for the original counts.
+  Across the time examples, including genuine ties, 18 of 36 checks passed on the earlier package
+  and all 36 on the private build. These include checks after saving and reopening. The 29 checks
+  in the separate date column run also passed.
+- **Resolution.** In 4,000 sets of 200 distinct day numbers near 45000, the earlier statistical input
+  step introduced 29 ties, the widest 3.094 seconds apart. The new step introduced one tie at
+  0.63 microseconds. No ties appeared in 100,000 readings spaced 20 microseconds apart.
+  The separate direct test of numerical inputs passed 54,473 checks.
+- **Group comparisons.** The 31 examples included ordinary and Welch ANOVA, Levene's test, unpaired
+  t tests and crossover designs, with offsets of ±10¹⁴, missing observations and unequal group sizes.
+  The earlier package differed from the centred R references in 78 of 555 fields. All 555 agreed
+  within tolerance in the private build. For four ones and 60 zeros against their negatives, adding
+  10¹⁴ to both groups now gave F = 8.4 and P ≈ 0.004427. The translated two-sequence
+  crossover example retained its treatment magnitude of 0.0625. All 31 generated scripts ran in R.
+  The Equality of Variance script replays the parent one-way analysis. Welch and Levene were
+  checked separately against R.
+- **Regression and other scripts.** All 32 additional scripts ran, including two-predictor models,
+  Begg's test, Gini and time series with missing or repeated observations. In all 16 linear and
+  quadratic fits the native and R residual sums of squares agreed with exact arithmetic within
+  1E−10 relative error, including exact zero for perfect fits. With x = 1 to 10, add d to the fifth
+  value of y = 10¹⁴ x. For d = 0.5, 1 and 2, the sums were d² × 148/165 for the line and
+  d² × 128/165 for the quadratic. The earlier private rehearsal at `ed894719` gave zero in the
+  native reports. In a two-subject time-series example the bootstrap-t interval in R was unbounded.
+
+- **Scale of the predictors.** The solver and the menu can receive different numbers. For example,
+  forming 1 to 10 times 0.000001 in binary arithmetic gave a slightly different number from the
+  nearest decimal reading in rows 5 and 10. With the trend and 0.5 change above, the straight
+  line's residual sum of squares was about 0.261861 for the original products and 0.198357
+  after the statistical input step. The native fit and R agreed with exact arithmetic for their
+  respective inputs. Comparisons must use the same input values.
+
+- **Tables printed by R.** In eleven generated scripts a large sum of squares could make the
+  preliminary R table show a smaller mean square as zero. All eleven underlying values were
+  correct. After the change all eleven tables printed the expected residual degrees of freedom,
+  sum of squares and mean square. Four more checks included the converse, a small group effect
+  beside a large residual. In the one-way example comparing four ones and 60 zeros with
+  the same values plus 2,000,000, the preliminary residual line now shows 126, 7.50 and
+  about 0.059524. Adding or subtracting 10¹⁴ from both groups kept these figures.
+
+- **Translated and rescaled regression.** Moving the origin of either variable had made
+  some fitted lines appear exact. With x = 1 through 10, subtract 5 from x or add 4 to it.
+  For y use 10¹⁴ times the original index, adding 0.5 at the fifth observation. The residual
+  sum of squares is 37/165. On Mac all 166 checks of straight lines and quadratics agreed
+  to a relative tolerance of 10⁻⁹ with exact calculations on the acquired inputs. Seven of
+  the 166 used the adjusted fifth and tenth predictor readings described above.
+  At the fifth observation all 90 worksheet fits and predictions were within one binary
+  step of the reference. The 48 controls for changes of row order, sign and origin also passed.
+- **R and plots.** All 224 checks of residual sums of squares and 96 more with translated
+  inputs passed in R 4.6.1. Four earlier changes of decision at P = 0.05 disappeared.
+  In six ordinary perfect fits, R still gave residual sums up to 2.05 × 10⁻¹⁸ and large
+  finite F values. No decision changed in these six cases. All 147 charts of fitted lines
+  and their intervals and all 108 residual panels for the non-exact direct cases were drawn.
+  At very large magnitudes, adjacent labels can overlap on the residuals against fitted values
+  plot. Distinct confidence limits near 5 × 10¹⁴ can print alike at the available precision.
+
+- **Constant variables in Continue in R.** With x = 1 through 8 and y = 7, an earlier
+  simple regression script reported 31.32% power for an undefined correlation. On shared
+  revision `cdae9a7c`, all 75 examples with a constant predictor, response or both marked
+  correlation, power and slope limits unavailable. For ten examples with variation on both
+  axes, correlations and slope limits agreed with R and power was finite. The 320 regression
+  checks above still passed. All 132 checks of the saved analysis record passed, including
+  both constant-variable cases.
+
+- **Saved worksheet times.** Reconstructing a serial number from its label had changed
+  45000.123456 to 45000.123455995374. The open and closed readers now give identical
+  times in six workbooks covering XLSX, XLS and XLSB in both Excel date systems. For
+  each system, a 2,600-pair report replayed in R with its original times, recognised
+  swapped values under unchanged labels and found the original column after it moved.
+  All six new checks passed, bringing the saved analysis record checks to 138.
+
+### Worksheet changes
+
+The worksheet passed 418 formula engine tests including coverage (3,670,384 comparisons), the workbook
+writer checks and the precision checks for R input, the two calculator locales and paired measurements.
+After the time correction, the private build passed all 89 typed-formula tests. These exercised Fill Down, Fill Right
+and Copy within a workbook, including mixed and fixed references, other worksheets, array
+anchors and spill references. Checks covered Undo and Redo, dates, recovery and reopening an
+`.xlsx` file. An invalid translation left the whole selection unchanged. Paste Values and external
+text stayed literal. A saved disagreement stayed out of analysis after filling and saving.
+This included formulas in which only the case of a column reference or the order of a
+range's endpoints changed. A change to the text inside quotes counted as an edit.
+
+**Time precision.** A fraction of a millisecond can distinguish two readings even when
+their labels are the same. On the Mac with shared revision `f50d49ad`, the statistical input
+matched all 80 stored dates and durations before and after saving, up from 20 of 80.
+The 932 worksheet tests included both date systems, repeated pastes, a derived worksheet,
+propensity scores and Undo. In a separate check with the native menus and a private
+clipboard, the two readings 46000 + 10⁻⁹ and 46000 + 4 × 10⁻⁹ days remained distinct after
+Copy and Paste. A plain text copy retains only the characters supplied.
+
+**Subtraction and ranks.** With 300000.2, 300000.4 and 600000.6 in A1 to C1, the formula
+`=(A1+B1-C1)` can leave a small positive number in place of zero. With five other
+differences of 1 to 5, counting that sign gives a two-sided Wilcoxon P of 0.03125 in place
+of 0.0625. Of 445 selections, 167 previously acquired an extra sign and 137 crossed 0.05.
+The private build withheld those 167 and 48 more with potentially ambiguous signs. All 230
+available analyses gave the expected counts and probabilities. There were 9,840 additional
+checks of worksheet readers. Controls included measurements entered directly, explicit
+rounding, linked cells and IFERROR. Against the original file and a copy recalculated in
+Excel for Mac, all 1,200 readings kept the expected displayed results. Of these, 620 stayed
+out of analysis, including after accepting the calculated values, editing and reopening.
+
+A 12-row worksheet combined label comparisons with mixed references, SEQUENCE and a total of each
+spilled range. The checks used the original workbook and a copy saved by Excel for Mac 16.118.1.
+Across opening, review, edits with Undo and reopening, all 770 usable readings agreed with Excel.
+The other 430 were withheld. None of 2,580 checks of dependent readers admitted a withheld result.
+The examples included full-width letters, long ſ, superscripts and ordinary changes of case.
+
+### Worksheet comparisons with Excel
+
+The earlier package passed 414 formula engine tests with 3,630,618 comparisons, 1,058 page tests
+and 61 statistical test programs. Its R checks covered 182 recipes for 231 worked examples.
+The following comparisons were repeated with the revised formula engine. They use Excel for Mac
+16.118.1 and count repeated readings of 20,000-row workbooks. Fresh readings include an edit and its reversal. The saved answers were checked before
+and after review. Text and types had to match. The numerical tolerance was 1E−12 relative or
+2E−14 absolute.
+
+| Workbooks | Fresh readings | Usable | Saved readings | Usable |
+| --- | ---: | ---: | ---: | ---: |
+| 35 general | 4,381,050 | 3,689,679 | 2,920,700 | 2,459,826 |
+| 7 with distinct keys | 840,210 | 839,940 | 560,140 | 559,960 |
+| 6 lookups | 720,270 | 720,204 | 480,180 | 480,134 |
+
+All 113,605 opening disputes stayed out of analysis while pending. One usable result exceeded
+tolerance in three fresh and two saved readings. The standard deviation of cube roots in J3 of
+the XLOOKUP sheet was 0.3851559181615947 here and 0.38515591816114775 in Excel. An 80-digit
+calculation gave about 0.38515591816159477.
+
+In nine more MATCH workbooks all 209,214 differences in 1,080,204 fresh readings were withheld.
+Five workbooks asked for review again after editing, saving and reopening. The disputed positions
+remained protected. In the earlier package, six UNIQUE workbooks gave 1,200,120 readings, with all 23,316 differences withheld.
+
+### Worksheet selection in 1.4.0, 1 January 2027
+
+The native worksheet workflow now runs the hospital example in columns CT to CW.
+The worksheet asks for each input in turn. The operation history must show one
+response, one exposure and the two predictors, all on rows 2 through 31. A second
+run changes CT between questions. The form must refuse to combine the two reads
+and cancelling must leave no report entry. Both cases passed in an offscreen Mac
+host with the native analysis engine.
+
+The worksheet bridge test confirms a secondary click selects the physical column
+past a hidden one, accepts a selected rectangle once and ignores a stale picker or
+an unselected cell. The page tests passed 1,077 of 1,077. Separate offscreen WebKit
+checks covered bottom sheet tabs, keyboard navigation, switching sheets during
+formula entry, context clicks and cancellation at three window sizes. These used
+synthetic events. The application keeps its standard macOS window controls.
+
+### Worksheet selection across analyses, 1 January 2027
+
+The common form now advances after an explicit worksheet choice when the
+question needs only columns. A paired layout, group roles, padding, output
+placement and combined forms still need the user's decisions. Back to form
+keeps the form active until the user asks to pick on the sheet again.
+
+Offscreen Mac runs completed the hospital example and simple regression,
+skipped optional Cox strata, and checked paired, weighted and combined
+questions. Both the picker and a manual refresh after an intervening edit
+refused to mix observations. A separate multiple regression test returned
+to the form and checked refused and corrected row ranges. The page suite
+passed 1,078 tests. Detached WebKit tests passed 134 grid and 98 form and
+combined checks. They used synthetic events at several window sizes.
+
+### Streaming replies on 1 January 2027
+
+A reply can be saved while WebKit is still drawing the last part. The test
+now waits for the complete final line, or for the stop marker belonging to
+the current reply. It still checks the exact saved text, code boundaries,
+buttons and absence of private text. No sharing or application code changed.
+
+In the local Mac test application all 563 streaming checks passed with the
+mock services. They passed again with an extra 180 ms delay on the final
+render. The original check failed with the delay. A separate negative
+control inserted a private marker while the reply was incomplete and the
+revised check failed as expected.

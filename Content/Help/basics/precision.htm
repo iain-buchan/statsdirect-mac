@@ -43,6 +43,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>Numbers that do not have a perfect binary representation are stored to the level of precision specified by the floating point model (16 significant digits in double precision). For example 0.1 is stored as approximately 0.1000000000000000055511. If lots of numbers like this are added together then the sum of the parts beyond the 16th significant digit may add up to an error that creeps into the "accurate" zone causing results of some calculations to have less than 16 significant digits of precision.</p>
         <p> </p>
+        <p>Values calculated in a worksheet can carry such an error: 5.3 - 4.1 gives 1.2000000000000002. StatsDirect analyses this as 1.2, so equal values are treated as ties. Comparisons in expressions that you enter allow for the error too.</p>
+        <p> </p>
         <p>For more information see <a href="../references/reference_list.htm#ref-press-1992">Press et al. (1992)</a>.</p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

@@ -14,18 +14,36 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions D-H</h1>
         <p> </p>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DATE</span><span style="color: #000000;">(year, month, day)</span>
         </p>
-        <p><span style="color: #000000;">Serial n</span><span style="color: #000000;">umber of the supplied date, where year is a number up to 9999 and month between 1 and 12.</span>
+        <p><span style="color: #000000;">Serial number of the supplied date, where year is a number up to 9999 and month between 1 and 12.</span>
         </p>
         <p><span style="color: #000000;">See also: DATEVALUE, DAY, MONTH, NOW, TIMEVALUE, TODAY, YEAR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DATEDIF</span><span style="color: #000000;">(start, end, unit)</span>
+        </p>
+        <p><span style="color: #000000;">Completed years ("Y"), months ("M") or days ("D") between two dates. DATEDIF(A2,B2,"Y") gives an age in years from a date of birth in A2.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DAYS, YEARFRAC, <a href="../data_preparation/date_time_intervals.htm">date and time intervals</a></span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DATEVALUE</span><span style="color: #000000;">(text)</span>
         </p>
         <p><span style="color: #000000;">Serial number of a date supplied in text format (e.g. "3/6/1994") up to the year 9999.</span>
         </p>
+        <p><span style="color: #000000;">On Mac a text is read as Excel reads it in your region. A date without its year, such as 5/6, is not calculated.</span>
+        </p>
         <p><span style="color: #000000;">See also: NOW, TIMEVALUE, TODAY</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DAVERAGE</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Mean of the numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGEIFS, DSUM</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DAY</span><span style="color: #000000;">(serial number)</span>
@@ -35,9 +53,18 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: NOW, HOUR, MINUTE, MONTH, SECOND, TODAY, WEEKDAY, YEAR</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">DAY360</span><span style="color: #000000;">(start_date, end_date, [method])</span>
+        <p><span style="font-weight: bold;color: #000000;">DAYS</span><span style="color: #000000;">(end, start)</span>
         </p>
-        <p><span style="color: #000000;">Number of days between two dates based on a 360 day year (twelve 30 day months). If method = true then the European system is used. If method = false or omitted then the US system is used.</span>
+        <p><span style="color: #000000;">Number of days from the start to the end.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DATEDIF, NETWORKDAYS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DAYS360</span><span style="color: #000000;">(start, end [,European method])</span>
+        </p>
+        <p><span style="color: #000000;">Number of days between two dates in a year of twelve months of 30 days, as used in some accounts.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DAYS</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DB</span><span style="color: #000000;">(cost, salvage, life, period [, months])</span>
@@ -47,6 +74,29 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: DDB, SLN, SYD, VDB</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DBCS</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">In a Japanese, Chinese or Korean region: changes half-width characters into full-width ones. Elsewhere the text stays as it is.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: ASC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DCOUNT</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Number of cells with numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUNTIFS, DCOUNTA</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DCOUNTA</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Number of cells that are not empty in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUNTIFS, DCOUNT</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DDB</span><span style="color: #000000;">(cost, salvage, life, period [,factor])</span>
         </p>
         <p><span style="color: #000000;">Depreciation of an asset for a specific period of time using the double-declining balance method or a declining balance factor supplied. Factor is the rate at which the balance declines (default value is 2). All entries must be &gt;0.</span>
@@ -54,11 +104,218 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: DB, SLN, SYD, VDB</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DEC2BIN</span><span style="color: #000000;">(number [,digits])</span>
+        </p>
+        <p><span style="color: #000000;">Changes a decimal number into a binary one, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BASE, BIN2DEC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DEC2HEX</span><span style="color: #000000;">(number [,digits])</span>
+        </p>
+        <p><span style="color: #000000;">Changes a decimal number into a hexadecimal one, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BASE, HEX2DEC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DEC2OCT</span><span style="color: #000000;">(number [,digits])</span>
+        </p>
+        <p><span style="color: #000000;">Changes a decimal number into an octal one, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BASE, OCT2DEC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DECIMAL</span><span style="color: #000000;">(text, base)</span>
+        </p>
+        <p><span style="color: #000000;">Number for a text written in a base from 2 to 36.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BASE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DEGREES</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Changes an angle from radians to degrees.</span>
+        </p>
+        <p><span style="color: #000000;">See also: RADIANS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DELTA</span><span style="color: #000000;">(number 1 [,number 2])</span>
+        </p>
+        <p><span style="color: #000000;">1 if the numbers are equal, otherwise 0. The second is 0 unless you give it.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GESTEP</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DEVSQ</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Sum of the squared deviations of the values from their mean.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVEDEV, SUMSQ, VAR.S</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DGET</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">The one value in a column of a table from the row that meets the criteria. #VALUE! if no row meets them and #NUM! if several do.</span>
+        </p>
+        <p><span style="color: #000000;">See also: XLOOKUP</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DISC</span><span style="color: #000000;">(settlement, maturity, price, redemption [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Discount rate of a security.</span>
+        </p>
+        <p><span style="color: #000000;">See also: PRICEDISC, YIELDDISC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DMAX</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Largest number in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DMIN, MAXIFS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DMIN</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Smallest number in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DMAX, MINIFS</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">DOLLAR</span><span style="color: #000000;">(number [,precision])</span>
         </p>
         <p><span style="color: #000000;">Returns the number as text, using currency format. The number of decimal places to the right of the decimal point is indicated by precision.</span>
         </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
         <p><span style="color: #000000;">See also: FIXED, TEXT, VALUE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DOLLARDE</span><span style="color: #000000;">(price, fraction)</span>
+        </p>
+        <p><span style="color: #000000;">Changes a price with a fraction, such as 1.02 for 1 and 2/16, into a decimal number.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DOLLARFR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DOLLARFR</span><span style="color: #000000;">(price, fraction)</span>
+        </p>
+        <p><span style="color: #000000;">Changes a decimal price into one with a fraction, the reverse of DOLLARDE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DOLLARDE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DPRODUCT</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Product of the numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: PRODUCT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DROP</span><span style="color: #000000;">(range, rows [,columns])</span>
+        </p>
+        <p><span style="color: #000000;">A range without its first rows or columns, or without its last ones if the number is negative.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: TAKE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DSTDEV</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Standard deviation of a sample: the numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DSTDEVP, STDEV.S</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DSTDEVP</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Standard deviation of a population: the numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DSTDEV, STDEV.P</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DSUM</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Sum of the numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SUMIFS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DURATION</span><span style="color: #000000;">(settlement, maturity, coupon, yield, payments a year [,basis])</span>
+        </p>
+        <p><span style="color: #000000;">Macaulay duration in years of a security with regular interest.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MDURATION</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DVAR</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Variance of a sample: the numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DVARP, VAR.S</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DVARP</span><span style="color: #000000;">(table, column, criteria range)</span>
+        </p>
+        <p><span style="color: #000000;">Variance of a population: the numbers in a column of a table over the rows that meet the criteria.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DVAR, VAR.P</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EDATE</span><span style="color: #000000;">(start, months)</span>
+        </p>
+        <p><span style="color: #000000;">Date the given number of months after the start, or before it if the number is negative.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DATE, EOMONTH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EFFECT</span><span style="color: #000000;">(nominal rate, periods a year)</span>
+        </p>
+        <p><span style="color: #000000;">Effective yearly interest rate for a nominal rate and the number of times a year that interest is added.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NOMINAL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ENCODEURL</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">The text as it may stand in a web address: a space becomes %20.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EOMONTH</span><span style="color: #000000;">(start, months)</span>
+        </p>
+        <p><span style="color: #000000;">Last day of the month that lies the given number of months after the start, or before it if the number is negative.</span>
+        </p>
+        <p><span style="color: #000000;">See also: EDATE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ERF</span><span style="color: #000000;">(limit 1 [,limit 2])</span>
+        </p>
+        <p><span style="color: #000000;">Error function from 0 to the limit, or between the two limits.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ERFC, NORM.S.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ERF.PRECISE</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Error function from 0 to x.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ERF</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ERFC</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Complement of the error function: 1-ERF(x).</span>
+        </p>
+        <p><span style="color: #000000;">See also: ERF</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ERFC.PRECISE</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">The same as ERFC.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ERFC</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ERROR.TYPE</span><span style="color: #000000;">(reference)</span>
@@ -75,7 +332,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: CEILING, FLOOR, INT, ODD, ROUND, TRUNC</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">EXACT</span><span style="color: #000000;">(expresion1, expression2)</span>
+        <p><span style="font-weight: bold;color: #000000;">EXACT</span><span style="color: #000000;">(expression1, expression2)</span>
         </p>
         <p><span style="color: #000000;">True if the two text expressions are identical (case-sensitive); False if not.</span>
         </p>
@@ -89,11 +346,76 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: LN, LOG</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EXPAND</span><span style="color: #000000;">(range, rows [,columns] [,fill])</span>
+        </p>
+        <p><span style="color: #000000;">A range made larger to the given number of rows and columns. New cells show #N/A unless you give a fill.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: HSTACK, VSTACK</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EXPON.DIST</span><span style="color: #000000;">(x, rate, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Exponential distribution at x: the cumulative probability if cumulative is TRUE, the density if it is FALSE. The mean is 1/rate.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GAMMA.DIST, POISSON.DIST, WEIBULL.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">EXPONDIST</span><span style="color: #000000;">(x, rate, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of EXPON.DIST.</span>
+        </p>
+        <p><span style="color: #000000;">See also: EXPON.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">F.DIST</span><span style="color: #000000;">(x, degrees of freedom 1, degrees of freedom 2, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">F distribution at x: the cumulative (lower tail) probability if cumulative is TRUE, the density if it is FALSE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: F.DIST.RT, F.INV, <a href="../distributions/f.htm">F distribution</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">F.DIST.RT</span><span style="color: #000000;">(x, degrees of freedom 1, degrees of freedom 2)</span>
+        </p>
+        <p><span style="color: #000000;">Upper tail probability of the F distribution: the P value of an F statistic in analysis of variance.</span>
+        </p>
+        <p><span style="color: #000000;">See also: F.DIST, F.INV.RT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">F.INV</span><span style="color: #000000;">(probability, degrees of freedom 1, degrees of freedom 2)</span>
+        </p>
+        <p><span style="color: #000000;">Value of F for which the lower tail probability is the given one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: F.DIST, F.INV.RT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">F.INV.RT</span><span style="color: #000000;">(probability, degrees of freedom 1, degrees of freedom 2)</span>
+        </p>
+        <p><span style="color: #000000;">Value of F for which the upper tail probability is the given one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: F.DIST.RT, F.INV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">F.TEST</span><span style="color: #000000;">(range 1, range 2)</span>
+        </p>
+        <p><span style="color: #000000;">Two sided P value of the F test that compares the variances of two samples.</span>
+        </p>
+        <p><span style="color: #000000;">See also: T.TEST, VAR.S, <a href="../parametric_methods/f_variance_ratio.htm">F (variance ratio) test</a></span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FACT</span><span style="color: #000000;">(Non-negative integer)</span>
         </p>
         <p><span style="color: #000000;">Factorial of a specified number.</span>
         </p>
         <p><span style="color: #000000;">See also: PRODUCT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FACTDOUBLE</span><span style="color: #000000;">(n)</span>
+        </p>
+        <p><span style="color: #000000;">Double factorial: n times (n-2) times (n-4) and so on, down to 1 or 2.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FACT</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FALSE</span><span style="color: #000000;">( )</span>
@@ -103,6 +425,29 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: TRUE</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FDIST</span><span style="color: #000000;">(x, degrees of freedom 1, degrees of freedom 2)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of F.DIST.RT.</span>
+        </p>
+        <p><span style="color: #000000;">See also: F.DIST.RT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FILTER</span><span style="color: #000000;">(range, condition [,value if none])</span>
+        </p>
+        <p><span style="color: #000000;">The rows of a range for which the condition is true, such as FILTER(A2:D50,C2:C50&gt;40). The result fills a block of cells.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SORT, UNIQUE, <a href="../data_preparation/filter_worksheet.htm">filtering a worksheet</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FILTERXML</span><span style="color: #000000;">(XML text, XPath)</span>
+        </p>
+        <p><span style="color: #000000;">The parts of an XML text that an XPath expression selects.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FIND</span><span style="color: #000000;">(search text, text [,start position])</span>
         </p>
         <p><span style="color: #000000;">Searches for the specified search text within another text and returns the character position at which the search string first occurs. Start position in text where the search begins (default is 1).</span>
@@ -110,9 +455,41 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: EXACT, LEN, MID, SEARCH</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FINDB</span><span style="color: #000000;">(text to find, text [,start])</span>
+        </p>
+        <p><span style="color: #000000;">As FIND. In Japanese, Chinese and Korean it counts bytes, not characters.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: FIND, SEARCHB</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FINV</span><span style="color: #000000;">(probability, degrees of freedom 1, degrees of freedom 2)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of F.INV.RT.</span>
+        </p>
+        <p><span style="color: #000000;">See also: F.INV.RT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FISHER</span><span style="color: #000000;">(r)</span>
+        </p>
+        <p><span style="color: #000000;">Fisher's z transformation of a correlation coefficient, used for its confidence interval.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CORREL, FISHERINV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FISHERINV</span><span style="color: #000000;">(z)</span>
+        </p>
+        <p><span style="color: #000000;">Correlation coefficient for a value of Fisher's z.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FISHER</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FIXED</span><span style="color: #000000;">(Any number [, precision][,no commas])</span>
         </p>
         <p><span style="color: #000000;">Rounds the number to the supplied precision. No commas determines if thousands separators (commas) are used in the result.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
         </p>
         <p><span style="color: #000000;">See also: DOLLAR, ROUND, TEXT, VALUE</span>
         </p>
@@ -124,6 +501,97 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: CEILING, EVEN, INT, ODD, ROUND, TRUNC</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FLOOR.MATH</span><span style="color: #000000;">(number [,multiple] [,mode])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds down to a whole number, or to the given multiple. Negative numbers are rounded away from 0 unless mode is given and is not 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.MATH, FLOOR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FLOOR.PRECISE</span><span style="color: #000000;">(number [,multiple])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds down to a whole number, or to the given multiple, whatever the sign.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.PRECISE, FLOOR.MATH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FORECAST</span><span style="color: #000000;">(x, y range, x range)</span>
+        </p>
+        <p><span style="color: #000000;">Value of y at x on the simple linear regression line of y on x.</span>
+        </p>
+        <p><span style="color: #000000;">See also: INTERCEPT, SLOPE, TREND, <a href="../regression_and_correlation/simple_linear.htm">simple linear regression and correlation</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FORECAST.ETS</span><span style="color: #000000;">(date, values, dates [,season length] [,missing values] [,repeated dates])</span>
+        </p>
+        <p><span style="color: #000000;">Forecast for a later date by exponential smoothing with a trend and seasons.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: FORECAST, FORECAST.ETS.CONFINT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FORECAST.ETS.CONFINT</span><span style="color: #000000;">(date, values, dates [,confidence level] [,season length] [,missing values] [,repeated dates])</span>
+        </p>
+        <p><span style="color: #000000;">Half the width of the prediction interval of FORECAST.ETS. The confidence level is 0.95 unless you give another.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: FORECAST.ETS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FORECAST.ETS.SEASONALITY</span><span style="color: #000000;">(values, dates [,missing values] [,repeated dates])</span>
+        </p>
+        <p><span style="color: #000000;">Length of the season that FORECAST.ETS finds in the values.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: FORECAST.ETS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FORECAST.ETS.STAT</span><span style="color: #000000;">(values, dates, number of the statistic [,season length] [,missing values] [,repeated dates])</span>
+        </p>
+        <p><span style="color: #000000;">One statistic of the model of FORECAST.ETS, such as 1 for alpha or 7 for the root mean square error.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: FORECAST.ETS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FORECAST.LINEAR</span><span style="color: #000000;">(x, y range, x range)</span>
+        </p>
+        <p><span style="color: #000000;">Newer name of FORECAST.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FORECAST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FORMULATEXT</span><span style="color: #000000;">(reference)</span>
+        </p>
+        <p><span style="color: #000000;">The formula of a cell as text.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: ISFORMULA</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FREQUENCY</span><span style="color: #000000;">(number range, class limits)</span>
+        </p>
+        <p><span style="color: #000000;">Counts of the numbers in classes: up to and including the first limit, above it up to the second, and so on, and above the last. The result fills a column with one cell more than there are limits.</span>
+        </p>
+        <p><span style="color: #000000;">On Windows an ordinary formula shows the first value only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COUNTIFS, <a href="../basic_descriptive_statistics/frequencies.htm">frequencies</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FTEST</span><span style="color: #000000;">(range 1, range 2)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of F.TEST.</span>
+        </p>
+        <p><span style="color: #000000;">See also: F.TEST</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FV</span><span style="color: #000000;">(interest, number of payments per annuity, payment [,present value of annuity] [,type])</span>
         </p>
         <p><span style="color: #000000;">Future value of an annuity based on regular payments and a fixed interest rate. Type indicates when the payments are due: 0 for the end of period, 1 for the beginning of the period.</span>
@@ -131,9 +599,139 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: IPMT, NPER, PMT, PPMT, PV, RATE</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">HLOOKUP</span><span style="color: #000000;">(search item, search range, row index)</span>
+        <p><span style="font-weight: bold;color: #000000;">FVSCHEDULE</span><span style="color: #000000;">(principal, rates)</span>
         </p>
-        <p><span style="color: #000000;">Searches the top row of the specified search range for the search item and returns the contents of the cell in the same column as the search item and row given by row index. Contents in first row must be in ascending order (e.g. -1,0,1,...A,...Z,FALSE,TRUE).</span>
+        <p><span style="color: #000000;">Value of a sum after a series of interest rates, one after the other.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAMMA</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Gamma function. GAMMA(n+1) is the factorial of a whole number n.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FACT, GAMMALN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAMMA.DIST</span><span style="color: #000000;">(x, shape, scale, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Gamma distribution at x: the cumulative probability if cumulative is TRUE, the density if it is FALSE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GAMMA.INV, <a href="../distributions/gamma.htm">gamma distribution</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAMMA.INV</span><span style="color: #000000;">(probability, shape, scale)</span>
+        </p>
+        <p><span style="color: #000000;">Value of a gamma distribution for which the cumulative probability is the given one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GAMMA.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAMMADIST</span><span style="color: #000000;">(x, shape, scale, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of GAMMA.DIST.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GAMMA.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAMMAINV</span><span style="color: #000000;">(probability, shape, scale)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of GAMMA.INV.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GAMMA.INV</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAMMALN</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">Natural logarithm of the gamma function, for x above 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GAMMA</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAMMALN.PRECISE</span><span style="color: #000000;">(x)</span>
+        </p>
+        <p><span style="color: #000000;">The same as GAMMALN.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GAMMALN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GAUSS</span><span style="color: #000000;">(z)</span>
+        </p>
+        <p><span style="color: #000000;">Probability that a standard normal variable lies between 0 and z, with a minus sign if z is negative.</span>
+        </p>
+        <p><span style="color: #000000;">See also: NORM.S.DIST, PHI</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GCD</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Greatest common divisor of whole numbers.</span>
+        </p>
+        <p><span style="color: #000000;">See also: LCM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GEOMEAN</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Geometric mean of values above 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGE, HARMEAN, <a href="../basic_descriptive_statistics/central_tendency.htm">central tendency</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GESTEP</span><span style="color: #000000;">(number [,limit])</span>
+        </p>
+        <p><span style="color: #000000;">1 if the number is at least the limit, otherwise 0. The limit is 0 unless you give it.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DELTA</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GROUPBY</span><span style="color: #000000;">(row fields, values, function [,headings] [,totals] [,order] [,filter] [,relation])</span>
+        </p>
+        <p><span style="color: #000000;">Summary table of values by group, such as GROUPBY(B2:B50,C2:C50,AVERAGE).</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: PIVOTBY, <a href="../basic_descriptive_statistics/crosstabs.htm">crosstabs</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GROWTH</span><span style="color: #000000;">(y range [,x range] [,new x range] [,constant])</span>
+        </p>
+        <p><span style="color: #000000;">Values on the exponential curve fitted to the data, at the given x or at the new x. The result fills as many cells as there are values of x.</span>
+        </p>
+        <p><span style="color: #000000;">On Windows an ordinary formula shows the first value only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: LOGEST, TREND</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HARMEAN</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Harmonic mean of values above 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGE, GEOMEAN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HEX2BIN</span><span style="color: #000000;">(hexadecimal number [,digits])</span>
+        </p>
+        <p><span style="color: #000000;">Changes a hexadecimal number into a binary one, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BIN2HEX</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HEX2DEC</span><span style="color: #000000;">(hexadecimal number)</span>
+        </p>
+        <p><span style="color: #000000;">Changes a hexadecimal number into a decimal one.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DEC2HEX</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HEX2OCT</span><span style="color: #000000;">(hexadecimal number [,digits])</span>
+        </p>
+        <p><span style="color: #000000;">Changes a hexadecimal number into an octal one, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: OCT2HEX</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HLOOKUP</span><span style="color: #000000;">(search item, search range, row index [,FALSE])</span>
+        </p>
+        <p><span style="color: #000000;">Searches the top row of the specified search range for the search item and returns the contents of the cell in the same column as the search item and row given by row index. Contents in first row must be in ascending order (e.g. -1,0,1,...A,...Z,FALSE,TRUE), unless you give FALSE as the fourth argument: then only an exact match counts.</span>
         </p>
         <p><span style="color: #000000;">See also: INDEX, LOOKUP, MATCH, VLOOKUP</span>
         </p>
@@ -143,6 +741,34 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">Hour component of the specified time (given as serial number) in 24 hour format.</span>
         </p>
         <p><span style="color: #000000;">See also: DAY, MINUTE, MONTH, NOW, SECOND, WEEKDAY, YEAR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HSTACK</span><span style="color: #000000;">(range 1 [,range 2, ...])</span>
+        </p>
+        <p><span style="color: #000000;">Puts ranges side by side in one block of cells.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: VSTACK</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HYPERLINK</span><span style="color: #000000;">(address [,text])</span>
+        </p>
+        <p><span style="color: #000000;">Shows the text, or the address if no text is given. StatsDirect for Mac takes only links within the worksheet, such as HYPERLINK("#A1","Top").</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HYPGEOM.DIST</span><span style="color: #000000;">(successes in the sample, sample size, successes in the population, population size, cumulative)</span>
+        </p>
+        <p><span style="color: #000000;">Hypergeometric probability of the number of successes in a sample drawn without replacement, or of that number or fewer if cumulative is TRUE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BINOM.DIST</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">HYPGEOMDIST</span><span style="color: #000000;">(successes in the sample, sample size, successes in the population, population size)</span>
+        </p>
+        <p><span style="color: #000000;">Older name of HYPGEOM.DIST with cumulative FALSE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: HYPGEOM.DIST</span>
         </p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

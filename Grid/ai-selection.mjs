@@ -74,13 +74,14 @@ function slices(compact) {
   return out;
 }
 
-// The exact selection, with the sheet and the workbook and sheet revisions every edit changes, for AI Assist's check
+// The exact selection, with the sheet and the workbook and sheet revisions every edit changes, and taking results from
+// hold as well (WorkbookStore.contentRevision), for AI Assist's check
 // that a clarification click still belongs to the selection its card was drawn for. Sparse rows such as 2, 3, 6 and
 // 2, 4, 6 differ here although their caption ("2:6 (some rows)") is the same.
 export function selectionFingerprint(workbook, sheetIndex, selection) {
   const store = workbook.sheets[sheetIndex].store, current = selection?.current;
   // The "First row has column names" setting changes what a read sends without advancing either revision.
-  return JSON.stringify({sheet: sheetIndex, workbookRevision: workbook.revision, sheetRevision: store.version, headerRow: !!store.headerRow,
+  return JSON.stringify({sheet: sheetIndex, workbookRevision: workbook.contentRevision, sheetRevision: store.version, headerRow: !!store.headerRow,
     cell: current?.cell ?? null, range: current?.range ?? null, stack: current?.rangeStack ?? [],
     columns: slices(selection?.columns), rows: slices(selection?.rows)});
 }
@@ -89,7 +90,7 @@ export function selectionFingerprint(workbook, sheetIndex, selection) {
 // with the click fingerprint of the same moment: an offer chosen on a distribution card is held to the reading the card
 // showed, which "First row has column names" changes although the selection and both revisions do not.
 export function worksheetAISelection(workbook, sheetIndex, selection) {
-  return {sheet: sheetIndex, sheetName: workbook.sheets[sheetIndex].name, workbookRevision: workbook.revision,
+  return {sheet: sheetIndex, sheetName: workbook.sheets[sheetIndex].name, workbookRevision: workbook.contentRevision,
     sheetRevision: workbook.sheets[sheetIndex].store.version, columns: selection.columns.toArray(), rowCount: selection.rows.length,
     firstRow: selection.rows.first() ?? null, lastRow: selection.rows.last() ?? null,
     range: selection.current?.range ?? null, ranges: selection.current?.rangeStack ?? [],

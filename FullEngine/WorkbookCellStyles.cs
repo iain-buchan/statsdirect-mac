@@ -122,7 +122,7 @@ public static partial class WorkbookIO {
         // The style for the i-th value of a column, which goes in a cell of the given style.
         public string For(string style, ColumnData data, int i, bool date1904) {
             byte kind = data.Kinds[i];
-            if (kind == 1) return For(style, kind, data.Nums[i], date1904);
+            if (kind == 1 || data.HasSerial(i)) return For(style, kind, data.Nums[i], date1904);
             if (kind == 3 && TryDateSerial(data.TextAt(i), date1904, out var serial)) return For(style, kind, serial, date1904);
             if (kind == 4 && TryDuration(data.TextAt(i), out var span) && !DurationBeyondLastDay(span.TotalDays, date1904))
                 return For(style, kind, span.TotalDays, date1904);

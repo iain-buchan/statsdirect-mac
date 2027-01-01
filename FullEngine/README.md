@@ -33,11 +33,15 @@ The record of a run is the engine's own, shared with Windows: `RunRecord.Write` 
 
 These are hosting/rendering boundaries, not numerical rewrites. Do not interpret a successful build as certification of every procedure or export format.
 
+## Worksheet formulas
+
+`StatsDirect.Headless.csproj` also compiles the formula engine (`../FormulaEngine`, with its own README and STATUS). `WorkbookFormulaSession.cs` makes a session for a workbook that is opened, or for the values that the page sends when the first formula is typed in any other worksheet. `WorkbookFormulaEntry.cs` checks and writes the formulas typed in the worksheet, and `WorkbookSpills.cs` keeps the marks of array formulas. `STATSDIRECT_FORMULA_ENGINE=off` starts the app without it, for tests.
+
 ## Rebuild
 
 Run `../build.sh` to compile, run the original operation and upstream distribution tests, and package the app. Requirements: Apple Silicon Mac, Xcode command line tools, Python 3 and the .NET 10 SDK. Alternatively, `../docker-build.sh` supplies the SDK in Docker. R is only required for the additional comparison suite: run `../test.sh`, or set `STATSDIRECT_RUN_TESTS=1` when building. `RSCRIPT` overrides automatic R discovery. The .NET runtime is bundled with the app, so the resulting app does not require a separate .NET installation.
 
-Missing engine submodules are initialised automatically at the pinned revision. The build verifies the submodule revision and all 903 recorded source/asset hashes before compiling. It does not fetch a newer engine during a build. It also runs the upstream distribution regression suite (1,552 checks at 5.3.9).
+Missing engine submodules are initialised automatically at the pinned revision. The build verifies the submodule revision and all 907 recorded source/asset hashes before compiling. It does not fetch a newer engine during a build. It also runs the upstream distribution regression suite (1,552 checks at 5.3.9).
 
 ## Updating the calculation engine
 

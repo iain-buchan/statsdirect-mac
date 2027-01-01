@@ -88,7 +88,7 @@ differing = [f.name for f in sorted((upstream / 'recipes').glob('*.R')) if not (
 check(not differing and all(manifest.get(op) == entry for op, entry in pinned.items()) and (ROOT / 'Content/R/session.R').is_file() and (ROOT / 'Content/R/data-files.R').is_file(),
       'Content/R holds the pinned engine\'s %d recipes and %d manifest entries unchanged (the Mac manifest has %d) beside session.R and data-files.R' % (len(list((upstream / 'recipes').glob('*.R'))), len(pinned), len(manifest)))
 missing = [op for op in manifest if not (ROOT / 'FullEngine/publish/Operations' / (op + '.xml')).is_file()]
-helpers = {'chart-common.R', 'dose-response-common.R', 'kappa-common.R'}
+helpers = {'begg-common.R', 'chart-common.R', 'dose-response-common.R', 'kappa-common.R'}
 # the first line is one that RScriptWriter.Parse takes for a line about the recipe itself, and leaves out of the script
 headed = [f.name for f in (ROOT / 'Content/R/recipes').glob('*.R') if f.name not in helpers and not re.match('# (StatsDirect recipe|From the help|hand-edited)', f.read_text())]
 check(len(manifest) >= 28 and not missing and not headed and all((ROOT / 'Content/R/recipes' / e['file']).is_file() for e in manifest.values()),
@@ -398,6 +398,41 @@ script = rs.write(big_record, None, [{'name': 'data', 'columns': [{'title': 'x',
 check(script['dataUnavailable'] and 'sheet Big of test.xlsx no longer gives 2 columns at the recorded place' in script['text'], 'a frame with the wrong number of columns is reported as no longer at the recorded place')
 script = rs.write(big_record, None, [{'name': 'data', 'columns': [{'title': 'x', 'values': x}, {'title': 'y', 'values': y}]}])
 check('NOTE' not in script['text'] and not script['dataUnavailable'], 'typed JSON numbers hash as the texts they stand for')
+
+# A pointer run reads the serials again, even when two distinct times have the same
+# millisecond label. The 1904 workbook has the same calendar dates but different numbers.
+def check_clock_record(base):
+    numbers = [base + .123456 + (i % 2) * 1e-9 for i in range(2600)]
+    labels = ['2023-03-15 02:57:46.598'] * len(numbers)
+    reference = [base + i % 3 for i in range(len(numbers))]
+    frame = sheet_answer(0, 'Study', [3, 4], 2, 2601, ['Visit', 'Reference'], [labels, reference], workbook='Clock.xlsx', path=None)
+    frame['columns'][0].update(serials=numbers, date1904=base == 43538)
+    record = s.run('TPaired', {'data': frame, 'gamma': 90, 'doAgreement': False})['record']
+    visit = dict(frame['columns'][0], kinds=['datetime'] * len(numbers))
+    comparison = dict(frame['columns'][1], kinds=['number'] * len(numbers))
+    def replay(column, candidates=None):
+        supplied = {'index': 0, 'name': 'data', 'columns': [column, comparison]}
+        if candidates is not None:
+            supplied['candidateSets'] = [{'sheet': 'Study', 'firstRow': 1, 'lastRow': 2601, 'hasTitle': True, 'columns': candidates}]
+        return rs.write(record, None, [supplied])
+    def times(result):
+        vector = re.search(r'^before <- c\(([^)]*)\)', result['text'], re.M)
+        return [float.fromhex(v) if '0x' in v.lower() else float(v) for v in vector[1].split(',')] if vector else []
+    system = '1904' if base == 43538 else '1900'
+    original = replay(visit)
+    check(not original['dataUnavailable'] and not original['relocate'] and '# NOTE:' not in original['text'] and times(original) == numbers,
+          f'{system} dates keep the original submillisecond serials in the paired R script')
+    edited = dict(visit, serials=numbers[::-1])
+    changed = replay(edited)
+    check([r['place'] for r in changed['relocate']] == [4] and '# NOTE: "Visit" has changed' in changed['text'] and times(changed) == edited['serials'],
+          f'{system} dates with the same labels but different serials produce a change notice in the R script')
+    moved = replay(edited, [dict(edited, column=3), dict(visit, column=6)])
+    check(not moved['relocate'] and '# NOTE: "Visit" has moved' in moved['text'] and 'Visit, column 6, rows 1 to 2601' in moved['text'] and times(moved) == numbers,
+          f'{system} date column found by serials despite a nearer column with the same labels and heading')
+
+for clock_base in (45000, 43538):
+    check_clock_record(clock_base)
+
 # the 2 by 2 table's script: the matrix with its dimnames, run in R against the engine's chi-square
 script = rs.write(table_record, None, [])
 check(script['hasRecipe'] and 'counts <- matrix(c(10, 5, 3, 12), 2, byrow = TRUE,\n  dimnames = list("Outcome" = c("Present", "Absent"), "Characteristic" = c("Present", "Absent")))\n' in script['text'] and 'confidence <- 0.95\n' in script['text'],
@@ -685,6 +720,8 @@ def expected_script(record, recipe, detail, after=None):
         out.append((ROOT / 'Content/R/recipes/chart-common.R').read_text().rstrip('\n') + '\n')
     if binding and any(parameter == 'doseResponseModel' for _, parameter in binding['settings']):
         out.append((ROOT / 'Content/R/recipes/dose-response-common.R').read_text().rstrip('\n') + '\n')
+    if binding and any('sd_begg(' in part['body'] for part in (binding, plots) if part):
+        out.append((ROOT / 'Content/R/recipes/begg-common.R').read_text().rstrip('\n') + '\n')
     if binding and filename in {'kappa.R', 'kappa-screen.R', 'kappa-raters.R'}:
         out.append((ROOT / 'Content/R/recipes/kappa-common.R').read_text().rstrip('\n') + '\n')
     if repeat:
@@ -862,6 +899,24 @@ check(len(operations) >= 28 and all((EXAMPLES / (op + '.json')).is_file() and (E
       'every operation of the manifest (%d) has the help\'s script and its example to check against' % len(operations))
 examples = {op: json.loads((EXAMPLES / (op + '.json')).read_text()) for op in operations}
 help_scripts = {op: (EXAMPLES / (op + '.R')).read_text().replace('\r', '') for op in operations}
+# R's default ANOVA printer can turn a nonzero mean square into a displayed zero.
+# Use the same display precision for the independent Help fit as for Continue in R.
+# The fit, data, final report lines and the exact comparison of printed figures stay the same.
+ANOVA_PRINT = r"""
+print <- function(x, ...) {
+    if (inherits(x, "summary.aov") && length(x) == 1L) x <- x[[1L]]
+    if (!inherits(x, "anova")) return(base::print(x, ...))
+    cat(attr(x, "heading"), sep = "\n")
+    printCoefmat(x, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+                 has.Pvalue = "Pr(>F)" %in% names(x), na.print = "")
+    invisible(x)
+}
+"""
+table_files = {'agreement.R', 'grouped-covariance.R', 'latin-square.R', 'one-way-anova.R',
+               'two-way.R', 'two-way-nested.R', 'replicate-two-way.R'}
+for op in operations:
+    if manifest[op]['file'] in table_files:
+        help_scripts[op] = ANOVA_PRINT + help_scripts[op]
 # A shared recipe can now print different follow-on results or fit different
 # parent models. Deduplicate only identical reference text, not recipe filenames.
 unique_references = list(dict.fromkeys(help_scripts.values()))
@@ -1151,7 +1206,9 @@ def equivalent(got, values, op):
     g = list(got); v = list(values)
     while len(g) > len(v) and g[-1] is None: g.pop()
     if len(g) != len(v): return False
-    if all(a == b or (a is not None and b is not None and norm(a) == norm(b)) or a == serial(b) for a, b in zip(g, v)): return True
+    # A number that was worked out, such as a survival proportion, is recorded as it is analysed, without the rounding of that arithmetic.
+    def settled(a, b): return is_number(a) and is_number(b) and a != round(a, 9) and abs(a - b) <= 1e-14 * abs(b)
+    if all(a == b or (a is not None and b is not None and norm(a) == norm(b)) or a == serial(b) or settled(a, b) for a, b in zip(g, v)): return True
     return False   # a calculation's private sorting must not change the acquisition record
 problems = []
 for op in recorded:
@@ -1381,6 +1438,32 @@ def option_run(operation, inputs, settings):
 def built(example):
     """The script of a record built from an example, as Recipes.cs's RecordOf builds it, and what R printed for it."""
     text = rs.write(record_of(example), None, [])['text']; return text, run_r(text)
+def check_printed_anova():
+    # Use the unmodified script from the writer. A zero in either row can give a
+    # misleading impression even when the later, six-place summary is correct.
+    for first, gap, label, df, ss in [
+        ([1] * 4 + [0] * 60, 2_000_000, 'Residuals', 126, 7.5),
+        ([-2_000_000, 2_000_000] * 32, .0625, 'group', 1, .125),
+    ]:
+        pairs = columns_of(('First', first), ('Second', [v + gap for v in first]))
+        _, output = built({'operation': 'OneWay', 'inputs': [{'name': 'data', 'columns': pairs}]})
+        line = next((row.split() for row in output.splitlines() if row.split()[:1] == [label]), [])
+        check(len(line) >= 4 and int(line[1]) == df and abs(float(line[2]) - ss) <= 1e-6
+              and abs(float(line[3]) - ss/df) <= 5e-7,
+              'Continue in R prints the small sum and mean square for ' + label)
+check_printed_anova()
+
+# A constant axis has no correlation. Numerical noise in the slope test once
+# produced a power of 31.32% for x = 1 to 8 and y = 7 throughout.
+for predictor, response in [(range(1, 9), [7] * 8), ([7] * 8, range(1, 9))]:
+    _, plain = built({'operation': 'SimpleLinearRegression', 'settings': {'gamma': .95}, 'inputs': [
+        {'name': 'y', 'columns': columns_of(('Response', response))},
+        {'name': 'x', 'columns': columns_of(('Predictor', predictor))}]})
+    check('One variable is constant.' in plain and 'R squared = *' in plain
+          and 'Power (for 5% significance) *' in plain and 'CI for population value of slope = * to *' in plain,
+          'Continue in R omits correlation, power and slope limits for a constant ' +
+          ('response' if response[0] == response[1] else 'predictor'))
+
 CONTINUOUS = 'Choose the reference category for %s'   # the dialog put for an integer predictor of 3 to 11 distinct values, as on Windows: -2 treats it as continuous
 
 # multiple linear regression without an intercept and with weights: lm gets the formula without the intercept and the weights
@@ -1484,7 +1567,7 @@ check('weights <- list(' in script and len(r_kappa) == 2 and near(r_kappa[1], en
 state, record, script, r, report = option_run('Gini', [('data', [('income', [1, 2, 3, 4, 10])]), ('weights', [('freq', [3, 1, 2, 1, 1])])], {'gamma': 0.95, 'boots': 200, 'seed': 7})
 r_gini = numbers(r, r'^Gini coefficient = (-?[0-9.]+)')[0]; engine_gini = numbers(report, r'^Gini coefficient = (-?[0-9.]+)')[0]
 print('      Gini with frequency weights: engine %.7g, R %.7g' % (engine_gini, r_gini), flush=True)
-check('rep(imr, floor(weights))' in script and 'births <-' not in script and near(r_gini, engine_gini), 'R\'s Gini coefficient of the values repeated by their frequency weights gives the engine\'s, without the help\'s own births and deaths')
+check('rep(imr, floor(weights[keep]))' in script and 'births <-' not in script and near(r_gini, engine_gini), 'R\'s Gini coefficient of the values repeated by their frequency weights gives the engine\'s, without the help\'s own births and deaths')
 
 # the effect size meta-analysis as a weighted mean difference, then from effect sizes given
 en = [20, 25, 30]; em = [5.1, 4.8, 5.5]; es = [1.2, 1.5, 1.1]; cn = [22, 24, 28]; cm = [4.2, 4.1, 4.9]; cs = [1.3, 1.4, 1.0]

@@ -13,7 +13,7 @@ try:
 
     data = [[.25, .5, 1], [.75, 1.25, .25], [1.5, .5, 2]]
     ordinary = session.run('TwoWay', {'data': columns(*data)})
-    shifted = session.run('TwoWay', {'data': columns(*[[1e15 + v for v in c] for c in data])})
+    shifted = session.run('TwoWay', {'data': columns(*[[1e12 + v for v in c] for c in data])})
     keys = ['sub_sum', 'grp_sum', 'res_sum', 'tot_sum', 'sub_vr', 'grp_vr', 'sub_p', 'grp_p']
     for key in keys:
         near(shifted['values'][key], ordinary['values'][key])

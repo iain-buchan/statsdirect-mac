@@ -1032,14 +1032,25 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
     /// A kept reply that ended inside its R code. The block is closed before the mark, as the Learning page and Windows
     /// close it (the shared examples' "stopped" cases), so the mark is shown outside the code and this program's reader
     /// returns the cut block. A blank line comes before the mark in every place, as in Learning.
-    static func closedBeforeMark(_ s: Surface, _ text: String, _ line: String) async -> Bool {
+    static func closedBeforeMark(_ s: Surface, _ text: String, _ mark: String) async throws -> Bool {
+        let line = "value_\(mark) <- 41"
         let ending: String = "\n\(fence)\n\n\(stoppedMark)"
         let fenced: Bool = text.hasSuffix(ending)
         let blocks = ConversationRScript.readBlocks(text)
         let code: String = blocks.last?.text ?? ""
         let readBack: Bool = blocks.count == 1 && code.contains(line) && !code.contains("Reply stopped")
+        // An earlier interrupted reply may already have a stop marker. Wait for
+        // this reply's marker after its opening words. The dock moves folded code
+        // to the end of the message, even when the marker follows it in text.
+        var page = ""
+        try await wait("\(s.name): the stopped mark after \(line)") {
+            page = await s.text()
+            if leaked(page) { return true }
+            guard let head = page.range(of:"HEAD_\(mark) ",options:.backwards) else { return false }
+            return page[head.upperBound...].contains(stoppedMark)
+        }
         let outside: Bool = await s.flag(markOutsideCode)
-        return fenced && readBack && outside
+        return fenced && readBack && outside && !leaked(page)
     }
     /// The mark is the paragraph right after the paragraph or list where the reply stopped, and in no list item.
     static func markAfter(_ selector: String, _ words: String) -> String {
@@ -1096,8 +1107,15 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         try await wait("\(who): the reply saved") { s.lastReply?["text"]?.contains("TAIL_\(tag)a") == true }
         var saved = s.lastReply
         try check(saved?["text"] == words.joined() && saved?["incomplete"] != "true","\(who): the saved reply is the stream's text, exactly")
-        part = await s.text()
-        try check(part.contains("TAIL_\(tag)a") && !leaked(part),"\(who): the whole reply is on the page, with nothing but its text")
+        // Saving the last words and finishing the mock request both precede WebKit's
+        // last render if an earlier update is still in flight. Check every page we
+        // read for private text, even while waiting for the complete closing line.
+        let closing = words[3]
+        try await wait("\(who): the complete closing line on the page") {
+            part = await s.text()
+            return leaked(part) || part.contains(closing)
+        }
+        try check(part.contains(closing) && !leaked(part),"\(who): the whole reply is on the page, with nothing but its text")
         if s.dock {
             try await wait("\(who): the finished reply's code actions") { await s.flag(codeActions(run:true)) }
             try check(true,"\(who): when the reply is whole its R code stays folded and Copy and Open in R are on")
@@ -1135,7 +1153,7 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
                 try check(kept && clean && took < 3,"\(who): Stop ends the reply at once (\(milliseconds) ms) and keeps what was shown, marked as stopped")
             }
             if s.dock { try check(saved?["incomplete"] == "true","\(who): the stopped reply is saved as incomplete\(late ? ", whatever came after Stop" : "")") }
-            let closedStop: Bool = await closedBeforeMark(s,text,"value_\(mark) <- 41")
+            let closedStop: Bool = try await closedBeforeMark(s,text,mark)
             try check(closedStop,"\(who): a reply stopped inside its R code has the block closed before the mark, which is shown outside the code")
             if s.dock {
                 // The block that was closed now counts as code of the reply. The reply is incomplete, so it is not run.
@@ -1174,7 +1192,7 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
             let named = said.contains(what == "fails" ? p.failureWords : "was lost before the reply was complete")
             try check(kept && named && !leaked(said),"\(who): a reply that \(what) part-way keeps its text as incomplete and says: \(said)")
             if s.dock { try check(s.lastReply?["incomplete"] == "true","\(who): the reply that \(what) is saved as incomplete, so it cannot be run") }
-            let closedEnd: Bool = await closedBeforeMark(s,text,"value_\(mark) <- 41")
+            let closedEnd: Bool = try await closedBeforeMark(s,text,mark)
             try check(closedEnd,"\(who): a reply that \(what) inside its R code has the block closed before the mark, which is shown outside the code")
             if s.dock {
                 try await wait("\(who): the buttons of the code that was cut off") { await s.flag(codeActions(run:false)) }

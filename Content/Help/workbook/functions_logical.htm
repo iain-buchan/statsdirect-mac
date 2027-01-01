@@ -14,11 +14,22 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions: Logical</h1>
         <p> </p>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">AND</span><span style="color: #000000;">(logical list)</span>
         </p>
         <p><span style="color: #000000;">True if all arguments are true, false if at least one is false.</span>
         </p>
         <p><span style="color: #000000;">e.g. AND(A1+B1&gt;5, A1+C1&lt;10) true if A1=4, B1=2 and C1=5, false if C1=6.</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CELL</span><span style="color: #000000;">(information [,reference])</span>
+        </p>
+        <p><span style="color: #000000;">Information about a cell, such as "row" or "address".</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: ADDRESS, ROW</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ERROR.TYPE</span><span style="color: #000000;">(reference)</span>
@@ -28,7 +39,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: ISERR, ISERROR</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">EXACT</span><span style="color: #000000;">(expresion1, expression2)</span>
+        <p><span style="font-weight: bold;color: #000000;">EXACT</span><span style="color: #000000;">(expression1, expression2)</span>
         </p>
         <p><span style="color: #000000;">True if the two text expressions are identical (case-sensitive); False if not.</span>
         </p>
@@ -49,6 +60,29 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: AND, FALSE, NOT, OR, TRUE</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">IFERROR</span><span style="color: #000000;">(value, value if error)</span>
+        </p>
+        <p><span style="color: #000000;">The value, or the second value if the first is an error.</span>
+        </p>
+        <p><span style="color: #000000;">See also: IF, IFNA, ISERROR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">IFNA</span><span style="color: #000000;">(value, value if #N/A)</span>
+        </p>
+        <p><span style="color: #000000;">The value, or the second value if the first is #N/A, as when a search finds nothing.</span>
+        </p>
+        <p><span style="color: #000000;">See also: IFERROR, XLOOKUP</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">IFS</span><span style="color: #000000;">(condition 1, value 1 [,condition 2, value 2, ...])</span>
+        </p>
+        <p><span style="color: #000000;">The value that goes with the first condition that is true. Use TRUE as the last condition for all other cases.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: IF, SWITCH</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ISBLANK</span><span style="color: #000000;">(reference)</span>
         </p>
         <p><span style="color: #000000;">Returns TRUE if the specified reference cell is blank and FALSE otherwise.</span>
@@ -63,6 +97,27 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: ISBLANK, ISERROR, ISLOGICAL, ISNA, ISNONTEXT, ISNUMBER, ISREF, ISTEXT</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ISERROR</span><span style="color: #000000;">(value)</span>
+        </p>
+        <p><span style="color: #000000;">TRUE if the value is any error.</span>
+        </p>
+        <p><span style="color: #000000;">See also: IFERROR, ISERR, ISNA</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ISEVEN</span><span style="color: #000000;">(number)</span>
+        </p>
+        <p><span style="color: #000000;">TRUE if the whole part of the number is even.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ISODD</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ISFORMULA</span><span style="color: #000000;">(reference)</span>
+        </p>
+        <p><span style="color: #000000;">TRUE if the cell holds a formula.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FORMULATEXT</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ISLOGICAL</span><span style="color: #000000;">(expression)</span>
         </p>
         <p><span style="color: #000000;">Returns TRUE if the expression returns a logical value and FALSE otherwise.</span>
@@ -72,7 +127,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ISNA</span><span style="color: #000000;">(expression)</span>
         </p>
-        <p><span style="color: #000000;">Returns TRUE if the expression returns the #N/A! error and FALSE otherwise.</span>
+        <p><span style="color: #000000;">Returns TRUE if the expression returns the #N/A error and FALSE otherwise.</span>
         </p>
         <p><span style="color: #000000;">See also: ISBLANK, ISERR, ISERROR, ISLOGICAL, ISNONTEXT, ISNUMBER, ISREF, ISTEXT</span>
         </p>
@@ -91,6 +146,13 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: ISBLANK, ISERR, ISERROR, ISLOGICAL, ISNA, ISNONTEXT, ISREF, ISTEXT</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ISODD</span><span style="color: #000000;">(number)</span>
+        </p>
+        <p><span style="color: #000000;">TRUE if the whole part of the number is odd.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ISEVEN</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ISREF</span><span style="color: #000000;">(expression)</span>
         </p>
         <p><span style="color: #000000;">Returns TRUE if the expression returns a range reference and FALSE otherwise.</span>
@@ -100,7 +162,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ISTEXT</span><span style="color: #000000;">(expression)</span>
         </p>
-        <p><span style="color: #000000;">Returns TRUE if the expression text and FALSE otherwise.</span>
+        <p><span style="color: #000000;">Returns TRUE if the expression is text and FALSE otherwise.</span>
         </p>
         <p><span style="color: #000000;">See also: ISBLANK, ISERR, ISERROR, ISLOGICAL, ISNA, ISNONTEXT, ISNUMBER, ISREF</span>
         </p>
@@ -114,7 +176,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">NA</span><span style="color: #000000;">()</span>
         </p>
-        <p><span style="color: #000000;">Returns the error value #N/A (not available)</span>
+        <p><span style="color: #000000;">Returns the error value #N/A (not available).</span>
         </p>
         <p><span style="color: #000000;">See also: ISNA</span>
         </p>
@@ -131,6 +193,29 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">TRUE if at least one of a series of logical arguments in the list is true.</span>
         </p>
         <p><span style="color: #000000;">See also: AND, IF, NOT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SHEET</span><span style="color: #000000;">([reference])</span>
+        </p>
+        <p><span style="color: #000000;">Number of the worksheet of the reference, or of the formula.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SHEETS</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SHEETS</span><span style="color: #000000;">([reference])</span>
+        </p>
+        <p><span style="color: #000000;">Number of worksheets in the workbook, or in the reference.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SHEET</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SWITCH</span><span style="color: #000000;">(expression, value 1, result 1 [,value 2, result 2, ...] [,default])</span>
+        </p>
+        <p><span style="color: #000000;">Compares the expression with the values and gives the result that goes with the first equal one, or else the default.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CHOOSE, IFS</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">T</span><span style="color: #000000;">(value)</span>
@@ -152,6 +237,13 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">Argument type of the given expression: 1 for numbers, 2 for text strings, 4 for logical values and 16 for error values.</span>
         </p>
         <p><span style="color: #000000;">See also: ISBLANK, ISERR, ISERROR, ISLOGICAL, ISNA, ISNONTEXT, ISNUMBER, ISREF, ISTEXT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">XOR</span><span style="color: #000000;">(logical list)</span>
+        </p>
+        <p><span style="color: #000000;">TRUE if an odd number of the arguments is TRUE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AND, OR</span>
         </p>
     <footer class="help-shared-footer">
       <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>

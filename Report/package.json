@@ -6,7 +6,7 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "docx": "9.21.0",
+    "docx": "9.23.0",
     "dompurify": "3.5.2",
     "emf-converter": "5.1.3",
     "marked": "18.4.1"

@@ -14,24 +14,83 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>Workbook Functions: Arithmetic</h1>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">ABS</span><span style="color: #000000;">(Any number)</span>
+        <p>Where an entry says that a result is for viewing only, StatsDirect for Mac marks it ≈ and does not use it in an analysis.</p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ABS</span><span style="color: #000000;">(any number)</span>
         </p>
-        <p>Absolute value with sign stripped so abs(1)=1 and abs(-1)=1.</p>
+        <p><span style="color: #000000;">Absolute value with sign stripped so abs(1)=1 and abs(-1)=1.</span>
+        </p>
         <p><span style="color: #000000;">See also: SIGN</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">AVERAGE</span><span style="color: #000000;">(Number list)</span>
+        <p><span style="font-weight: bold;color: #000000;">AGGREGATE</span><span style="color: #000000;">(function number, option, range [,k or further ranges])</span>
+        </p>
+        <p><span style="color: #000000;">One of 19 summaries of a range by its number, such as 1 for the mean, 4 for the largest, 9 for the sum and 12 for the median. With option 6 it leaves out cells that show an error.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SUBTOTAL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ARABIC</span><span style="color: #000000;">(text)</span>
+        </p>
+        <p><span style="color: #000000;">Number for a Roman numeral, such as 2026 for "MMXXVI".</span>
+        </p>
+        <p><span style="color: #000000;">See also: ROMAN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">AVERAGE</span><span style="color: #000000;">(number list)</span>
         </p>
         <p><span style="color: #000000;">Average (arithmetic mean) of the supplied list.</span>
         </p>
         <p><span style="color: #000000;">See also: MIN, MAX</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">CEILING</span><span style="color: #000000;">(Number, Significance)</span>
+        <p><span style="font-weight: bold;color: #000000;">BASE</span><span style="color: #000000;">(number, base [,length])</span>
+        </p>
+        <p><span style="color: #000000;">The number written in another base from 2 to 36, as text. The length adds zeros in front.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DECIMAL</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CEILING</span><span style="color: #000000;">(number, significance)</span>
         </p>
         <p><span style="color: #000000;">Rounds a number up to the nearest multiple of the specified significance, regardless of its sign.</span>
         </p>
         <p><span style="color: #000000;">See also: EVEN, FLOOR, INT, ODD, ROUND, TRUNC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CEILING.MATH</span><span style="color: #000000;">(number [,multiple] [,mode])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds up to a whole number, or to the given multiple. Negative numbers are rounded towards 0 unless mode is given and is not 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING, FLOOR.MATH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">CEILING.PRECISE</span><span style="color: #000000;">(number [,multiple])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds up to a whole number, or to the given multiple, whatever the sign.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.MATH, FLOOR.PRECISE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COMBIN</span><span style="color: #000000;">(n, k)</span>
+        </p>
+        <p><span style="color: #000000;">Number of ways to choose k of n objects when their order does not count.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COMBINA, PERMUT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">COMBINA</span><span style="color: #000000;">(n, k)</span>
+        </p>
+        <p><span style="color: #000000;">Number of ways to choose k of n objects when their order does not count and an object can be chosen again.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COMBIN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">DECIMAL</span><span style="color: #000000;">(text, base)</span>
+        </p>
+        <p><span style="color: #000000;">Number for a text written in a base from 2 to 36.</span>
+        </p>
+        <p><span style="color: #000000;">See also: BASE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">EVEN</span><span style="color: #000000;">(number)</span>
@@ -43,7 +102,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">EXP</span><span style="color: #000000;">(Any number)</span>
         </p>
-        <p><span style="color: #000000;">The mathematical constant e (2.71828183) raised to the specified power.</span>
+        <p><span style="color: #000000;">e (e=2.71828183) raised to the specified power.</span>
         </p>
         <p><span style="color: #000000;">See also: LN, LOG</span>
         </p>
@@ -55,9 +114,18 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: PRODUCT</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FACTDOUBLE</span><span style="color: #000000;">(n)</span>
+        </p>
+        <p><span style="color: #000000;">Double factorial: n times (n-2) times (n-4) and so on, down to 1 or 2.</span>
+        </p>
+        <p><span style="color: #000000;">See also: FACT</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">FIXED</span><span style="color: #000000;">(Any number [, precision][,no commas])</span>
         </p>
         <p><span style="color: #000000;">Rounds the number to the supplied precision. No commas determines if thousands separators (commas) are used in the result.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
         </p>
         <p><span style="color: #000000;">See also: DOLLAR, ROUND, TEXT, VALUE</span>
         </p>
@@ -69,11 +137,46 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: CEILING, EVEN, INT, ODD, ROUND, TRUNC</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FLOOR.MATH</span><span style="color: #000000;">(number [,multiple] [,mode])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds down to a whole number, or to the given multiple. Negative numbers are rounded away from 0 unless mode is given and is not 0.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.MATH, FLOOR</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">FLOOR.PRECISE</span><span style="color: #000000;">(number [,multiple])</span>
+        </p>
+        <p><span style="color: #000000;">Rounds down to a whole number, or to the given multiple, whatever the sign.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.PRECISE, FLOOR.MATH</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">GCD</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Greatest common divisor of whole numbers.</span>
+        </p>
+        <p><span style="color: #000000;">See also: LCM</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">INT</span><span style="color: #000000;">(Any number)</span>
         </p>
-        <p><span style="color: #000000;">Rounds the number to the nearest integer.</span>
+        <p><span style="color: #000000;">Rounds the number down to a whole number: INT(2.9) is 2 and INT(-2.1) is -3.</span>
         </p>
         <p><span style="color: #000000;">See also: CEILING, FLOOR, MOD, ROUND, TRUNC</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ISO.CEILING</span><span style="color: #000000;">(number [,multiple])</span>
+        </p>
+        <p><span style="color: #000000;">The same as CEILING.PRECISE.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.PRECISE</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">LCM</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Least common multiple of whole numbers.</span>
+        </p>
+        <p><span style="color: #000000;">See also: GCD</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">LN</span><span style="color: #000000;">(positive real number)</span>
@@ -104,11 +207,36 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: AVERAGE, MIN</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MDETERM</span><span style="color: #000000;">(range)</span>
+        </p>
+        <p><span style="color: #000000;">Determinant of a square block of numbers.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MINVERSE</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">MIN</span><span style="color: #000000;">(number list)</span>
         </p>
         <p><span style="color: #000000;">Smallest value in the specified list of numbers. The list can be a cell range.</span>
         </p>
         <p><span style="color: #000000;">See also: AVERAGE, MAX</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MINVERSE</span><span style="color: #000000;">(range)</span>
+        </p>
+        <p><span style="color: #000000;">Inverse of a square block of numbers. The result fills a block of the same size.</span>
+        </p>
+        <p><span style="color: #000000;">On Windows an ordinary formula shows the first value only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MDETERM, MMULT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MMULT</span><span style="color: #000000;">(range 1, range 2)</span>
+        </p>
+        <p><span style="color: #000000;">Matrix product of two blocks of numbers. The first must have as many columns as the second has rows. The result fills a block of cells.</span>
+        </p>
+        <p><span style="color: #000000;">On Windows an ordinary formula shows the first value only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MINVERSE, SUMPRODUCT, TRANSPOSE</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">MOD</span><span style="color: #000000;">(any number, divisor)</span>
@@ -118,6 +246,29 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: INT, ROUND, TRUNC</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MROUND</span><span style="color: #000000;">(number, multiple)</span>
+        </p>
+        <p><span style="color: #000000;">Rounds to the nearest multiple.</span>
+        </p>
+        <p><span style="color: #000000;">See also: CEILING.MATH, FLOOR.MATH, ROUND</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MULTINOMIAL</span><span style="color: #000000;">(number list)</span>
+        </p>
+        <p><span style="color: #000000;">Factorial of the sum of the numbers divided by the product of their factorials.</span>
+        </p>
+        <p><span style="color: #000000;">See also: COMBIN, FACT</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">MUNIT</span><span style="color: #000000;">(size)</span>
+        </p>
+        <p><span style="color: #000000;">Unit matrix of the given size. The result fills a square block.</span>
+        </p>
+        <p><span style="color: #000000;">On Windows an ordinary formula shows the first value only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MMULT</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ODD</span><span style="color: #000000;">(any number)</span>
         </p>
         <p><span style="color: #000000;">Rounds the specified number up to the nearest odd integer.</span>
@@ -125,11 +276,27 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: CEILING, EVEN, FLOOR, INT, ROUND, TRUNC</span>
         </p>
         <p> </p>
-        <p><span style="font-weight: bold;color: #000000;">PI</span>
+        <p><span style="font-weight: bold;color: #000000;">PERCENTOF</span><span style="color: #000000;">(part range, whole range)</span>
+        </p>
+        <p><span style="color: #000000;">Sum of the first range as a proportion of the sum of the second.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SUM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">PI</span><span style="color: #000000;">()</span>
         </p>
         <p><span style="color: #000000;">Returns the value of PI.</span>
         </p>
         <p><span style="color: #000000;">See also: COS, SIN, TAN</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">POWER</span><span style="color: #000000;">(number, power)</span>
+        </p>
+        <p><span style="color: #000000;">The number raised to the power, as with ^.</span>
+        </p>
+        <p><span style="color: #000000;">See also: EXP, SQRT</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">PRODUCT</span><span style="color: #000000;">(number list)</span>
@@ -139,9 +306,45 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: FACT, SUM</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">QUOTIENT</span><span style="color: #000000;">(number, divisor)</span>
+        </p>
+        <p><span style="color: #000000;">Whole part of a division.</span>
+        </p>
+        <p><span style="color: #000000;">See also: INT, MOD</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">RAND</span><span style="color: #000000;">()</span>
         </p>
-        <p><span style="color: #000000;">Returns a number selected randomly from a uniform distribution greater than or equal to 0 and less than 1.</span>
+        <p><span style="color: #000000;">Returns a number selected randomly from a uniform distribution greater than</span>
+        </p>
+        <p><span style="color: #000000;">or equal to 0 and less than 1.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">RANDARRAY</span><span style="color: #000000;">([rows] [,columns] [,smallest] [,largest] [,whole numbers])</span>
+        </p>
+        <p><span style="color: #000000;">Block of random numbers between 0 and 1, or between the limits given. They change whenever the worksheet is calculated again.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac only. The result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: RAND, RANDBETWEEN, <a href="../randomization/generate_random_numbers.htm">generating random numbers</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">RANDBETWEEN</span><span style="color: #000000;">(smallest, largest)</span>
+        </p>
+        <p><span style="color: #000000;">Random whole number between the limits. It changes whenever the worksheet is calculated again.</span>
+        </p>
+        <p><span style="color: #000000;">On Mac the result is for viewing only (≈).</span>
+        </p>
+        <p><span style="color: #000000;">See also: RAND, <a href="../randomization/generate_random_numbers.htm">generating random numbers</a></span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">ROMAN</span><span style="color: #000000;">(number [,form])</span>
+        </p>
+        <p><span style="color: #000000;">Roman numeral for a whole number from 0 to 3999, as text.</span>
+        </p>
+        <p><span style="color: #000000;">See also: ARABIC</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">ROUND</span><span style="color: #000000;">(number, precision)</span>
@@ -165,6 +368,13 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: CEILING, FLOOR, INT, MOD, TRUNC, ROUND, ROUNDDOWN</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SERIESSUM</span><span style="color: #000000;">(x, first power, step, coefficients)</span>
+        </p>
+        <p><span style="color: #000000;">Sum of a power series: each coefficient times x to its power, the powers rising by the step.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SUMPRODUCT</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SIGN</span><span style="color: #000000;">(any number)</span>
         </p>
         <p><span style="color: #000000;">Sign of the specified number: 1 if the number is positive, -1 if it is negative and 0 if it is 0.</span>
@@ -177,6 +387,13 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">Square root of the specified number.</span>
         </p>
         <p><span style="color: #000000;">See also: SUMSQ</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SQRTPI</span><span style="color: #000000;">(number)</span>
+        </p>
+        <p><span style="color: #000000;">Square root of the number times pi.</span>
+        </p>
+        <p><span style="color: #000000;">See also: PI, SQRT</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">STDEV</span><span style="color: #000000;">(number list)</span>
@@ -193,6 +410,13 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: STDEV, VAR, VARP</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SUBTOTAL</span><span style="color: #000000;">(function number, range list)</span>
+        </p>
+        <p><span style="color: #000000;">One of eleven summaries of a range by its number, such as 1 for the mean, 2 for the count, 4 for the largest and 9 for the sum. It leaves out other subtotals within the range.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AGGREGATE</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SUM</span><span style="color: #000000;">(number list)</span>
         </p>
         <p><span style="color: #000000;">Sum of the supplied numbers.</span>
@@ -207,11 +431,46 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p><span style="color: #000000;">See also: AVERAGE, COUNT, COUNTA, COUNTIF, PRODUCT, SUM</span>
         </p>
         <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SUMIFS</span><span style="color: #000000;">(sum range, range 1, criterion 1 [,range 2, criterion 2, ...])</span>
+        </p>
+        <p><span style="color: #000000;">Sum of the cells of the sum range for which every criterion is met.</span>
+        </p>
+        <p><span style="color: #000000;">See also: AVERAGEIFS, COUNTIFS, SUMIF</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SUMPRODUCT</span><span style="color: #000000;">(range 1 [,range 2, ...])</span>
+        </p>
+        <p><span style="color: #000000;">Multiplies the cells in the same place of ranges of the same size and adds up the products.</span>
+        </p>
+        <p><span style="color: #000000;">See also: MMULT, SUM</span>
+        </p>
+        <p> </p>
         <p><span style="font-weight: bold;color: #000000;">SUMSQ</span><span style="color: #000000;">(number list)</span>
         </p>
         <p><span style="color: #000000;">Squares each of the supplied numbers and returns the sum of the squares.</span>
         </p>
         <p><span style="color: #000000;">See also: SUM</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SUMX2MY2</span><span style="color: #000000;">(x range, y range)</span>
+        </p>
+        <p><span style="color: #000000;">Sum of the differences of squares, x squared minus y squared, over the pairs.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SUMX2PY2, SUMXMY2</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SUMX2PY2</span><span style="color: #000000;">(x range, y range)</span>
+        </p>
+        <p><span style="color: #000000;">Sum of the sums of squares, x squared plus y squared, over the pairs.</span>
+        </p>
+        <p><span style="color: #000000;">See also: SUMX2MY2, SUMXMY2</span>
+        </p>
+        <p> </p>
+        <p><span style="font-weight: bold;color: #000000;">SUMXMY2</span><span style="color: #000000;">(x range, y range)</span>
+        </p>
+        <p><span style="color: #000000;">Sum of the squared differences between x and y over the pairs.</span>
+        </p>
+        <p><span style="color: #000000;">See also: DEVSQ, SUMX2MY2</span>
         </p>
         <p> </p>
         <p><span style="font-weight: bold;color: #000000;">TRUNC</span><span style="color: #000000;">(number [, precision])</span>

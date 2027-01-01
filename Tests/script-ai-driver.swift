@@ -465,42 +465,59 @@ import WebKit
         try check((read["rCode"] as? String)?.contains("column_1")==true && context.rData.contains("10, 20, 30"),"read_data supplies explicit R bindings from the exact bounded worksheet read")
     }
 
-    /// Reliability audit A3 (Codex's retest of 19129e9a): Codex's sheet, A2 = 10, A3 = 20, A4 = B4*2, B4 = 15. A Script AI read
-    /// holding a formula result that may be out of date or was never saved is refused before any R data exists, with a last row or
-    /// without one, and after an edit makes A4's saved 30 stale; a deliberately shorter range and a valid saved result are read.
+    /// Reliability audit A3. Without a workbook session, refuse A4 = B4*2 even if the file saved 30.
+    /// The literal rows above it are usable. Entering the same formula on a fresh sheet starts the native
+    /// session and verifies the full read.
     @MainActor static func checkUnavailableResults(_ v: Viewer) async throws {
         let book=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
         try await wait { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true }
         func shows(_ line: String) async -> Bool { ((try? await book.web.evaluateJavaScript("statsDirectGrid.csvData()")) as? String)?.contains(line)==true }
-        func load(_ a4: String, edit: Bool = false) async throws {
-            _=try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});true")
-            guard edit else { return }
-            // The page must show this workbook before the edit, which otherwise goes to the workbook that was open before it.
-            try await wait { await shows("30,15") }
-            _=try await book.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
-            try await wait { await shows("30,50") }
+        func load(_ a4: String?, edit: Bool = false) async throws {
+            let fourth = a4 ?? "{col:0,row:3,text:'',kind:'blank'}"
+            _=try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:\(a4 == nil ? 0 : 1),sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(fourth),{col:1,row:3,text:'15',kind:'number'}]}]});true")
+            if a4 == nil {
+                // Use the page's formula-entry path rather than injecting the result or a mock session.
+                _ = try await book.web.callAsyncJavaScript("""
+                const session = window.statsDirectFormulaSession, w = session.workbook;
+                if (!w.sheets[0].store.type([[0, 3, '=B4*2']])) throw Error('A4 was not entered');
+                w.changed();
+                await session.queue;
+                if (session.info?.engine !== 'csharp' || statsDirectGrid.calculationStatus().status !== 'ready')
+                    throw Error('A4 was not verified by the formula engine');
+                return true;
+                """, arguments: [:], in: nil, contentWorld: .page)
+                try await wait { await shows("30,15") }
+            } else {
+                // With no session csvData suppresses a saved value. Wait for the new page before editing it.
+                try await wait { await shows(",15") }
+                if edit {
+                    _ = try await book.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
+                    try await wait { await shows(",50") }
+                }
+            }
         }
         func values(_ read: [String:Any]) -> [String] { ((read["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []).compactMap { $0 as? String } }
         let missing="{col:0,row:3,text:'',kind:'blank',formula:'B4*2'}", cached="{col:0,row:3,text:'30',kind:'number',formula:'B4*2'}"
         let explicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2,"lastRow":4], implicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2]
         let cases:[(String,Bool,[String:Any],String)]=[(missing,false,explicit,"A2:A4 with A4's result never saved"),(missing,false,implicit,"rows from 2 with no last row and A4's result never saved"),
+                                                       (cached,false,explicit,"A2:A4 with an unverified saved 30"),(cached,false,implicit,"the unverified saved 30 without a last row"),
                                                        (cached,true,explicit,"A2:A4 after an edit made A4's saved result stale"),(cached,true,implicit,"rows from 2 with no last row after the edit")]
         for (a4,edited,args,what) in cases {
             try await load(a4,edit:edited)
             let context=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
             do { _=try await context.call("statsdirect_read_data",args); throw NSError(domain:"ScriptAI",code:1,userInfo:[NSLocalizedDescriptionKey:"A3: Script AI read allowed: "+what]) }
             catch let error as ChatGPTTutor.Failure {
-                try check(error.message.hasPrefix("Cell A4 holds a formula result that may be out of date or was never saved") && context.rData.isEmpty,"A3: Script AI refuses "+what+" before any R data (\(error.message))")
+                try check(error.message == "Formula results are on hold. The formulas of this workbook are not calculated here. The worksheet was not read." && context.rData.isEmpty && context.reads.isEmpty,"A3: Script AI refuses "+what+" before any R data (\(error.message))")
             }
         }
         try await load(missing)
         let shortContext=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
         let shorter=try await shortContext.call("statsdirect_read_data",["documentId":book.id,"columns":[0],"firstRow":2,"lastRow":3])
         try check(values(shorter)==["10","20"] && shortContext.rData.contains("c(10, 20)"),"A3 control: Script AI reads a deliberately shorter range above the missing result")
-        try await load(cached)
+        try await load(nil)
         let validContext=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
         let valid=try await validContext.call("statsdirect_read_data",implicit)
-        try check(values(valid)==["10","20","30"] && validContext.rData.contains("c(10, 20, 30)") && valid["unavailableCell"]==nil,"A3 control: Script AI reads a valid saved result with its R binding")
+        try check(values(valid)==["10","20","30"] && validContext.rData.contains("c(10, 20, 30)") && valid["unavailableCell"]==nil,"A3 control: Script AI reads the verified result with its R binding")
         v.remove(book)
     }
 

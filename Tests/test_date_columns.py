@@ -77,6 +77,39 @@ def numbers(session):
     check('text that looks like a date is still text', 'is not numeric' in error, error)
 
 
+def event_times(session):
+    """Converting elapsed milliseconds to serial days must preserve the order of observations."""
+    ordered = [1, 2, 3, 4, 5, 6]
+    # The first two sequences used to tie rows 3 and 4. In the third, row 5 moved to first place.
+    for label, ms, expected in [
+        ('1 ms apart', range(1419, 1425), ordered),
+        ('300 ms apart', [31544 + 300 * i for i in range(6)], ordered),
+        ('37.98 ms in fifth place', [1, 11, 21, 31, 37.98, 51], ordered),
+        ('a genuine tie', [1419, 1420, 1421, 1421, 1423, 1424], [1, 2, 3.5, 3.5, 5, 6]),
+    ]:
+        times = dates('Time', [46000 + t / 86_400_000 for t in ms])
+        ranked = session.run('Rank', {'data': answer(times), 'tie-correction': '3'}, PREFS)
+        cells = {c['row']: float(c['text']) for c in ranked['frames'][0]['cells'] if c['col'] == 0 and c['row'] > 0}
+        check('ranks of event times, ' + label, cells == dict(enumerate(expected, 1)), cells)
+        data = answer(text('Milliseconds', ms), times)
+        rho = session.run('Spearman', {'data': data}, PREFS)['values']['rho']
+        check('Spearman correlation of elapsed time with date, ' + label, abs(rho - 1) < 1e-14, rho)
+
+    # Four earlier and four later observations. Two of 70 assignments separate the groups completely.
+    # A genuine tie across the boundary doubles that count, as either tied observation can come first.
+    for tied, u, p in [(False, 0, 2 / 70), (True, 0.5, 4 / 70)]:
+        ms = [31244 + 300 * i for i in range(8)]
+        if tied:
+            ms[4] = ms[3]
+        serials = [46000.375 + t / 86_400_000 for t in ms]
+        for label, column, values in [('milliseconds', text, ms), ('serial days', text, serials), ('dates', dates, serials)]:
+            data = answer(column('Earlier', values[:4]), column('Later', values[4:]))
+            result = session.run('MannWhitney', {'data': data}, PREFS)['values']
+            tie = 'with a tie' if tied else 'without ties'
+            check(f'Mann–Whitney U and exact P in {label} {tie}',
+                  result['u'] == u and abs(result['p_2'] - p) < 1e-14, (result['u'], result['p_2']))
+
+
 def predictors(session):
     visits = [43987, 43990, 43994, 44003, 44010, 44031, 44045, 44046, 44052, 44060]
     age = [34, 51, 47, 60, 29, 44, 38, 55, 62, 41]
@@ -121,7 +154,7 @@ def replay(session, engine):
 if __name__ == '__main__':
     session, engine = Session(), Engine()
     try:
-        numbers(session); predictors(session); labels(session); replay(session, engine)
+        numbers(session); event_times(session); predictors(session); labels(session); replay(session, engine)
     finally:
         engine.close()
         session.finish()

@@ -2,6 +2,7 @@
 // memory only. Render its callbacks with a minimal hook host and the installed
 // Glide types and editor providers. No browser, pasteboard or provider calls.
 // Mouse routing and layout still need the macOS WebKit grid selection suite.
+import {standIn} from './session-stand-in.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
@@ -90,8 +91,66 @@ function worksheet({hiddenRow=true}={}) {
   render();
   const text=()=>api().csvData().split(/\r?\n/).map(row=>row.split(','));
   const command=(action,options,token)=>api().worksheetCommand(action,options,token);
-  return {dispatchPaste,api,grid,select,render,find,textOf,edit,messages,text,command};
+  return {dispatchPaste,api,grid,select,render,find,textOf,edit,messages,text,command,document};
 }
+
+test('a secondary click takes the physical column or selected range only for the live picker',async()=>{
+  const w=worksheet({hiddenRow:false});
+  w.api().selectColumns([[0,1]]);w.render();
+  function start(token) {
+    w.api().startWorksheetRangePick({token,steps:[{key:'response',label:'Events',max:1}],selectionOnly:true,advanceOnPick:true});
+    w.render();
+    const picker=w.find(n=>n.props.request?.token===token && n.props.confirm);
+    assert.equal(picker.selectionLabel,'');
+    picker.confirm.current=()=>picker.finish({source:picker.readSource()});
+  }
+  const event={preventDefault(){}};
+  const replies=()=>w.messages.filter(m=>m.action==='worksheetRangesPicked');
+  start('first');
+  // The second visible heading is physical C, because column B is hidden.
+  const previous=w.grid();
+  previous.onHeaderContextMenu(1,event);
+  previous.onHeaderContextMenu(1,event);
+  assert.equal(replies().length,1);
+  assert.deepEqual(replies()[0].source.selection,[2]);
+  assert.ok(replies()[0].advance);
+  w.render();
+  start('next');
+  w.select(2,1,1,2);
+  w.grid().onCellContextMenu([0,2],event);
+  await Promise.resolve();w.render();
+  assert.equal(replies().length,1);
+  w.grid().onCellContextMenu([1,2],event);
+  assert.equal(replies().length,2);
+  assert.equal(replies()[1].token,'next');
+  assert.deepEqual(replies()[1].source.selection,[2]);
+  assert.deepEqual(replies()[1].source.range,{first:2,last:3});
+});
+
+test('a repeated secondary click cannot answer two successive analysis questions', () => {
+  const w=worksheet({hiddenRow:false}), event={preventDefault(){}};
+  const picks=()=>w.messages.filter(m=>m.action==='worksheetRangesPicked').map(m=>m.source.selection);
+  function ask(token,continuing) {
+    w.api().startWorksheetRangePick({token,steps:[{key:token,label:token,max:1}],selectionOnly:true,
+      advanceOnPick:true,continuing,doubleClickMS:10000});
+    w.render();
+    const picker=w.find(n=>n.props.request?.token===token && n.props.confirm);
+    picker.confirm.current=()=>picker.finish({source:picker.readSource()});
+  }
+  ask('response',false);
+  w.grid().onHeaderContextMenu(0,event);
+  w.render();
+  w.grid().onHeaderContextMenu(0,event);
+  ask('exposure',true);
+  w.grid().onHeaderContextMenu(0,event);
+  assert.deepEqual(picks(),[[0]]);
+  w.grid().onHeaderContextMenu(1,event);
+  assert.deepEqual(picks(),[[0],[2]]);
+  w.render();
+  ask('another analysis',false);
+  w.grid().onHeaderContextMenu(1,event);
+  assert.deepEqual(picks(),[[0],[2],[2]]);
+});
 
 for (const method of ['analysisSource','startWorksheetRangePick']) {
   test('an unchanged editor closes before '+method+' without a dirty edit',()=>{
@@ -103,6 +162,20 @@ for (const method of ['analysisSource','startWorksheetRangePick']) {
     assert.deepEqual(editor.finish,[[undefined,[0,0]]]);
     assert.equal(w.api().isWorkbookEdited(),false);
     assert.equal(w.text()[2][2],'C3');
+  });
+}
+for (const method of ['analysisSource','columnValues']) {
+  test('an entry stays open while '+method+' reads the worksheet beside it',()=>{
+    const w=worksheet();
+    w.select(2,2);
+    const editor=w.edit(1,1);
+    editor.type('typed');
+    if (method==='analysisSource') w.api().analysisSource(true); else w.api().columnValues({columns:[2],first:2,last:3},true);
+    assert.deepEqual(editor.finish,[]);
+    assert.equal(w.text()[2][2],'C3');
+    w.api().analysisSource();
+    assert.equal(editor.finish.length,1);
+    assert.equal(w.text()[2][2],'typed');
   });
 }
 test('a typed editor commits once to the physical coordinate before range picking',()=>{
@@ -576,6 +649,30 @@ test('a toolbar paste token cannot approve a hidden destination',()=>{
   assert.ok(dialog);assert.equal(w.text()[1][1],'');
   dialog.finish(true);w.render();assert.equal(w.text()[1][1],'B');
 });
+test('a paste of formulas says that it brought the values, from the menu, the toolbar and a right-click, and after the question about hidden cells',async()=>{
+  const sheets=[{name:'Data',rows:100,columns:4,headerRow:true,hiddenSpans:[{columns:true,first:1,last:1}],
+    cells:[{row:0,col:0,kind:'number',text:'4'},{row:0,col:2,kind:'number',text:'12',formula:'A1*3'},{row:1,col:2,kind:'number',text:'24',formula:'A1*6'}]}];
+  const w=calculatedWorksheet(sheets,{hiddenRow:false}), status=()=>w.textOf(({props})=>props.role==='status');
+  const settled=async()=>{await globalThis.statsDirectFormulaSession.queue; w.render();};
+  w.api().applyWorkbook({name:'Example',sheets,formulaSession:{engine:'csharp',cells:3,formulas:2,held:0}});
+  await settled();w.select(2,0,1,2);w.api().editCommand('copy');
+  const copy=w.messages.at(-1), said=/^Pasted the values, not the formulas\./;
+  assert.equal(copy.action,'copy');assert.equal(copy.text,'12\n24');assert.deepEqual(copy.textCells,{formulas:true});
+  w.select(3,9);w.api().editCommand('paste',copy.text,copy.textCells);await settled();
+  assert.equal(w.text()[10][3],'24');assert.match(status(),said);
+  const token=clipboardRequest(w,'paste');
+  w.api().gridContextCommand(token,'paste',copy.text,copy.textCells);await settled();assert.match(status(),said);
+  // Identical foreign text gives no information about the cells on the clipboard.
+  w.select(3,14);w.api().editCommand('paste',copy.text);await settled();assert.match(status(),/^Pasted data · Undo/);
+  assert.deepEqual([w.text()[14][3],w.text()[15][3]],['12','24']);
+  // Column B is hidden: the answer to the question must not lose what is known.
+  w.select(0,19);w.api().editCommand('paste','12\t24',{formulas:true});await settled();
+  const question=w.find(({type})=>type?.name==='HiddenPasteDialog');
+  assert.ok(question);question.finish(true);await settled();assert.equal(w.text()[19][0],'12');assert.match(status(),said);
+  // Cells without a formula are pasted as before.
+  w.select(0,0);w.api().editCommand('copy');const plain=w.messages.at(-1);assert.equal(plain.textCells,undefined);
+  w.select(3,29);w.api().editCommand('paste',plain.text);w.render();assert.match(status(),/^Pasted data · Undo/);
+});
 test('cells copied in Excel arrive whole from the menu, the toolbar and a right-click, and after the question about hidden cells',()=>{
   // The app hands over what Excel shows and, beside it, the cells that the engine read from Excel's own copy.
   const shown='3.14\t5-Jun\r\n', cells=(column,kind,value,format)=>({column,rows:[0],kinds:[kind],values:[value],formats:[format]});
@@ -865,4 +962,299 @@ test('Undo followed immediately by Enter retains the new editor until it is fini
   assert.equal(w.text()[1][0],'New value');
   w.api().undo();w.render();
   assert.equal(w.text()[1][0],'One');
+});
+
+// Exercise the app's real grid provider and bar callbacks on a synthetic
+// worksheet. The input, pointer coordinates and DOM focus are simulated,
+// and a stand-in answers for the app's formula engine.
+function calculatedWorksheet(sheets,options){
+  const engine=standIn(sheets);
+  globalThis.webkit={messageHandlers:{statsDirectFormula:{postMessage:async({request})=>request?engine.send(request):null}}};
+  try { return worksheet(options); }
+  finally { delete globalThis.webkit; }   // the page looks for its engine once, as it starts
+}
+function formulaPage(){
+  const sheets=[
+    {name:'Study',rows:100,columns:5,headerRow:false,cells:[{col:0,row:0,kind:'number',text:'11'}],
+     styles:[{col:4,row:0,numberFormat:'@'}]},
+    {name:"O'Brien (data)",rows:200,columns:7,headerRow:false,locked:true,
+     hiddenSpans:[{first:1,last:1},{columns:true,first:1,last:1}],cells:[{col:2,row:2,kind:'number',text:'123'}]},
+  ];
+  const w=calculatedWorksheet(sheets);
+  w.api().applyWorkbook({name:'Point.xlsx',id:'scratch',sheets,formulaSession:{engine:'csharp',cells:2,formulas:0,held:0}});
+  w.render();w.select(0,0);w.render();
+  const bar=()=>w.find(n=>n.props.id==='cellValue');
+  const field={value:'',focus(){w.document.activeElement=field;},setSelectionRange(a,b){field.selectionStart=a;field.selectionEnd=b;}};
+  bar().ref.current=field;
+  w.find(n=>n.props.className==='canvas').ref.current={clientTop:0,getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:400})};
+  w.grid().ref.current={getBounds:(x,y)=>({x:48+120*x,y:36+29*y,width:120,height:29}),scrollTo(){},focus(){w.document.activeElement=null;}};
+  const render=()=>{ w.render();field.value=bar().value; };
+  function enter(text,caret=text.length){
+    field.focus();field.value=text;field.setSelectionRange(caret,caret);
+    bar().onChange({currentTarget:field});
+    render();
+  }
+  function key(key){
+    let stopped=false;
+    bar().onKeyDown({key,nativeEvent:{},currentTarget:field,preventDefault(){stopped=true;},stopPropagation(){}});
+    render();
+    return stopped;
+  }
+  const tab=()=>w.find(n=>n.props.role==='tab' && n.children[0]==="O'Brien (data)");
+  const main=()=>w.find(n=>n.type==='main');
+  function point(x,y,endX=x,endY=y,cancel=false){
+    const pointer=(x,y,type)=>({type,button:0,pointerId:1,clientX:49+x*120,clientY:37+y*29,
+      target:{closest:s=>s==='.canvas'},currentTarget:{setPointerCapture(){}},preventDefault(){},stopPropagation(){}});
+    main().onPointerDownCapture(pointer(x,y,'pointerdown'));render();
+    main().onPointerMoveCapture(pointer(endX,endY,'pointermove'));render();
+    main().onPointerUpCapture(pointer(endX,endY,cancel?'pointercancel':'pointerup'));render();
+  }
+  const read=(x=0,y=0)=>w.grid().getCellContent([x,y]).data;
+  return {w,field,bar,key,point,enter,render,tab,main,read};
+}
+
+test('A typed formula waits for the engine, then shows its result; the cell keeps the formula',async()=>{
+  const {w,enter,key,read,render}=formulaPage();
+  const settled=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));render();};
+  const shown=(x,y)=>w.grid().getCellContent([x,y]).displayData;
+  await settled();
+  w.select(1,0);render();
+  enter('=A1*3');assert.ok(key('Enter'));
+  assert.equal(shown(1,0),'','no result yet');
+  await settled();
+  assert.equal(shown(1,0),'33');
+  assert.equal(read(1,0),'=A1*3');
+  w.api().setCellText({col:0,row:0,text:'5'});await settled();
+  assert.equal(shown(1,0),'15');
+  w.api().undo();w.api().undo();await settled();
+  assert.equal(shown(1,0),'');
+});
+test('Without an engine what looks like a formula is text',()=>{
+  const w=worksheet();
+  w.api().setCellText({col:0,row:1,text:'=1+1'});w.render();
+  assert.equal(w.text()[1][0],'=1+1');
+  assert.equal(w.find(n=>n.props.className==='fx'),undefined,'and no button offers a function');
+});
+test('Without a formula channel, saved results stay unavailable to every reader, including after Undo',()=>{
+  const w=worksheet({hiddenRow:false}),api=()=>w.api();
+  const cells=[0,1].flatMap(row=>[
+    {col:0,row,kind:'number',text:String(5+row)},
+    {col:1,row,kind:'number',text:String(901+row),formula:'A'+(row+1)+'*2'},
+    {col:2,row,kind:'number',text:String(903+row),formula:'IFERROR(B'+(row+1)+',0)+1'}
+  ]);
+  function verify(first){
+    const msg=/on hold/;
+    for (const col of [1,2,0]){
+      w.select(col,0,1,2);
+      const values=api().columnValues({columns:[col],first:1,last:2});
+      const tutor=api().tutorData(), assist=api().worksheetAIData({columns:[col],firstRow:1,lastRow:2});
+      const summary=api().localSummaryData(), r=list=>api().worksheetRImport('selected',{headings:false,list});
+      if(col){
+        assert.deepEqual(values.columns[0].values,['',''],'do not expose the saved numbers');
+        assert.equal(api().calculationStatus().status,'blocked');
+        assert.match(values.refusal,msg);
+        for(const data of [tutor,assist]) assert.match(data.unavailableReason,msg);
+        assert.equal(summary.hasStaleFormulas,true);
+        for(const data of [values,tutor,assist,summary]) assert.ok(data.columns[0].values.every(v=>v==null||v===''));
+        for(const list of [false,true]) assert.throws(()=>r(list),msg);
+        assert.equal(w.grid().getCellContent([col,0]).displayData,'Unavailable');
+        const count=w.messages.length;
+        api().editCommand('copy');
+        assert.ok(!w.messages.slice(count).some(m=>m.action==='copy'));
+      }else{
+        for(const data of [values,tutor,assist,summary,r(false),r(true)])
+          assert.deepEqual(data.columns[0].values,[first,'6']);
+      }
+    }
+  }
+  for(const date1904 of [false,true]) for(const formulaSession of [undefined,{engine:'csharp',declined:'unavailable'},{engine:'csharp',held:2}]){
+    const data={name:'Example.xlsx',id:'scratch',formulaSession,formulaCount:formulaSession?4:undefined,sheets:[{name:'Data',date1904,columns:3,rows:2,headerRow:false,cells}]};
+    api().applyWorkbook(data);w.render();verify('5');
+    api().setCellText({col:0,row:0,text:'9'});w.render();verify('9');
+    api().undo();w.render();verify('5');
+    api().redo();w.render();verify('9');
+    api().applyWorkbook(data);w.render();verify('5');
+  }
+  // No count or anchor text: the imported array rectangle alone still protects a saved child.
+  api().applyWorkbook({name:'Array',sheets:[{name:'Data',columns:3,rows:2,headerRow:false,
+    formulaRegions:[{firstRow:0,lastRow:1,firstColumn:1,lastColumn:1,arrayKind:'dynamic'}],
+    cells:cells.filter(c=>c.col<2).map(c=>({...c,formula:undefined}))}]});
+  w.render();
+  assert.match(api().columnValues({columns:[1],first:2,last:2}).refusal,/on hold/);
+  api().applyWorkbook({name:'Data',formulaCount:0,sheets:[{name:'Data',columns:2,rows:2,cells:cells.filter(c=>!c.col)}]});
+  w.render();
+  assert.equal(api().calculationStatus().status,'idle');
+  assert.equal(w.text()[0][0],'5');
+});
+for(const via of ['grid','bar']) {
+  test(via+' keeps refused formulas pending through Return, blur, save and read. Retry is one undoable edit',()=>{
+    const {w,bar,key,enter,render,read}=formulaPage();
+    const text='=ROUND(AVERAGE(D3:D7),2)+COLUMN(1/0)';
+    if(via==='grid') {
+      const overlay=w.edit(0,0);
+      overlay.type(text);render();
+      assert.deepEqual(overlay.finish,[[undefined,[0,0]]]);
+    } else enter(text);
+    assert.ok(key('Enter'));
+    assert.equal(bar()['aria-invalid'],true);
+    bar().onBlur();render();
+    assert.equal(w.api().finishValueEdit(),false);
+    assert.throws(()=>w.api().analysisSource(),/edited worksheet cell/);
+    assert.throws(()=>w.api().applyWorkbook({name:'new',sheets:[{name:'Other',rows:100,columns:4}]}),/edited worksheet cell/);
+    assert.equal(w.messages.findLast(m=>m.action==='cellValueEditing').pending,true);
+    assert.equal(bar().value,text);
+    assert.equal(read(),'11');
+    assert.equal(w.api().isWorkbookEdited(),false);
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,0]);
+    enter(text.replace('1/0','C1'));
+    assert.ok(key('Enter'));
+    assert.equal(read(),text.replace('1/0','C1'));
+    assert.equal(w.messages.findLast(m=>m.action==='cellValueEditing').pending,false);
+    w.api().undo();render();assert.equal(read(),'11');
+    w.api().redo();render();assert.equal(read(),text.replace('1/0','C1'));
+  });
+  test(via+' permits pointing with the mouse and closes one missing final parenthesis',()=>{
+    const {w,field,point,key,enter,render,read}=formulaPage();
+    if(via==='grid'){ w.edit(0,0).type('=AVERAGE(');render(); }
+    else enter('=AVERAGE(');
+    assert.equal(w.document.activeElement,field);
+    point(3,6,3,2);
+    assert.equal(field.value,'=AVERAGE(D3:D7');
+    assert.equal(field.selectionStart,field.value.length);
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,0]);
+    assert.ok(key('Enter'));assert.equal(read(),'=AVERAGE(D3:D7)');
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,1]);
+    w.api().undo();render();assert.equal(read(),'11');
+  });
+  test(via+' inserts a cross-sheet reference from a read-only surface without changing the active sheet',()=>{
+    const {w,field,tab,main,key,point,enter,render,read}=formulaPage();
+    if(via==='grid'){ w.edit(0,0).type('=SUM(');render(); }
+    else enter('=SUM(');
+    main().onPointerDownCapture({button:0,target:{closest:s=>s.includes('.sheetbar')}});
+    let keptFocus=false;
+    tab().onMouseDown({preventDefault(){keptFocus=true;}});
+    tab().onClick();render();
+    assert.ok(keptFocus);
+    assert.ok(tab()['aria-selected']);
+    assert.equal(w.grid().rows,199);
+    assert.equal(w.grid().getCellContent([1,1]).readonly,true);
+    assert.equal(read(1,1),'123');
+    assert.equal(field.value,'=SUM(');
+    point(1,1,1,4);
+    assert.equal(field.value,"=SUM('O''Brien (data)'!C3:C6");
+    assert.equal(tab()['aria-selected'],false);
+    assert.equal(w.grid().rows,100);
+    assert.deepEqual(w.grid().gridSelection.current.cell,[0,0]);
+    assert.ok(key('Enter'));assert.equal(read(),"=SUM('O''Brien (data)'!C3:C6)");
+    w.api().undo();render();assert.equal(read(),'11');
+  });
+}
+test('Tab inserts the selected name at the caret, once at top level and again inside a formula',()=>{
+  for(const [start,completed,rest] of [['=AVER','=AVERAGE(','B3:B6)'],['=ROUND(AVER','=ROUND(AVERAGE(','B3:B6),2)']]){
+    const {field,enter,key,read}=formulaPage();
+    enter(start);
+    assert.ok(key('Tab'));
+    assert.equal(field.value,completed);
+    assert.equal(field.selectionStart,completed.length);
+    enter(completed+rest);
+    assert.ok(key('Enter'));
+    assert.equal(read(),completed+rest);
+  }
+});
+test('Cancelling a range pick or an invalid draft leaves contents and earlier history unchanged',()=>{
+  const {w,field,bar,point,enter,key,read,render}=formulaPage();
+  w.api().setCellText({col:0,row:0,text:'22'});render();
+  enter('=SUM(C3:C7,B1)',5);
+  field.setSelectionRange(5,10);
+  point(3,2,3,6,true);
+  assert.equal(bar().value,'=SUM(C3:C7,B1)');
+  enter('=SUM(');key('Enter');
+  assert.equal(bar().value,'=SUM(');
+  assert.ok(key('Escape'));assert.equal(read(),'22');assert.equal(bar().value,'22');
+  w.api().undo();render();assert.equal(read(),'11');
+});
+test('Text-formatted cells and apostrophe literals bypass formula repairs',()=>{
+  const {w,enter,key,read,render}=formulaPage();
+  w.select(4,0);render();
+  enter('=SUM(B2');key('Enter');
+  assert.equal(read(4,0),"'=SUM(B2");
+  w.select(0,0);render();enter("'=SUM(B2");key('Enter');
+  assert.equal(read(),"'=SUM(B2");
+});
+test('An edited worksheet invalidates the address behind the pending formula until Escape',()=>{
+  const {w,enter,render,bar,key,read}=formulaPage();
+  enter('=AVERAGE(D3:D7');
+  w.api().setCellText({col:0,row:0,text:'22'});render();
+  assert.equal(w.api().finishValueEdit(),false);render();
+  assert.equal(bar().value,'=AVERAGE(D3:D7');
+  assert.equal(read(),'22');
+  key('Escape');assert.equal(bar().value,'22');
+  enter('=AVERAGE(D3:D7');key('Enter');assert.equal(read(),'=AVERAGE(D3:D7)');
+  w.api().undo();render();assert.equal(read(),'22');
+});
+test('As in Excel, what is typed over a formula without a leading = takes its place, and Undo brings the formula back',()=>{
+  const {w,enter,render,bar,key,read}=formulaPage();
+  enter('=SUM(B2:B5)');key('Enter');
+  w.select(0,0);render();
+  w.edit(0,0).type('SUM(B2:B5)');render();
+  key('Enter');
+  assert.equal(read(),'SUM(B2:B5)');
+  w.api().undo();render();assert.equal(read(),'=SUM(B2:B5)');
+  w.api().undo();render();assert.equal(read(),'11');
+});
+
+test('Only the current in-workbook copy can paste formulas from the menu or a context command',async()=>{
+  const {w,read,render,enter,key}=formulaPage();
+  const settle=async()=>{await globalThis.statsDirectFormulaSession.queue;render();};
+  await settle();
+  w.select(1,0);render();enter('=A1*3');assert.ok(key('Enter'));await settle();
+  w.select(1,0);w.api().editCommand('copy');
+  const copy=w.messages.at(-1),count=73;
+  assert.equal(copy.action,'copy');assert.equal(copy.text,'33');
+  assert.deepEqual(copy.textCells,{formulas:true});
+  w.api().clipboardWritten(copy.token,count);
+  w.select(2,0);w.api().editCommand('paste','33',{...copy.textCells,changeCount:count});await settle();
+  assert.equal(read(2,0),'=B1*3');
+  w.select(2,1);const token=clipboardRequest(w,'paste');
+  w.api().gridContextCommand(token,'paste','33',{...copy.textCells,changeCount:count});await settle();
+  assert.equal(read(2,1),'=B2*3');
+  w.select(2,2);w.api().editCommand('paste','33',{...copy.textCells,changeCount:count+1});await settle();
+  assert.equal(read(2,2),'33');
+  w.select(2,3);w.api().editCommand('paste','=A4*3');await settle();
+  assert.equal(w.grid().getCellContent([2,3]).displayData,'=A4*3');
+});
+
+test('ordinary paste carries the precise time only for this copy in the same workbook', async()=>{
+  const dates=[46000 + 1e-9,46000 + 4e-9], times=[1e-9,4e-9];
+  const sheets=[{name:'Study',rows:40,columns:8,headerRow:true,cells:dates.flatMap((number,i)=>[
+    {col:0,row:i+1,kind:'datetime',number,text:'2025-12-09 00:00:00'},
+    {col:1,row:i+1,kind:'timespan',number:times[i],text:'00:00:00'},
+    {col:2,row:i+1,kind:'text',text:'0012'}
+  ])}];
+  const w=calculatedWorksheet(sheets,{hiddenRow:false});
+  const settle=async()=>{await globalThis.statsDirectFormulaSession.queue; w.render();};
+  w.api().applyWorkbook({name:'Time.xlsx',sheets});await settle();
+  w.select(0,1,3,2);w.api().editCommand('copy');
+  const copy=w.messages.at(-1);
+  assert.equal(copy.action,'copy');
+  assert.deepEqual(copy.textCells,{times:true,columns:3,cells:'001001'});
+  w.api().clipboardWritten(copy.token,47);
+  const paste=async (count,at=1)=>{
+    w.select(3,at,3,4);
+    w.api().editCommand('paste',copy.text,{...copy.textCells,changeCount:count});await settle();
+  };
+  const read=(first=2)=>w.api().columnValues({columns:[3,4,5],first,last:first+3}).columns;
+  const expectTimes=()=>{
+    const [d,t,id]=read();
+    assert.deepEqual(d.serials,[...dates,...dates]);
+    assert.deepEqual(t.serials,[...times,...times]);
+    assert.deepEqual(id.values,Array(4).fill('0012'));
+    assert.deepEqual(id.kinds,Array(4).fill('text'));
+  };
+  await paste(47);expectTimes();
+  w.api().undo();await settle();assert.equal(read()[0].serials,undefined);
+  w.api().redo();await settle();expectTimes();
+  await paste(48,8);
+  assert.deepEqual(read(9)[0].serials,Array(4).fill(46000));
+  assert.deepEqual(read(9)[1].serials,Array(4).fill(0));
 });

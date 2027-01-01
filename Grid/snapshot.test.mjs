@@ -4,10 +4,36 @@ import assert from 'node:assert/strict';
 import { encodeSnapshot, decodeSnapshot } from './snapshot.mjs';
 import { GridStore, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { WorkbookStore } from './workbook.mjs';
-import { analysisMetadata, columnValues, snapshotColumns } from './analysis-source.mjs';
+import { analysisMetadata, columnValues, emptyPickedColumn, snapshotColumns } from './analysis-source.mjs';
 import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection, worksheetSliceInput, suggestedSliceHeading, sliceHeadingChoices, sliceHeading, sliceData, refusedWorksheetAnswer } from './operation-data.mjs';
 
 const column = (col, rows, kinds, nums, texts = [], formulas = []) => ({col, rows, kinds, nums, texts: new Map(texts), formulas: new Map(formulas)});
+
+test('a worksheet answer needs enough columns with visible data within the chosen rows', () => {
+  const book = new WorkbookStore();
+  book.load({sheets:[{name:'Values',rows:MAX_ROWS,columns:8,headerRow:true,hiddenSpans:[{first:2,last:3}],cells:[
+    {col:1,row:0,text:'Heading',kind:'text'}, {col:2,row:1,text:'0',kind:'number'},
+    {col:3,row:2,text:'8',kind:'number'}, {col:4,row:1,text:'',formula:'1+2'},
+    {col:5,row:1,text:'',formula:'""',savedEmpty:true}, {col:6,row:MAX_ROWS-1,text:'7',kind:'number'},
+    {col:7,row:5,text:'ABC',kind:'text'}, {col:7,row:MAX_ROWS-1,text:'DEF',kind:'text'}
+  ]}]});
+  const store = book.sheets[0].store;
+  const blank = (columns,range,minimum) => emptyPickedColumn(store,analysisMetadata(book,0,{columns,range},true),minimum);
+  assert.equal(blank([0]),0);
+  assert.equal(blank([1]),1);
+  assert.equal(blank([2,3]),undefined);
+  assert.equal(blank([2,3],undefined,2),3);
+  assert.equal(blank([1,2,6],undefined,2),undefined);
+  assert.equal(blank([2,6,7]),undefined);
+  // A missing formula result must reach the formula checks. A saved empty string is blank.
+  assert.equal(blank([4]),undefined);
+  assert.equal(columnValues(book,0,{columns:[4],first:2,last:2}).uncached,1);
+  assert.equal(blank([5]),5);
+  assert.equal(blank([],{x:6,y:1,width:2,height:MAX_ROWS-2},2),6);
+  assert.equal(blank([],{x:7,y:1,width:1,height:4}),7);
+  assert.equal(blank([],{x:7,y:1,width:1,height:5}),undefined);
+  assert.equal(blank([],{x:7,y:6,width:1,height:2}),7);
+});
 
 test('the range picker binds a rectangle to its worksheet revision and reads its values only at submission', () => {
   const book = new WorkbookStore();

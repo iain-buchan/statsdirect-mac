@@ -21,7 +21,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>You can supply proportions or discrete data for logit transformation. If you specify discrete data then StatsDirect converts these to proportions by taking each value as a proportion of the maximum of the supplied data. The results are stored in a new column that is marked Logit:&lt;name&gt; where &lt;name&gt; is the original column label.</p>
         <p> </p>
-        <p>StatsDirect marks indeterminable values as missing data, i.e. p=0 or p=1. StatsDirect logistic regression, on the other hand, provides a more complex treatment for this situation whereby p=0 or p=1 contribute to the overall regression.</p>
+        <p>StatsDirect marks indeterminable values as missing data, i.e. p=0, p=1 and numbers that are not proportions. StatsDirect logistic regression, on the other hand, provides a more complex treatment for this situation whereby p=0 or p=1 contribute to the overall regression.</p>
         <p> </p>
         <p>Another definition of a logit is 0.5*ln(p/1-p), this just brings values numerically closer to <a href="transform_probit.htm">probits</a>.</p>
         <p> </p>

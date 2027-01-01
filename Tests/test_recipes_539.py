@@ -683,8 +683,8 @@ def check_fallback():
             check(asked['report-centile-type'] == '1' and asked['report-udca'] == .05 and asked['report-udcb'] == .95 and asked['output-to-frame'] is False, label + ': the summary is run as asked')
             report = ReportText(run['html'])
             text = replay(record, used_95, label)
-            limits = printed(text, r'^Upper 95% CL of mean ' + FIGURE + r'\s+Lower 95% CL of mean ' + FIGURE)
-            check(len(limits) == 2 and abs(limits[0] - figure(report, 'Upper 95% CL of mean')) <= 5.1e-7 and abs(limits[1] - figure(report, 'Lower 95% CL of mean')) <= 5.1e-7,
+            limits = {name: printed(text, '^' + name + r'\s+' + FIGURE + '$') for name in ('Upper 95% CL of mean', 'Lower 95% CL of mean')}
+            check(all(len(one) == 1 and abs(one[0] - figure(report, name)) <= 5.1e-7 for name, one in limits.items()),
                   'WeightedUnivariateSummary at a recorded ' + level + ': the replay gives the report\'s 95% limits of the mean')
         case('fallback WeightedUnivariateSummary ' + level, weighted_summary)
 
@@ -767,7 +767,8 @@ def check_agreement():
 
 
 # 7. Paired t: R's t.test refuses differences whose standard error is below 10 eps times their mean ("data are essentially
-#    constant"), such as decimal data with a constant shift, where the report still gives t, P and the interval.
+#    constant"), such as decimal data with a constant shift. The report, which takes such rounding out (5.4.35), gives no variation,
+#    an infinite t and a point interval, for two columns as for one of differences.
 def check_paired():
     for shift in (.1, .3, 1.1):
         for paired in (True, False):
@@ -779,10 +780,9 @@ def check_paired():
                     cells = sheet(['First', 'Second'], [first, second]) if paired else sheet(['Differences'], [[v - second[i] for i, v in enumerate(first)]])
                     run = native('TPaired', {'data': select(cells, 0, 1) if paired else select(cells, 0), 'gamma': 95, 'doAgreement': agreement})
                     b = run['values']
-                    check(num(b, 'sd') > 0, 'the shift of %s leaves differences that are not exactly constant' % shift)
+                    check(num(b, 'sd') == 0 and num(b, 'tail_2') == 0 and 't = infinity' in run['html'], 'the shift of %s leaves no variation' % shift)
                     assertion = (equal('n, mean(d), sd(d), r$parameter', [num(b, k) for k in ('n', 'mean', 'sd', 'df')], 1e-12)
-                                 + equal('r$statistic', [num(b, 't')], 1e-6) + equal('r$p.value', [num(b, 'tail_2')], 1e-5)
-                                 + equal('r$conf.int', [num(b, 'from'), num(b, 'to')], 1e-12))
+                                 + 'stopifnot(r$statistic > 1e14, r$p.value < 1e-7)\n' + equal('r$conf.int', [num(b, 'from'), num(b, 'to')], 1e-12))
                     replay(json.loads(run['record']), assertion, 'shift-%s-%s-%s' % (shift, paired, agreement), setup='pdf(NULL)\n')
                 case('paired shift %s %s %s' % (shift, paired, agreement), body)
 

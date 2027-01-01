@@ -5,7 +5,7 @@ https://github.com/ChristopherVR/emf-converter
 https://github.com/markedjs/marked
 
 
---- docx 9.21.0 ---
+--- docx 9.23.0 ---
 The MIT License (MIT)
 
 Copyright (c) 2016 Dolan

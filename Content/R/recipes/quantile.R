@@ -47,6 +47,7 @@ quantile_summary <- function(values) {
 quantile_results <- lapply(samples, quantile_summary)
 for (i in seq_along(quantile_results)) {
   result <- quantile_results[[i]]
+  if (i > 1) cat("\n")
   cat(names(samples)[i], "\n")
   cat("Quantile (", p, ") = ", result$value, "\n", sep = "")
   cat(sprintf("Approximate %g%% CI (%s) = %g to %g\n", 100 * conf,

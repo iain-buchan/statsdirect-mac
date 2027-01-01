@@ -91,7 +91,7 @@ test('A3 retest: reads with no last row reach a missing result below the data; e
   assert.deepEqual([blank.hasStaleFormulas, blank.columns[0].values], [false, ['10', '20']]);
 });
 
-test('A3 headings: a heading that is a formula result which may be out of date is never sent as the column title', () => {
+test('A3 headings: an unavailable heading cannot clear its column for sharing', () => {
   // Codex's case: headings on; A1 = B1 with the saved result OldHeading; B1 then changed to NewHeading; A2:A4 hold 10, 20, 30.
   const values = [{col: 0, row: 1, text: '10', kind: 'number'}, {col: 0, row: 2, text: '20', kind: 'number'}, {col: 0, row: 3, text: '30', kind: 'number'}];
   // "First row has column names" on, as the person sets it.
@@ -104,18 +104,22 @@ test('A3 headings: a heading that is a formula result which may be out of date i
   assert.equal(store.headerRow, true);
   if (store.apply([[1, 0, 'NewHeading']])) stale.changed();
   assert.equal(store.formulaUnavailable(0, 0), true);
-  const reads = [tutorData(stale, 0, selectA2toA4), worksheetAIData(stale, 0, selectA2toA4), tutorData(stale, 0, {}, {columns: [0], firstRow: 1, lastRow: 4})];
-  for (const read of reads)
-    assert.deepEqual([read.hasStaleFormulas, read.columns[0].title, read.columns[0].values], [false, 'Column A', ['10', '20', '30']]);
+  for (const read of [tutorData, worksheetAIData]) {
+    assert.throws(() => read(stale, 0, selectA2toA4), /heading formula in A1 has no verified result/);
+    assert.throws(() => read(stale, 0, {}, {columns: [0], firstRow: 1, lastRow: 4}), /heading formula in A1 has no verified result/);
+  }
   const info = tutorInfo(stale, 0, selectA2toA4).sheets[0];
-  assert.deepEqual(info.columns.map(c => c.title), ['Column A', 'NewHeading']);
-  assert.ok(!JSON.stringify([reads, info]).includes('OldHeading'));
+  assert.deepEqual(info.columns.map(c => c.title), ['[Withheld: heading formula unavailable]', 'NewHeading']);
+  assert.deepEqual(info.columns.map(c => c.withheld), [true, false]);
+  assert.ok(!JSON.stringify(info).includes('OldHeading'));
   // The heading receipt lists only headings that travelled: B1's, not A1's.
   assert.deepEqual(headingCells(stale, 0, [0, 1]), [1]);
-  // The identifier screen still reads the saved heading text.
+  // A formerly identifying heading stays protected while its replacement cannot be verified.
   const named = withHeading({col: 0, row: 0, text: 'Patient name', kind: 'text', formula: 'B1'}, 'Patient name');
   if (named.sheets[0].store.apply([[1, 0, 'Score']])) named.changed();
-  assert.throws(() => tutorData(named, 0, selectA2toA4), /may identify a person/);
+  assert.throws(() => tutorData(named, 0, selectA2toA4), /heading formula in A1 has no verified result/);
+  const verified = withHeading({col: 0, row: 0, text: 'Patient name', kind: 'text', formula: 'B1'}, 'Patient name');
+  assert.throws(() => tutorData(verified, 0, selectA2toA4), /may identify a person/);
   assert.equal(tutorInfo(named, 0, {}).sheets[0].columns[0].withheld, true);
 
   // Controls: a valid saved heading result, a saved empty result, no heading, and an out-of-date formula in another column.

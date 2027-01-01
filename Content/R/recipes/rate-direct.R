@@ -55,12 +55,18 @@ cat("Adjusted rate R =", six(dsr * per), "\n")
 # as a weighted sum of Poisson rates (Chiang 1961, small rates), each with a normal
 # interval; a stratum whose rate is 0 or 1 adds nothing to the binomial variance
 z <- qnorm(1 - (1 - conf) / 2)
-v_binomial <- sum(weight^2 * rate * (1 - rate) / person_time)
+v_binomial <- if (any(deaths > person_time)) NA_real_ else sum(weight^2 * rate * (1 - rate) / person_time)
 v_poisson <- sum(weight^2 * rate / person_time)
 cat("Any rates (binomial model)\n")
-cat("Approximate standard error of R =", six(sqrt(v_binomial) * per), "\n")
-cat("Approximate", paste0(100 * conf, "%"), "confidence interval =", six((dsr - z * sqrt(v_binomial)) * per),
-    "to", six((dsr + z * sqrt(v_binomial)) * per), "\n")
+if (is.na(v_binomial)) {
+  cat("Approximate standard error of R = *\n")
+  cat("Approximate", paste0(100 * conf, "%"), "confidence interval = * to *\n")
+  cat("The binomial model is not given because a stratum has more events than person-time.\n")
+} else {
+  cat("Approximate standard error of R =", six(sqrt(v_binomial) * per), "\n")
+  cat("Approximate", paste0(100 * conf, "%"), "confidence interval =", six((dsr - z * sqrt(v_binomial)) * per),
+      "to", six((dsr + z * sqrt(v_binomial)) * per), "\n")
+}
 cat("Small rates (Poisson model)\n")
 cat("Approximate standard error of R =", six(sqrt(v_poisson) * per), "\n")
 cat("Approximate", paste0(100 * conf, "%"), "confidence interval =", six((dsr - z * sqrt(v_poisson)) * per),

@@ -2,6 +2,9 @@
 # From the help's R code (exact_tests_on_counts/fisher_exact.htm); the data and settings above come from the run.
 # table: teeth
 
+# whole numbers, as in the report
+teeth <- round(teeth)
+
 # Fisher's exact test: the StatsDirect help example (Armitage and Berry 1994, p. 138,
 # malocclusion of teeth by method of feeding infants) in R
 print(addmargins(teeth))

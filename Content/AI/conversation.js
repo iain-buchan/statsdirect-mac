@@ -5464,7 +5464,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   var purify_default = createDOMPurify();
 
-  // Learn/node_modules/.pnpm/katex@0.19.4/node_modules/katex/dist/katex.mjs
+  // Learn/node_modules/.pnpm/katex@0.19.6/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -6370,7 +6370,7 @@ Please report this to https://github.com/markedjs/marked.`;
       if (script2) {
         this.classes.push(script2 + "_fallback");
       }
-      if (/[îïíì]/.test(this.text)) {
+      if (Object.prototype.hasOwnProperty.call(iCombinations, this.text)) {
         this.text = iCombinations[this.text];
       }
     }
@@ -19601,7 +19601,7 @@ Please report this to https://github.com/markedjs/marked.`;
       return renderError(error, expression, settings);
     }
   };
-  var version = "0.19.4";
+  var version = "0.19.6";
   var __domTree = {
     Span,
     Anchor,

@@ -194,7 +194,7 @@ extension Viewer {
         case "pasteSpecial":
             alert.messageText = "Paste Special"
             choices = [("All","all"), ("Formulas","formulas"), ("Values","values"), ("Formats","formats")]
-            alert.informativeText = "Cells copied in Excel keep their number formats. To include all formats, copy cells from this workbook. StatsDirect cannot recalculate Excel formulas."
+            alert.informativeText = "After Copy in this workbook, All and Formulas adjust relative references. All also copies formats and comments. Choose Values for results alone. A copy from Excel brings values and any available number formats."
             if info["hiddenRows"] as? Bool == true || info["hiddenColumns"] as? Bool == true {
                 alert.informativeText += " Pasting across hidden rows or columns will also change the hidden cells."
                 careful = true

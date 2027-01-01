@@ -17,7 +17,9 @@ censor <- do.call(cbind, censor)   # 1 = event, 0 = censored
 # (Gehan) and use Wei and Lachin's variance estimate rather than the hypergeometric one
 if (!requireNamespace("survival", quietly = TRUE)) install.packages("survival", repos = "https://cloud.r-project.org")
 library(survival)
-print(survdiff(Surv(times[, 1], censor[, 1]) ~ group))
+tryCatch(print(survdiff(Surv(times[, 1], censor[, 1]) ~ group)), error = function(e) {
+  cat("First-period comparison not made by survdiff. Check the groups at risk and the variance matrix.\n")
+})
 
 # Neither base R nor the survival package has the Wei-Lachin test, so it is computed by
 # the formulae above, following Makuch and Escobar (1991). For each repeat time and
@@ -58,7 +60,9 @@ wei_lachin <- function(times, censor, group, gehan) {
       earlier <- g == g[j] & s == 1 & x <= x[j]
       sum(mu[earlier] / y_own[earlier])
     })
-    scores[, k] <- mu - psi
+    # One common failure time for everyone gives identical shares and
+    # accumulated shares, regardless of the order in which they were added.
+    if (any(s != 1) || any(x != x[1])) scores[, k] <- mu - psi
   }
   sigma <- crossprod(scores) / n
   list(n = n, by_group = tabulate(g, 2), failures = failures, t = t_k, sigma = sigma)

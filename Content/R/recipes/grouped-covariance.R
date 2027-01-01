@@ -32,15 +32,22 @@ if (any(tapply(d$x, d$group, function(x) length(unique(x)) < 2L)))
 # R's standard comparison of the regression lines: separate lines against a
 # common slope (the "group:x" line is the between slopes test) and the common
 # slope itself, each against the residual about the separate lines
+sd_print_anova <- function(tab) {
+  cat(attr(tab, "heading"), sep = "\n")
+  printCoefmat(tab, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+               has.Pvalue = "Pr(>F)" %in% names(tab), na.print = "")
+}
 separate <- lm(y ~ group * x, data = d)
-print(anova(lm(y ~ group + x, data = d), separate))
-print(anova(separate))
+if (!all(residuals(separate) == 0)) {
+  sd_print_anova(anova(lm(y ~ group + x, data = d), separate))
+  sd_print_anova(anova(separate))
+}
 
 # The report's table to 6 places: the common slope, the difference between the
 # slopes, the residual about the separate lines and the within groups total
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
-  if (p < 0.0001) "P < 0.0001" else
+  if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
 a <- anova(separate)
@@ -49,6 +56,7 @@ ss_between <- a["group:x", "Sum Sq"]
 ss_res <- a["Residuals", "Sum Sq"]
 df_res <- a["Residuals", "Df"]
 ms_res <- ss_res / df_res
+if (isTRUE(ms_res == 0)) cat("The separate lines have zero residual variance. Undefined tests are shown as *.\n")
 cat("Common slope", six(ss_common), 1, six(ss_common), six(ss_common / ms_res),
     pv(pf(ss_common / ms_res, 1, df_res, lower.tail = FALSE)), "\n")
 df_between <- a["group:x", "Df"]
@@ -100,8 +108,8 @@ cat("Uncorrected: Total", six(syy_t), six(sxy_t), six(sxx_t), nrow(d) - 1, "\n")
 # and the parallel lines model's residual is the corrected within groups sum
 common <- lm(y ~ x, data = d)
 parallel <- lm(y ~ x + group, data = d)
-print(anova(common, parallel))
 cv <- anova(common, parallel)
+if (!all(residuals(parallel) == 0)) sd_print_anova(cv)
 css_w <- cv$RSS[2]
 df_w <- cv$Res.Df[2]
 css_b <- cv$"Sum of Sq"[2]

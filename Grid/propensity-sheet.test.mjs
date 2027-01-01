@@ -54,6 +54,9 @@ test('dates and durations are the serial numbers of the file, in its own date sy
   assert.equal(dateSerial('1900-02-28'), 59);
   assert.equal(dateSerial('1900-01-01'), 1);
   assert.equal(dateSerial('1904-01-01', true), 0);
+  assert.equal(dateSerial('1900-01-03 12:30:00'), 84.5 / 24);
+  assert.equal(durationDays('3.12:30:00'), 84.5 / 24);
+  assert.equal(durationDays('3.42:30:00'), null);
   assert.equal(dateSerial('2024-02-29', true), 45351 - 1462);
   for (const text of ['1899-12-31', '1850-06-01', '2023-02-29', '2024-13-01', '2024-01-01 24:00', 'soon']) assert.equal(dateSerial(text), null, text);
   assert.equal(durationDays('14:30:00'), 14.5 / 24);
@@ -137,4 +140,10 @@ test('the columns of a record come back whole, and not while any of it is hidden
   assert.match(refusal(() => propensityColumns(w, {sheet: 'Data', columns: [1], end: 10})), /^Row 10 is hidden\./);
   assert.equal(refusal(() => propensityColumns(w, {sheet: 'Data', columns: [3], end: 9})), 'Column C is hidden.');
   for (const end of [1, 50002, 2.5]) assert.ok(refusal(() => propensityColumns(w, {sheet: 'Data', columns: [1], end})));
+});
+test('numeric propensity data keep the exact number underneath a date or time', () => {
+  const date = 46000 + 2 ** -24, time = 2 ** -24;
+  const data = [cell(0, 0, 'Visit'), cell(0, 1, '2025-12-09 00:00:00.005', 'datetime', {number: date}),
+    cell(0, 2, '00:00:00.0050000', 'timespan', {number: time})];
+  assert.deepEqual(read(book({cells: data})).columns[0].values, [date, time]);
 });

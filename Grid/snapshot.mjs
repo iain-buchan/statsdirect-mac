@@ -4,7 +4,8 @@
 // index u32, cell count n u32, text count u32, formula count u32, rows u32[n], kinds u8[n],
 // pad to 8, numbers f64[n], then text and formula entries (cell ordinal u32, byte length u32,
 // UTF-8 bytes), each group padded to 4. Kinds follow KINDS in store.mjs: a number cell carries
-// its value in `nums`; every other kind carries its text. When bit 0 of the header's fourth
+// its value in `nums`; every other kind carries its text, and a date or a time also the number
+// that Excel stores for it, where it is known. When bit 0 of the header's fourth
 // word (reserved, otherwise 0) is set, each column header has a fifth count and a third
 // string group follows the formulas: `extras`, a JSON object of loader metadata per cell
 // (the R data markers `rMissing` and `rRaw`).

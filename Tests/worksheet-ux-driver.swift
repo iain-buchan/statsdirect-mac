@@ -2,6 +2,159 @@ import Cocoa
 import WebKit
 
 extension AnalysisWorkflowTests {
+    // The hospital example in the same columns as the Regression sheet.
+    enum ResponseChange { case edit, hide, filter }
+    @MainActor static func poissonWorksheet(_ viewer: Viewer, changeAfterResponse: ResponseChange? = nil, refreshOnForm: Bool = false) async throws {
+        let grid = viewer.newDocument(kind:"grid",title:"Hospital example",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(grid) }
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/RScriptExamples/PoissonRegressionFunnelPlot.json")
+        let example = try JSONSerialization.jsonObject(with: Data(contentsOf:fixture)) as! [String:Any]
+        try await wait { try await yes(grid,"!!window.statsDirectGrid") }
+        _ = try await grid.web.callAsyncJavaScript("""
+        const columns = ['response','exposure','predictors'].flatMap(name=>inputs.find(x=>x.name===name).columns);
+        await statsDirectGrid.loadWorkbook({name:'Hospitals',sheets:[{name:'Regression',rows:31,columns:101,headerRow:true,
+          cells:columns.flatMap((c,i)=>[c.title,...c.values].map((v,row)=>({col:i+97,row,text:String(v),kind:row?'number':'text'})))}]});
+        return true;
+        """,arguments:["inputs":example["inputs"]!],in:nil,contentWorld:.page)
+        try await wait { try await yes(grid,"""
+        (()=>{const tab=document.querySelector('.sheetbar [aria-selected=true]');
+          return tab?.textContent==='Regression' && tab.getBoundingClientRect().top >= document.querySelector('.canvas').getBoundingClientRect().bottom-1;
+        })()
+        """) }
+        let report = viewer.makeReport()
+        defer { viewer.remove(report) }
+        viewer.openAnalysisOperation("PoissonRegression",label:"Poisson regression",sourceID:grid.id)
+        let form = viewer.active!
+        defer { viewer.remove(form) }
+        let submit = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
+        try await wait { try await yes(form,"!!\(submit) && document.querySelector('form').innerText.includes('Counts of events and exposure')") }
+        _ = try await js(form,"[...document.querySelectorAll('form label')].find(l=>l.innerText.includes('Counts of events and exposure')).querySelector('input').click();true")
+        try await wait { try await yes(form,"!!\(submit) && !!document.querySelector('form input[type=radio]:checked')") }
+        _ = try await js(form,submit+".click();true")
+        for (title,x,width) in [("EVENTS",97,1),("EXPOSURE",98,1),("PREDICTORS",99,2)] {
+            try await wait {
+                guard viewer.active === grid else { return false }
+                return try await yes(grid,"document.querySelector('.range-picker strong')?.textContent.includes('\(title)') && document.querySelector('.range-picker button').disabled")
+            }
+            if title == "EVENTS" && changeAfterResponse == nil {
+                _ = try await js(grid,"statsDirectGrid.selectColumns([[0,1]]);true")
+                try await wait { try await yes(grid,"document.querySelector('.range-picker button')?.disabled === false") }
+                _ = try await js(grid,"document.querySelector('.range-picker button').click();true")
+                try await wait { try await yes(grid,"document.querySelector('.range-picker [role=alert]')?.innerText.includes('Column A has no visible data')") }
+                try check(viewer.active === grid && form.completedJobID == nil, "An empty answer leaves the worksheet question open for correction")
+            }
+            if let changeAfterResponse, title == "EXPOSURE" {
+                switch changeAfterResponse {
+                case .edit: _ = try await js(grid,"statsDirectGrid.setCellText({col:97,row:2,text:'25'});true")
+                case .hide:
+                    let changed = try await yes(grid,"(()=>{statsDirectGrid.selectRows([[2,3]]);return statsDirectGrid.worksheetCommand('hideRows').changed})()")
+                    try check(changed,"Hide a selected hospital after choosing the response")
+                case .filter:
+                    let changed = try await yes(grid,"(()=>{statsDirectGrid.selectColumns([[97,98]]);return statsDirectGrid.worksheetCommand('autoFilter',{column:97,mode:'equals',query:'11',header:true}).changed})()")
+                    try check(changed,"Filter hospitals after choosing the response")
+                }
+            }
+            _ = try await js(grid,"statsDirectGrid.selectColumns([[\(x),\(x+width)]]);true")
+            try await wait { try await yes(grid,"document.querySelector('.range-picker button')?.disabled === false") }
+            if refreshOnForm && title == "EXPOSURE" {
+                _ = try await js(grid,"statsDirectGrid.setCellText({col:98,row:0,text:'Bed-days after refresh'});true")
+                _ = try await js(grid,"document.querySelector('.range-picker button:last-of-type').click();true")
+                try await wait {
+                    guard viewer.active === form else { return false }
+                    return try await yes(form,"!!document.querySelector('form .column-chooser')")
+                }
+                // Take the first click as soon as the refreshed worksheet arrives. The
+                // new heading distinguishes the rendered source from the previous one.
+                _ = try await js(form,"""
+                (()=>{const op=statsDirectOperation, set=op.setSource;
+                  op.setSource=s=>{
+                    op.setSource=set;
+                    set(s);
+                    if(!s || s.pickedRevision)return;
+                    const label=[...document.querySelectorAll('form .column-chooser label')].find(
+                      l=>l.querySelector('span')?.textContent==='CU · Bed-days after refresh');
+                    label?.querySelector('input').click();
+                  };
+                  [...document.querySelectorAll('form button')].find(b=>b.textContent==='Refresh worksheet').click();return true})()
+                """)
+                try await wait { try await yes(form,"""
+                document.querySelectorAll('form .column-chooser input:checked').length===1 &&
+                  document.querySelector('form .column-chooser input:checked + span')?.textContent==='CU · Bed-days after refresh' &&
+                  !!\(submit)
+                """) }
+                try check(try await yes(form,"document.querySelector('form .selection')?.textContent==='Selected order: Bed-days after refresh'"),
+                          "The first click on CU after Refresh worksheet selects the updated exposure column")
+                _ = try await js(form,submit+".click();true")
+            } else {
+                _ = try await js(grid,"document.querySelector('.range-picker button').click();true")
+            }
+            if changeAfterResponse != nil && title == "EXPOSURE" {
+                try await wait {
+                    guard viewer.active === form else { return false }
+                    return try await yes(form,"document.body.innerText.includes('worksheet changed after an earlier selection')")
+                }
+                viewer.cancelOperation(form)
+                try await wait { form.analysisJobID == nil }
+                try check(form.completedJobID == nil && (report.reportEntries ?? []).isEmpty,
+                          refreshOnForm ? "Back to form and Refresh worksheet cannot combine an earlier response with edited data" :
+                          "An edit between Poisson selections returns to the form without combining two versions of the data")
+                return
+            }
+        }
+        try await wait { form.completedJobID != nil && report.reportEntries?.count == 1 }
+        let completed: [String:Any] = try await withCheckedThrowingContinuation { continuation in
+            viewer.analysisRequest(["action":"poll","id":form.completedJobID!],entry:"statsdirect_operation") { continuation.resume(with:$0) }
+        }
+        let history = completed["history"] as? [[String:Any]]
+        for (name,columns) in [("response",[97]),("exposure",[98]),("predictors",[99,100])] {
+            let steps = history?.filter { $0["name"] as? String == name }
+            let input = steps?.first?["value"] as? [String:Any]
+            let range = input?["range"] as? [String:Any]
+            try check(steps?.count == 1 && range?["columns"] as? [Int] == columns &&
+                      range?["firstRow"] as? Int == 2 && range?["lastRow"] as? Int == 31,
+                      "Poisson regression took \(name) once from the correct columns and rows without returning for a second confirmation")
+        }
+    }
+
+    @MainActor static func optionalWorksheetInput(_ viewer: Viewer) async throws {
+        let grid = viewer.newDocument(kind:"grid",title:"Survival data",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(grid) }
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/RScriptExamples/CoxRegression.json")
+        let example = try JSONSerialization.jsonObject(with: Data(contentsOf:fixture)) as! [String:Any]
+        try await wait { try await yes(grid,"!!window.statsDirectGrid") }
+        _ = try await grid.web.callAsyncJavaScript("""
+        const data=inputs.flatMap(i=>i.columns??[]);
+        await statsDirectGrid.loadWorkbook({name:'Study',sheets:[{name:'Study',rows:81,columns:3,headerRow:true,
+          cells:data.flatMap((c,col)=>[c.title,...c.values].map((v,row)=>({col,row,text:String(v),kind:row?'number':'text'})))}]});
+        return true;
+        """,arguments:["inputs":example["inputs"]!],in:nil,contentWorld:.page)
+        try await wait { try await yes(grid,"statsDirectGrid.analysisSource().sheetName==='Study'") }
+        viewer.openAnalysisOperation("CoxRegression",label:"Cox regression",sourceID:grid.id)
+        let form = viewer.active!
+        defer { viewer.remove(form) }
+        for (col, role) in ["TIMES","EVENTS","PREDICTORS","STRATA"].enumerated() {
+            try await wait {
+                guard viewer.active === grid else { return false }
+                return try await yes(grid,"document.querySelector('.range-picker strong')?.textContent.includes('\(role)') && document.querySelector('.range-picker button').disabled")
+            }
+            if role == "STRATA" {
+                _ = try await js(grid,"[...document.querySelectorAll('.range-picker button')].find(b=>b.textContent==='Skip').click();true")
+            } else {
+                _ = try await js(grid,"statsDirectGrid.selectColumns([[\(col),\(col+1)]]);true")
+                try await wait { try await yes(grid,"document.querySelector('.range-picker button')?.disabled === false") }
+                _ = try await js(grid,"document.querySelector('.range-picker button').click();true")
+            }
+        }
+        try await wait {
+            guard viewer.active === form else { return false }
+            return try await yes(form,"document.body.innerText.includes('Centre continuous covariates')")
+        }
+        try check(form.analysisJobID != nil && grid.worksheetRangePick == nil,
+                  "Cox regression takes three worksheet answers and an explicit Skip, then asks for the model setting on the form")
+        viewer.cancelOperation(form)
+        try await wait { form.analysisJobID == nil }
+    }
+
     @MainActor static func worksheetEditSafety(_ viewer: Viewer) async throws {
         let grid = viewer.newDocument(kind: "grid", title: "Edit fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
         defer { if viewer.documents.contains(where: { $0 === grid }) { viewer.remove(grid) } }
@@ -202,6 +355,10 @@ extension AnalysisWorkflowTests {
         guard let text = entry.record, var record = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
               let inputs = record["inputs"] as? [[String: Any]] else { return try check(false, "the result has a record of its run") }
         let selected = inputs.compactMap { ($0["columns"] as? [[String: Any]])?.first?["rows"] as? [Int] }
+        // The first selection keeps its extent. The two matched inputs end with the four observations,
+        // even when the last row for the labels was typed as 299. See selection_end_checks in test_shared_engine_update.py.
+        try check(selected == [[1, 299], [1, 5], [1, 5]],
+                  "the matched probabilities and group names end at row 5 in the saved record (\(selected))")
         record["data"] = nil   // the record of a large selection holds no values: the script reads them from the worksheet again
         let pointers = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
         let frames = try await viewer.recordFrames(pointers)
@@ -212,12 +369,16 @@ extension AnalysisWorkflowTests {
             let script = answer["text"] as? String ?? ""
             let vectors = ["observed <- c(67, 83, 29, 8) ", "expected <- c(0.44, 0.45, 0.08, 0.03) ", "names <- c(\"O\", \"A\", \"B\", \"AB\") "]
             if !vectors.allSatisfy(script.contains) { print("SCRIPT:", script.prefix(1500)) }
-            try check(selected == [[1, 299], [1, 5], [1, 299]] && vectors.allSatisfy(script.contains) && !script.contains("# NOTE:"),
+            try check(vectors.allSatisfy(script.contains) && !script.contains("# NOTE:"),
                       "the R script of that result has the 4 values of each column and no blank rows (values \(name))")
         }
     }
 
     @MainActor static func worksheetRangePicking(_ viewer: Viewer) async throws {
+        try await poissonWorksheet(viewer)
+        for change in [ResponseChange.edit, .hide, .filter] { try await poissonWorksheet(viewer, changeAfterResponse: change) }
+        try await poissonWorksheet(viewer, changeAfterResponse: .edit, refreshOnForm: true)
+        try await optionalWorksheetInput(viewer)
         let grid = viewer.newDocument(kind:"grid",title:"Picker fixture",url:viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(grid) }
         try await wait { try await yes(grid,"!!window.statsDirectGrid") }
@@ -332,7 +493,31 @@ extension AnalysisWorkflowTests {
                   source?["sheetName"] as? String == "Measurements" && actualValues == [[10,13,15,22],[8,10,14,17]],
                   "one Run uses both selected worksheet columns and the four actual rows in their original order")
 
-        // A later engine input (weights) owns its own selection.
+        // This analysis has different variable names and starts with the data.
+        // The second question must not reuse the selection from the first.
+        viewer.tabs.selectTabViewItem(grid.item)
+        viewer.openAnalysisOperation("SimpleLinearRegression",label:"Simple linear regression",sourceID:grid.id)
+        let regression = viewer.active!
+        defer { viewer.remove(regression) }
+        for (role,col) in [("OUTCOME",1), ("PREDICTOR",0)] {
+            try await wait {
+                guard viewer.active === grid else { return false }
+                return try await yes(grid,"document.querySelector('.range-picker strong')?.textContent.includes('\(role)') && document.querySelector('.range-picker button').disabled")
+            }
+            try await select(col,1,1,4)
+            try await keyboard("Enter")
+        }
+        try await wait { regression.completedJobID != nil }
+        let fit: [String:Any] = try await withCheckedThrowingContinuation { continuation in
+            viewer.analysisRequest(["action":"poll","id":regression.completedJobID!],entry:"statsdirect_operation") { continuation.resume(with:$0) }
+        }
+        let inputs = (fit["history"] as? [[String:Any]] ?? []).compactMap { item in
+            (item["value"] as? [String:Any])?["columns"] as? [[String:Any]]
+        }
+        try check(inputs.count == 2 && inputs.flatMap { $0 }.compactMap { $0["title"] as? String } == ["After","Before"],
+                  "Simple regression accepts outcome then predictor on the worksheet, once each, in the requested order")
+
+        // The weighted summary offers worksheet output destinations and must leave those choices on the form.
         viewer.tabs.selectTabViewItem(grid.item)
         _ = try await js(grid, "statsDirectGrid.selectCells({x:0,y:1,width:1,height:4});true")
         viewer.openAnalysisOperation("WeightedUnivariateSummary",label:"Weighted univariate summary",sourceID:grid.id)

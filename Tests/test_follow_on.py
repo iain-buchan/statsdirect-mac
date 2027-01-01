@@ -72,6 +72,25 @@ try:
     assert 'Dunnett' in dunnett['html'] and 'data' not in dunnett_prompts, dunnett_prompts
     assert 'Bonferroni' in bonf['html'] and [x['operation'] for x in bonf['suggestions']] == ['Tukey', 'Scheffe', 'NewmanKeuls', 'Dunnett', 'EqualityOfVariance']
     print('PASS: one-way ANOVA suggests its post-hoc tests; Tukey and then Bonferroni run on the ANOVA data through a two-step chain')
+    # The example stops after the widest comparison. Keep every P value and explain the five markers once.
+    examples = json.loads((ROOT/'Tests/RScriptExamples/NewmanKeuls.json').read_text())['list']
+    separated = columns([0, 1, 2], [9, 10, 11], [19, 20, 21])
+    separated['columns'][0]['title'] = 'Group {not tested}'  # A label is not a step-down decision.
+    for data, skipped in [({'columns': examples, 'source': 'Example'}, 5),
+                          (columns([0, 1, 2], [0, 2, 1], [0, 1, 3], [60, 61, 62]), 1),
+                          (separated, 0)]:
+        parent, _, _ = complete('OneWay', {'data': data})
+        child, result, _ = complete('NewmanKeuls', {}, parent=parent)
+        html = result['html']
+        table, _, footnote = html.rpartition('</table>')
+        assert table.count(' {not tested}</span>') == skipped, html
+        assert html.count('for reference only') == int(skipped > 0), html
+        if skipped:
+            assert '{not tested}' in footnote and 'wider range' in footnote and 'for reference only' in footnote, html
+        if skipped == 5:
+            assert table.count('P = ') == 6 and 'P = 0.115</span>' in table and 'P = 0.1393 {not tested}' in table, html
+        for handle in (child, parent): assert s.request(action='release', id=handle).get('ok')
+    print('PASS: Newman-Keuls explains skipped comparisons only when the step-down rule applies')
     # Without a parent, a follow-on is not a menu command; with the wrong parent it names its prerequisite.
     bad = s.request(action='start', id=str(uuid.uuid4()), operation='Tukey'); assert 'Unknown menu command' in bad.get('error', ''), bad
     slr_id, slr, _ = complete('SimpleLinearRegression', {'y': columns([3, 4, 5, 7, 9, 11]), 'x': columns([1, 2, 3, 4, 5, 6])})

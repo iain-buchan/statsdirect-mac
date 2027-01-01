@@ -23,7 +23,7 @@ print(mcnemar.test(counts))
 # Liddell's exact test: under the null hypothesis b is binomial from b + c with
 # probability 1/2, so binom.test gives the two sided P and the exact
 # (Clopper-Pearson) 95% confidence interval for the proportion b/(b + c)
-exact <- binom.test(b, b + cc, conf.level = confidence)
+exact <- binom.test(round(b), round(b) + round(cc), conf.level = confidence)   # whole numbers only
 print(exact)
 
 # The figures as the report prints them, to 6 places (P values to 4)
@@ -41,7 +41,9 @@ cat("Yates' continuity corrected Chi-square =", six(yates$statistic), "(1 DF)  "
 # R' = b/c is the proportion b/(b + c) expressed as odds, p/(1 - p), so its exact
 # interval is the binomial interval transformed the same way. It equals the
 # interval the F quantiles above give when b and c are both positive.
-odds <- exact$conf.int / (1 - exact$conf.int)
+ends <- c(if (b > 0) qbeta((1 - confidence) / 2, b, cc + 1) else 0,
+          if (cc > 0) qbeta((1 + confidence) / 2, b + 1, cc) else 1)   # as binom.test has them
+odds <- ends / (1 - ends)
 cat("Point estimate of relative risk (R') =", six(b / cc), "\n")
 cat("Exact", pct, "confidence interval =", six(odds[1]), "to", six(odds[2]), "\n")
 if (b > 0 && cc > 0) {

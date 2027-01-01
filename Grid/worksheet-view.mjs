@@ -86,9 +86,12 @@ export function worksheetView(store) {
   // Implicit ranges end at the last visible data, not at a distant hidden
   // value. Explicit rectangles keep every selected visible blank. Compute
   // this on demand so the view remains useful after ordinary cell edits.
+  // A formula whose first result is still on its way holds no value, and yet
+  // belongs to the data: printing then refuses by name what it would leave out.
   function visibleBounds() {
-    const used = store.usedColumns();
-    if (!hidden) return {rows:store.usedRows(), columns:(used.at(-1) ?? -1)+1};
+    const awaited = store.localCalculation && store.formulasStale;
+    const used = awaited ? store.columns.keys() : store.usedColumns();
+    if (!hidden && !awaited) return {rows:store.usedRows(), columns:(used.at(-1) ?? -1)+1};
     let bottom = 0, right = 0;
     for (const col of used) {
       const end = columnEnd(store,col,axes);

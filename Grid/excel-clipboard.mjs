@@ -6,7 +6,8 @@ import {numberFormat} from './number-format.mjs';
 import {shownDuration} from './serial.mjs';
 import {KINDS, scanDelimited} from './store.mjs';
 
-// The copied cell at column x and row y of the text, as {text, kind, format} in the worksheet's own terms, and undefined for a blank one.
+// The copied cell at column x and row y of the text, as {text, kind, format, number} in the worksheet's own terms, and undefined for a blank
+// one. The number is that of a date or a time.
 // Undefined instead of this function where the cells and the text do not agree.
 export function excelCells(text, copy) {
   if (!copy) return;
@@ -15,7 +16,7 @@ export function excelCells(text, copy) {
     const column = columns.get(c);
     if (!column) return;
     const i = firstIndex(column.rows.length, i => column.rows[i] >= r);
-    if (column.rows[i] === r) return {text: String(column.values[i]), kind: KINDS[column.kinds[i]], format: copy.formats[column.formats[i]]};
+    if (column.rows[i] === r) return {text: String(column.values[i]), kind: KINDS[column.kinds[i]], format: copy.formats[column.formats[i]], number: column.numbers?.[i] ?? NaN};
   };
   const shape = scanDelimited(text, '\t', () => {});
   if (!shape.rows) return;

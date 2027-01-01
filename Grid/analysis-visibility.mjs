@@ -94,12 +94,14 @@ export function matchesVisibleRows(rows,first,last,map) {
 
 // A formula cell with a missing or stale cached value still sets the end of the data.
 // Ignore its hidden rows without iterating the intervening blank cells of a sparse sheet.
-export function unavailableRow(store,c,rows,first,last,backwards=false) {
+// An empty cell that an array formula may still fill (GridStore.doubtfulRow) is one of them down to row `data`, that of the last
+// value read, and wherever the array wants this very cell. Where the data reach is not for a formula of unknown size to say.
+export function unavailableRow(store,c,rows,first,last,backwards=false,data=last) {
   let found=-1;
   const earlier = r => found < 0 || (backwards ? r>found : r<found);
   for (const r of store.cols[c]?.formula.keys() ?? [])
     if (r>=first && r<=last && earlier(r) && !rows.hidden(r) && store.formulaUnavailable(c,r)) found=r;
-  for (const span of store.formulaResultSpans(c)) {
+  for (const span of store.filledSpans(c)) {
     if (span.firstRow > last) break;
     if (span.lastRow < first) continue;
     for (const [a,b] of rows.visible(Math.max(first,span.firstRow),Math.min(last,span.lastRow))) {
@@ -108,8 +110,27 @@ export function unavailableRow(store,c,rows,first,last,backwards=false) {
       if (r>=0 && earlier(r)) found=r;
     }
   }
+  for (const [from,to,known] of [[first,Math.min(data,last),false],[Math.max(first,data+1),last,true]]) {
+    if (store.doubtfulRow(c,from,to,backwards,known)<0) continue;
+    for (const [a,b] of rows.visible(from,to)) {
+      const r=store.doubtfulRow(c,a,b,backwards,known);
+      if (r>=0 && earlier(r)) found=r;
+    }
+  }
   return found;
 }
+
+// The first row in view, from one row to another, whose empty cell in column c an array formula may still fill (GridStore.doubtfulRow), or -1.
+export function doubtInView(store, c, rows, first, last) {
+  if (store.doubtfulRow(c, first, last) >= 0) for (const [a, b] of rows.visible(first, last)) {
+    const r = store.doubtfulRow(c, a, b);
+    if (r >= 0) return r;
+  }
+  return -1;
+}
+// Whether one of them is in view whose results are on their way or have been stopped (GridStore.arraysAwaited).
+export const awaitedInView = (store, columns, rows, first, last) =>
+  store.arraysAwaited(columns, first, last) && columns.some(c => doubtInView(store, c, rows, first, last) >= 0);
 
 // "2–31", or "2–31, without 1 hidden row": the one-based worksheet rows that an analysis reads.
 export function rowRangeText(source, first, last) {

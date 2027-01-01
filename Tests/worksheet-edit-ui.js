@@ -136,10 +136,13 @@ grid().applyWorkbook({name:'Cached formula',formulaCount:1,sheets:[{name:'Data',
 await expect('the formula fixture opens', () => grid().analysisSource().name==='Cached formula / Data');
 choose(0,0);
 const hint=()=>document.getElementById(field.getAttribute('aria-describedby'));
-await expect('the read-only cell exposes its saved Excel formula', () => field.disabled && hint()?.textContent==='Formula: B1+1');
+const heldHint='Formula results are on hold. The formulas of this workbook are not calculated here. The formula engine is unavailable. Formula: B1+1';
+const heldFormula=()=>field.disabled && hint()?.title===heldHint && hint().textContent===heldHint;
+await expect('without a calculation channel the read-only cell explains the hold and shows the formula',heldFormula);
 grid().setCellText({col:1,row:0,text:'4'});
-await expect('after editing a precedent the full cell hint specifies recalculation in Excel', () =>
-  hint()?.title==='Recalculate and save in Excel, then reopen in StatsDirect. Formula: B1+1' && hint().textContent===hint().title);
+await expect('editing a precedent leaves the unavailable formula on hold',()=>cell(1,0)==='4' && heldFormula());
+grid().undo();
+await expect('Undo cannot verify the original cache without a calculation channel',()=>cell(1,0)==='1' && heldFormula());
 // Focus entering a blank selection used to leave the status showing the
 // requested cell but point both the editor and the next write at A1.
 grid().applyWorkbook({name:'Go To',sheets:['First','Visits'].map(name=>({

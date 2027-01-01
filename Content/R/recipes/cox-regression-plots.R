@@ -33,7 +33,11 @@ if (grouped) {
   baseline_rows <- baseline_rows[rep(1, 2), , drop = FALSE]
   baseline_rows[[split_column]] <- group_values
 }
-curves <- survfit(fit, newdata = baseline_rows, stype = 1, ctype = 1)
+curves <- if (length(sd_kept)) survfit(fit, newdata = baseline_rows, stype = 1, ctype = 1) else survfit(fit, stype = 1, ctype = 1)
+if (!length(sd_kept) && grouped) {   # no predictor is left in the model: the same curve for both groups
+  for (part in intersect(c("surv", "cumhaz", "std.err", "std.chaz", "lower", "upper"), names(curves)))
+    curves[[part]] <- cbind(curves[[part]], curves[[part]])
+}
 curve_count <- if (grouped) 2L else max(1L, length(curves$strata))
 curve_labels <- if (grouped) paste0(substr(split_by, 1, 20), "=", group_values) else if (!is.null(stratum)) paste("Stratum", seq_len(curve_count)) else NULL
 scale_suffix <- if (grouped) "(individual)" else "(baseline)"

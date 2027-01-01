@@ -36,9 +36,9 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><u>Technical Validation</u>
         </p>
-        <p>StatsDirect calculates the probability associated with a chi-square random variable with n degrees of freedom, for this a reliable approach to the incomplete gamma integral is used (<a href="../references/reference_list.htm#ref-shea-1988">Shea, 1988</a>). Chi-square quantiles are calculated for n degrees of freedom and a given probability using the Taylor series expansion of <a href="../references/reference_list.htm#ref-best-1975-b">Best and Roberts (1975)</a> when P ≤ 0.999998 and P ≥ 0.000002, otherwise a root finding algorithm is applied to the incomplete gamma integral.</p>
+        <p>StatsDirect calculates the tail areas and percentage points of chi-square with n degrees of freedom from those of <a href="f.htm">F</a> with n and infinitely many degrees of freedom, because n times that F is chi-square. The incomplete beta function is integrated by the methods of <a href="../references/reference_list.htm#ref-didonato-1992">DiDonato and Morris (1992)</a>, and percentage points are found by Newton's method on the logarithm of the tail area.</p>
         <p> </p>
-        <p>StatsDirect agrees fully with all of the double precision reference values quoted by Shea (1988).</p>
+        <p>The results are right to at least 12 significant figures: this was tested against an independent calculation in 60 figure arithmetic, with 1 to 1,000,000 degrees of freedom and tail areas down to 1E-300.</p>
         <p> </p>
         <p><u>Function Definition</u>
         </p>

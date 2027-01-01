@@ -19,6 +19,7 @@ public static partial class WorkbookIO {
         if (request.Snapshot != null) { using var stream = File.OpenRead(request.Snapshot); sheets = ReadSnapshot(stream); }
         else sheets = (request.Sheets ?? new()).Select(p => FromCells(p.Name, p.Cells ?? new())).ToList();
         if (sheets.Count == 0) throw new Exception("There are no worksheets to export.");
+        CheckTabNames(sheets.Select(s => s.Name));
         using var book = new HSSFWorkbook();
         var date = book.CreateCellStyle(); date.DataFormat = book.CreateDataFormat().GetFormat("yyyy-mm-dd hh:mm:ss");
         var duration = book.CreateCellStyle(); duration.DataFormat = book.CreateDataFormat().GetFormat("[h]:mm:ss");
@@ -34,6 +35,7 @@ public static partial class WorkbookIO {
                 switch (col.Kinds[i]) {
                     case 0: cell.SetCellType(CellType.Blank); break;
                     case 1: cell.SetCellValue(col.Nums[i]); break;
+                    case 3 or 4 when col.HasSerial(i): cell.SetCellValue(col.Nums[i]); cell.CellStyle = col.Kinds[i] == 3 ? date : duration; break;
                     // The loader's own readers: 1900-02-29 (serial 60) and R's UTC date-times keep their serials, a date
                     // before 1899-12-31 (which has none) is exported as its text, and a duration such as 26:00:00 is 26
                     // hours, not 26 days.

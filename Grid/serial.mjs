@@ -16,15 +16,15 @@ export function dateSerial(text, date1904 = false) {
   const midnight = leapDay ? Date.UTC(1900, 2, 1) : Date.UTC(year, month - 1, day), read = new Date(midnight);
   if (year < 1899 || hour > 23 || minute > 59 || second > 59) return null;
   if (!leapDay && (read.getUTCFullYear() !== year || read.getUTCMonth() !== month - 1 || read.getUTCDate() !== day)) return null;
-  const clock = ((hour * 60 + minute) * 60 + second) * 1000 + Math.trunc(fraction(m[7]));
-  let serial = (midnight - Date.UTC(1899, 11, 30) + clock) / DAY;
-  serial -= date1904 ? 1462 : leapDay || serial < 61 ? 1 : 0;
+  const clock = ((hour * 60 + minute) * 60 + second) * 1000 + Math.trunc(fraction(m[7])), ms = midnight - Date.UTC(1899, 11, 30) + clock;
+  // Whole days are taken off before the division: 4.52 less 1 would not be the number nearest to 3.52.
+  const serial = (ms - (date1904 ? 1462 : leapDay || ms < 61 * DAY ? 1 : 0) * DAY) / DAY;
   return serial >= (date1904 ? 0 : 1) ? serial : null;
 }
-// The days of a duration or a time of day, [-][d.]hh:mm:ss[.fffffff].
+// The days of a duration or a time of day, [-][d.]hh:mm:ss[.fffffff]. After a number of days there are no more than 23 hours.
 export function durationDays(text) {
   const m = DURATION.exec(text);
-  if (!m) return null;
+  if (!m || (m[2] !== undefined && Number(m[3]) > 23)) return null;
   const [days, hours, minutes, seconds] = m.slice(2, 6).map(part => Number(part ?? 0));
   const value = (days * DAY + ((hours * 60 + minutes) * 60 + seconds) * 1000 + fraction(m[6])) / DAY;
   return m[1] ? -value : value;

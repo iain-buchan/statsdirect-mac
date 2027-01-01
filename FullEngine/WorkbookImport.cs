@@ -16,7 +16,7 @@ public static partial class WorkbookIO {
     static readonly ConcurrentDictionary<string, string> dataCopies = new();
     const string DataCopyNotice = "Imported worksheet values. Formula results are from the last Excel save; formulas, formatting, charts and macros are not copied. Save as a new .xlsx workbook to keep the original intact.";
 
-    static object Open(string path, string snapshotDir, string password) {
+    static object Open(string path, string snapshotDir, string password, RegionSettings region = null) {
         if (!File.Exists(path)) throw new Exception("The workbook could not be found.");
         // Format detection, rather than extension alone, decides the reader. Only ordinary, unencrypted XLSX packages use
         // the existing preserving editor. Every other transitional SpreadsheetML package (.xlsm, .xltx and .xltm, and a
@@ -24,7 +24,7 @@ public static partial class WorkbookIO {
         // an .xlsx's do (RULES 3.9 has no exception by file format). The rest go through the compatibility reader: .xls,
         // .xlt, .xlsb, Strict OOXML, encrypted packages and mislabelled files.
         return TransitionalPackage(path) switch {
-            true => OpenXlsx(path, snapshotDir),
+            true => OpenXlsx(path, snapshotDir, region: region),
             false => OpenXlsx(path, snapshotDir, dataCopy: true),
             null => ImportValues(path, snapshotDir, password)
         };
@@ -159,10 +159,11 @@ public static partial class WorkbookIO {
     // serial 60 as 1900-02-29, or a number, which a negative or out-of-range value in a date or time format stays. A value
     // that is not a finite number is text, as the xlsx reader keeps it, never a blank number cell.
     static void ClassifyNumber(double serial, byte format, bool date1904, out byte kind, out double num, out string text) {
-        num = double.NaN; text = "";
+        num = double.NaN;
         if (!double.IsFinite(serial)) { kind = 2; text = JsNumber(serial); return; }   // NaN, Infinity, -Infinity
+        num = serial;
         if (format != FormatNumber && TryDateTimeText(serial, format, date1904, out kind, out text)) return;
-        kind = 1; num = serial; text = "";
+        kind = 1; text = "";
     }
     // ExcelDataReader returns a number in what it takes for a date or time format as a DateTime: DateTime.FromOADate, rounded to
     // the millisecond, of the serial plus 1462 in the 1904 system, or plus 1 below 60 in the 1900 system, so that Excel's day

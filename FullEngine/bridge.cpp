@@ -28,6 +28,9 @@ static workbook_fn rScriptRequest = nullptr;
 static free_fn rScriptFree = nullptr;
 static workbook_fn measurementRequest = nullptr;
 static free_fn measurementFree = nullptr;
+using formula_fn = char* (*)(const char*, const char*);
+static formula_fn formulaRequest = nullptr;
+static free_fn formulaFree = nullptr;
 static std::once_flag initialized;
 static void initialize() {
     Dl_info location{};
@@ -85,6 +88,10 @@ static void initialize() {
     if (code < 0) measurementRequest = nullptr;
     code = load(assembly.c_str(), "MeasurementChecks, StatsDirect.Headless", "Free", UNMANAGEDCALLERSONLY_METHOD, nullptr, (void**)&measurementFree);
     if (code < 0) measurementFree = nullptr;
+    code = load(assembly.c_str(), "FormulaIO, StatsDirect.Headless", "Invoke", UNMANAGEDCALLERSONLY_METHOD, nullptr, (void**)&formulaRequest);
+    if (code < 0) formulaRequest = nullptr;
+    code = load(assembly.c_str(), "FormulaIO, StatsDirect.Headless", "Free", UNMANAGEDCALLERSONLY_METHOD, nullptr, (void**)&formulaFree);
+    if (code < 0) formulaFree = nullptr;
 }
 extern "C" int statsdirect_paired_t(const double* before, const double* after, int count, double confidence, double* output, int capacity) {
     std::call_once(initialized, initialize);
@@ -148,3 +155,10 @@ extern "C" char* statsdirect_measurement_check(const char* request) {
     return measurementRequest && measurementFree ? measurementRequest(request) : nullptr;
 }
 extern "C" void statsdirect_measurement_check_free(char* result) { if (measurementFree) measurementFree(result); }
+
+// The formula engine: one request of the worksheet page to the session of the workbook it shows (FormulaIO).
+extern "C" char* statsdirect_formula(const char* id, const char* request) {
+    std::call_once(initialized, initialize);
+    return formulaRequest && formulaFree ? formulaRequest(id, request) : nullptr;
+}
+extern "C" void statsdirect_formula_free(char* result) { if (formulaFree) formulaFree(result); }

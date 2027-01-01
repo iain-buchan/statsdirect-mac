@@ -24,9 +24,18 @@ final class Document {
     var gridDirty = false
     var gridValuePending = false
     var gridPageReady = false
+    var gridCacheDeadline: TimeInterval?
+    var gridCacheCheckQueued = false
     weak var gridReadErrorPanel: NSWindow?
     var gridUnavailable = false
     var gridVersion = 0
+    /// How often the user has taken StatsDirect's results for those that were on hold. That is no edit, with nothing to save or to recover,
+    /// so gridVersion stays; but what was read of the worksheet before is out of date, and contentVersion says so.
+    var resultsTaken = 0
+    var contentVersion: Int { gridVersion + resultsTaken }
+    var worksheetRecovery: WorksheetRecovery?
+    weak var recoveryParent: Document?
+    var recoveredCopy = false
     /// The workbook came through the bundled example action and its file was verified (DistributedExample).
     var distributedExampleSheetNames: [String]?
     /// Automatic sharing ends on an edit, a sheet name change or a successful Save As.
@@ -41,6 +50,8 @@ final class Document {
         }
     }
     var workbookID: String?
+    /// The formula session of a worksheet that did not come from an Excel file with one of its own (FormulaHost.swift).
+    var formulaSessionID: String?
     var workbookName = "Untitled.xlsx"
     var workbookSourceURL: URL?
     var workbookDataCopy = false
@@ -63,6 +74,11 @@ final class Document {
     var analysisCancelled = false
     var worksheetRangePick: (formID: String, jobID: String, token: String, updatesFormSource: Bool)?
     var returningFromRangePick = false
+    // While the form validates the last choice, keep its worksheet in front.
+    var advancingWorksheetID: String?
+    var worksheetPickerPaused = false
+    // Independent of any inherited write-back target from a parent analysis.
+    var firstWorksheetRead: [String: Any]?
     var operationName: String?
     var parentJobID: String?
     var parentDocumentID: String?
@@ -260,6 +276,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     private var workspaceBottomEdge: NSLayoutConstraint!
     var status: NSTextField!
     var documents: [Document] = []
+    var restoringGrids: [Document] = []
     var finishedLaunching = false
     /// The window opens where it was closed, at the same size, as on Windows. The app turns this on as it starts; a test copy opens the
     /// same way each time. macOS brings a place that is off the screens now connected back onto them.
@@ -298,6 +315,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     // Results whose R script is being generated (one pane per click).
     var rGenerating = Set<String>()
     var libraryHandle: UnsafeMutableRawPointer?
+    var formulaChannel: FormulaChannel?
     var root: URL { Bundle.main.resourceURL!.appendingPathComponent("Content") }
     var engineInfo: [String: String] {
         guard let data = try? Data(contentsOf: root.appendingPathComponent("engine-info.json")),
@@ -608,7 +626,32 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if [#selector(closeTab), #selector(printPage), #selector(saveDocument)].contains(menuItem.action) { return active != nil }
         return true
     }
+    // Switch selection in place. Only rebuild buttons, constraints and
+    // menu entries if the visible document identities or captions changed.
+    private func refreshDocumentSelection() -> Bool {
+        let items = windowsMenu.items.filter { $0.action == #selector(selectDocument(_:)) }
+        let views = documentTabs.arrangedSubviews
+        guard items.count == documents.count, views.count == documents.count else { return false }
+        let current = active
+        for (index, doc) in documents.enumerated() {
+            let item = items[index]
+            guard item.representedObject as? String == doc.id, item.title == doc.title,
+                  let group = views[index] as? NSStackView,
+                  let select = group.arrangedSubviews.first as? NSButton,
+                  select.identifier?.rawValue == doc.id, select.title == doc.title,
+                  select.toolTip == (doc.tip ?? doc.savedPath ?? doc.title) else { return false }
+            let chosen = current === doc
+            item.state = chosen ? .on : .off
+            group.layer?.backgroundColor = (chosen ? NSColor.controlAccentColor.withAlphaComponent(0.16) : NSColor.controlBackgroundColor).cgColor
+            group.layer?.borderColor = NSColor.separatorColor.cgColor
+            select.font = .systemFont(ofSize: 12, weight: chosen ? .semibold : .regular)
+            select.setAccessibilityLabel(doc.title + (chosen ? ", selected document" : ", document"))
+            if chosen { group.scrollToVisible(group.bounds) }
+        }
+        return true
+    }
     func updateWindowMenu() {
+        if refreshDocumentSelection() { return }
         updateDocumentTabs()
         let selectDocumentAction = #selector(selectDocument(_:))
         for item in windowsMenu.items where item.action == selectDocumentAction {
@@ -637,7 +680,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             select.font = .systemFont(ofSize: 12, weight: active === doc ? .semibold : .regular)
             select.cell?.lineBreakMode = .byTruncatingTail; select.toolTip = doc.tip ?? doc.savedPath ?? doc.title
             select.setAccessibilityLabel(doc.title + (active === doc ? ", selected document" : ", document"))
-            let titleWidth = min(240, max(90, (doc.title as NSString).size(withAttributes: [.font: select.font!]).width + 20))
+            let titleWidth = min(240, max(90, (doc.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 20))
             group.widthAnchor.constraint(equalToConstant: titleWidth + 26).isActive = true
             select.widthAnchor.constraint(equalToConstant: titleWidth).isActive = true
             let close = NSButton(title: "×", target: self, action: #selector(closeDocumentTab(_:)))
@@ -690,7 +733,28 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         guard let doc = active, let index = documents.firstIndex(where: { $0 === doc }), !documents.isEmpty else { return }
         tabs.selectTabViewItem(documents[(index + delta + documents.count) % documents.count].item)
     }
+    // Background WKWebViews can suspend page timers. Coalesce rapid
+    // switches into at most one weak wake-up per worksheet document.
+    private func scheduleGridCacheCheck(_ doc: Document) {
+        guard !doc.gridCacheCheckQueued, let deadline = doc.gridCacheDeadline else { return }
+        doc.gridCacheCheckQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - ProcessInfo.processInfo.systemUptime)) { [weak self, weak doc] in
+            guard let self, let doc else { return }
+            doc.gridCacheCheckQueued = false
+            guard self.active !== doc, self.documents.contains(where: { $0 === doc }),
+                  let due = doc.gridCacheDeadline else { return }
+            if ProcessInfo.processInfo.systemUptime < due { self.scheduleGridCacheCheck(doc); return }
+            doc.gridCacheDeadline = nil
+            doc.web.evaluateJavaScript("window.statsDirectGrid?.releaseCalculationCache?.()")
+        }
+    }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        if let last = recentTabs.first, last !== tabViewItem,
+           let previous = documents.first(where: { $0.item === last }), previous.kind == "grid" {
+            previous.gridCacheDeadline = ProcessInfo.processInfo.systemUptime + 15
+            scheduleGridCacheCheck(previous)
+        }
+        active?.gridCacheDeadline = nil
         if let tabViewItem, recentTabs.first !== tabViewItem {
             recentTabs.removeAll { $0 === tabViewItem }
             recentTabs.insert(tabViewItem, at: 0)
@@ -731,10 +795,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         window.makeFirstResponder(doc.rPane?.editor ?? doc.web)
     }
     @discardableResult
-    func newDocument(kind: String, title: String, url: URL? = nil, html: String? = nil, access: URL? = nil) -> Document {
+    func newDocument(kind: String, title: String, url: URL? = nil, html: String? = nil, access: URL? = nil, openedFileURL: URL? = nil) -> Document {
         let doc = Document(kind: kind, title: title, access: access ?? root)
+        // Set the path before AppKit creates and measures the new tab.
+        doc.openedFileURL = openedFileURL
         if kind == "report" && url == nil { doc.web.configuration.userContentController.add(self, name: "statsDirectReport") }
-        if kind == "grid" { doc.web.configuration.userContentController.add(self, name: "statsDirectGrid") }
+        if kind == "grid" { doc.web.configuration.userContentController.add(self, name: "statsDirectGrid"); openFormulaChannel(doc) }
         if kind == "operation" { doc.web.configuration.userContentController.add(self, name: "statsDirectOperation") }
         if kind == "learn" { doc.web.configuration.userContentController.add(self, name: "statsDirectLearn"); doc.web.configuration.userContentController.addUserScript(learningHostScript) }
         if kind == "analysis" { doc.web.configuration.userContentController.add(self, name: "statsDirectAnalysis") }
@@ -966,6 +1032,15 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             alert.informativeText = pane.language == "R" ? "Unsaved script edits and R variables will be discarded. Any running script will stop." : "Unsaved script edits will be discarded. A running script will be asked to cancel at its next engine checkpoint."
             alert.addButton(withTitle: pane.language == "R" ? "Close R Session" : "Close Script"); alert.addButton(withTitle: "Cancel")
             alert.beginSheetModal(for: window) { response in if response == .alertFirstButtonReturn { self.remove(doc) } }
+        } else if doc.canRecoverWorksheet {
+            let alert = NSAlert()
+            alert.messageText = "Discard recoverable worksheet edits?"
+            alert.informativeText = "Choose Cancel to return to the worksheet and recover the edits."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertSecondButtonReturn && !doc.fileBusy { self.remove(doc) }
+            }
         } else if doc.gridUnavailable {
             remove(doc)
         } else if doc.gridDirty {
@@ -996,6 +1071,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if !doc.gridDirty && !doc.gridValuePending && documents.contains(where: { $0 === doc }) { remove(doc) }
     }
     func remove(_ doc: Document) {
+        doc.worksheetRecovery = nil
         for guide in propensityGuides where guide.workbook === doc { guide.workbookClosed() }
         if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
             operationScript(form, "worksheetRangesPicked", ["token": pick.token, "error": "The worksheet was closed."])
@@ -1005,6 +1081,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if doc.kind == "operation" { dismissWorksheetRangePicker(for: doc) }
         if doc.kind == "learn" { retainLearningReplyOnClose(doc) }
         if let id = doc.workbookID { workbookRequest(["action": "close", "id": id]) { _ in } }
+        closeFormulaChannel(doc)
         if let id = doc.completedJobID { doc.completedJobID = nil; analysisRequest(["action": "release", "id": id], entry: "statsdirect_operation") { _ in } }
         for id in doc.snapshotIDs { SnapshotStore.shared.forget(id) }; doc.snapshotIDs = []
         doc.web.configuration.userContentController.removeScriptMessageHandler(forName: "statsDirectReport")
@@ -1116,7 +1193,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         doc?.gridReadErrorPanel = alert.window
         alert.beginSheetModal(for: window)
     }
-    func document(for web: WKWebView) -> Document? { documents.first { $0.web === web } }
+    func document(for web: WKWebView) -> Document? { documents.first { $0.web === web } ?? restoringGrids.first { $0.web === web } }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if let doc = document(for:webView), !doc.learningNeedsRecovery, (error as NSError).code != NSURLErrorCancelled { showError(error.localizedDescription) } }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if let doc = document(for:webView), !doc.learningNeedsRecovery, (error as NSError).code != NSURLErrorCancelled { showError(error.localizedDescription) } }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -1213,7 +1290,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if running { showError("Please wait for the running analysis to finish, or cancel it from its form."); return false }
         if closeApproved { return true }
         if graphicalModels?.allowsDiscard() == false { return false }
-        if documents.contains(where: { $0.rConsolePane?.asksAtQuit == true || $0.rPane?.hasUnsavedChanges == true || $0.rPane?.isRunning == true || (!$0.gridUnavailable && ($0.gridDirty || $0.gridValuePending)) || $0.reportDirty || $0.analysisJobID != nil }) {
+        if documents.contains(where: { $0.rConsolePane?.asksAtQuit == true || $0.rPane?.hasUnsavedChanges == true || $0.rPane?.isRunning == true || $0.canRecoverWorksheet || (!$0.gridUnavailable && ($0.gridDirty || $0.gridValuePending)) || $0.reportDirty || $0.analysisJobID != nil }) {
             let alert = NSAlert(); alert.messageText = "Quit with unsaved work?"
             alert.informativeText = "Unsaved report, worksheet and R script edits will be lost. Open analyses and R sessions will stop."
             alert.addButton(withTitle: "Cancel")

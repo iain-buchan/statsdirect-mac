@@ -19,9 +19,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid #23695f; outline-
 footer { display: flex; justify-content: space-between; gap: 12px; color: #5b6c77; font-size: 11px; }
 footer [role="status"] { min-width: 0; overflow-wrap: anywhere; }
 footer span:last-child { flex-shrink: 0; }
-.sheetbar { display: flex; gap: 4px; overflow-x: auto; flex-shrink: 0; padding-bottom: 3px; }
-.sheetbar button { font-size: 12px; padding: 5px 10px; }
-.sheetbar button[aria-selected="true"] { background: #246a60; color: white; border-color: #246a60; }
+.sheetbar { display:flex; flex:none; overflow-x:auto; margin-top:-9px; border-bottom:1px solid #cdd5d9; }
+.sheetbar button { flex:none; font-size:12px; padding:6px 14px; border:0; border-right:1px solid #d5dbe2; border-radius:0; background:transparent; }
+.sheetbar button:hover { background:#e6efed; }
+.sheetbar button[aria-selected="true"] { background:white; color:#185a50; font-weight:600; box-shadow:inset 0 -3px #246a60; }
+.sheetbar button:focus-visible { outline-offset:-2px; }
 .formula-note { font-size: 11px; line-height: 1.4; color: #735719; margin: 0; }
 #portal { position: fixed; inset: 0; pointer-events: none; z-index: 9999; }
 #portal > * { pointer-events: auto; }
@@ -38,6 +40,8 @@ footer span:last-child { flex-shrink: 0; }
   --analysis-left: clamp(0px, calc(var(--analysis-anchor) - 40px), max(0px, calc(var(--analysis-toolbar-width) - 390px)));
   position:absolute; top:calc(100% + 7px); left:var(--analysis-left); z-index:55;
   width:390px; max-width:100%; padding:9px; background:white;
+  /* The toolbar, its top inset and popup gap, and space at the bottom. */
+  display:flex; flex-direction:column; max-height:calc(100vh - 100% - 28px);
   border:1px solid #c7d4db; border-radius:6px; box-shadow:0 4px 16px #0002;
 }
 .worksheet-analysis-chooser::before {
@@ -50,7 +54,16 @@ footer span:last-child { flex-shrink: 0; }
   width:100%; min-width:0; font:inherit; padding:7px 8px; margin-bottom:6px;
   border:1px solid #bacbd0; border-radius:4px; background:#fff; color:#24353d;
 }
-#worksheet-analysis-results { max-height:min(285px,45vh); overflow:auto; overscroll-behavior:contain; }
+.worksheet-analysis-chooser > input, .worksheet-analysis-footer { flex:none; }
+.worksheet-analysis-list { display:flex; flex-direction:column; min-height:0; }
+#worksheet-analysis-results { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.worksheet-analysis-paging {
+  flex:none; display:flex; justify-content:space-between; align-items:center;
+  padding-top:3px; border-top:1px solid #d5dfe1; color:#185a50;
+}
+.worksheet-analysis-paging button { font-weight:600; }
+.worksheet-analysis-paging button:disabled { visibility:hidden; }
+.worksheet-analysis-paging span { font-size:16px; }
 #worksheet-analysis-results [role=group] { padding-left:15px; }
 #worksheet-analysis-results [role=treeitem]:focus { outline:none; }
 .worksheet-tree-row {
@@ -85,6 +98,10 @@ footer span:last-child { flex-shrink: 0; }
 
 .canvas { position: relative; }
 .empty-grid { margin: 1em; }
+/* Only the button takes the pointer: a click beside the last column still clears the selection, as before. */
+.dvn-scroll-inner > .dvn-stack + div { pointer-events:none !important; }
+.add-column { pointer-events:auto; width:36px; padding:0; border:solid #d5dbe2; border-width:0 1px 1px 0; border-radius:0; background:#f6f8f9; color:#23695f; font-size:18px; line-height:1; cursor:pointer; }
+.add-column:hover { background:#dbeae5; }
 .worksheet-dialog { width:min(390px,95vw); max-width:95vw; max-height:92vh; overflow:auto; scroll-padding-bottom:60px; padding:20px; color:#20313a; border:1px solid #c7d4db; border-radius:10px; box-shadow:0 7px 26px #122c3a36; }
 .worksheet-dialog::backdrop { background:#152a3533; }
 .worksheet-dialog form, .worksheet-dialog label { display:flex; flex-direction:column; gap:5px; min-width:0; }
@@ -128,4 +145,24 @@ footer span:last-child { flex-shrink: 0; }
   .worksheet-dialog fieldset { min-width:0; }
   .worksheet-comment { flex-wrap:wrap; }
   .worksheet-comment span { flex:1 1 70%; }
+}
+.calculation-review { width:min(620px,95vw); font-size:13px; }
+.calculation-review table { width:100%; table-layout:fixed; border-collapse:collapse; }
+.calculation-review td, .calculation-review th { text-align:left; border-bottom:1px solid #c7d4db; padding:5px; overflow-wrap:anywhere; }
+.calculation-review button.use-calculation { background:#23695f; border-color:#165047; color:white; }
+.formula { position: relative; gap: 6px; }
+.formula:focus-within { border-color:#307764; box-shadow:0 0 0 1px #307764; }
+.formula input:focus { outline:0; }
+.formula button { padding:2px 7px; line-height:18px; }
+.formula .fx { font:italic 600 15px Georgia,serif; color:#19604f; background:#f1f7f5; }
+.formula .accept { color:white; background:#19604f; border-color:#19604f; }
+.formula.editing-formula input { color:#155c4c; }
+.function-suggestions { position:absolute; z-index:100; top:calc(100% + 3px); left:92px; min-width:200px; background:white; border:1px solid #b6cdc7; box-shadow:0 4px 14px #142f362b; border-radius:7px; padding:4px; }
+.function-suggestions button { display:block; width:100%; text-align:left; border:0; font:13px ui-monospace, monospace; }
+.function-suggestions button[aria-selected=true] { color:#124d41; background:#dcede7; }
+.function-suggestions small { display:block; color:#53626d; padding:4px 7px; }
+@media(max-width:760px) { .formula.editing-formula #cell-hint {display:none} }
+.formula:not(.editing-formula) #cell-hint {
+  white-space: normal; overflow-wrap: anywhere; overflow: auto; max-height: 5em;
+  line-height: 1.4; margin-block: 3px;
 }

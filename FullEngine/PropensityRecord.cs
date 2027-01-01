@@ -98,6 +98,25 @@ internal static class PropensityRecord
 
     // One worksheet column as the page was given it (Windows' PropensitySheet.Column).
     internal sealed record Column(string letter, string name, JsonElement values);
+    private static readonly JsonSerializerOptions Written = new() { Converters = { new StatsDirect.Formulas.RoundTripNumber.Converter() } };
+
+    // The worksheet as the page gets it, from the text that Grid/propensity-sheet.mjs wrote. The rounding of the worksheet's
+    // arithmetic is taken out of each column, as Windows' PropensitySheet does: a calculated 0.30000000000000004 and a typed 0.3 are
+    // one group and one level. Null if nothing changes, as with typed values: the text that was read then serves as it is.
+    internal static string Settled(string text)
+    {
+        using var given = JsonDocument.Parse(text);
+        bool changed = false;
+        object[] columns = given.RootElement.GetProperty("columns").EnumerateArray().Select(column =>
+        {
+            object[] values = Cells(column.GetProperty("values"), int.MaxValue), settled = RunRecord.Settled(new[] { values })[0];
+            if (values.SequenceEqual(settled)) return (object)column;
+            changed = true;
+            return column.EnumerateObject().ToDictionary(p => p.Name, p => p.NameEquals("values") ? (object)settled : p.Value);
+        }).ToArray();
+        return !changed ? null : JsonSerializer.Serialize(
+            given.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.NameEquals("columns") ? (object)columns : p.Value), Written);
+    }
 
     // The record of a design or a result. `path` is the workbook's full path, or its name when it has never been saved, and
     // `sheet` and `columns` are the worksheet as it was read for the design now being reported.
@@ -127,7 +146,7 @@ internal static class PropensityRecord
             version = RunRecord.Version, operation = Operation, rootOperation = Operation,
             title = Title, run = DateTime.Now.ToString("o", CultureInfo.InvariantCulture),
             source, inputs = new[] { frame }, parameters = p, values = new { }
-        });
+        }, Written);
     }
 
     // The columns of a record as the worksheet holds them now, from the frame the host supplies:
@@ -149,6 +168,8 @@ internal static class PropensityRecord
                     throw new InvalidDataException();
                 object[] values = Cells(given.GetProperty("values"), end - 1);
                 if (values.Length != end - 1) throw new InvalidDataException();
+                // A record from before the engine of 5.4.35 has the worksheet's own numbers, a later one those without the rounding of its arithmetic.
+                if (col.Hash != RunRecord.Hash(values)) values = RunRecord.Settled(new[] { values })[0];
                 string name = given.GetProperty("heading").GetString()?.Trim();
                 result.Columns.Add(new ColumnValues
                 {

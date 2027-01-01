@@ -36,14 +36,15 @@ form, so `1.50`, `0012` and `1e21` keep their text. The kind rules are unchanged
 - `formulaUnavailable(c, r)` is true for a formula cell whose value cannot be used: the workbook has been edited
   since it was opened (`formulasStale`), or the cell has no saved result. A formula whose saved result is empty
   text carries the loader extra `savedEmpty: true`; it is a blank cell, not an unavailable one.
+  An empty cell that an array formula may still fill is unavailable too (`blankInDoubt`, `doubtfulRow`, `array-rooms.mjs`): the
+  array has no room for its results, or none to rely on, or is still being worked out. An analysis would take it for a missing value.
 - Loaders call `setLoaded(cells)` (the existing per-cell JSON) or `setLoadedBatches(batches,
   kindOf)` (per-column `{col, rows, nums, texts}` as the CSV loader now produces).
 - Undo steps are per-column typed patches with a 50-step, 256 MB budget.
 - `paste` scans the clipboard text once (`scanDelimited`) without building rows of strings.
-- The prototype's caps are gone from the grid: 100,000 cells per paste, copy and clear, 500,000
-  cells for CSV import and export, 1,000,000 rows per analysis. The Excel dimensions are the
-  only bound. (The R data export and the Excel open/save paths keep their caps until the
-  transfer work below.)
+- A single plain-text paste can exceed 100,000 cells. Copy and repeated Paste each allow up to
+  100,000 cells. Fill and Paste can write up to 100,000 formulas per edit, subject to the
+  worksheet dimensions and the memory limits for that edit.
 
 ## Excel files: streaming open and save
 
@@ -147,6 +148,12 @@ The 500,000-cell and 50 MB caps are gone; the Excel dimensions remain the bound.
 A sheet object keeps its identity across a rename or a tab move. Each sheet has a reversible ordered list of shifts in the physical coordinates of each edit. A cell belongs either to the original sheet or to the particular operation that inserted it. Reverse the shifts to find that origin, then replay forward to find its current address. A deleted address is missing, even if the same position is filled again. Undo restores it. A cell shift affects only the appropriate band. No row-sized identity table. The same shifts go to the Excel writer in order, with the final physical coordinates for edited values. The backing file stays immutable. Refuse an unsafe shift before editing. Undo retains displaced data and metadata within the history budget. Deleting a sheet requires confirmation and resets worksheet history.
 
 Hidden spans use current zero-based physical coordinates. Glide maps a compact visible axis to the physical address and displays original Excel numbers and letters. The 1-based list of visible rows belongs to acquisition and write-back only. Keep the Windows version 1 run record unchanged. It holds physical bounds, contiguousSource, a value hash and (within its limit) the acquired values. An unembedded reread checks the ordered values. As on Windows, a changed hash after relocation and padding puts the ordinary changed-data warning in the script with the current visible values. The record cannot identify different rows containing identical values.
+
+## Copying formulas
+
+`WorksheetClipboard` keeps the formulas in the source workbook. The system pasteboard receives the values as text. A formula paste requires the same workbook, the matching copy and the pasteboard change count confirmed by the host. Cut, external text and a later copy of identical text cannot reuse the formulas. A change to the worksheet layout or a gap in the source left by filtering requires a fresh, continuous copy.
+
+Fill and Paste move each relative reference from its original cell. Both ends of a range keep their own fixed coordinates. The store checks each translated formula before committing the block as one Undo step. It preserves dynamic formulas and recalculates their spills. A copy that includes the formula and its spill leaves room for the new results.
 
 ## Hidden cells in editing commands
 

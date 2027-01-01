@@ -1,13 +1,14 @@
 import {identifierHeading,identifierWarning} from './tutor-privacy.mjs';
-import {columnName} from './store.mjs';
+import {MAX_ROWS,columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
-import {hasData,populatedBounds} from './worksheet-r.mjs';
-import {hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
+import {countsAsData,populatedBounds} from './worksheet-r.mjs';
+import {doubtInView,hiddenAxes,unavailableRow} from './analysis-visibility.mjs';
+import {arrayRooms,everyColumn} from './array-rooms.mjs';
 import {hiddenRowNames,hiddenSubject} from './hidden-names.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
-import {percentage as percentFormat} from './number-format.mjs';
+import {shownAsPercentage} from './number-format.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
 // a cell or leave out its column. The extent reaches it, so that a whole column and the overview's last data row include the
@@ -17,11 +18,12 @@ function extent(store) {
   const columns=unavailable.columns.length?[...new Set([...used,...unavailable.columns])].sort((a,b)=>a-b):used;
   return {lastRow:Math.max(store.headerRow?1:0,store.usedRows(),unavailable.rows),columns};
 }
-// The title an AI read gives a column. A heading that is a formula result which may be out of date or was never saved is not
-// sent as the column's current title: the column is named by its letter, as a column without a heading is. The identifier
-// screen still reads the saved heading text (reliability audit A3).
-function aiTitle(store,c) {
-  return store.headerRow&&store.excelRows&&store.formulaUnavailable(c,0)?`Column ${columnName(c)}`:store.columnTitle(c);
+// The first visible row of column c, from row `from` to row `to`, that an array formula may still fill whose results are on their way or have
+// been stopped (GridStore.arraysAwaited), or -1. Nothing says how far whole columns, whole rows or the worksheet reach then: with this
+// cell among them, a read of all their data is refused, with the reason, and never ends above it as if the data did.
+function awaitedRow(store,c,from,axes,to=MAX_ROWS-1) {
+  from=Math.max(from,store.headerRow?1:0);
+  return from<=to && store.arraysAwaited([c],from,to) ? doubtInView(store,c,axes.rows,from,to) : -1;
 }
 // An area as a worksheet address, for the assistant: A1:B2, A1, A:C or 2:5.
 function areaName(area) {
@@ -77,23 +79,55 @@ export function copilotSelection(workbook, index, selection = {}, highlighted = 
   // rows run from the first to the last column that holds anything in them. A cell far away inside the selection still
   // counts, and the limits below then refuse the block. Hidden rows and columns inside it are refused there too: the
   // bounds are read from every cell, hidden or not, so nothing hidden is left out unseen. A formula whose result is
-  // missing counts as held (reliability audit A3).
+  // missing counts as held (reliability audit A3). The block is bounded so also where array formulas may still fill
+  // cells: every cell of it is checked, and one below the data of these columns is no reason to refuse them.
   let r = null;
   if (!selection.multipleAreas) {
+    const inDoubt = arrayRooms(sheet.store).length > 0;
     if (cols.length && !rows.length && adjacent(cols)) {
       r = {x:cols[0],y:0,width:cols.length,height:extent(sheet.store).lastRow};
-      if (r.width * r.height > 4000) r.height = (populatedBounds(sheet.store, cols)?.last ?? 0) + 1;
+      if (r.width * r.height > 4000 || inDoubt) r.height = (populatedBounds(sheet.store, cols)?.last ?? 0) + 1;
     } else if (rows.length && !cols.length && bottom-top+1 === rows.length) {
       const used = extent(sheet.store).columns;
       if (used.length) {
         r = {x:used[0],y:top,width:used.at(-1)-used[0]+1,height:rows.length};
-        const held = (r.width > 32 || r.width * r.height > 4000) && r.height <= 4000 ? heldColumns(sheet.store, top, bottom) : null;
+        const held = (r.width > 32 || r.width * r.height > 4000 || inDoubt) && r.height <= 4000 ? heldColumns(sheet.store, top, bottom) : null;
         if (held) r = {x:held.left,y:top,width:held.right-held.left+1,height:rows.length};
       }
     } else if (!cols.length && !rows.length && multiCell(selection.range)) r = selection.range;
   }
   if (!r) return wholeWorksheet(sheet, index, highlighted);
-  return checkedBlock(sheet, index, r);
+  return r !== selection.range && awaitedCell(sheet, index, cols.length ? cols : everyColumn(sheet.store, hiddenAxes(sheet)), r.y, cols.length ? undefined : bottom)
+    || rows.length && (cellBefore(sheet, index, r) || cellBeyond(sheet, index, r)) || checkedBlock(sheet, index, r);
+}
+// Whole rows: the first empty cell of theirs to the left of the block that an array formula may still fill, or null. The data may begin there,
+// so this cell is the block, and reading it says why nothing can be sent.
+function cellBefore(sheet, index, {x, y, height}) {
+  const axes = hiddenAxes(sheet);
+  for (let c = 0; c < x; c++) {
+    const r = axes.columns.hidden(c) ? -1 : doubtInView(sheet.store, c, axes.rows, y, y+height-1);
+    if (r >= 0) return {columns:[c], firstRow:r+1, lastRow:r+1, sheetIndex:index};
+  }
+  return null;
+}
+// The same beyond the last column of the worksheet, where nothing stands but what an array formula has no room for.
+function cellBeyond(sheet, index, {x, y, width, height}) {
+  const axes = hiddenAxes(sheet), {store} = sheet;
+  for (const c of x + width > store.columns.length ? everyColumn(store, axes, true).slice(store.columns.length) : []) {
+    const r = doubtInView(store, c, axes.rows, y, y+height-1);
+    if (r >= 0) return {columns:[c], firstRow:r+1, lastRow:r+1, sheetIndex:index};
+  }
+  return null;
+}
+// Whole columns, whole rows or the worksheet, whose extent is awaited (awaitedRow): one such cell is the block. Reading it says why
+// nothing can be sent.
+function awaitedCell(sheet, index, columns, first, last) {
+  const axes = hiddenAxes(sheet);
+  for (const c of columns) {
+    const r = axes.columns.hidden(c) ? -1 : awaitedRow(sheet.store, c, first, axes, last);
+    if (r >= 0) return {columns:[c], firstRow:r+1, lastRow:r+1, sheetIndex:index};
+  }
+  return null;
 }
 function checkedBlock(sheet, index, r) {
   const {x,y,width,height} = r;
@@ -112,7 +146,7 @@ function multiCell(range) { return !!range && (range.width > 1 || range.height >
 // The first and last columns that hold anything in rows top to bottom, or null.
 function heldColumns(store, top, bottom) {
   let left = -1, right = -1;
-  for (let c = 0; c < store.columns.length; c++) {
+  for (const c of everyColumn(store, hiddenAxes(store), true)) {
     const bounds = populatedBounds(store, [c], top);
     if (!bounds || bounds.first > bottom) continue;
     if (left < 0) left = c;
@@ -143,20 +177,17 @@ function localBlock(sheet, index, selection) {
     if (top < 0 || bottom >= store.rows) return {blocked:'rectangle'};
     if (rows.length > 4000) return {blocked:'cells'};
     // Keep the rectangle between the outermost populated columns in these rows, including any blank columns inside.
-    let left = 0, right = store.columns.length-1;
-    while (left <= right && !hasData(store,left,top,bottom)) left++;
-    while (right > left && !hasData(store,right,top,bottom)) right--;
+    const holding = everyColumn(store, hiddenAxes(store), true).filter(c => countsAsData(store,c,top,bottom));
+    const left = holding[0] ?? 0, right = holding.at(-1) ?? -1;
     r = {x:left,y:top,width:right-left+1,height:rows.length};
   } else if (cols.length || rows.length) return null;
-  return checkedBlock(sheet, index, r);
+  return rows.length && (cellBefore(sheet, index, r) || cellBeyond(sheet, index, r)) || checkedBlock(sheet, index, r);
 }
-// Only a real percentage format gives a fraction percentage units. A format
-// change or full style paste supersedes the import flag. Keep Excel's own
-// per-value decision for untouched custom formats with conditional sections.
+// Only a real percentage format gives a fraction percentage units, and of one with several sections the one that shows
+// this number, also after a calculation has changed it. The reader's own mark counts where the format is not known.
 function percentage(store, column, row) {
-  const key = column + ',' + row, style = store.formats?.get(key);
-  if (percentFormat(style?.numberFormat)) return true;
-  if (style?.reset || (style?.numberFormat && style.numberFormat !== store.initialFormats?.get(key)?.numberFormat)) return false;
+  const format = store.numberFormatAt(column,row);
+  if (format) return shownAsPercentage(Number(store.get(column,row)), format);
   return store.cols[column]?.extra.get(row)?.percent === true;
 }
 
@@ -167,7 +198,9 @@ export function localSummaryData(workbook, index, selection = {}) {
   if (area.blocked) return area;
   const store = sheet.store, headings = store.headerRow && area.firstRow === 1;
   const firstRow = headings ? 2 : area.firstRow, lastRow = area.lastRow, rowCount = lastRow-firstRow+1;
-  let hasErrors = false, hasStaleFormulas = false;
+  // Whole columns may reach further once the results that are awaited are in, and whole rows into more columns.
+  let hasErrors = false, hasStaleFormulas = store.arraysAwaited(selection.rows?.length ? everyColumn(store, hiddenAxes(store)) : area.columns,
+    firstRow-1, selection.columns?.length ? undefined : lastRow-1);
   const columns = area.columns.map(c => {
     let unit, text = false;
     const values = Array.from({length:rowCount}, (_,i) => {
@@ -188,9 +221,10 @@ export function localSummaryData(workbook, index, selection = {}) {
 
 // The worksheet in view, whole. `whole` marks the read; `notice` is 'large' or 'hidden' when no cells can go.
 function wholeWorksheet(sheet, index, highlighted) {
-  const store = sheet.store, columns = [];
+  const store = sheet.store, columns = [], axes = hiddenAxes(sheet), awaited = awaitedCell(sheet, index, everyColumn(store, axes), 0);
   let first = Infinity, last = -1;
-  for (let c = 0; c < store.columns.length; c++) {
+  if (awaited) return awaited;
+  for (const c of everyColumn(store, axes, true)) {
     const bounds = populatedBounds(store, [c]);
     if (!bounds) continue;
     columns.push(c); first = Math.min(first, bounds.first); last = Math.max(last, bounds.last);
@@ -208,16 +242,31 @@ function wholeWorksheet(sheet, index, highlighted) {
   return {columns, firstRow:first+1, lastRow:last+1, sheetIndex:index, whole:true, ...(highlighted ? {highlighted} : {})};
 }
 
-// The identifier screen reads a heading whether or not its row is hidden.
-const possibleIdentifier=(store,c)=>identifierHeading(store.columnTitle(c,hiddenAxes()));
+// A hidden heading still decides whether the column can be shared. An unavailable formula can make
+// columnTitle fall back to a letter, which says nothing about whether the heading identifies a person.
+function withheldHeading(store,c) {
+  if (store.headerRow && store.excelRows && store.formulaUnavailable(c,0)) return 'formula';
+  return identifierHeading(store.columnTitle(c,hiddenAxes())) ? 'identifier' : null;
+}
+
+// Never repeat a hidden or disputed title in the explanation.
+function headingWarning(store,c) {
+  const column = columnName(c);
+  const prefix = `Column ${column} cannot be shared because the heading formula in ${column}1 `;
+  if (store.localCalculation && store.formulasStale && !store.formulaHold?.())
+    return prefix + 'is still being calculated. Wait for the calculation to finish.';
+  if (!store.formulasStale && store.calcWarnings?.get(c+',0') === 'held')
+    return prefix + 'is on hold. Choose Review results to compare the saved and calculated results.';
+  return prefix + 'has no verified result. Check the heading before sharing this column.';
+}
 function visibleExtent(store,axes) {
-  if (!axes.rows.any && !axes.columns.any) return extent(store);
-  let lastRow=store.headerRow ? 1 : 0;
-  const columns=[];
-  for(let c=0;c<store.columns.length;c++){
+  let {columns,lastRow}=axes.rows.any||axes.columns.any?{columns:[],lastRow:store.headerRow?1:0}:extent(store);
+  if (axes.rows.any||axes.columns.any) for(let c=0;c<store.columns.length;c++){
     const end=columnEnd(store,c,axes);
     if(end>0){ columns.push(c); lastRow=Math.max(lastRow,end); }
   }
+  // As far down as a column's first cell that is awaited, so that a read of all its rows meets it.
+  if (store.awaitingArrayRanges) for (const c of columns) lastRow=Math.max(lastRow,awaitedRow(store,c,columnEnd(store,c,axes),axes)+1);
   return {columns,lastRow};
 }
 // What an assistant is told of the open workbook. Hidden worksheets are not listed, and `hidden` names the rows and columns of a
@@ -230,7 +279,13 @@ export function tutorInfo(workbook,sheetIndex,selection={}) {
     const selected=index===sheetIndex?selectionFor(store,selection):{};
     if (selected.selection) selected.selection=selected.selection.filter(c=>!axes.columns.hidden(c));
     const names=hiddenSubject(axes.rows.gaps(0,used.lastRow-1),indexRuns(used.columns.filter(c=>axes.columns.hidden(c))));
-    return {index,name:sheet.name,...(names?{hidden:names+" hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do."}:{}),firstDataRow:store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:possibleIdentifier(store,c)?'[Withheld: possible identifier]':aiTitle(store,c),withheld:possibleIdentifier(store,c)})),columnsTruncated:bounds.columns.length>128,...selected};
+    const columns=bounds.columns.slice(0,128).map(c=>{
+      const reason=withheldHeading(store,c);
+      const title=reason==='formula'?'[Withheld: heading formula unavailable]':
+        reason==='identifier'?'[Withheld: possible identifier]':store.columnTitle(c);
+      return {index:c,letter:columnName(c),title,withheld:!!reason};
+    });
+    return {index,name:sheet.name,...(names?{hidden:names+" hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do."}:{}),firstDataRow:store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns,columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
 // The host supplies the scope from the user's question, separately from the model's
@@ -276,8 +331,8 @@ export function worksheetAIData(workbook, sheetIndex, selection = {}, options = 
   const store = workbook.sheets[data.sheetIndex].store;
   const columns = data.columns.map(column => column.index);
   const start = store.headerRow ? 1 : 0;
-  const bounds = populatedBounds(store, columns, start, hiddenAxes(store));
-  const first = bounds ? bounds.first + 1 : null, last = bounds ? bounds.last + 1 : null;
+  const axes = hiddenAxes(store), bounds = populatedBounds(store, columns, start, axes), first = bounds ? bounds.first + 1 : null;
+  const last = bounds ? Math.max(bounds.last, ...columns.map(c => awaitedRow(store, c, bounds.last + 1, axes))) + 1 : null;
   const selected = data.sheetIndex === sheetIndex ? current : {};
   // An explicit provider request for five rows is not a five-row user selection. Compare
   // the requested end before omission of trailing blank rows, and normalise a header.
@@ -304,12 +359,17 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     throw Error(separateAreas(selected.areaNames));
   if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error(separateAreas(selected.areaNames));
   const asked=options.columns??(selected.selection?.length?selected.selection:bounds.columns),chooseColumns='Choose 1–32 distinct column indexes from the worksheet metadata.';
-  if(!Array.isArray(asked)||!asked.length||new Set(asked).size!==asked.length||asked.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error(chooseColumns);
-  const axes=hiddenAxes(sheet),columns=asked.filter(c=>!axes.columns.hidden(c)),hiddenColumns=indexRuns(asked.filter(c=>axes.columns.hidden(c)).sort((a,b)=>a-b));
+  // A column beyond the last is one only where an array formula may bring it (everyColumn): the read then says what stands against it.
+  const axes=hiddenAxes(sheet),there=new Set(everyColumn(store,axes,!store.awaitingArrayRanges));
+  if(!Array.isArray(asked)||!asked.length||new Set(asked).size!==asked.length||asked.some(c=>!there.has(c)))throw Error(chooseColumns);
+  const columns=asked.filter(c=>!axes.columns.hidden(c)),hiddenColumns=indexRuns(asked.filter(c=>axes.columns.hidden(c)).sort((a,b)=>a-b));
   const notRead=(names,what)=>Error(`${names} hidden, and hidden ${what} are not read. Ask the user to show the data if they are needed.`);
   if(!columns.length)throw notRead(hiddenSubject([],hiddenColumns),'columns');
   if(columns.length>32)throw Error(chooseColumns);
-  if(columns.some(c=>possibleIdentifier(store,c)))throw Error(identifierWarning);
+  for (const c of columns) {
+    const reason=withheldHeading(store,c);
+    if (reason) throw Error(reason==='formula' ? headingWarning(store,c) : identifierWarning);
+  }
   const firstDataRow=store.headerRow?2:1;
   const requestedFirst=options.firstRow??selected.range?.first??firstDataRow;
   // A mixed heading-and-data request returns row 1 as titles and starts values below it.
@@ -333,12 +393,30 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     // A formula result that may be out of date or was never saved reads as empty text: every requested cell, and every row
     // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
     // row. A saved empty text result, like a cell with nothing in it, is a blank. The first such cell is named
-    // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable).
-    for(const c of columns){const r=unavailableRow(store,c,axes.rows,firstRow-1,Math.min(requestedLast,store.rows)-1);if(r>=0){unavailable=[c,r];break;}}
-    lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
-    while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));
+    // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable). So is an empty cell that an array
+    // formula may still fill, in any of the rows given or selected. With no last row, the columns end with their last value, and
+    // while results are on their way nothing says where that is.
+    const given=options.lastRow??selected.range?.last,bottom=(given??MAX_ROWS)-1,end=Math.min(requestedLast,store.rows)-1;
+    const dataEnd=given===undefined?Math.max(...columns.map(c=>columnEnd(store,c,axes)))-1:end;
+    for(const c of columns){
+      const awaited=store.arraysAwaited([c],firstRow-1,bottom)?doubtInView(store,c,axes.rows,firstRow-1,bottom):-1;
+      const r=awaited>=0?awaited:unavailableRow(store,c,axes.rows,firstRow-1,end,false,dataEnd);
+      if(r>=0){unavailable=[c,r];break;}
+    }
+    // Whole rows and the worksheet are read without the columns that hold nothing. One before the last is no such column where an array
+    // formula may still fill it, and while results are on their way none is.
+    if(asked===bounds.columns)for(const c of there){
+      if(unavailable)break;
+      if(asked.includes(c)||axes.columns.hidden(c))continue;
+      const awaited=store.arraysAwaited([c],firstRow-1,bottom);
+      const r=awaited||c<asked.at(-1)?doubtInView(store,c,axes.rows,firstRow-1,awaited?bottom:Math.min(end,dataEnd)):-1;
+      if(r>=0)unavailable=[c,r];
+    }
+    // Below the last value in view there may be a cell that an array of the file has given up and another may fill: no row of these columns.
+    lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow,given===undefined?dataEnd+1:MAX_ROWS));
+    while(lastRow>firstRow&&(axes.rows.hidden(lastRow-1)||columns.every(c=>store.get(c,lastRow-1)===''&&!(store.readOnly(c,lastRow-1)&&store.formulaUnavailable(c,lastRow-1)))))lastRow=Math.max(firstRow,Math.min(lastRow-1,axes.rows.previous(lastRow-1)+1));
   }
-  if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
+  if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||(lastRow>store.rows&&!unavailable))throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
   const hiddenRows=axes.rows.gaps(firstRow-1,lastRow-1),rowCount=axes.rows.count(firstRow-1,lastRow-1);
   if(!rowCount)throw notRead(hiddenSubject(hiddenRows,[]),'rows');
   if(rowCount*columns.length>4000)throw Error('This range is too large for the tutor. Select or request at most 4,000 cells. It has not been sampled or truncated.');
@@ -357,13 +435,14 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     if(value!==''&&kind!=='number')text=true;
     if(kind==='number'){numbers++;if(percentage(store,c,r))percentages++;}
     return value===''?null:value;
-  });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
+  });return {index:c,title:store.columnTitle(c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
   const columnLabel=columns.map(c=>columnName(c)).join(', '),without=hiddenRows.length?hiddenRowNames(hiddenRows):'';
   const usedLast=Math.min(requestedLast,bounds.lastRow),names=hiddenSubject(axes.rows.gaps(requestedFirst-1,usedLast-1),hiddenColumns);
   const headingsHidden=store.headerRow&&axes.rows.hidden(0);
   return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow&&!headingsHidden,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}${without?` (without hidden ${without})`:''}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable,
-    ...(unavailable?{unavailableCell:columnName(unavailable[0])+(unavailable[1]+1)}:{}),
+    ...(unavailable?{unavailableCell:columnName(unavailable[0])+(unavailable[1]+1),
+      ...(store.whyUnusable(...unavailable)?{unavailableReason:store.whyUnusable(...unavailable)}:{})}:{}),
     ...(names?{hiddenLeftOut:`${names} hidden in the worksheet and left out, as in StatsDirect's analyses.`}:{}),
     // The rows of the values, in order, when they do not run on from firstRow. The names of the hidden ones are for the receipt on this Mac.
     ...(without?{worksheetRows:runs.slice(0,100).map(([first,last])=>first===last?String(first+1):`${first+1}-${last+1}`).join(', ')+(runs.length>100?', and more: read fewer rows to have their numbers':''),hiddenRowNames:without}:{}),

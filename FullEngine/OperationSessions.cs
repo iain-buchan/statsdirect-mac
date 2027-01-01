@@ -1,4 +1,5 @@
 using System;
+using RoundTripNumber = StatsDirect.Formulas.RoundTripNumber;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Globalization;
@@ -19,7 +20,7 @@ using StatsDirect.Utilities;
 // A running operation is suspended at the original host's input boundary, not replayed.
 // In particular, answering a follow-up never reruns randomisation or earlier calculations.
 public static class OperationSessions {
-    internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+    internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, Converters = { new RoundTripNumber.Converter() } };
     static readonly ConcurrentDictionary<string, OperationJob> jobs = new();
     static readonly object gate = new();
     public sealed record Request(string Action, string Id, string Operation, int Token, JsonElement Value, JsonElement Preferences, string Parent, bool InteractiveForms = false, string Script = null, string Language = null);
@@ -68,6 +69,7 @@ public static class OperationSessions {
                     // it is suitable for interpolation, but cannot be transformed/refitted.
                     if (r.Operation == "LinearizedEstimatesWithModel") context?.Remove("context");
                     var job = new OperationJob(r.Id, operation, r.Preferences, context, r.Parent, parent?.HistorySnapshot(), r.InteractiveForms); jobs[r.Id] = job;
+                    if (parent != null) job.RowsTaken.UnionWith(parent.RowsTaken);
                     Task.Factory.StartNew(job.Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     result = job.Snapshot();
                 }
@@ -122,6 +124,10 @@ internal sealed class OperationJob {
     // Windows keeps the names of the operations run on a set of parameters under this key.
     public const string MemoryName = "statsdirect-operation-list";
     readonly ParameterBag startContext; readonly string parentId;
+    // How many rows this analysis, and those that it follows, took from the worksheet: the rows of each selection, and those down to the last with data in it
+    // or in the selections beside it. Results with as many values belong to these rows. Counted at the selection, since an analysis can take records out of
+    // its data and sort them (polynomial regression).
+    internal HashSet<int> RowsTaken { get; } = new();
     readonly HashSet<string> suggestionNames = new();
     // The inputs a follow-on starts from (set when the operation completes) and the operations suggested from the result.
     public ParameterBag FollowOnContext { get; private set; }
@@ -243,7 +249,7 @@ internal sealed class OperationJob {
             var available = Suggestions(processor, Operation, result.ParameterBag, suggestionNames);
             if (Operation.Name is "AnalysisOptions" or "MetaCalculationOptions" or "MetaPlotOptions") {
                 analysisOptions = AnalysisDefaults.Values(host.Preferences);
-                AnalysisDefaults.Restore(SdApplication.SoleInstance.Preferences, JsonSerializer.SerializeToElement(analysisOptions));
+                AnalysisDefaults.Restore(SdApplication.SoleInstance.Preferences, JsonSerializer.SerializeToElement(analysisOptions, OperationSessions.Json));
             }
             if (Operation.Name == "GraphicsOptions") graphicsOptions = GraphicsDefaults.Values();
             lock (sync) {
@@ -267,6 +273,11 @@ internal sealed partial class OperationHost : ITemplateHost {
     // The worksheet selections accepted so far in this operation, with the cells that each was read from: a later one that belongs to the same rows can
     // still end them (HostParameters.EndingWith).
     internal readonly List<(DataFrame frame, JsonElement input)> WorksheetSelections = new();
+    internal void Took(DataFrame frame, JsonElement input) {
+        WorksheetSelections.Add((frame, input));
+        var beside = WorksheetSelections.Where(s => s.frame.MaxRows == frame.MaxRows).SelectMany(s => s.frame.Variables).ToArray();
+        job.RowsTaken.UnionWith(new[] { frame.MaxRows, ParameterBag.RowsWithData(frame.Variables.ToArray()), ParameterBag.RowsWithData(beside) });
+    }
     public System.Text.StringBuilder Html { get; } = new();
     public OperationHost(OperationJob job) {
         this.job = job;
@@ -283,6 +294,9 @@ internal sealed partial class OperationHost : ITemplateHost {
     public ParameterBag SessionParametersAcrossOperations => savedAcrossOperations;
     readonly List<Parameter> settingsParameters = new();
     bool IsSettings => job.Operation.Name is "AnalysisOptions" or "MetaCalculationOptions" or "MetaPlotOptions";
+    internal bool Searching => job.Operation.Name is "SearchAndReplace" or "SearchAndReplaceAdvanced";
+    // An operation that puts the cells it reads somewhere else: it keeps every digit of a number, where others take a cell as a name.
+    internal bool MovesCells => job.Operation.Name is "SortInPlace" or "ToggleFilters" or "ExportWorksheet" or "ClearMissing" or "ExpandFrequencies";
     public bool CanCombine(Parameter p) => IsSettings ? p is BooleanParameter or OptionParameter :
         job.InteractiveForms && job.Operation.Name != "TPaired" && p switch {
             FrameParameter f => !f.CanSelect && f.Data == null,
@@ -373,7 +387,7 @@ internal sealed partial class OperationHost : ITemplateHost {
             // Match the Windows ImmediateParameterFiller: only parameters which
             // permit defaulting use the saved CI without displaying another form.
             bool useDefault = error == null && p is ConfidenceIntervalParameter ci && ci.CanDefault && Preferences.CanDefaultConfidenceInterval;
-            var input = useDefault ? JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100) : job.Ask(descriptor);
+            var input = useDefault ? JsonSerializer.SerializeToElement(Preferences.DefaultConfidenceInterval * 100, OperationSessions.Json) : job.Ask(descriptor);
             try {
                 var filled = HostParameters.Parse(p, input, processor, context, this);
                 if (p is FrameParameter pivotable && descriptor.ContainsKey("groupIdentifiers")) GroupsByIdentifier = HostParameters.IsLongLayout(input);
@@ -401,11 +415,23 @@ internal sealed partial class OperationHost : ITemplateHost {
     public void Warning(string message, string caption) { Html.Append("<p class='note'>").Append(System.Net.WebUtility.HtmlEncode(caption + ": " + message)).Append("</p>"); }
     public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) {
         job.Check(); Html.Append(HostParameters.Report(renderable, this));
+        // Follow the step-down decisions, even if a group name contains the marker.
+        if (operation?.Name == "NewmanKeuls" && renderable is ReportTemplateAndParameters report &&
+            report.Parameters.TryGetValue("*differences", out var pairs) &&
+            pairs.AsParameterBagList.Any(pair => pair.ContainsKey("stop_marker"))) {
+            Html.Append("<p class='note'><strong>{not tested}</strong> means that Newman–Keuls skipped this pair because a wider range " +
+                        "containing both means was not significant at the chosen level. The P value is shown for reference only " +
+                        "and is not used to declare a difference.</p>");
+        }
         if (run is OperationRun operationRun && !string.IsNullOrEmpty(operationRun.Record)) job.SetRecord(operationRun.Record);
         return null;
     }
     public void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition) {
-        job.Check(); Frames.Add(HostParameters.FrameOutput(frame, isFormulae, defaultPosition.ToString(), keepSelection, missingIndicator ?? Formatting.ASTERISK));
+        job.Check();
+        // Categorise returns one code per input row followed by a separate key and counts, which can be longer than the input.
+        bool categoryKey = job.Operation.Name == "GroupCategorise" && frame.VariableCount == 3 && job.RowsTaken.Contains(frame.Variables[0].Length);
+        Frames.Add(HostParameters.FrameOutput(frame, isFormulae, defaultPosition.ToString(), keepSelection, missingIndicator ?? Formatting.ASTERISK,
+            job.RowsTaken.Contains(frame.MaxRows), categoryKey));
     }
     public IScriptEngine GetScriptEngine(string language) => ScriptEngine.CanHandle(language) ? new ScriptEngine() : null;
     public string pval(double p) => Formatting.pval(p, Preferences.PDecimalPlaces, Preferences.UseScientificNotationForSmallPValues);

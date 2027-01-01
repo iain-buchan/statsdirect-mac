@@ -152,10 +152,18 @@ cat("Bias indicators\n")
 bias_level <- 1 - 2 * (1 - confidence)
 if (!(bias_level > 0 && bias_level < 1)) bias_level <- 0.9
 if (k > 3) {
-  dev <- (y - pooled) / sqrt(se^2 - se_pooled^2)
-  tied <- anyDuplicated(dev) > 0 || anyDuplicated(se^2) > 0
-  kt <- cor.test(dev, se^2, method = "kendall", exact = if (tied) FALSE else NULL,
-                 continuity = TRUE, conf.level = confidence)
+  # Remove a common location before calculating the size of a rounding error.
+  # Differences within a factor of two have an exact binary subtraction.
+  begg_y <- y
+  begg_pooled <- pooled
+  if (!ratio && all(is.finite(y))) {
+    origin <- if (min(y) > 0) min(y) else if (max(y) < 0) max(y) else 0
+    if (origin != 0 && diff(range(y)) <= abs(origin)) {
+      begg_y <- y - origin
+      begg_pooled <- sum(w * begg_y) / sum(w)
+    }
+  }
+  kt <- sd_begg(begg_y, se^2, begg_pooled, se_pooled^2)
   cat("Begg-Mazumdar: Kendall's tau =", six(kt$estimate), " ", pv(kt$p.value),
       if (k < 11 && !is.na(kt$estimate)) "(low power)\n" else "\n")
 

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <UseAppHost>false</UseAppHost>
+    <!-- The system's language data stays on, as in the app's engine: the order of text beyond ASCII rests on it (TextOrder). -->
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="nist-linear.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="excel-let-lists.txt;excel-lambda-forms.txt;excel-blank-cells.txt;excel-named-lookups.txt;excel-near-whole.txt;excel-whole-steps.txt;excel-whole-numbers.txt;excel-binomial-steps.txt;excel-last-figures.txt;excel-more-figures.txt;excel-choices.txt" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../StatsDirect.Formulas/StatsDirect.Formulas.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="reference.tsv;exact-lists.txt;reference-data.tsv;excel-edges.txt;excel-lists.txt;excel-nested.txt;excel-numbers.txt;excel-everyday.txt;excel-subtotal.txt;entry-cases.txt;entry-refused.txt;reference-dates.txt;reference-structure.txt;excel-text.txt;reference-regex.txt;reference-xml.txt;reference-ets.txt;excel-clinic.json;excel-everyday.json;excel-regions.txt;excel-region-uses.txt;excel-text-dates.txt;excel-handed-on.txt;excel-stored-as.txt;excel-names.txt;excel-names-everyday.txt;excel-two-answers.txt;excel-mac-differs.txt;excel-names-scopes.txt;excel-names-contents.txt;excel-index.txt;excel-cells-of-lists.txt;excel-places.txt;excel-at.txt;excel-damaged.txt;excel-errors-and-lists.txt;excel-row-in-arrays.txt;excel-list-of-one.txt;excel-inside-others.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="excel-windows-text.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Grid/formula-functions.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

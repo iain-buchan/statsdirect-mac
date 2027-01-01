@@ -11,7 +11,7 @@
          their line numbers with no separate .pdb in the app, and source files are named from the repository (the engine's as Windows names
          them) instead of from the build Mac's folders. Source Link would write those folders back into the symbols, so it is off. -->
     <DebugType>embedded</DebugType>
-    <PathMap>$(MSBuildProjectDirectory)/Upstream/StatsDirectUI=StatsDirectUI,$(MSBuildProjectDirectory)=FullEngine</PathMap>
+    <PathMap>$(MSBuildProjectDirectory)/Upstream/StatsDirectUI=StatsDirectUI,$(MSBuildProjectDirectory)=FullEngine,$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../FormulaEngine'))=FormulaEngine</PathMap>
     <EnableSourceLink>false</EnableSourceLink>
     <!-- Iain accepted NPOI's OSMF EULA on 5 December 2026 ("I have viewed and accept the licenses for NPOI 2.8 and SixLabors.Fonts 2"). -->
     <AcceptNPOIOSMFLicense>true</AcceptNPOIOSMFLicense>
@@ -27,6 +27,9 @@
     <Compile Include="$(SourceRoot)/UI/OperationTestHost.cs;$(SourceRoot)/UI/Pane.cs;$(SourceRoot)/UI/PaneAndPosition.cs;$(SourceRoot)/UI/ChartOptionsParameter.cs;$(SourceRoot)/UI/FillableParameter.cs;$(SourceRoot)/UI/PairedOutlierFence.cs;$(SourceRoot)/UI/SourceCells.cs" />
     <!-- The R recipe of Propensity Scores and Regression, embedded under Windows' name for it. -->
     <EmbeddedResource Include="$(SourceRoot)/Propensity/analysis.R" LogicalName="Propensity.analysis.R" />
+    <!-- The formula engine (FormulaEngine/README.md), compiled into the engine as it will be on Windows: its own
+         files only, since the numerical routines it calls are the engine's own, compiled above. -->
+    <Compile Include="../FormulaEngine/StatsDirect.Formulas/*.cs" Link="Formulas/%(Filename)%(Extension)" />
     <Compile Include="*.cs;Generated/**/*.cs;Notebook/*.cs" /><Compile Include="$(SourceRoot)/Layout/**/*.cs" Exclude="$(SourceRoot)/Layout/Properties/**/*.cs;$(SourceRoot)/Layout/obj/**/*.cs;$(SourceRoot)/Layout/Formatters/QuantitativeFormatter.cs" /><Compile Include="$(SourceRoot)/R/**/*.cs;$(SourceRoot)/UI/OperationsTester.cs" Exclude="$(SourceRoot)/R/RController.cs;$(SourceRoot)/R/RResultsParserPartial.cs;$(SourceRoot)/R/RInstallation.cs;$(SourceRoot)/R/RDataFiles.cs;$(SourceRoot)/R/WorksheetRLauncher.cs" />
     <PackageReference Include="Antlr4.Runtime" Version="4.6.6" />
     <PackageReference Include="Antlr4" Version="4.6.6" PrivateAssets="all" />

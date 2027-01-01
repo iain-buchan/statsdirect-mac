@@ -263,6 +263,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
     /// only a rounding step away from nothing: =0.1+0.2-0.3 is 0, and =(0.1+0.2-0.3) is 5.55E-17 (Value.NearZero).
     /// </summary>
     public bool Last;
+    // Only when this very sum is the first argument of ROUND with a known place.
+    public int RoundPlace { get; init; } = int.MaxValue;
 
     public override Value Eval(EvalContext ctx)
     {
@@ -363,6 +365,9 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
 
     bool Compares => op is '=' or 'N' or '<' or '>' or 'L' or 'G';
 
+    static bool Direct(Node node, BinaryNode sum) => ReferenceEquals(node, sum) ||
+        node is FuncNode { Def.Name: "ABS", Args: [var term] } && ReferenceEquals(term, sum);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     Value Joined(EvalContext ctx, in Value l, Value r, ref Sides known)
     {
@@ -377,6 +382,26 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         }
         ctx.Depth--;
         ctx.FoldIn(op);
+        // For a tolerance test such as ABS(x-y)<t both the measured
+        // difference and zero can be strictly inside the same boundary.
+        if (ctx.UnsettledSum is { } sum && l.IsNumber && r.IsNumber)
+        {
+            double x = l.Number, y = r.Number;
+            if (compares)
+            {
+                int order = Value.Order15(x, y);
+                if (Direct(left, sum) && order == Value.Order15(0, y) ||
+                    Direct(right, sum) && order == Value.Order15(x, 0))
+                    ctx.UnsettledSum = null;
+            }
+            else if (op is '+' or '-')
+            {
+                // Another term can absorb every bit of the residue.
+                double term = op == '+' ? y : -y;
+                if (Direct(left, sum) && x + term == term || Direct(right, sum) && x + term == x)
+                    ctx.UnsettledSum = null;
+            }
+        }
         if (compares && ctx.Turn == EvalContext.Together && ctx.Comparing && ctx.Slight && !ctx.Blocked)
         {
             if (l.Kind == ValueKind.Range && r.IsNumber) ctx.CheckBoundary(l.AsRange.Area, r.Number);
@@ -398,8 +423,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             double x = l.Number, y = r.Number;
             switch (op)
             {
-                case '+': return Value.Result(together ? ctx.AsOne(x, x + y) : Last ? ctx.LastSum(x, x + y) : x + y);
-                case '-': return Value.Result(together ? ctx.AsOne(x, x - y) : Last ? ctx.LastSum(x, x - y) : x - y);
+                case '+': return Value.Result(together ? ctx.AsOne(x, x + y) : Last ? ctx.LastSum(x, x + y) : ctx.IntermediateSum(x, x + y, RoundPlace, this));
+                case '-': return Value.Result(together ? ctx.AsOne(x, x - y) : Last ? ctx.LastSum(x, x - y) : ctx.IntermediateSum(x, x - y, RoundPlace, this));
                 case '*': return ctx.ScaledValue(Value.Result(ctx.WorksheetProduct(x, y)), op);
 
                 case '/': return ctx.ScaledValue(ctx.Bordered(Math.Abs(y) < Value.SmallestKept ?
@@ -412,7 +437,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
         {
             if (together) r = ctx.Map2(l, r, op == '-' ? ctx.AsFirst : ctx.AsOpposite);
             if (divisor && r.Kind == ValueKind.Range && !ctx.Blocked) r = Value.Arr(ctx.ToArray(r));
-            Value each = ctx.Broadcast(o, l, r);
+            Value each = ctx.Broadcast(o, l, r, RoundPlace);
             if (op is '*' or '/') ctx.ScaledValue(each, op);
             if (op == '/') ctx.Bordered(each, '/', divisor && ctx.Turn == 0 && EvalContext.NextToNothing(r));
             if (compares)
@@ -424,7 +449,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
             ctx.Holding.Keep(held, each);
             return each;
         }
-        Value result = Apply(ctx, o, l, r);
+        Value result = Apply(ctx, o, l, r, RoundPlace);
         // A power comes from the system's mathematics library, whose last digit differs between machines.
         if (op == '^' && ctx.Nudge != 0 && result.Kind == ValueKind.Number) result = Value.Result(ctx.Move(result.Number, ResultScale.Own));
         if (op == '^') result = ctx.Raised(l, r, result);
@@ -438,7 +463,7 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
     }
 
     /// <summary>One operator on two single values. L, G and N stand for &lt;=, &gt;= and &lt;&gt;; p and m for a formula's last + and -.</summary>
-    public static Value Apply(EvalContext ctx, char op, in Value l, in Value r)
+    public static Value Apply(EvalContext ctx, char op, in Value l, in Value r, int roundPlace = int.MaxValue)
     {
         switch (op)
         {
@@ -450,8 +475,8 @@ internal sealed class BinaryNode(char op, Node left, Node right) : Node
                 if (!r.TryNumber(out double y)) return Value.NotANumber(r);
                 return op switch
                 {
-                    '+' => Value.Result(x + y),
-                    '-' => Value.Result(x - y),
+                    '+' => Value.Result(ctx.IntermediateSum(x, x + y, roundPlace)),
+                    '-' => Value.Result(ctx.IntermediateSum(x, x - y, roundPlace)),
                     'p' => Value.Result(Value.NearZero(x, x + y)),
                     'm' => Value.Result(Value.NearZero(x, x - y)),
                     'P' => Value.Result(Value.Further(x, x + y)),
@@ -821,6 +846,22 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
 
     /// <summary>The answer of a formula's last + or -, <paramref name="a"/> being the number added to.</summary>
     public double LastSum(double a, double r) => !PlainSums ? Value.NearZero(a, r) : SumsAs == 1 ? r : Value.Further(a, r);
+
+    // A non-final sum can keep a residue where a final sum would give zero.
+    // A sign test can distinguish them however small the residue. Keep the
+    // arithmetic intact. Protect the source and readers unless ROUND removed
+    // the residue or a direct comparison had the same outcome either way.
+    public BinaryNode? UnsettledSum;
+    public double IntermediateSum(double first, double sum, int roundPlace, BinaryNode? source = null)
+    {
+        if (sum != 0 && Value.NearZero(first, sum) == 0 && !Weighing &&
+            (roundPlace == int.MaxValue || !FunctionTable.RoundsAway(sum, roundPlace)))
+        {
+            if (source == null || UnsettledSum != null) TaintedByInput = true;
+            else UnsettledSum = source;
+        }
+        return sum;
+    }
     /// <summary>What the function being worked out read, for that movement: the largest number, and how many.</summary>
     public double Scale;
     public long Terms;
@@ -888,6 +929,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
         Kind = kind is FormulaKind.Ordinary or FormulaKind.Fixed ? kind : FormulaKind.Dynamic;
         Zone = OuterZone = Ordinary ? Zone.Top : Zone.Arrays;
         Refused = false;
+        UnsettledSum = null;
         NotCalculated = false; TaintedByInput = false; TaintedByFunction = false; Blocked = false; ReadCircular = false;
         ReadBeyond = false; Lost = false; SeveralReferences = false; RateOfSeveral = false;
         OfCells = false; AsItIs = false; CellsOfName = false; ListForCells = false; NumberForCell = false; OfName = false; OfColumns = false; Takes = Handing.Values;
@@ -1332,7 +1374,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
     /// An operator between arrays, ranges and single values. A place that one of the two does not reach is #N/A, an
     /// error on the other side or not.
     /// </summary>
-    public Value Broadcast(char op, in Value l, in Value r)
+    public Value Broadcast(char op, in Value l, in Value r, int roundPlace = int.MaxValue)
     {
         if (Blocked) return Value.Empty;
         ArrayValue? a = l.Kind >= ValueKind.Range ? ToArray(l) : null, b = r.Kind >= ValueKind.Range ? ToArray(r) : null;
@@ -1356,8 +1398,8 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
                 double p = x != null ? x[k] : xs, q = y != null ? y[k] : ys, v;
                 switch (op)
                 {
-                    case '+': v = p + q; break;
-                    case '-': v = p - q; break;
+                    case '+': v = IntermediateSum(p, p + q, roundPlace); break;
+                    case '-': v = IntermediateSum(p, p - q, roundPlace); break;
                     case 'p': v = Value.NearZero(p, p + q); break;
                     case 'm': v = Value.NearZero(p, p - q); break;
                     case 'P': v = Value.Further(p, p + q); break;
@@ -1387,7 +1429,7 @@ internal sealed partial class EvalContext(Workbook book, Calculator calc)
             Tick();
             for (int j = 0; j < cols; j++, k++)
             {
-                Value x = Element(a, l, i, j), y = Element(b, r, i, j), item = Reaches(a, i, j) && Reaches(b, i, j) ? BinaryNode.Apply(this, op, x, y) : Value.Err(ErrorCode.NA);
+                Value x = Element(a, l, i, j), y = Element(b, r, i, j), item = Reaches(a, i, j) && Reaches(b, i, j) ? BinaryNode.Apply(this, op, x, y, roundPlace) : Value.Err(ErrorCode.NA);
                 if (op == '^') item = Raised(x, y, item);
                 if (item.Kind == ValueKind.Text) Holding.Take(Holding.Of(item.Text!));
                 result.Set(k, item);

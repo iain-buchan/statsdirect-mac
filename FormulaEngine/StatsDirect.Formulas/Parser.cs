@@ -1223,6 +1223,11 @@ internal ref struct Parser
             // A function where this one takes a value leaves the formula not calculated.
             if (!FunctionPlaces.Takes(def, i, args.Count)) args[i] = Plain(args[i]);
         }
+        // A direct ROUND can settle a cancellation before the result is read.
+        // Copy the sum node: a defined name can share it with other formulas.
+        if (def.Name == "ROUND" && args.Count == 2 && args[0] is BinaryNode { Op: '+' or '-' } sum &&
+            args[1] is ConstNode { Value.Kind: ValueKind.Number } digits && Math.Abs(digits.Value.Number) < 32768)
+            args[0] = new BinaryNode(sum.Op, sum.Left, sum.Right) { RoundPlace = (int)Value.Whole(digits.Value.Number), Last = sum.Last };
         return new FuncNode(FunctionTable.For(def, args), [.. args]);
     }
 

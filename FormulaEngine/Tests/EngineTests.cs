@@ -426,7 +426,9 @@ static class EngineTests
             .Saved("B8", "SUM(A1:A3)", Value.Num(1e-9))
             .Saved("B9", "A1+A2+A3", Value.Num(1e-9));
         var held = plain.W.VerifySaved();
-        foreach (string cell in new[] { "B1", "B2", "B3", "B5", "B6", "B7" }) T.True(plain.Usable(cell), cell + " is confirmed");
+        foreach (string cell in new[] { "B1", "B2", "B5", "B6", "B7" }) T.True(plain.Usable(cell), cell + " is confirmed");
+        // The saved answer agrees, but in signed ranks it would count as an extra positive observation.
+        T.True(plain.V("B3").Number == Math.ScaleB(1, -54) && !plain.Usable("B3"), "the parenthesised residue is for display");
         foreach (string cell in new[] { "B4", "B8", "B9" }) T.True(!plain.Usable(cell), cell + " is on hold");
 
         // The spread of numbers that are all the same is 0 here. A program that takes the mean as the total over the

@@ -907,6 +907,9 @@ internal static partial class FunctionTable
         return result;
     }
 
+    internal static bool RoundsAway(double x, int places) =>
+        Round(x, places, 0) is { Kind: ValueKind.Number, Number: 0 };
+
     static Value RoundFigures(double x, double wanted, int mode)
     {
         // Every one of the number's fifteen figures stands before that place: it is its own rounding (ROUND(2.15,400) is 2.15).

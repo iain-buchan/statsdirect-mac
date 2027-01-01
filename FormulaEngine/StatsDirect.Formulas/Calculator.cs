@@ -1265,6 +1265,8 @@ internal sealed partial class Calculator
         if (ctx.ReadBeyond && !ctx.Weighing) book.Formulas.ReadsBeyond(definition);
         // An answer that rests on an order of text that Excel may have otherwise is for viewing only (TextOrder).
         if (Value.Unsure != unsure) ctx.TaintedByFunction = true;
+        // A saved result can reproduce exactly the same false sign.
+        if (ctx.UnsettledSum != null) ctx.TaintedByInput = true;
         if (ctx.Blocked || ctx.ReadCircular) return result;
         // A LAMBDA that is not called shows #CALC!, as Microsoft documents. What Excel shows for a worksheet
         // function's name alone (=SUM) has not been seen here.

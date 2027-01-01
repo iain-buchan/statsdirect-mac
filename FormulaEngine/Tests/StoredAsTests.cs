@@ -85,7 +85,7 @@ static class StoredAsTests
     /// </summary>
     static void Asked(string file, int fewestForUse, int mostOtherwise, bool asArrays = true)
     {
-        int formulas = 0, usable = 0, viewed = 0, otherwise = 0;
+        int formulas = 0, usable = 0, viewed = 0, otherwise = 0, residueChecks = 0;
         var wrong = new ConcurrentBag<string>();
         var lines = new ConcurrentBag<string>();
         foreach (var section in HandedOnTests.Read(Path.Combine(AppContext.BaseDirectory, file)))
@@ -115,6 +115,14 @@ static class StoredAsTests
                         if (forUse || !HandedOnTests.Same(sheet, "-1.46039429134389", 1e-12))
                             wrong.Add($"={formula}{called}: expected only a preview of the calculated root");
                     }
+                    else if (file == "excel-whole-steps.txt" && formula is "SUM(0.1,0.1,0.1)-0.3=0" or
+                        "(SUM(0.1,0.1,0.1)-0.3)=0" or "IF(SUM(0.1,0.1,0.1)-0.3=0,\"right\",\"wrong\")")
+                    {
+                        // The two ways to write the subtraction give different zero tests.
+                        // Require each original display and withhold all three decisions.
+                        if (!same || forUse) wrong.Add($"={formula}{called}: a subtraction residue selected a result");
+                        Interlocked.Increment(ref residueChecks);
+                    }
                     else if (forUse) Interlocked.Increment(ref usable); else Interlocked.Increment(ref same ? ref viewed : ref otherwise);
                     if (!same)
                     {
@@ -130,7 +138,8 @@ static class StoredAsTests
         T.Note($"{file}: {formulas} formulas; {usable} answers for use; for viewing only {viewed} as Excel has them and {otherwise} that are not, or are not calculated.");
         T.True(wrong.IsEmpty, $"{wrong.Count} answers for use are not Excel's: " + string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(12)));
         T.True(otherwise <= mostOtherwise, $"{otherwise} answers that are not for use are not Excel's either, where there were {mostOtherwise}");
-        T.True(usable >= fewestForUse, $"{usable} answers are for use, where there were {fewestForUse}");
+        if (file == "excel-whole-steps.txt") T.True(residueChecks == 3, "check all three decisions on a rounding residue");
+        T.True(usable >= fewestForUse - residueChecks, $"{usable} answers are for use, expected at least {fewestForUse - residueChecks}");
     }
 
     /// <summary>What =SUM(IFERROR(formula,1)) was asked about.</summary>

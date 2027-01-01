@@ -35,6 +35,7 @@ static class WeighingTests
         T.Run("close winners remain protected through readers", CloseWinners);
         T.Run("products in arrays preserve measurements and check selections", ProductArrays);
         T.Run("cancelling worksheet products and their readers", CancellingProducts);
+        T.Run("a rounding residue cannot add an observation to signed ranks", SignedRankZero);
         T.Run("scaled worksheet totals", ScaledTotals);
         T.Run("amplified product rounding is held through linked cells and arrays", CloseProducts);
         T.Run("separate product arguments protect criterion boundaries", SumProductChoices);
@@ -962,6 +963,67 @@ static class WeighingTests
         }
     }
 
+
+    static void SignedRankZero()
+    {
+        // With differences 0,1,2,3,4,5 the two-sided signed-rank P is 2/32.
+        // Counting one binary step as a positive observation would give 2/64.
+        double step = Math.ScaleB(1, -33);
+        foreach (double cache in new[] { step, 901.0 })
+        {
+            var b = new Book();
+            var reader = b.W.AddSheet("Readers");
+            b.W.AgreementCountsAsChecked = true;
+            b.W.BeginLoad();
+            b.Set("A1", 300000.2).Set("B1", 300000.4).Set("C1", 600000.6);
+            b.Set("A2", 1).Set("B2", 0).Set("C2", 0).Set("A3", step);
+            b.Saved("D1", "=(A1+B1-C1)", Value.Num(cache))
+             .F("E1", "=IFERROR(D1,0)").F("F1", "=(A1+B1-C1)*1")
+             .F("G1", "=ROUND(A1+B1-C1,10)").F("H1", "=IFERROR((A1+B1-C1),0)")
+             .F("I1", "=A1+B1-C1").F("J1", "=ROUND(A1+B1-C1,1)")
+             .F("K1", "=(A1:A2+B1:B2-C1:C2)").F("L1", "=ROUND(A1:A2+B1:B2-C1:C2,9)")
+             .F("M1", "=A3").F("N1", "=(C1-(A1+B1))")
+             .F("O1", "=(A1+B1+(-C1))").F("P1", "=IFERROR(N(Sheet1!D1),0)", reader);
+            b.W.EndLoad();
+            b.W.VerifySaved();
+            Check(false);
+            b.W.ReleaseHolds();
+            b.Calc();
+            Check(false);
+            T.True(b.V("D1").Number == step && b.V("N1").Number == -step, "plain differences kept for display");
+            T.True(b.V("I1").Number == 0 && b.V("J1").Number == 0 && b.V("L1").Number == 0, "zeros");
+            b.Set("C1", 600000.5).Calc();
+            Check(true);
+            b.Set("C1", 600000.6).Calc();
+            Check(false);
+            void Check(bool changed)
+            {
+                foreach (string address in new[] { "D1", "E1", "F1", "G1", "H1", "K1", "K2", "N1", "O1" })
+                    T.True(b.Usable(address) == changed, $"signed-rank {address}, changed {changed}");
+                T.True(b.Usable("P1", reader) == changed, "linked signed-rank difference");
+                foreach (string address in new[] { "A3", "I1", "J1", "L1", "L2", "M1" })
+                    T.True(b.Usable(address), $"explicit resolution or small measurement {address}");
+                T.True(b.V("M1").Number == step && b.V("L2").Number == 1, "small reading and spill");
+            }
+        }
+
+        // An observed difference can be exactly the same size as a residue.
+        // Only the origin of the number distinguishes them.
+        var t = new Book();
+        double tiny = Math.ScaleB(1, -54);
+        t.Set("A1", 0.1).Set("B1", 0.2).Set("C1", 0.3).Set("A2", tiny)
+         .F("D1", "=(A1+B1-C1)").F("E1", "=IFERROR(N(D1),9)")
+         .F("F1", "=IF(A1+B1-C1=0,0,1)").F("G1", "=ABS(A1+B1-C1)<1E-9")
+         .F("H1", "=ABS(A1+B1-C1)<1E-18").F("I1", "=2^(-54)")
+         .F("J1", "=ROUND(A1+B1-C1,12)").F("K1", "=ROUND(A1+B1-C1,17)")
+         .F("L1", "=(A1+B1-C1)*86400").F("M1", "=A2")
+         .F("N1", "=(A1+B1-C1)+2").F("O1", "=0<(A1+B1-C1)")
+         .F("P1", "=1E-9>ABS(A1+B1-C1)").Calc();
+        foreach (char c in "DEFHKLO") T.True(!t.Usable($"{c}1"), $"residue or decision {c}");
+        foreach (char c in "GIJMNP") T.True(t.Usable($"{c}1"), $"unchanged outcome or observation {c}");
+        T.True(t.V("D1").Number == tiny && t.V("I1").Number == tiny && t.V("M1").Number == tiny &&
+            t.V("N1").Number == 2 && t.V("J1").Number == 0, "keep the arithmetic and the readings");
+    }
 
     static void ScaledTotals()
     {

@@ -4546,3 +4546,18 @@ an unselected cell. The page tests passed 1,077 of 1,077. Separate offscreen Web
 checks covered bottom sheet tabs, keyboard navigation, switching sheets during
 formula entry, context clicks and cancellation at three window sizes. These used
 synthetic events. The application keeps its standard macOS window controls.
+
+### Worksheet selection across analyses, 1 January 2027
+
+The common form now advances after an explicit worksheet choice when the
+question needs only columns. A paired layout, group roles, padding, output
+placement and combined forms still need the user's decisions. Back to form
+keeps the form active until the user asks to pick on the sheet again.
+
+Offscreen Mac runs completed the hospital example and simple regression,
+skipped optional Cox strata, and checked paired, weighted and combined
+questions. Both the picker and a manual refresh after an intervening edit
+refused to mix observations. A separate multiple regression test returned
+to the form and checked refused and corrected row ranges. The page suite
+passed 1,078 tests. Detached WebKit tests passed 134 grid and 98 form and
+combined checks. They used synthetic events at several window sizes.

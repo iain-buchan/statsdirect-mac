@@ -39,6 +39,22 @@ test('role choices bind independent extents including the same physical column, 
   assert.deepEqual(reused.groupIdentifiers[0].values,reused.columns[0].values);
   assert.throws(()=>read(book,[ids,{...values,role:''}]),/Choose a role/);
 });
+test('later plain, separate and grouped reads all check the earlier sheet even after refreshing the current sheet',()=>{
+  const book=worksheet();
+  const earlierRead=columnValues(book,0,{sheet:0,columns:[0],first:2,last:5}).revision;
+  const requests=()=>{
+    const data=range(book,1,0,5,8,'data'), id=range(book,0,0,12,15,'id');
+    return [{sheet:1,columns:[0],first:5,last:8},
+      {sheet:1,sheetName:data.sheetName,revision:data.revision,slices:[data]},
+      groupedRangeInput(analysisMetadata(book,1,{columns:[]}),[data,id],prompt).request];
+  };
+  for (const request of requests()) assert.ok(columnValues(book,1,{...request,earlierRead}).columns.length);
+  book.sheets[0].store.apply([[0,2,'999']]);
+  for (const request of requests()) {
+    assert.ok(columnValues(book,1,request).columns.length);
+    assert.throws(()=>columnValues(book,1,{...request,earlierRead}),/changed after an earlier selection/);
+  }
+});
 test('one cell by itself is not a range for a role; two cells are',()=>{
   const book=worksheet();
   assert.throws(()=>range(book,0,0,2,2,'data'),/single cell/);

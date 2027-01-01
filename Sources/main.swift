@@ -76,6 +76,9 @@ final class Document {
     var returningFromRangePick = false
     // While the form validates the last choice, keep its worksheet in front.
     var advancingWorksheetID: String?
+    var worksheetPickerPaused = false
+    // Independent of any inherited write-back target from a parent analysis.
+    var firstWorksheetRead: [String: Any]?
     var operationName: String?
     var parentJobID: String?
     var parentDocumentID: String?

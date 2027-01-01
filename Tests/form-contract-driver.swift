@@ -88,6 +88,15 @@ struct FormContractTests {
         // answered from the selection by itself.
         _=try await BetaFeedbackTests.asyncJavaScript(grid,"window.formWorkbookBeforeLoad=statsDirectGrid;const columns=[[3,7,12,5,8,14,9,11],[1.5,2.5,3.5,4.5,5.5,6.5,7.5,8.5],[4,1,6,2,9,3,7,5]];await statsDirectGrid.loadWorkbook({name:'Row fixture',sheets:[{name:'Rows',columns:3,rows:8,headerRow:false,cells:columns.flatMap((values,col)=>values.map((text,row)=>({col,row,text:String(text),kind:'number'})))}]});return {ok:true};")
         try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid!==window.formWorkbookBeforeLoad&&statsDirectGrid.analysisSource().columns.length===3&&statsDirectGrid.analysisSource().selection.length===0})"))?["ok"] as? Bool == true}
+        // These two runs exercise the row controls on the form. Leave the automatic
+        // worksheet picker the same way a user would before operating those controls.
+        func backToForm(_ form:Document) async throws {
+            try await ProviderLearningTests.wait {
+                guard v.active === grid, grid.worksheetRangePick?.formID == form.id else { return false }
+                return try await v.learningJavaScript(grid,"(()=>{const back=[...document.querySelectorAll('.range-picker button')].find(b=>b.textContent==='Back to form');back?.click();return {ok:!!back};})()")["ok"] as? Bool == true
+            }
+            try await ProviderLearningTests.wait {v.active === form && grid.worksheetRangePick == nil}
+        }
         let regression=try await open("MultipleLinearRegression")
         defer {v.remove(regression)}
         // The step now asked, once the form shows it (the page marks the step it has drawn with its token).
@@ -120,7 +129,10 @@ struct FormContractTests {
         }
         var step=try await asked(after:"")
         for _ in 0..<12 where step["name"] as? String != "predictors" {
-            if step["name"] as? String=="outcome" { try await choose([0],1,7) }
+            if step["name"] as? String=="outcome" {
+                try await backToForm(regression)
+                try await choose([0],1,7)
+            }
             try await submit(regression)
             step=try await asked(after:step["token"] as! String)
         }
@@ -178,6 +190,7 @@ struct FormContractTests {
         var offer=try await offeredStep(after:"")
         for _ in 0..<12 where offer["name"] as? String != "predictors" {
             if offer["name"] as? String=="outcome" {
+                try await backToForm(offered)
                 try await tick([0])
                 _=try await v.learningJavaScript(offered,"(()=>{const inputs=document.querySelectorAll('.row-range input'),set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;[2,8].forEach((value,i)=>{set.call(inputs[i],String(value));inputs[i].dispatchEvent(new Event('input',{bubbles:true}));});return {ok:true};})()")
                 try await ProviderLearningTests.wait {(try? await v.learningJavaScript(offered,"({ok:document.querySelectorAll('.row-range input')[0].value==='2'&&document.querySelectorAll('.row-range input')[1].value==='8'})"))?["ok"] as? Bool == true}

@@ -5,8 +5,8 @@ import {headingsOnly} from './operation-data.mjs';
 export type RangePickStep={key:string,label:string,max:number};
 // `columns` asks for the letters of the columns alone, on the worksheet it names (Propensity Scores and Regression).
 export type ColumnPick={sheet:string,book:string,multiple:boolean};
-export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean,columns?:ColumnPick,advanceOnPick?:boolean};
-export type RangePickResult={ranges:any[]}|{source:any}|{letters:string[]};
+export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean,columns?:ColumnPick,advanceOnPick?:boolean,skipLabel?:string};
+export type RangePickResult={ranges:any[]}|{source:any}|{letters:string[]}|{skip:true};
 
 export function WorksheetRangePicker({request,selectionLabel,read,readSource,readColumns,advance,finish,confirm}:{
   request:RangePickRequest, selectionLabel:string, read:()=>any[], readSource:()=>any, readColumns:(columns:ColumnPick)=>string[],
@@ -76,6 +76,7 @@ export function WorksheetRangePicker({request,selectionLabel,read,readSource,rea
       <small>Right-click a column heading or inside a selected range, or press Return to use the selection.</small>
     </div>
     <button type="button" onClick={accept} disabled={!selectionLabel}>{request.advanceOnPick?'Use selection and continue':'Use selection'}</button>
+    {request.advanceOnPick && request.skipLabel && <button type="button" onClick={()=>finish({skip:true})}>{request.skipLabel}</button>}
     <button type="button" onClick={()=>finish()}>{request.advanceOnPick?'Back to form':'Cancel'}</button>
     {accepted.length>0&&<small>{request.steps.slice(0,step).map(s=>{
       const ranges=accepted.filter(r=>r.role===s.key);

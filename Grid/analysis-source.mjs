@@ -290,6 +290,11 @@ export function requestedSheet(workbook, sheetIndex, request) {
   return sheet;
 }
 export function columnValues(workbook, sheetIndex, request, axes) {
+  const earlier = request?.earlierRead;
+  if (earlier) {
+    try { requireReadSheet(workbook, workbook.sheets[earlier.sheetIndex], earlier); }
+    catch { throw new Error('The worksheet changed after an earlier selection. Cancel and restart the analysis to use the updated data.'); }
+  }
   if (request?.groupRanges) return readGroupedRanges(workbook,request);
   if (Array.isArray(request?.slices)) return readSlices(workbook, sheetIndex, request);
   const sheet = requestedSheet(workbook, sheetIndex, request), store = sheet.store;

@@ -19,9 +19,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid #23695f; outline-
 footer { display: flex; justify-content: space-between; gap: 12px; color: #5b6c77; font-size: 11px; }
 footer [role="status"] { min-width: 0; overflow-wrap: anywhere; }
 footer span:last-child { flex-shrink: 0; }
-.sheetbar { display: flex; gap: 4px; overflow-x: auto; flex-shrink: 0; padding-bottom: 3px; }
-.sheetbar button { font-size: 12px; padding: 5px 10px; }
-.sheetbar button[aria-selected="true"] { background: #246a60; color: white; border-color: #246a60; }
+.sheetbar { display:flex; flex:none; overflow-x:auto; margin-top:-9px; border-bottom:1px solid #cdd5d9; }
+.sheetbar button { flex:none; font-size:12px; padding:6px 14px; border:0; border-right:1px solid #d5dbe2; border-radius:0; background:transparent; }
+.sheetbar button:hover { background:#e6efed; }
+.sheetbar button[aria-selected="true"] { background:white; color:#185a50; font-weight:600; box-shadow:inset 0 -3px #246a60; }
+.sheetbar button:focus-visible { outline-offset:-2px; }
 .formula-note { font-size: 11px; line-height: 1.4; color: #735719; margin: 0; }
 #portal { position: fixed; inset: 0; pointer-events: none; z-index: 9999; }
 #portal > * { pointer-events: auto; }

@@ -74,6 +74,8 @@ final class Document {
     var analysisCancelled = false
     var worksheetRangePick: (formID: String, jobID: String, token: String, updatesFormSource: Bool)?
     var returningFromRangePick = false
+    // While the form validates the last choice, keep its worksheet in front.
+    var advancingWorksheetID: String?
     var operationName: String?
     var parentJobID: String?
     var parentDocumentID: String?

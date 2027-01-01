@@ -23,3 +23,10 @@
 .slice-order button{min-width:34px}
 .worksheet-slice select{max-width:100%}
 .worksheet-slice label>select{margin-left:6px}
+/* Keep the primary action reachable even for a large worksheet or a small window. */
+.worksheet-form > fieldset > .actions, .paired-inputs > .actions, .analysis-form > .actions {
+  position:sticky; bottom:0; z-index:2; padding:10px 0; margin-top:10px;
+  background:white; border-top:1px solid #dae3e5;
+}
+.worksheet-form .column-chooser {max-height:clamp(108px,28vh,260px)}
+.worksheet-form .column-chooser label:has(:checked) {border-color:#246a60;background:#edf5f2}

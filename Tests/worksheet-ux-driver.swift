@@ -2,6 +2,72 @@ import Cocoa
 import WebKit
 
 extension AnalysisWorkflowTests {
+    // The hospital example in the same columns as the Regression sheet.
+    @MainActor static func poissonWorksheet(_ viewer: Viewer, changeAfterResponse: Bool = false) async throws {
+        let grid = viewer.newDocument(kind:"grid",title:"Hospital example",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(grid) }
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/RScriptExamples/PoissonRegressionFunnelPlot.json")
+        let example = try JSONSerialization.jsonObject(with: Data(contentsOf:fixture)) as! [String:Any]
+        try await wait { try await yes(grid,"!!window.statsDirectGrid") }
+        _ = try await grid.web.callAsyncJavaScript("""
+        const columns = ['response','exposure','predictors'].flatMap(name=>inputs.find(x=>x.name===name).columns);
+        await statsDirectGrid.loadWorkbook({name:'Hospitals',sheets:[{name:'Regression',rows:31,columns:101,headerRow:true,
+          cells:columns.flatMap((c,i)=>[c.title,...c.values].map((v,row)=>({col:i+97,row,text:String(v),kind:row?'number':'text'})))}]});
+        return true;
+        """,arguments:["inputs":example["inputs"]!],in:nil,contentWorld:.page)
+        try await wait { try await yes(grid,"""
+        (()=>{const tab=document.querySelector('.sheetbar [aria-selected=true]');
+          return tab?.textContent==='Regression' && tab.getBoundingClientRect().top >= document.querySelector('.canvas').getBoundingClientRect().bottom-1;
+        })()
+        """) }
+        let report = viewer.makeReport()
+        defer { viewer.remove(report) }
+        viewer.openAnalysisOperation("PoissonRegression",label:"Poisson regression",sourceID:grid.id)
+        let form = viewer.active!
+        defer { viewer.remove(form) }
+        let submit = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
+        try await wait { try await yes(form,"!!\(submit) && document.querySelector('form').innerText.includes('Counts of events and exposure')") }
+        _ = try await js(form,"[...document.querySelectorAll('form label')].find(l=>l.innerText.includes('Counts of events and exposure')).querySelector('input').click();true")
+        try await wait { try await yes(form,"!!\(submit) && !!document.querySelector('form input[type=radio]:checked')") }
+        _ = try await js(form,submit+".click();true")
+        for (title,x,width) in [("EVENTS",97,1),("EXPOSURE",98,1),("PREDICTORS",99,2)] {
+            try await wait {
+                guard viewer.active === grid else { return false }
+                return try await yes(grid,"document.querySelector('.range-picker strong')?.textContent.includes('\(title)') && document.querySelector('.range-picker button').disabled")
+            }
+            if changeAfterResponse && title == "EXPOSURE" {
+                _ = try await js(grid,"statsDirectGrid.setCellText({col:97,row:2,text:'25'});true")
+            }
+            _ = try await js(grid,"statsDirectGrid.selectColumns([[\(x),\(x+width)]]);true")
+            try await wait { try await yes(grid,"document.querySelector('.range-picker button')?.disabled === false") }
+            _ = try await js(grid,"document.querySelector('.range-picker button').click();true")
+            if changeAfterResponse && title == "EXPOSURE" {
+                try await wait {
+                    guard viewer.active === form else { return false }
+                    return try await yes(form,"document.body.innerText.includes('worksheet changed after an earlier selection')")
+                }
+                viewer.cancelOperation(form)
+                try await wait { form.analysisJobID == nil }
+                try check(form.completedJobID == nil && (report.reportEntries ?? []).isEmpty,
+                          "An edit between Poisson selections returns to the form without combining two versions of the data")
+                return
+            }
+        }
+        try await wait { form.completedJobID != nil && report.reportEntries?.count == 1 }
+        let completed: [String:Any] = try await withCheckedThrowingContinuation { continuation in
+            viewer.analysisRequest(["action":"poll","id":form.completedJobID!],entry:"statsdirect_operation") { continuation.resume(with:$0) }
+        }
+        let history = completed["history"] as? [[String:Any]]
+        for (name,columns) in [("response",[97]),("exposure",[98]),("predictors",[99,100])] {
+            let steps = history?.filter { $0["name"] as? String == name }
+            let input = steps?.first?["value"] as? [String:Any]
+            let range = input?["range"] as? [String:Any]
+            try check(steps?.count == 1 && range?["columns"] as? [Int] == columns &&
+                      range?["firstRow"] as? Int == 2 && range?["lastRow"] as? Int == 31,
+                      "Poisson regression took \(name) once from the correct columns and rows without returning for a second confirmation")
+        }
+    }
+
     @MainActor static func worksheetEditSafety(_ viewer: Viewer) async throws {
         let grid = viewer.newDocument(kind: "grid", title: "Edit fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
         defer { if viewer.documents.contains(where: { $0 === grid }) { viewer.remove(grid) } }
@@ -222,6 +288,8 @@ extension AnalysisWorkflowTests {
     }
 
     @MainActor static func worksheetRangePicking(_ viewer: Viewer) async throws {
+        try await poissonWorksheet(viewer)
+        try await poissonWorksheet(viewer, changeAfterResponse: true)
         let grid = viewer.newDocument(kind:"grid",title:"Picker fixture",url:viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(grid) }
         try await wait { try await yes(grid,"!!window.statsDirectGrid") }

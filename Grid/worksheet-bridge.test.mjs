@@ -94,6 +94,39 @@ function worksheet({hiddenRow=true}={}) {
   return {dispatchPaste,api,grid,select,render,find,textOf,edit,messages,text,command,document};
 }
 
+test('a secondary click takes the physical column or selected range only for the live picker',async()=>{
+  const w=worksheet({hiddenRow:false});
+  w.api().selectColumns([[0,1]]);w.render();
+  function start(token) {
+    w.api().startWorksheetRangePick({token,steps:[{key:'response',label:'Events',max:1}],selectionOnly:true,advanceOnPick:true});
+    w.render();
+    const picker=w.find(n=>n.props.request?.token===token && n.props.confirm);
+    assert.equal(picker.selectionLabel,'');
+    picker.confirm.current=()=>picker.finish({source:picker.readSource()});
+  }
+  const event={preventDefault(){}};
+  const replies=()=>w.messages.filter(m=>m.action==='worksheetRangesPicked');
+  start('first');
+  // The second visible heading is physical C, because column B is hidden.
+  const previous=w.grid();
+  previous.onHeaderContextMenu(1,event);
+  previous.onHeaderContextMenu(1,event);
+  assert.equal(replies().length,1);
+  assert.deepEqual(replies()[0].source.selection,[2]);
+  assert.ok(replies()[0].advance);
+  w.render();
+  start('next');
+  w.select(2,1,1,2);
+  w.grid().onCellContextMenu([0,2],event);
+  await Promise.resolve();w.render();
+  assert.equal(replies().length,1);
+  w.grid().onCellContextMenu([1,2],event);
+  assert.equal(replies().length,2);
+  assert.equal(replies()[1].token,'next');
+  assert.deepEqual(replies()[1].source.selection,[2]);
+  assert.deepEqual(replies()[1].source.range,{first:2,last:3});
+});
+
 for (const method of ['analysisSource','startWorksheetRangePick']) {
   test('an unchanged editor closes before '+method+' without a dirty edit',()=>{
     const w=worksheet();

@@ -134,6 +134,22 @@ function App() {
   const [referenceSheet,setReferenceSheet] = useState<number>();
   const displayIndex = referenceSheet ?? sheetIndex;
   const displayStore = workbook.sheets[displayIndex].store;
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  // Only scroll the strip. In particular, pointing at another sheet in a
+  // formula must not move focus from the formula bar or scroll the page.
+  React.useLayoutEffect(() => {
+    const tab = selectedTab.current, strip = tab?.parentElement;
+    if (!tab || !strip) return;
+    const reveal = () => {
+      const visible = strip.getBoundingClientRect(), bounds = tab.getBoundingClientRect();
+      if (bounds.left < visible.left) strip.scrollLeft += bounds.left - visible.left;
+      else if (bounds.right > visible.right) strip.scrollLeft += bounds.right - visible.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [displayStore, displayIndex, workbook.sheets.length, workbook.sheets[displayIndex].name]);
   const displayView = useMemo(() => displayStore === store ? view : worksheetView(displayStore),
     [view,store,displayStore,displayStore.rows,displayStore.columns.length,displayStore.hiddenSpans]);
   const renderers = useMemo(() => worksheetRenderers(displayView.rows), [displayView]);
@@ -146,6 +162,7 @@ function App() {
   const modalWasOpen=useRef(false);
   const resize = useRef<{store:typeof store, version:number, widths:Map<number,number>}>();
   const [rangePick,setRangePick]=useState<RangePickRequest|null>(null);
+  const confirmRange = useRef<(()=>void)|null>(null);
   const [revision, refresh] = useState(0),
     [selection, setSelection] = useState<GridSelection>(empty),
     [message, setMessage] = useState('Ready'),
@@ -767,13 +784,34 @@ function App() {
   const showContextMenu = (column: number, row: number, event: WorksheetContextEvent) => {
     event.preventDefault();
     if (column < -1 || column >= store.columns.length || row < -1 || row >= store.rows || (column === -1 && row === -1)) return;
-    const current = selectionRef.current;
+    const original = selectionRef.current;
+    const current = rangePick ? dataSelection(original) : original;
     const inside = current.rows.hasIndex(row) || current.columns.hasIndex(column) || worksheetAreas(current).some(area =>
       column >= area.x && column < area.x + area.width && row >= area.y && row < area.y + area.height);
     const next: GridSelection = inside ? current : row === -1
       ? {...empty, columns: CompactSelection.fromSingleSelection(column)}
       : column === -1 ? {...empty, rows: CompactSelection.fromSingleSelection(row)}
         : {...empty, current: {cell: [column, row], range: {x: column, y: row, width: 1, height: 1}, rangeStack: []}};
+    // In the analysis picker a secondary click confirms a column heading or
+    // the highlighted cells. Never take an unselected cell's entire column.
+    if (rangePick) {
+      if (pickOrigin.current?.token!==rangePick.token) return;
+      if (!inside && row!==-1) {
+        setMessage('Right-click a column heading or inside the selected cells.');
+        // Glide can select the cell after its callback, even for a prevented menu.
+        queueMicrotask(()=>{
+          if (pickOrigin.current?.token!==rangePick.token) return;
+          selectionRef.current=note(original);
+          setSelection(original);
+        });
+        return;
+      }
+      // Flush a directly clicked header before reading the selection, so even
+      // an invalid choice is described beside the right column.
+      if (!inside) flushSync(()=>{selectionRef.current=note(next);setSelection(next);});
+      confirmRange.current?.();
+      return;
+    }
     // Glide can replace the selection after its callback, using a selection
     // from the previous render. Settle the menu's selection after Glide runs.
     queueMicrotask(() => {
@@ -889,7 +927,10 @@ function App() {
       startWorksheetRangePick: (request:RangePickRequest) => {
         commitForRead();
         pickOrigin.current={token:request.token, sheet:sheetIndex, store, version:store.version, selection:selectionRef.current};
-        setRangePick(request);grid.current?.focus();return true;
+        if (request.advanceOnPick) {selectionRef.current=note(empty);setSelection(empty);}
+        setRangePick(request);
+        if(!request.advanceOnPick)grid.current?.focus();
+        return true;
       },
       endWorksheetRangePick: (token:string) => endRangePick(token,true),
       // A form or the assistant may read while somebody types here, for example when a calculation ends. That read takes the worksheet
@@ -1407,13 +1448,17 @@ function App() {
     if (pendingContext.current?.token===pendingPaste.token) pendingContext.current=null;
     setPendingPaste(null);
   }}/>}
-  {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick}
+  {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick} confirm={confirmRange}
     selectionLabel={selectionAddress(dataSelection(selection),{columns:store.columns.length,rows:store.rows}).label}
-    read={()=>pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis())}
-    readSource={()=>analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true)}
+    read={()=>{commitForRead();return pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis());}}
+    readSource={()=>{commitForRead();return analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true);}}
     readColumns={columns=>{commitForRead();return selectedColumns(workbook,sheetIndex,readSelection(),columns);}}
     advance={()=>{selectionRef.current=note(empty);setSelection(empty);grid.current?.focus();}}
-    finish={result=>{endRangePick(rangePick.token,!result);native('worksheetRangesPicked',{token:rangePick.token,...result});}}/>}
+    finish={result=>{
+      if (pickOrigin.current?.token!==rangePick.token) return;
+      endRangePick(rangePick.token,!result);
+      native('worksheetRangesPicked',{token:rangePick.token,...result,advance:!!(result && rangePick.advanceOnPick)});
+    }}/>}
   {findOpen && <div className="worksheet-search" role="search" aria-label="Find in worksheet"
     onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();closeFind();}}}>
     <div className="grid-find">
@@ -1429,19 +1474,6 @@ function App() {
       <button disabled={store.locked || !findText} onClick={()=>worksheetCommand('replace',{query:findText,replacement,all:true})}>Replace All Visible Cells</button>
     </div>}
   </div>}
-  {workbook.sheets.length > 1 && <div className="sheetbar" role="tablist" aria-label="Worksheets">{workbook.sheets.map((sheet: any, i: number) => sheet.hidden ? null : <button key={sheet.name} role="tab" aria-selected={i === displayIndex}
-      onMouseDown={e=>{if(referenceAtCaret())e.preventDefault();}}
-      onClick={() => {
-        if(referenceAtCaret()){
-          setReferenceSheet(i===sheetIndex ? undefined : i);
-          setMessage('Choose a cell or drag a range on '+sheet.name+' for '+workbook.sheets[sheetIndex].name+'!'+cellAddress);
-          return;
-        }
-        if (!finishValueEdit()) return;
-        setSheetIndex(i);
-        setSelection(empty);
-        setMessage(sheet.name);
-      }}>{sheet.name}</button>)}</div>}
   {/* Glide's accessibility table indexes visible rows consecutively and omits row markers.
       Announce the physical worksheet address when those positions differ. */}
   <div className={draftFormula?"formula editing-formula":"formula"}><label htmlFor="cellValue" aria-live={view.hidden?'polite':undefined}
@@ -1665,6 +1697,34 @@ function App() {
         }}
         menu={(c,r,event)=>{if(!pointingElsewhere)showContextMenu(c,r,{bounds:{x:event.clientX,y:event.clientY},
           localEventX:0,localEventY:0,preventDefault:()=>event.preventDefault()});}}/>}
+  </div>
+  <div className="sheetbar" role="tablist" aria-label="Worksheets" onKeyDown={event=>{
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]'));
+    const from = tabs.indexOf(event.target as HTMLButtonElement);
+    if (from < 0) return;
+    event.preventDefault();
+    const next = event.key==='Home' ? 0 : event.key==='End' ? tabs.length-1 :
+      (from + (event.key==='ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    tabs[next].click();
+  }}>
+    {workbook.sheets.map((sheet: any, i: number) => sheet.hidden ? null : <button key={sheet.name}
+      ref={i===displayIndex ? selectedTab : undefined} role="tab" aria-selected={i===displayIndex}
+      tabIndex={i===displayIndex ? 0 : -1}
+      onMouseDown={e=>{if(referenceAtCaret())e.preventDefault();}}
+      onClick={() => {
+        if(referenceAtCaret()){
+          setReferenceSheet(i===sheetIndex ? undefined : i);
+          setMessage('Choose a cell or drag a range on '+sheet.name+' for '+workbook.sheets[sheetIndex].name+'!'+cellAddress);
+          return;
+        }
+        if (i===sheetIndex || !finishValueEdit()) return;
+        setSheetIndex(i);
+        setSelection(empty);
+        setMessage(sheet.name);
+      }}>{sheet.name}</button>)}
   </div>
   {comment?.visible && <aside className="worksheet-comment" aria-label={'Comment on '+cellAddress}>
     <strong>{cellAddress}</strong><span>{comment.text}</span>

@@ -4530,3 +4530,19 @@ calculation gave about 0.38515591816159477.
 In nine more MATCH workbooks all 209,214 differences in 1,080,204 fresh readings were withheld.
 Five workbooks asked for review again after editing, saving and reopening. The disputed positions
 remained protected. In the earlier package, six UNIQUE workbooks gave 1,200,120 readings, with all 23,316 differences withheld.
+
+### Worksheet selection in 1.4.0, 1 January 2027
+
+The native worksheet workflow now runs the hospital example in columns CT to CW.
+The worksheet asks for each input in turn. The operation history must show one
+response, one exposure and the two predictors, all on rows 2 through 31. A second
+run changes CT between questions. The form must refuse to combine the two reads
+and cancelling must leave no report entry. Both cases passed in an offscreen Mac
+host with the native analysis engine.
+
+The worksheet bridge test confirms a secondary click selects the physical column
+past a hidden one, accepts a selected rectangle once and ignores a stale picker or
+an unselected cell. The page tests passed 1,077 of 1,077. Separate offscreen WebKit
+checks covered bottom sheet tabs, keyboard navigation, switching sheets during
+formula entry, context clicks and cancellation at three window sizes. These used
+synthetic events. The application keeps its standard macOS window controls.

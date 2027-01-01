@@ -115,6 +115,7 @@ extension Viewer {
             if let placement = body["placement"] as? String { doc.outputPlacement = placement }
         case "refresh": refreshOperationSource(doc)
         case "pickWorksheetRanges": beginWorksheetRangePick(doc, body)
+        case "reviewWorksheetPick": endWorksheetSequence(doc)
         case "selectionHelp": openHelp(root.appendingPathComponent("Help/workbook/selecting_data.htm"), title: "Selecting data")
         case "columns": fetchOperationColumns(doc, body)
         case "keepResult": keepResult(doc, id: body["id"] as? String)
@@ -141,6 +142,14 @@ extension Viewer {
                 if slices, let target, target["sheet"] is Int, target["sheetName"] is String,
                    let sourceID = doc.operationSnapshotSourceID {
                     doc.operationSliceOutput = (sourceID, target)
+                    // A set of separate areas carries its read version on the write target.
+                    if doc.operationName == "PoissonRegression", doc.operationInputRevision == nil,
+                       var revision = target["revision"] as? [String:Any] {
+                        revision["sheetIndex"] = target["sheet"]
+                        revision["sheetName"] = target["sheetName"]
+                        revision["document"] = sourceID
+                        doc.operationInputRevision = revision
+                    }
                 } else { doc.operationSliceOutput = nil }
                 value = input
                 doc.operationInputRange = input["range"] as? [String: Any]
@@ -187,6 +196,7 @@ extension Viewer {
     }
     func startOperation(_ doc: Document) {
         dismissWorksheetRangePicker(for: doc)
+        doc.advancingWorksheetID = nil
         guard let operation = doc.operationName, analysisCatalog[operation]?["unavailable"] == nil else { return }
         guard doc.analysisJobID == nil else { return }
         // A completed run stays open in the engine for follow-ons; a rerun replaces it.
@@ -288,6 +298,7 @@ extension Viewer {
     }
     static let stoppedWorksheetMessage = "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells."
     func invalidateOperationSource(_ doc: Document, _ reason: String) {
+        endWorksheetSequence(doc)
         doc.operationSourceSnapshot = nil
         operationScript(doc, "setSource", ["unavailableReason": reason])
     }
@@ -321,33 +332,68 @@ extension Viewer {
             completion?()
         }
     }
+    private func returnToWorksheetForm(_ form: Document) {
+        form.returningFromRangePick = true
+        tabs.selectTabViewItem(form.item)
+        form.returningFromRangePick = false
+        window.makeFirstResponder(form.web)
+    }
+    private func endWorksheetSequence(_ form: Document) {
+        guard let source = form.advancingWorksheetID else { return }
+        form.advancingWorksheetID = nil
+        if active?.id == source && !form.operationClosing { returnToWorksheetForm(form) }
+    }
     func beginWorksheetRangePick(_ form: Document, _ body: [String: Any]) {
-        guard active === form, window.attachedSheet == nil, NSApp.modalWindow == nil,
-              let token = body["token"] as? String, let job = form.analysisJobID,
+        guard let token = body["token"] as? String, let job = form.analysisJobID,
               let steps = body["steps"] as? [[String: Any]], (1...3).contains(steps.count) else { return }
+        guard window.attachedSheet == nil, NSApp.modalWindow == nil else {
+            endWorksheetSequence(form)
+            operationScript(form, "worksheetRangesPicked", ["token": token, "error": "Finish the open dialog, then select the data again."])
+            return
+        }
+        let advance = body["advanceOnPick"] as? Bool == true && form.operationName == "PoissonRegression"
+        let automatic = body["automatic"] as? Bool == true
+        let continuing = advance && automatic && form.advancingWorksheetID != nil &&
+            form.advancingWorksheetID == form.operationSnapshotSourceID && active?.id == form.advancingWorksheetID
+        // After Back to form, keep later questions on the form until the user
+        // explicitly selects in the worksheet again. Never steal another tab.
+        guard continuing || (active === form && (!automatic || steps.first?["key"] as? String == "response")) else {
+            form.advancingWorksheetID = nil
+            operationScript(form, "worksheetRangesPicked", ["token": token])
+            return
+        }
         guard let grid = documents.first(where: { $0.id == form.operationSnapshotSourceID && $0.kind == "grid" }),
               !grid.gridUnavailable else {
+            endWorksheetSequence(form)
             operationScript(form, "worksheetRangesPicked", ["token": token, "error": "The worksheet is no longer available."])
             return
         }
         if let previous = grid.worksheetRangePick, previous.formID != form.id {
+            endWorksheetSequence(form)
             operationScript(form, "worksheetRangesPicked", ["token": token, "error": "Finish selecting ranges for the other analysis first."])
             return
         }
         let selectionOnly = body["selectionOnly"] as? Bool == true
         let request: [String: Any] = ["token": token, "steps": steps, "selectionOnly": selectionOnly,
+                                      "advanceOnPick": advance,
                                       "allowsAreas": body["allowsAreas"] as? Bool == true, "minimum": body["minimum"] as? Int ?? 1]
         grid.worksheetRangePick = (form.id, job, token, selectionOnly && body["fieldOnly"] as? Bool != true)
         grid.web.callAsyncJavaScript("return window.statsDirectGrid.startWorksheetRangePick(request)",
                                     arguments: ["request": request], in: nil, in: .page) { result in
             guard grid.worksheetRangePick?.token == token else { return }
-            guard self.active === form, form.analysisJobID == job else { self.dismissWorksheetRangePicker(for: form); return }
+            guard self.active === (continuing ? grid : form), form.analysisJobID == job else {
+                form.advancingWorksheetID = nil
+                self.dismissWorksheetRangePicker(for: form)
+                return
+            }
             switch result {
             case .success:
-                self.tabs.selectTabViewItem(grid.item)
+                form.advancingWorksheetID = nil
+                if !continuing { self.tabs.selectTabViewItem(grid.item) }
                 self.window.makeFirstResponder(grid.web)
             case .failure:
                 grid.worksheetRangePick = nil
+                self.endWorksheetSequence(form)
                 self.operationScript(form, "worksheetRangesPicked", ["token": token, "error": "The worksheet could not open the range picker."])
             }
         }
@@ -368,12 +414,16 @@ extension Viewer {
             if pick.updatesFormSource {
                 form.operationSourceSnapshot = source
                 operationScript(form, "setSource", source)
+                if body["advance"] as? Bool == true, form.operationName == "PoissonRegression",
+                   source["pickedRevision"] != nil, source["slices"] == nil {
+                    form.advancingWorksheetID = grid.id
+                    reply["advance"] = true
+                    operationScript(form, "worksheetRangesPicked", reply)
+                    return
+                }
             } else { reply["source"] = source }
         }
-        form.returningFromRangePick = true
-        tabs.selectTabViewItem(form.item)
-        form.returningFromRangePick = false
-        window.makeFirstResponder(form.web)
+        returnToWorksheetForm(form)
         operationScript(form, "worksheetRangesPicked", reply)
     }
     func dismissWorksheetRangePicker(for form: Document) {
@@ -407,6 +457,20 @@ extension Viewer {
             else if let error { self.operationScript(doc, "columnData", ["token": token, "error": self.javaScriptMessage(error)]) }
             else if var result = value as? [String: Any] {
                 result["token"] = token
+                if doc.operationName == "PoissonRegression", let first = doc.operationInputRevision {
+                    // readSlices validates the supplied revision before returning the cells.
+                    // Plain column reads return their revision alongside the data instead.
+                    let current = result["revision"] as? [String:Any] ?? (request["slices"] != nil ? request["revision"] as? [String:Any] : nil)
+                    let sheet = current?["sheetIndex"] as? Int ?? request["sheet"] as? Int
+                    guard let current, let sheet, first["document"] as? String == source.id,
+                          first["workbook"] as? Int == current["workbook"] as? Int,
+                          first["sheetIndex"] as? Int != sheet ||
+                            (first["sheet"] as? Int == current["sheet"] as? Int &&
+                             first["headerRow"] as? Bool == current["headerRow"] as? Bool) else {
+                        self.operationScript(doc, "columnData", ["token": token, "error": "The worksheet changed after an earlier selection. Cancel and restart the analysis to use the updated data."])
+                        return
+                    }
+                }
                 if var revision = result["revision"] as? [String: Any] { revision["document"] = source.id; result["revision"] = revision }
                 self.operationScript(doc, "columnData", result)
             }
@@ -422,6 +486,7 @@ extension Viewer {
             if starting { doc.operationStarting = false }
             switch result {
             case .failure(let error):
+                self.endWorksheetSequence(doc)
                 self.operationError(doc, error.localizedDescription)
                 if starting {
                     doc.analysisJobID = nil
@@ -447,6 +512,14 @@ extension Viewer {
                 }
             case .success(let output):
                 if starting && (doc.operationClosing || doc.analysisCancelled) { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }
+                if doc.advancingWorksheetID != nil, output["state"] as? String != "running" {
+                    let prompt = output["prompt"] as? [String: Any]
+                    if output["state"] as? String != "input" || prompt?["kind"] as? String != "grid" ||
+                        prompt?["error"] is String || prompt?["clearSelection"] as? Bool != true ||
+                        !["exposure","weight","predictors"].contains(prompt?["name"] as? String ?? "") {
+                        self.endWorksheetSequence(doc)
+                    }
+                }
                 doc.operationHasSliceInput = output["usesSliceInput"] as? Bool == true
                 self.operationScript(doc, "update", output)
                 switch output["state"] as? String {

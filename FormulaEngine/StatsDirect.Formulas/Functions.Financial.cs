@@ -1845,8 +1845,7 @@ internal static partial class FunctionTable
         // ---- depreciation ----
         // Declining by the rate times a coefficient; the first period, rounded, no more than cost less salvage; the
         // year before the last of the life takes half the rest, the last year the same again; the period that passes
-        // the salvage takes nothing more. A period that is not whole counts as the one it is in, but AMORDEGRC gives nothing
-        // for a part of the first. The rules give every one of Excel's 4,000 answers of 29 December 2026.
+        // the salvage takes nothing more. From period one onwards a fraction counts as the period it is in.
         Reg("AMORDEGRC", 6, 7, ToolPak(6, EachOf((v, call) =>
         {
             if (!Atp("xeexxxj", v, call, out var a, out var e, check: AssetRead)) return e;
@@ -1854,6 +1853,9 @@ internal static partial class FunctionTable
             if (!ValidBasis(basis) || basis == 2) return NUM;
             double by = AmorCoefficient(1 / rate), r = rate * by;
             if (double.IsNaN(r)) return NUM;
+            // Between zero and one Excel for Mac saves zero and Excel for Windows can give different answers.
+            // Keep the zero for viewing only, even when the saved answer agrees.
+            if (period is > 0 and < 1 && EvalContext.Now is { } ctx) ctx.TaintedByInput = true;
             double life = Math.Ceiling(1 / rate);
             if (cost == salvage || period > life) return Value.Num(0);
             double dep = Round0(Math.Min(AmorFirst(purchased, first, r * cost, (int)basis, out double days, out double year), cost - salvage));

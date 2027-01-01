@@ -58,6 +58,7 @@ static class FunctionTests
         T.Run("text taken apart, and values as text", MoreText);
         T.Run("the shapes of arrays, sorting by another array, places and addresses", Shapes);
         T.Run("the financial functions: Excel's documented examples, and what must hold between them", Financial);
+        T.Run("AMORDEGRC between periods zero and one is for viewing only", FirstDepreciation);
         T.Run("the engineering functions: other bases, complex numbers beside .NET's own, units by their definitions", Engineering);
         T.Run("the database functions: Excel's documented orchard, and the rules for fields and criteria by hand", Database);
         T.Run("numbers written out as text and read back, and Excel's functions left alone on purpose", NumbersAsText);
@@ -2336,6 +2337,52 @@ static class FunctionTests
         cases.IsNumber("=INDEX(LINEST(I1:I100,G1:G100,TRUE,TRUE),5,2)", 0);
         cases.IsNumber("=INDEX(LOGEST(H1:H100,G1:G100,TRUE,TRUE),5,2)", 0);
 
+    }
+
+    static void FirstDepreciation()
+    {
+        // Excel for Mac saves zero for the fraction, but Excel for Windows can give other answers.
+        T.Covers("AMORDEGRC AMORLINC IFERROR");
+        const string formula = "AMORDEGRC(2400,43000,43300,300,A1,0.15,1)";
+        var b = new Book();
+        b.F("B1", "=" + formula).F("C1", $"=IFERROR({formula},-7)").F("D1", "=IFERROR(B1,-7)");
+        foreach (var (period, amount, usable) in new (double, double, bool)[] {
+            (0, 740, true), (0.0000001, 0, false), (0.5, 0, false), (0.9999999, 0, false),
+            (1, 623, true), (1.5, 623, true), (2, 389, true), (0.5, 0, false) })
+        {
+            b.Set("A1", period).Calc();
+            foreach (string cell in new[] { "B1", "C1", "D1" })
+                T.True(b.V(cell).IsNumber && b.V(cell).Number == amount && b.Usable(cell) == usable,
+                    $"AMORDEGRC period {period} at {cell}");
+        }
+        b.F("E1", "=AMORDEGRC(2400,43000,43300,300,{0.25;0.75},0.15)").F("F1", "=IFERROR(E2,-7)").Calc();
+        foreach (string cell in new[] { "E1", "E2", "F1" })
+            T.True(b.V(cell).IsNumber && b.V(cell).Number == 0 && !b.Usable(cell), "AMORDEGRC spill at " + cell);
+        b.F("G1", "=AMORLINC(2400,43000,43300,300,A1,0.15,1)").Calc();
+        b.Number("G1", 360);
+        T.True(b.Usable("G1"), "AMORLINC still gives a full year");
+
+        foreach (var kind in new[] { FormulaKind.Ordinary, FormulaKind.Dynamic })
+        foreach (double saved in new[] { 0d, 99d })
+        {
+            var w = new Workbook { AgreementCountsAsChecked = true };
+            var asset = w.AddSheet("Asset");
+            var reader = w.AddSheet("Reader");
+            w.BeginLoad();
+            asset.SetNumber(0, 0, 0.5);
+            asset.LoadFormula(0, 1, formula, Value.Num(saved), true, false, kind);
+            reader.LoadFormula(0, 0, "IFERROR(Asset!B1,-7)", Value.Num(saved), true, false, kind);
+            w.EndLoad();
+            w.Recalculate();
+            T.Same(w.VerifySaved().Count == 0, saved == 0, "AMORDEGRC agreement");
+            T.True(!asset.IsUsable(0, 1) && !reader.IsUsable(0, 0), "AMORDEGRC after checking saved answers");
+            w.ReleaseHolds();
+            T.True(asset.GetNumber(0, 1) == 0 && reader.GetNumber(0, 0) == 0 && !asset.IsUsable(0, 1) && !reader.IsUsable(0, 0),
+                "taking local answers keeps the fraction for viewing only");
+            asset.SetNumber(0, 0, 1);
+            w.Recalculate();
+            T.True(asset.IsUsable(0, 1) && reader.IsUsable(0, 0) && reader.GetNumber(0, 0) == 623, "a whole period after review");
+        }
     }
 
     /// <summary>

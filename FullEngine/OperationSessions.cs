@@ -415,6 +415,14 @@ internal sealed partial class OperationHost : ITemplateHost {
     public void Warning(string message, string caption) { Html.Append("<p class='note'>").Append(System.Net.WebUtility.HtmlEncode(caption + ": " + message)).Append("</p>"); }
     public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) {
         job.Check(); Html.Append(HostParameters.Report(renderable, this));
+        // Follow the step-down decisions, even if a group name contains the marker.
+        if (operation?.Name == "NewmanKeuls" && renderable is ReportTemplateAndParameters report &&
+            report.Parameters.TryGetValue("*differences", out var pairs) &&
+            pairs.AsParameterBagList.Any(pair => pair.ContainsKey("stop_marker"))) {
+            Html.Append("<p class='note'><strong>{not tested}</strong> means that Newman–Keuls skipped this pair because a wider range " +
+                        "containing both means was not significant at the chosen level. The P value is shown for reference only " +
+                        "and is not used to declare a difference.</p>");
+        }
         if (run is OperationRun operationRun && !string.IsNullOrEmpty(operationRun.Record)) job.SetRecord(operationRun.Record);
         return null;
     }

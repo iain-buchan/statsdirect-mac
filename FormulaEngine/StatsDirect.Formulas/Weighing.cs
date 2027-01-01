@@ -1486,14 +1486,18 @@ internal sealed class ColumnView(int rows)
     /// <summary>By row: a bit for each look in which the cell is known; and above them how far the numbers behind it may lie away (EvalContext.Level).</summary>
     public readonly ulong[] Known = new ulong[rows];
     public const int LevelAt = 58;
-    // Three spare bits above the look bits. A difference in an input may
+    // Flags above the look bits. A difference in an input may
     // magnify a change in its last place, even through a helper cell.
     public const ulong DifferenceBit = 1UL << (LevelAt - 1), ProductBit = 1UL << (LevelAt - 2), ResidualBit = 1UL << (LevelAt - 3);
     /// <summary>By row: the numbers behind the cell of which nobody knows the last figure in Excel (HairSets).</summary>
     public readonly ulong[] Hairs = new ulong[rows];
     public (double Outward, double Inward)[]? Shifts;
     public int CheckedFrom, CheckedTo = -1;
-    public bool Separate;
+    // The two search bits describe just the last complete range checked.
+    // Ignore them after Forget or if the pass stopped part way through.
+    public bool SearchReady;
+    public const ulong UncertainKey = 1UL << (LevelAt - 4), CheckTogether = 1UL << (LevelAt - 5);
+    public const ulong SearchBits = UncertainKey | CheckTogether;
     public readonly Cells?[] Looks = new Cells?[EvalContext.LastLook + 1];
     /// <summary>The column's own cells while those of a look stand in their place, and which look that is.</summary>
     public double[] Numbers = [];
@@ -1706,8 +1710,9 @@ internal sealed partial class Calculator
             ulong hairs = ctx.Hairs;
             bool fromDifference = ctx.CheckDifference;
             if (!apart && choicesToCheck && hairs != 0 && !ctx.ProductDiffers &&
-                FixedPlace(definition, sheet, row, col, result, out bool moves))
+                FixedPlace(definition, sheet, row, col, result, out bool moves, out bool together))
             {
+                if (together) Look(EvalContext.Together);
                 same &= !moves;
                 hairs = 0;
                 if (book.FormulaTimeLimit > 0 && Stopwatch.GetElapsedTime(since).TotalMilliseconds > book.FormulaTimeLimit) apart = true;
@@ -1924,12 +1929,12 @@ internal sealed partial class Calculator
         return at.Sheet.SpillAt(at.Row, at.Col) is { } spill ? (at.Sheet, spill.Row, spill.Col) : at;
     }
 
-    // Exact search for a member of its own column. When the values with
-    // different keys cannot meet, and all ties move as one, no look can
-    // change the first matching position. The key itself can still move.
-    bool FixedPlace(FormulaDefinition def, Sheet sheet, int row, int col, in Value answer, out bool moves)
+    // Exact search for a member of its own column. When distinct keys
+    // cannot meet and all ties move as one, the first matching position
+    // stays fixed. If only Together could change it, run that look in full.
+    bool FixedPlace(FormulaDefinition def, Sheet sheet, int row, int col, in Value answer, out bool moves, out bool together)
     {
-        moves = false;
+        together = moves = false;
         if (!answer.IsNumber || ctx.Theirs || ctx.Looking || RangeCache.Nothing ||
             ctx.CheckDifference || ctx.Residual || ctx.Apart || def.Kind == FormulaKind.Fixed ||
             def.Root is not FuncNode call || call.Args is not [CellRefNode cell, AreaRefNode table, ..] ||
@@ -1959,16 +1964,19 @@ internal sealed partial class Calculator
         {
             view.CheckedFrom = keys.Row0;
             view.CheckedTo = keys.Row1;
-            view.Separate = false;
-            try { view.Separate = Separated(keys, column, view); }
+            view.SearchReady = false;
+            try { view.SearchReady = CheckKeys(keys, column, view); }
             catch (OutOfMemoryException) { return false; }
         }
-        if (!view.Separate || view.CheckedFrom != keys.Row0 || view.CheckedTo != keys.Row1) return false;
+        if (!view.SearchReady || view.CheckedFrom != keys.Row0 || view.CheckedTo != keys.Row1) return false;
+        ulong flags = view.Known[member.Row0];
+        if ((flags & ColumnView.UncertainKey) != 0) return false;
+        together = (flags & ColumnView.CheckTogether) != 0;
         moves &= view.Shifts[member.Row0].Outward != 0;
         return true;
     }
 
-    bool Separated(in RangeArea keys, Column column, ColumnView view)
+    bool CheckKeys(in RangeArea keys, Column column, ColumnView view)
     {
         if (view.Looks[EvalContext.Totals] is not { } totals || !ctx.Cache.Fits(keys.Rows * 2L)) return false;
         int level = 0;
@@ -1993,15 +2001,42 @@ internal sealed partial class Calculator
         var rows = new int[keys.Rows];
         for (int i = 0; i < rows.Length; i++) rows[i] = keys.Row0 + i;
         Array.Sort(numbers, rows);
-        for (int i = 1; i < rows.Length; i++)
+        // Split at gaps that no possible movement can bridge. A single
+        // close pair need not cost every other key a full set of looks.
+        // Together alone compares the projected keys using the largest
+        // level anywhere in the range. The exact searches in all other
+        // looks need only the movement bounds for the two keys involved.
+        for (int start = 0; start < rows.Length;)
         {
-            if ((i & 1023) == 0 && book.StopAsked) throw new CalculationStopped();
-            if (numbers[i] != numbers[i-1])
+            int end = start + 1;
+            ulong check = 0;
+            while (end < rows.Length)
             {
-                if (numbers[i] - numbers[i-1] <= gap * numbers[i]) return false;
+                if ((end & 1023) == 0 && book.StopAsked) throw new CalculationStopped();
+                double apart = numbers[end] - numbers[end - 1];
+                if (apart > numbers[end] * gap) break;
+                int left = rows[end - 1], right = rows[end];
+                if (apart == 0)
+                {
+                    if (view.Hairs[left] != view.Hairs[right] || view.Shifts![left] != view.Shifts[right])
+                        check |= ColumnView.UncertainKey;
+                }
+                else
+                {
+                    int pair = Math.Max((int)(view.Known[left] >> ColumnView.LevelAt),
+                        (int)(view.Known[right] >> ColumnView.LevelAt));
+                    check |= apart <= numbers[end] * EvalContext.Gap(pair) ? ColumnView.UncertainKey : ColumnView.CheckTogether;
+                }
+                end++;
             }
-            else if (view.Hairs[rows[i]] != view.Hairs[rows[i-1]] ||
-                view.Shifts![rows[i]] != view.Shifts[rows[i-1]]) return false;
+            // Apply the most conservative requirement to every member,
+            // including both ends of a chain of close neighbours.
+            for (; start < end; start++)
+            {
+                if ((start & 1023) == 0 && book.StopAsked) throw new CalculationStopped();
+                ref ulong entry = ref view.Known[rows[start]];
+                entry = (entry & ~ColumnView.SearchBits) | check;
+            }
         }
         return true;
     }

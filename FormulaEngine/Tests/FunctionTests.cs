@@ -18,6 +18,7 @@ static class FunctionTests
         T.Run("numeric UNIQUE preserves selected rows and their eligibility", NumericUnique);
         T.Run("discarded projection preserves the comparison tolerance", OverflowLook);
         T.Run("exact members and uncertain neighbours keep their rows", ExactMembers);
+        T.Run("exact searches keep the full uncertainty of distant keys", CloseMembers);
         T.Run("saved rank and match positions need review when they move", SavedPositions);
         T.Run("distinct cutoffs need the same rows on every check", DistinctSelections);
         T.Run("conditional sums reuse the same rows only while their inputs agree", ConditionalColumns);
@@ -280,6 +281,65 @@ static class FunctionTests
         context = new EvalContext(b.W, b.W.Calc) { Turn = EvalContext.FarDown };
         y = context.Raised(Value.Num(2), Value.Num(exponent), Value.Num(x));
         T.True(y.IsNumber && y.Number < x && context.Around.Moved == x - y.Number, "finite probe still counted");
+    }
+
+    static void CloseMembers()
+    {
+        T.Covers("STDEV.S MATCH XMATCH XLOOKUP VLOOKUP IFERROR N");
+        var reference = new List<(ValueKind, long, CellState)>();
+        try
+        {
+            foreach (bool scan in new[] { true, false })
+            {
+                if (scan) RangeCache.KeepNothing();
+                else RangeCache.KeepAlways(false);
+                int seen = 0;
+                var b = new Book();
+                for (int i = 1; i <= 320; i++)
+                    b.Set($"A{i}", 1).Set($"B{i}", 2 * i + 7).Set($"C{i}", i)
+                        .F($"D{i}", $"=STDEV.S(A{i}:B{i})");
+                b.Set("B1", 3).Set("B2", 3.000000001).Set("C1", 20).Set("C2", 20)
+                    .Set("A3", 5).Set("B3", 5.006).Set("B4", 3.000000001);
+                int[] rows = [1, 2, 4, 5];
+                foreach (int i in rows)
+                    b.F($"E{i}", $"=MATCH(D{i},D$1:D$320,0)")
+                        .F($"F{i}", $"=XMATCH(D{i},D$1:D$320)")
+                        .F($"G{i}", $"=XLOOKUP(D{i},D$1:D$320,C$1:C$320)")
+                        .F($"H{i}", $"=VLOOKUP(D{i},D$1:D$320,1,FALSE)")
+                        .F($"I{i}", $"=IFERROR(N(E{i}),-711)");
+
+                void Check(int position, bool usable)
+                {
+                    b.Calc();
+                    foreach (int i in rows)
+                        for (int j = 4; j <= 8; j++)
+                        {
+                            var v = b.S.GetValue(i - 1, j);
+                            var item = (v.Kind, BitConverter.DoubleToInt64Bits(v.Number), b.S.GetState(i - 1, j));
+                            if (scan) reference.Add(item);
+                            else T.True(item == reference[seen++], $"same result and flags in row {i}, column {j+1}");
+                        }
+                    T.True(b.V("E2").Number == position && b.V("G2").Number == 20, "check the first row even at equal amounts");
+                    foreach (string cell in new[] { "E2", "F2", "G2", "H2", "I2" })
+                        T.True(b.Usable(cell) == usable, $"whole-column uncertainty at {cell}");
+                    T.True(b.Usable("E5") && b.V("E5").Number == 5, "a separate key still works");
+                }
+                // Only the third spread changes. Its uncertainty determines
+                // whether the first two keys can be taken for one another.
+                Check(2, false);
+                b.Set("B3", 15);
+                Check(2, true);
+                b.Set("B3", 5.006);
+                Check(2, false);
+                b.Set("B4", 3.00000000100001);
+                Check(2, false);
+                T.True(!b.Usable("I4"), "a neighbour that can move independently");
+                b.Set("B4", 3.000000001).Set("B1", 3.000000001);
+                Check(1, true);
+                if (!scan) T.True(seen == reference.Count, "all positions checked");
+            }
+        }
+        finally { RangeCache.KeepAlways(false); }
     }
 
     static void ExactMembers()
